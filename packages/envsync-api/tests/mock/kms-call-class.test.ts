@@ -53,23 +53,42 @@ function walk(dir: string): string[] {
 	return files;
 }
 
+function callsIn(text: string): CallName[] {
+	const found: CallName[] = [];
+	for (const match of text.matchAll(callPattern)) {
+		const index = match.index ?? 0;
+		const before = text.slice(Math.max(0, index - 80), index);
+		if (match[0].startsWith("getVaultSessionToken") && /function\s+$/.test(before)) continue;
+		found.push((match[1] ?? "vault-session") as CallName);
+	}
+	return found;
+}
+
 function discover(): { file: string; call: CallName }[] {
 	const found: { file: string; call: CallName }[] = [];
 	for (const file of walk(apiSrc).sort()) {
 		const rel = path.relative(apiSrc, file);
-		const lines = readFileSync(file, "utf8").split("\n");
-		for (const line of lines) {
-			if (/function\s+getVaultSessionToken\s*\(/.test(line)) continue;
-			for (const match of line.matchAll(callPattern)) {
-				const call = (match[1] ?? "vault-session") as CallName;
-				found.push({ file: rel, call });
-			}
+		for (const call of callsIn(readFileSync(file, "utf8"))) {
+			found.push({ file: rel, call });
 		}
 	}
 	return found;
 }
 
 describe("fixture: kms-call-class", () => {
+	test("a call split before the parenthesis is discovered", () => {
+		const text = [
+			"export async function getVaultSessionToken(",
+			"\tuserId: string,",
+			") {}",
+			"return kms.encrypt",
+			"(orgId, appId);",
+			"return getVaultSessionToken",
+			"(userId, orgId, \"vault:read\");",
+		].join("\n");
+		expect(callsIn(text)).toEqual(["encrypt", "vault-session"]);
+	});
+
 	test("every server-side KMS call is classified", () => {
 		const found = discover();
 		expect(found).toEqual(callSites.map(({ file, call }) => ({ file, call })));
