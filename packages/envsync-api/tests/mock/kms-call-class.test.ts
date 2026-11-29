@@ -5,19 +5,40 @@ import { describe, expect, test } from "bun:test";
 
 const apiSrc = path.join(import.meta.dir, "../../src");
 
-/** Every server-side KMS use is either a user request or a background job. */
-const callClass: Record<string, "user-request" | "job"> = {
-	"services/vault_entry.service.ts": "user-request",
-	"services/gpg_key.service.ts": "user-request",
-	"services/key_validation.service.ts": "user-request",
-	"services/app.service.ts": "user-request",
-	"services/certificate.service.ts": "job",
-	"services/change_request_crypto.ts": "job",
-	"helpers/env-pit-value.ts": "job",
-	"helpers/key-store.ts": "job",
-};
+type CallName = "vault-session" | "encrypt" | "decrypt" | "batchEncrypt" | "batchDecrypt";
+type CallClass = "user-request" | "job";
 
-const callPattern = /(?:await\s+getVaultSessionToken\s*\(|await\s+kms\.(?:encrypt|decrypt|batchEncrypt|batchDecrypt)\s*\()/;
+/** One entry per call, in file-name order. A new call fails this list. */
+const callSites: { file: string; call: CallName; class: CallClass }[] = [
+	{ file: "helpers/env-pit-value.ts", call: "batchEncrypt", class: "job" },
+	{ file: "helpers/env-pit-value.ts", call: "batchDecrypt", class: "job" },
+	{ file: "helpers/key-store.ts", call: "encrypt", class: "job" },
+	{ file: "helpers/key-store.ts", call: "decrypt", class: "job" },
+	{ file: "services/app.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/app.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/certificate.service.ts", call: "encrypt", class: "job" },
+	{ file: "services/change_request_crypto.ts", call: "encrypt", class: "job" },
+	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/key_validation.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/key_validation.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
+];
+
+const callPattern = /getVaultSessionToken\s*\(|kms\.(encrypt|decrypt|batchEncrypt|batchDecrypt)\s*\(/g;
 
 function walk(dir: string): string[] {
 	const files: string[] = [];
@@ -32,14 +53,28 @@ function walk(dir: string): string[] {
 	return files;
 }
 
-describe("fixture: kms-call-class", () => {
-	test("every server-side KMS call site is classified", () => {
-		const found = new Set<string>();
-		for (const file of walk(apiSrc)) {
-			const text = readFileSync(file, "utf8");
-			if (!callPattern.test(text)) continue;
-			found.add(path.relative(apiSrc, file));
+function discover(): { file: string; call: CallName }[] {
+	const found: { file: string; call: CallName }[] = [];
+	for (const file of walk(apiSrc).sort()) {
+		const rel = path.relative(apiSrc, file);
+		const lines = readFileSync(file, "utf8").split("\n");
+		for (const line of lines) {
+			if (/function\s+getVaultSessionToken\s*\(/.test(line)) continue;
+			for (const match of line.matchAll(callPattern)) {
+				const call = (match[1] ?? "vault-session") as CallName;
+				found.push({ file: rel, call });
+			}
 		}
-		expect([...found].sort()).toEqual(Object.keys(callClass).sort());
+	}
+	return found;
+}
+
+describe("fixture: kms-call-class", () => {
+	test("every server-side KMS call is classified", () => {
+		const found = discover();
+		expect(found).toEqual(callSites.map(({ file, call }) => ({ file, call })));
+		for (const site of callSites) {
+			expect(site.class === "user-request" || site.class === "job").toBe(true);
+		}
 	});
 });
