@@ -12,6 +12,12 @@ Production Compose (`docker-compose.prod.yaml`) does not mount `docker/minikms/*
 
 miniKMS TLS is required when `NODE_ENV` is not `development`. Set `MINIKMS_TLS_ENABLED=true` and provide CA and client certificate material. `MINIKMS_TLS_INSECURE=true` is honored only when `NODE_ENV=development`. Files named `*.dev.pem` under `docker/minikms/` are development and test fixtures: [docker/minikms/README.md](./docker/minikms/README.md).
 
+The API client certificate must have the common name `envsync-api`, or a DNS
+SAN of that name. `CreateOrgCA` rejects a verified certificate with another
+identity. The deploy CLI issues the certificate with that common name. If you
+supply `MINIKMS_GRPC_CLIENT_CERT_PATH` yourself and the certificate uses
+another name, reissue it before you upgrade miniKMS.
+
 Edition matrix and package graph: [EDITIONING.md](./EDITIONING.md).  
 OSS-focused long form (legacy title): [SELFHOSTING.md](./SELFHOSTING.md).  
 Agent product facts: [AGENTS.md](./AGENTS.md).

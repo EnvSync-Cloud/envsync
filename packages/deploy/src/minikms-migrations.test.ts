@@ -18,6 +18,10 @@ test("miniKMS migrate commands apply every vendored migration", () => {
 	for (const name of names) {
 		for (const source of sources) {
 			expect(source).toContain(`/migrations/${name}`);
+			expect(source).toContain("ON_ERROR_STOP=1");
 		}
 	}
+	const grant = readFileSync(path.join(repoRoot, "docker/minikms/migrations/008_org_bootstrap_grants.sql"), "utf8");
+	expect(grant).not.toContain("INSERT INTO org_bootstrap_grants");
+	expect(grant).toContain("to_regclass('org_bootstrap_grants')");
 });
