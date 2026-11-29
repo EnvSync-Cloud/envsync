@@ -50,6 +50,7 @@ test("full CI runs on pull requests and a main image push, not on dev pushes", (
 		expect(jobBody(text, job)).toContain("github.event_name != 'push'");
 	}
 	expect(text).toContain("github.event_name == 'push' && github.ref == 'refs/heads/main'");
+	expect(text).toContain("github.event_name }}-${{ github.ref }}");
 	expect(text).toContain("cancel-in-progress: true");
 });
 
@@ -60,6 +61,7 @@ test("dev push publishes CLI artifacts for nightly.link", () => {
 	expect(on).toContain("- dev");
 	expect(on).not.toContain("pull_request:");
 	expect(text).toContain("actions/upload-artifact@v4");
+	expect(text).toContain("tar -C dist");
 	expect(text).toContain("name: envsync-${{ matrix.goos }}-${{ matrix.goarch }}");
 	expect(text).toContain("https://nightly.link/EnvSync-Cloud/envsync/workflows/dev-build/dev/envsync-linux-amd64.zip");
 	expect(text).toContain("group: dev-build");
