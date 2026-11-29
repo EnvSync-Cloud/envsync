@@ -259,7 +259,8 @@ export function minikmsDpopEnvironment(runtimeEnv: RuntimeEnv): Record<string, s
 		MINIKMS_DPOP_MAX_PROOF_AGE_SEC: MINIKMS_DPOP_MAX_PROOF_AGE_SEC_DEFAULT,
 		MINIKMS_DPOP_ISSUER: issuer,
 		MINIKMS_DPOP_JWKS_URL: `${issuer}/oidc/jwks`,
-		MINIKMS_DPOP_AUDIENCE: apiOrigin,
+		// Access tokens are issued for the identity issuer, not the API origin.
+		MINIKMS_DPOP_AUDIENCE: issuer,
 		MINIKMS_DPOP_ALLOWED_HTU_ORIGINS: apiOrigin,
 		MINIKMS_DPOP_ALLOW_DOWNGRADE: MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT,
 	};

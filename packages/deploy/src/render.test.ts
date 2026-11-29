@@ -681,7 +681,7 @@ describe("fixture: deploy-minikms-dpop-mode-off", () => {
 		expect(expected.MINIKMS_DPOP_ALLOW_DOWNGRADE).toBe("false");
 		expect(expected.MINIKMS_DPOP_ISSUER).toBe("https://auth.enterprise.example.com");
 		expect(expected.MINIKMS_DPOP_JWKS_URL).toBe("https://auth.enterprise.example.com/oidc/jwks");
-		expect(expected.MINIKMS_DPOP_AUDIENCE).toBe("https://api.enterprise.example.com");
+		expect(expected.MINIKMS_DPOP_AUDIENCE).toBe("https://auth.enterprise.example.com");
 		expect(expected.MINIKMS_DPOP_ALLOWED_HTU_ORIGINS).toBe("https://api.enterprise.example.com");
 		expect(Object.values(expected)).not.toContain("enforce");
 		expect(Object.values(expected)).not.toContain("monitor");
