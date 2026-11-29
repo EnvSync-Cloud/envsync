@@ -2703,6 +2703,7 @@ const MINIKMS_MIGRATE_SQL = [
 	"psql -h minikms_db -U postgres -d minikms -f /migrations/005_leaf_cert_type.sql",
 	"psql -h minikms_db -U postgres -d minikms -f /migrations/006_env_ca.sql",
 	"psql -h minikms_db -U postgres -d minikms -f /migrations/007_pending_org_ca.sql",
+	"psql -h minikms_db -U postgres -d minikms -f /migrations/008_org_bootstrap_grants.sql",
 ].join(" && ");
 
 function runMiniKmsMigrate(config: DeployConfig, runtimeEnv: RuntimeEnv) {
