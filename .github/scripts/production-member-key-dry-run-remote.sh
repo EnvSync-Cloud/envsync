@@ -80,7 +80,7 @@ docker run --rm \
 	-v /tmp/minikms-wrap-member-keys:/wrap:ro \
 	--user 0 \
 	--entrypoint /wrap \
-	"$image" --confirm 2>"$errfile"
+	"$image" --check 2>"$errfile"
 status=$?
 set -e
 sed -E 's#(postgres(ql)?://)[^[:space:]]+#\1redacted#g' "$errfile" >&2
