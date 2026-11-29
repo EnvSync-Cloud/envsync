@@ -36,3 +36,25 @@ fi
 # Hosted proof checks. Self-host renders stay off unless that deploy env sets a mode.
 envsync-deploy-enterprise set-env MINIKMS_DPOP_MODE enforce --force
 envsync-deploy-enterprise upgrade "$RELEASE_VERSION"
+
+# Releases before the issuer audience change render the API origin. Correct the running service.
+issuer=$(python3 - <<'PY'
+import pathlib, re
+text = pathlib.Path("/etc/envsync/deploy.env").read_text()
+match = re.search(r"(?m)^ATRIUM_ISSUER=(.*)$", text)
+if not match:
+    raise SystemExit(0)
+print(match.group(1).strip().strip('"').strip("'").rstrip("/"))
+PY
+)
+if [ -z "$issuer" ]; then
+	echo "ATRIUM_ISSUER is missing from deploy.env" >&2
+	exit 1
+fi
+service=$(docker service ls --format '{{.Name}}' | awk '/_minikms$/ {print; exit}')
+if [ -z "$service" ]; then
+	echo "miniKMS service was not found" >&2
+	exit 1
+fi
+echo "Setting proof audience on ${service}"
+docker service update --detach=false --env-add "MINIKMS_DPOP_AUDIENCE=${issuer}" "$service"
