@@ -60,10 +60,11 @@ jobs:
           mkdir -p dist
           go build -ldflags="-s -w -X github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config.backendURL=https://api.envsync.cloud -X github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config.telemetryURL=https://t.envsync.cloud/obs -X github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/telemetry.version=${GITHUB_SHA}" -o "dist/envsync${ext}" ./cmd/cli/main.go
           printf '%s\n' "${GITHUB_SHA}" > dist/SHA
+          tar -C dist -cf "envsync-${GOOS}-${GOARCH}.tar" .
 
       - name: Upload CLI binary
         uses: actions/upload-artifact@v4
         with:
           name: envsync-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: packages/envsync-cli/dist/
+          path: packages/envsync-cli/envsync-${{ matrix.goos }}-${{ matrix.goarch }}.tar
           if-no-files-found: error
