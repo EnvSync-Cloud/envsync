@@ -238,7 +238,7 @@ export const REDIS_IMAGE_DIGEST = "sha256:2e3eb11462c4e3759e6972678dd051d150ff54
 export const ROLLING_UPDATE_MONITOR = "90s";
 export const MINIKMS_REPLICAS = 2;
 
-/** Combined-stack default. Proof checks stay off until an operator changes the miniKMS service. */
+/** Combined-stack default. Self-host stays off. Hosted monitor is an operator value in the deploy env. */
 export const MINIKMS_DPOP_MODE_DEFAULT = "off";
 export const MINIKMS_DPOP_MAX_PROOF_AGE_SEC_DEFAULT = "60";
 export const MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT = "false";
@@ -250,8 +250,12 @@ export const MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT = "false";
 export function minikmsDpopEnvironment(runtimeEnv: RuntimeEnv): Record<string, string> {
 	const issuer = runtimeEnv.ATRIUM_ISSUER.replace(/\/$/, "");
 	const apiOrigin = new URL(runtimeEnv.API_URL).origin;
+	const requested = runtimeEnv.MINIKMS_DPOP_MODE?.trim() ?? "";
+	const mode = requested === "off" || requested === "monitor" || requested === "enforce"
+		? requested
+		: MINIKMS_DPOP_MODE_DEFAULT;
 	return {
-		MINIKMS_DPOP_MODE: MINIKMS_DPOP_MODE_DEFAULT,
+		MINIKMS_DPOP_MODE: mode,
 		MINIKMS_DPOP_MAX_PROOF_AGE_SEC: MINIKMS_DPOP_MAX_PROOF_AGE_SEC_DEFAULT,
 		MINIKMS_DPOP_ISSUER: issuer,
 		MINIKMS_DPOP_JWKS_URL: `${issuer}/oidc/jwks`,

@@ -706,4 +706,11 @@ describe("fixture: deploy-minikms-dpop-mode-off", () => {
 		const base = renderStack(config, runtimeEnv, generated, "base", paths);
 		expect(base).not.toContain("MINIKMS_DPOP_");
 	});
+
+	test("an operator monitor value is kept and any other value stays off", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		expect(minikmsDpopEnvironment({ ...runtimeEnv, MINIKMS_DPOP_MODE: "monitor" }).MINIKMS_DPOP_MODE).toBe("monitor");
+		expect(minikmsDpopEnvironment({ ...runtimeEnv, MINIKMS_DPOP_MODE: "enforce" }).MINIKMS_DPOP_MODE).toBe("enforce");
+		expect(minikmsDpopEnvironment({ ...runtimeEnv, MINIKMS_DPOP_MODE: "banana" }).MINIKMS_DPOP_MODE).toBe("off");
+	});
 });
