@@ -147,6 +147,7 @@ Older stacks may still run `envsync-management-api` on port 4001. Current produc
 | `DASHBOARD_URL` | Hosted app origin |
 | `LANDING_PAGE_URL` | Hosted landing origin |
 | `MANAGEMENT_API_URL` | `{API origin}/api/v1/manage` |
+| `MINIKMS_DPOP_MODE` | `monitor` during the hosted watch. Leave self-host at `off`. Do not set `enforce` in this step. |
 
 Do **not** mount customer entitlement PEMs on Hosted API for product multi-org.
 
