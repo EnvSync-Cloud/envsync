@@ -24,4 +24,7 @@ test("miniKMS migrate commands apply every vendored migration", () => {
 	const grant = readFileSync(path.join(repoRoot, "docker/minikms/migrations/008_org_bootstrap_grants.sql"), "utf8");
 	expect(grant).not.toContain("INSERT INTO org_bootstrap_grants");
 	expect(grant).toContain("to_regclass('org_bootstrap_grants')");
+	const initial = readFileSync(path.join(repoRoot, "docker/minikms/migrations/001_initial_schema.sql"), "utf8");
+	expect(initial).toContain("attname = 'set_id'");
+	expect(initial).not.toMatch(/^CREATE UNIQUE INDEX IF NOT EXISTS idx_key_escrow_shares_org_index/m);
 });
