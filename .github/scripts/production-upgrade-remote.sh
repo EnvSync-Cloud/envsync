@@ -33,4 +33,6 @@ if [ "$installed" != "$RELEASE_VERSION" ]; then
 	exit 1
 fi
 
+# Hosted proof checks. Self-host renders stay off unless that deploy env sets a mode.
+envsync-deploy-enterprise set-env MINIKMS_DPOP_MODE enforce --force
 envsync-deploy-enterprise upgrade "$RELEASE_VERSION"
