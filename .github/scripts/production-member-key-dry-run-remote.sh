@@ -10,13 +10,15 @@ if [ -z "$cid" ]; then
 fi
 
 envfile=$(mktemp)
-chmod 600 "$envfile"
+inspectfile=$(mktemp)
+chmod 600 "$envfile" "$inspectfile"
 cleanup() {
-	rm -f "$envfile" /tmp/minikms-wrap-member-keys
+	rm -f "$envfile" "$inspectfile" /tmp/minikms-wrap-member-keys
 }
 trap cleanup EXIT
 
-docker inspect --format '{{json .Config.Env}}' "$cid" | python3 - "$envfile" <<'PY'
+docker inspect --format '{{json .Config.Env}}' "$cid" > "$inspectfile"
+python3 - "$envfile" "$inspectfile" <<'PY'
 import json, sys
 allowed = {
     "MINIKMS_DB_URL",
@@ -24,13 +26,18 @@ allowed = {
     "MINIKMS_ROOT_KEY_FILE",
     "MINIKMS_HKDF_SALT",
 }
-raw = sys.stdin.read()
-dest = sys.argv[1]
+dest, source = sys.argv[1], sys.argv[2]
+with open(source, encoding="utf-8") as handle:
+    raw = handle.read()
 lines = []
 for item in json.loads(raw):
     key, sep, value = item.partition("=")
     if sep and key in allowed:
         lines.append(key + "=" + value)
+if not any(line.startswith("MINIKMS_DB_URL=") for line in lines):
+    raise SystemExit("database setting was not found")
+if not any(line.startswith("MINIKMS_ROOT_KEY") for line in lines):
+    raise SystemExit("root key setting was not found")
 with open(dest, "w", encoding="utf-8") as handle:
     handle.write("\n".join(lines) + "\n")
 PY
@@ -45,7 +52,7 @@ done <<< "$mounts"
 image=$(docker inspect --format '{{.Config.Image}}' "$cid")
 errfile=$(mktemp)
 chmod 600 "$errfile"
-trap 'rm -f "$envfile" "$errfile" /tmp/minikms-wrap-member-keys' EXIT
+trap 'rm -f "$envfile" "$inspectfile" "$errfile" /tmp/minikms-wrap-member-keys' EXIT
 set +e
 docker run --rm \
 	--network "container:${cid}" \
