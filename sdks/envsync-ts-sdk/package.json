@@ -34,7 +34,7 @@
   "peerDependencies": {
     "typescript": "^5"
   },
-  "version": "0.25.3",
+  "version": "0.27.0-rc.9",
   "repository": {
     "type": "git",
     "url": "git+https://github.com/EnvSync-Cloud/envsync.git",
@@ -44,7 +44,7 @@
   "bugs": {
     "url": "https://github.com/EnvSync-Cloud/envsync/issues"
   },
-  "author": "EnvSync Cloud",
+  "author": "EnvSync Cloud Private Limited",
   "license": "MIT",
   "keywords": [
     "envsync",

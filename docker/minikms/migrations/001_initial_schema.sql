@@ -102,6 +102,19 @@ CREATE TABLE IF NOT EXISTS key_escrow_shares (
 );
 
 CREATE INDEX IF NOT EXISTS idx_key_escrow_shares_org ON key_escrow_shares(org_id);
-CREATE UNIQUE INDEX IF NOT EXISTS idx_key_escrow_shares_org_index ON key_escrow_shares(org_id, share_index);
+-- Migration 003 drops this index and allows the same share_index in a later
+-- escrow generation. Recreating it on a replay fails those rows.
+DO $$
+BEGIN
+    IF NOT EXISTS (
+        SELECT 1 FROM pg_attribute
+        WHERE attrelid = to_regclass('key_escrow_shares')
+          AND attname = 'set_id'
+          AND NOT attisdropped
+    ) THEN
+        CREATE UNIQUE INDEX IF NOT EXISTS idx_key_escrow_shares_org_index
+            ON key_escrow_shares(org_id, share_index);
+    END IF;
+END $$;
 
 COMMIT;

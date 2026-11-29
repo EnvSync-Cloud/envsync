@@ -12,6 +12,12 @@ Production Compose (`docker-compose.prod.yaml`) does not mount `docker/minikms/*
 
 miniKMS TLS is required when `NODE_ENV` is not `development`. Set `MINIKMS_TLS_ENABLED=true` and provide CA and client certificate material. `MINIKMS_TLS_INSECURE=true` is honored only when `NODE_ENV=development`. Files named `*.dev.pem` under `docker/minikms/` are development and test fixtures: [docker/minikms/README.md](./docker/minikms/README.md).
 
+The API client certificate must have the common name `envsync-api`, or a DNS
+SAN of that name. `CreateOrgCA` rejects a verified certificate with another
+identity. The deploy CLI issues the certificate with that common name. If you
+supply `MINIKMS_GRPC_CLIENT_CERT_PATH` yourself and the certificate uses
+another name, reissue it before you upgrade miniKMS.
+
 Edition matrix and package graph: [EDITIONING.md](./EDITIONING.md).  
 OSS-focused long form (legacy title): [SELFHOSTING.md](./SELFHOSTING.md).  
 Agent product facts: [AGENTS.md](./AGENTS.md).
@@ -154,6 +160,45 @@ Do **not** mount customer entitlement PEMs on Hosted API for product multi-org.
 
 CI reference: `.github/workflows/deploy-fe.yaml` must use `bun run --filter envsync-web build:hosted`.  
 Boundary CI fails Hosted FE if it uses OSS build.
+
+### Release deploy
+
+A tag push (`vX.Y.Z`) runs `.github/workflows/release.yml`. That workflow
+publishes the CLI, packages, and images first. The **Deploy production** job
+then waits for a reviewer on the GitHub `production` environment. Nothing in
+that job runs until the deployment is approved.
+
+After approval, the job does three things in order:
+
+1. Run `envsync-deploy-enterprise backup` on the API host. The command stops
+   the Swarm stack, writes an age-encrypted archive, and starts the current
+   release again.
+2. Upload that archive, its age identity, and the manifest to Cloudflare R2.
+   The object prefix is `envsync/production/<tag>/` unless
+   `CLOUDFLARE_R2_PREFIX` is set.
+3. Install `@envsync-cloud/deploy-enterprise` at the tag on the host, run
+   `upgrade` for that version, then dispatch `deploy-fe.yaml` for the same tag
+   and wait for the hosted dashboard and landing deploy.
+
+Store these on the `production` environment. The workflow fails closed when
+one is missing.
+
+| Secret | Use |
+|--------|-----|
+| `PROD_SSH_HOST` | API host name |
+| `PROD_SSH_USER` | SSH user with passwordless `sudo` |
+| `PROD_SSH_KEY` | Private key for that user |
+| `CLOUDFLARE_R2_ACCOUNT_ID` | Cloudflare account that owns the bucket |
+| `CLOUDFLARE_R2_ACCESS_KEY_ID` | R2 S3 access key |
+| `CLOUDFLARE_R2_SECRET_ACCESS_KEY` | R2 S3 secret |
+| `CLOUDFLARE_R2_BUCKET` | Bucket name |
+| `CLOUDFLARE_R2_PREFIX` | Optional key prefix |
+
+The host's root npm config must already be able to read
+`@envsync-cloud/deploy-enterprise` from GitHub Packages. Add at least one
+required reviewer on the `production` environment. Without a reviewer, GitHub
+does not pause the job. Allow tag names that match `v*`, or leave the
+deployment branch policy empty so tag pushes can deploy.
 
 ### Runtime config (web)
 
@@ -299,6 +344,12 @@ envsync-deploy health --json
 
 Blue/green: inactive API slot updates first; promote only when healthy; previous slot kept for rollback.
 
+### Swarm service topology
+
+Self-host Swarm runs two miniKMS replicas. They share one Postgres service and one Redis service. Each database service is one container with a data volume. miniKMS and Atrium update start-first and roll back automatically when a new task fails its healthcheck. Atrium stays at one replica. API blue/green is the API slot pair.
+
+Postgres is pinned to `postgres:17.12` and Redis to `redis:7.4.12` on every database service and CLI helper. Recorded digests live in `packages/deploy/versions.lock.json`.
+
 ### Maintainer smoke (monorepo)
 
 ```bash
@@ -394,7 +445,7 @@ envsync-deploy-enterprise health --json
 
 ### Day-2
 
-Same subcommands as OSS (`upgrade`, `promote`, `rollback`, `backup`, `restore`, `health`) via `envsync-deploy-enterprise`.
+Same subcommands as OSS (`upgrade`, `promote`, `rollback`, `backup`, `restore`, `health`) via `envsync-deploy-enterprise`. The Swarm service topology above applies to Enterprise self-host as well: two miniKMS replicas, one Atrium replica, start-first updates with automatic rollback, and the same pinned Postgres and Redis tags.
 
 ---
 
@@ -419,7 +470,7 @@ Same subcommands as OSS (`upgrade`, `promote`, `rollback`, `backup`, `restore`, 
 
 ## 5. Local development (not production)
 
-Monorepo root — **not** a substitute for Swarm deploy. `docker compose up` uses `docker-compose.yaml`, which may mount `docker/minikms/*.dev.pem`. Those files stay on the local and CI path only.
+Monorepo root — **not** a substitute for Swarm deploy. `docker compose up` uses `docker-compose.yaml`, which may mount `docker/minikms/*.dev.pem`. Those files stay on the local and CI path only. Local Compose and `docker-compose.prod.yaml` pin Postgres to `postgres:17.12` and Redis to `redis:7.4.12`. They do not set Swarm replica counts.
 
 ```bash
 cp .env.example .env

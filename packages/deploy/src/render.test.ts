@@ -21,6 +21,15 @@ import {
 	renderStack,
 	swarmConfigObjectName,
 	renderTraefikDynamicConfig,
+	ATRIUM_HEALTHCHECK_TEST,
+	ATRIUM_REPLICAS,
+	MINIKMS_HEALTHCHECK_TEST,
+	MINIKMS_REPLICAS,
+	MINIKMS_STOP_GRACE_PERIOD,
+	minikmsDpopEnvironment,
+	POSTGRES_IMAGE,
+	REDIS_IMAGE,
+	ROLLING_UPDATE_MONITOR,
 	type DeployConfig,
 	type DeployGeneratedState,
 } from "./render";
@@ -240,6 +249,33 @@ describe("swarmConfigObjectName", () => {
 });
 
 describe("renderStack", () => {
+	test("fixture swarm-stack-data-plane-healthchecks: pg_isready and redis ping, no depends_on", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		for (const mode of ["base", "full"] as const) {
+			const stack = renderStack(config, runtimeEnv, generated, mode, paths);
+			expect(stack).not.toContain("depends_on");
+			const parsed = parse(stack) as {
+				services: Record<string, { healthcheck?: { test?: string[] } }>;
+			};
+			for (const [name, user, database] of [
+				["postgres", "postgres", "envsync"],
+				["atrium_db", "atrium", "atrium"],
+				["openfga_db", "openfga", "openfga"],
+				["minikms_db", "postgres", "minikms"],
+			] as const) {
+				const testArgs = parsed.services[name]?.healthcheck?.test ?? [];
+				const command = testArgs.join(" ");
+				expect(command).toContain("pg_isready");
+				expect(command).toContain("127.0.0.1");
+				expect(command).toContain(`-U ${user}`);
+				expect(command).toContain(`-d ${database}`);
+			}
+			const redisTest = (parsed.services.redis?.healthcheck?.test ?? []).join(" ");
+			expect(redisTest).toContain("redis-cli");
+			expect(redisTest).toContain("ping");
+		}
+	});
+
 	test("base mode omits landing, api services, and swarm secrets", () => {
 		const runtimeEnv = buildRuntimeEnv(config, generated);
 		const stackBase = renderStack(config, runtimeEnv, generated, "base", paths);
@@ -270,7 +306,7 @@ describe("renderStack", () => {
 		expect(stackFull).toContain("web_nginx");
 		expect(stackFull).toContain("envsync_api_blue");
 		expect(stackFull).toContain("envsync_api_green");
-		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:sha-cf531ee");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.9");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");
 		expect(stackFull).toContain("MINIKMS_ROOT_CA_CERT_FILE=/run/secrets/minikms-root-ca-cert");
@@ -365,7 +401,7 @@ describe("renderFrontendRuntimeConfig", () => {
 		expect(frontendRuntime).toContain("\"publicSignupEnabled\": false");
 		expect(frontendRuntime).toContain("https://t.enterprise.example.com/ph");
 		expect(frontendRuntime).toContain("https://t.enterprise.example.com/obs");
-		expect(frontendRuntime).toContain("\"apiDocsUrl\": \"https://docs.envsync.cloud/docs/api\"");
+		expect(frontendRuntime).toContain("\"apiDocsUrl\": \"https://docs.envsync.cloud/api\"");
 		expect(frontendRuntime).toContain("\"docsUrl\": \"https://docs.envsync.cloud\"");
 		expect(frontendRuntime).toContain("\"contactHref\": \"mailto:team@envsync.cloud\"");
 	});
@@ -504,5 +540,170 @@ describe("Atrium social provider configuration", () => {
 			{ id: "github", type: "github", name: "GitHub", enabled, client_id: id, client_secret: secret },
 			{ id: "gitlab", type: "gitlab", name: "GitLab", enabled: false, client_id: "", client_secret: "" },
 		]);
+	});
+});
+
+function durationSeconds(value: string) {
+	const match = /^(\d+)s$/.exec(value);
+	if (!match) throw new Error(`expected a seconds duration, got ${value}`);
+	return Number(match[1]);
+}
+
+function healthcheckFailWindow(healthcheck: { start_period: string; retries: number; interval: string }) {
+	return durationSeconds(healthcheck.start_period) + healthcheck.retries * durationSeconds(healthcheck.interval);
+}
+
+function fullStack() {
+	const runtimeEnv = buildRuntimeEnv(config, generated);
+	return parse(renderStack(config, runtimeEnv, generated, "full", paths)) as {
+		services: Record<string, Record<string, any>>;
+	};
+}
+
+describe("fixture:minikms-ha-ac1", () => {
+	test("full stack gives miniKMS two replicas, start-first rollback, and a TCP healthcheck", () => {
+		const minikms = fullStack().services.minikms;
+		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.9");
+		expect(minikms.deploy.replicas).toBe(MINIKMS_REPLICAS);
+		expect(minikms.deploy.replicas).toBe(2);
+		expect(minikms.deploy.endpoint_mode).toBeUndefined();
+		expect(minikms.deploy.update_config).toEqual({
+			parallelism: 1,
+			order: "start-first",
+			failure_action: "rollback",
+			monitor: ROLLING_UPDATE_MONITOR,
+		});
+		expect(minikms.deploy.update_config.monitor).toBe("90s");
+		expect(minikms.deploy.rollback_config).toEqual({
+			parallelism: 1,
+			order: "start-first",
+			failure_action: "pause",
+			monitor: "90s",
+		});
+		expect(durationSeconds(minikms.deploy.update_config.monitor)).toBeGreaterThanOrEqual(healthcheckFailWindow(minikms.healthcheck));
+		expect(durationSeconds(minikms.deploy.rollback_config.monitor)).toBeGreaterThanOrEqual(healthcheckFailWindow(minikms.healthcheck));
+		expect(minikms.healthcheck.test).toEqual([...MINIKMS_HEALTHCHECK_TEST]);
+		expect(minikms.healthcheck.test).toEqual(["CMD-SHELL", "nc -z 127.0.0.1 50051"]);
+		expect(minikms.healthcheck.interval).toBe("5s");
+		expect(minikms.healthcheck.timeout).toBe("3s");
+		expect(minikms.healthcheck.retries).toBe(3);
+		expect(minikms.healthcheck.start_period).toBe("20s");
+		expect(minikms.stop_grace_period).toBe(MINIKMS_STOP_GRACE_PERIOD);
+		expect(minikms.stop_grace_period).toBe("30s");
+		const command = Array.isArray(minikms.command) ? minikms.command.join("\n") : String(minikms.command);
+		expect(command).toContain("exec minikms");
+		expect(command).not.toMatch(/migrate|\.sql|\bpsql\b/i);
+		expect(minikms.deploy.update_config.order).toBe("start-first");
+	});
+});
+
+describe("fixture:atrium-ha-ac2", () => {
+	test("full stack keeps one Atrium replica with start-first rollback and an HTTP healthcheck", () => {
+		const stack = fullStack();
+		const atrium = stack.services.atrium;
+		expect(atrium.deploy.replicas).toBe(ATRIUM_REPLICAS);
+		expect(atrium.deploy.replicas).toBe(1);
+		expect(atrium.deploy.update_config).toEqual({
+			parallelism: 1,
+			order: "start-first",
+			failure_action: "rollback",
+			monitor: "90s",
+		});
+		expect(atrium.deploy.rollback_config).toEqual({
+			parallelism: 1,
+			order: "start-first",
+			failure_action: "pause",
+			monitor: "90s",
+		});
+		expect(durationSeconds(atrium.deploy.update_config.monitor)).toBeGreaterThanOrEqual(healthcheckFailWindow(atrium.healthcheck));
+		expect(atrium.healthcheck.test).toEqual([...ATRIUM_HEALTHCHECK_TEST]);
+		expect(atrium.healthcheck.test.join(" ")).toContain("/health");
+		expect(atrium.healthcheck.start_period).toBe("40s");
+		expect(atrium.volumes).toEqual(expect.arrayContaining([
+			"/opt/envsync/deploy/bin/busybox:/busybox:ro",
+		]));
+		expect(atrium.deploy.labels).toEqual(expect.arrayContaining([
+			"traefik.enable=true",
+			"traefik.http.routers.atrium.entrypoints=websecure",
+			"traefik.http.services.atrium.loadbalancer.server.port=8080",
+		]));
+		expect(stack.services.atrium_blue).toBeUndefined();
+		expect(stack.services.atrium_green).toBeUndefined();
+		expect(stack.services.atrium_migrate).toBeUndefined();
+		expect(Object.keys(stack.services).filter(name => name.startsWith("atrium")).sort()).toEqual([
+			"atrium",
+			"atrium_db",
+			"atrium_seed",
+		]);
+		const atriumConfig = parse(renderAtriumConfig(config, buildRuntimeEnv(config, generated))) as {
+			database: { migrations: boolean };
+		};
+		expect(atriumConfig.database.migrations).toBe(true);
+		const command = atrium.command == null ? "" : Array.isArray(atrium.command) ? atrium.command.join("\n") : String(atrium.command);
+		expect(command).not.toMatch(/\.sql|migrate/i);
+	});
+});
+
+describe("fixture:db-pin-ac3", () => {
+	test("full stack pins every Postgres service and Redis and leaves API rolling policy alone", () => {
+		const services = fullStack().services;
+		for (const name of ["postgres", "atrium_db", "openfga_db", "minikms_db"]) {
+			expect(services[name].image).toBe(POSTGRES_IMAGE);
+			expect(services[name].image).toBe("postgres:17.12");
+			expect(services[name].deploy).toBeUndefined();
+		}
+		expect(services.redis.image).toBe(REDIS_IMAGE);
+		expect(services.redis.image).toBe("redis:7.4.12");
+		expect(services.redis.deploy).toBeUndefined();
+		expect(services.rustfs.image).toBe("rustfs/rustfs:latest");
+		expect(services.openfga.image).toBe("openfga/openfga:v1.12.0");
+		expect(services.envsync_api_blue.deploy.update_config).toBeUndefined();
+		expect(services.envsync_api_blue.deploy.rollback_config).toBeUndefined();
+		expect(services.envsync_api_green.deploy.update_config).toBeUndefined();
+	});
+});
+
+function serviceEnvLines(service: { environment?: string[] | Record<string, string> } | undefined): string[] {
+	const env = service?.environment;
+	if (Array.isArray(env)) return env;
+	if (env && typeof env === "object") {
+		return Object.entries(env).map(([key, value]) => `${key}=${value}`);
+	}
+	return [];
+}
+
+describe("fixture: deploy-minikms-dpop-mode-off", () => {
+	test("combined stack sets miniKMS proof env to off and leaves the API service without it", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		const expected = minikmsDpopEnvironment(runtimeEnv);
+		expect(expected.MINIKMS_DPOP_MODE).toBe("off");
+		expect(expected.MINIKMS_DPOP_MAX_PROOF_AGE_SEC).toBe("60");
+		expect(expected.MINIKMS_DPOP_ALLOW_DOWNGRADE).toBe("false");
+		expect(expected.MINIKMS_DPOP_ISSUER).toBe("https://auth.enterprise.example.com");
+		expect(expected.MINIKMS_DPOP_JWKS_URL).toBe("https://auth.enterprise.example.com/oidc/jwks");
+		expect(expected.MINIKMS_DPOP_AUDIENCE).toBe("https://api.enterprise.example.com");
+		expect(expected.MINIKMS_DPOP_ALLOWED_HTU_ORIGINS).toBe("https://api.enterprise.example.com");
+		expect(Object.values(expected)).not.toContain("enforce");
+		expect(Object.values(expected)).not.toContain("monitor");
+		expect(renderEnvFile(runtimeEnv)).not.toContain("MINIKMS_DPOP_");
+
+		for (const mode of ["full", "bootstrap"] as const) {
+			const stack = parse(renderStack(config, runtimeEnv, generated, mode, paths)) as {
+				services: Record<string, { environment?: string[] | Record<string, string> }>;
+			};
+			const minikmsEnv = serviceEnvLines(stack.services.minikms);
+			for (const [key, value] of Object.entries(expected)) {
+				expect(minikmsEnv).toContain(`${key}=${value}`);
+			}
+			expect(minikmsEnv.some(line => line.startsWith("MINIKMS_DPOP_MODE=") && !line.endsWith("=off"))).toBe(false);
+		}
+
+		const full = fullStack();
+		for (const name of ["envsync_api_blue", "envsync_api_green"]) {
+			const lines = serviceEnvLines(full.services[name]);
+			expect(lines.some(line => line.startsWith("MINIKMS_DPOP_"))).toBe(false);
+		}
+		const base = renderStack(config, runtimeEnv, generated, "base", paths);
+		expect(base).not.toContain("MINIKMS_DPOP_");
 	});
 });

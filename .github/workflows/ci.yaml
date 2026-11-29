@@ -1,18 +1,29 @@
 name: Build & Test
 
+# Pull requests run the suite once, against the merge result.
+# Pushing that merge to dev, and the release-bump commit after it, must not run it again.
+# Push to main only publishes the API image.
 on:
-  push:
+  pull_request:
     branches:
       - main
       - dev
-  pull_request:
+  push:
+    branches:
+      - main
+  workflow_dispatch:
 
 permissions:
   contents: read
 
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: true
+
 jobs:
   secret-scan:
     name: Secret scan
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -38,6 +49,7 @@ jobs:
 
   build-cli:
     name: Build CLI (Go)
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     strategy:
       matrix:
@@ -63,6 +75,7 @@ jobs:
 
   test-mock:
     name: Mock Tests
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     services:
       postgres:
@@ -92,6 +105,12 @@ jobs:
       - run: bun i
       - name: Package boundary checks (Phase 5)
         run: bun run check:boundaries
+      - name: Run release bump script tests
+        run: bun test scripts/bump-release-version.test.ts
+      - name: Run release workflow tests
+        run: bun test scripts/release-workflow.test.ts
+      - name: Run release autobump tests
+        run: bun test scripts/release-autobump.test.ts
       - name: Run deploy planner tests
         run: bun test src/index.test.ts
         working-directory: packages/deploy-core
@@ -107,6 +126,7 @@ jobs:
 
   test-e2e:
     name: E2E Tests
+    if: github.event_name != 'push'
     runs-on: ubuntu-latest
     env:
       ENVSYNC_EDITION: enterprise
@@ -137,6 +157,7 @@ jobs:
 
   ui-e2e:
     name: UI E2E Tests
+    if: github.event_name != 'push'
     # ubuntu-latest is 26.04. Playwright 1.59.1 has no Chromium build for it.
     runs-on: ubuntu-24.04
     timeout-minutes: 45

@@ -1,7 +1,8 @@
 {
   "name": "monorepo",
-  "version": "0.25.3",
+  "version": "0.27.0-rc.9",
   "private": true,
+  "license": "MIT",
   "workspaces": [
     "apps/*",
     "sdks/*",

@@ -1,6 +1,9 @@
 import type { ReactNode, FC } from "react";
-import { cn } from "@/lib/utils";
+import { useLocation } from "react-router-dom";
+
 import { Skeleton } from "@/components/ui/skeleton";
+import { docsUrlForPathname } from "@/lib/docs-links";
+import { cn } from "@/lib/utils";
 
 type PageShellStatTone = "default" | "success" | "warning" | "danger";
 
@@ -24,6 +27,31 @@ interface PageShellProps {
   stickyActions?: boolean;
   children: ReactNode;
   isLoading?: boolean;
+}
+
+export function PageDescription({ children }: { children?: ReactNode }) {
+  const { pathname } = useLocation();
+  const docsHref = docsUrlForPathname(pathname);
+  if (!children && !docsHref) return null;
+
+  return (
+    <p className="mt-0.5 text-sm text-muted-foreground">
+      {children}
+      {docsHref ? (
+        <>
+          {children ? " " : null}
+          <a
+            href={docsHref}
+            target="_blank"
+            rel="noopener noreferrer"
+            className="text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
+          >
+            Learn more
+          </a>
+        </>
+      ) : null}
+    </p>
+  );
 }
 
 const toneClasses: Record<PageShellStatTone, string> = {
@@ -84,9 +112,7 @@ export function PageShell({
                 </p>
               )}
             </div>
-            {description ? (
-              <p className="mt-0.5 text-sm text-muted-foreground">{description}</p>
-            ) : null}
+            <PageDescription>{description}</PageDescription>
           </div>
         </div>
         {actions && (

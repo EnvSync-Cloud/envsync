@@ -222,6 +222,90 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 }
 
 export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.17";
+export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.9";
+
+/** Pinned Postgres patch tag. Shared by every Postgres service and CLI helper. */
+export const POSTGRES_IMAGE = "postgres:17.12";
+/** RepoDigest from `docker image inspect` of POSTGRES_IMAGE. */
+export const POSTGRES_IMAGE_DIGEST = "sha256:223efeb196329b55b3b9a13db144956411dbc18e727e59f681c3e0aede6475cf";
+
+/** Pinned Redis patch tag. Shared by the Redis service and CLI helper. */
+export const REDIS_IMAGE = "redis:7.4.12";
+/** RepoDigest from `docker image inspect` of REDIS_IMAGE. */
+export const REDIS_IMAGE_DIGEST = "sha256:2e3eb11462c4e3759e6972678dd051d150ff54b1e60714b3c33b701260172a90";
+
+/** Gives a failing healthcheck time to mark the new task unhealthy before Swarm accepts it. */
+export const ROLLING_UPDATE_MONITOR = "90s";
+export const MINIKMS_REPLICAS = 2;
+
+/** Combined-stack default. Proof checks stay off until an operator changes the miniKMS service. */
+export const MINIKMS_DPOP_MODE_DEFAULT = "off";
+export const MINIKMS_DPOP_MAX_PROOF_AGE_SEC_DEFAULT = "60";
+export const MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT = "false";
+
+/**
+ * miniKMS per-request proof settings for the combined stack.
+ * These are set on the miniKMS service only. The API service does not receive them.
+ */
+export function minikmsDpopEnvironment(runtimeEnv: RuntimeEnv): Record<string, string> {
+	const issuer = runtimeEnv.ATRIUM_ISSUER.replace(/\/$/, "");
+	const apiOrigin = new URL(runtimeEnv.API_URL).origin;
+	return {
+		MINIKMS_DPOP_MODE: MINIKMS_DPOP_MODE_DEFAULT,
+		MINIKMS_DPOP_MAX_PROOF_AGE_SEC: MINIKMS_DPOP_MAX_PROOF_AGE_SEC_DEFAULT,
+		MINIKMS_DPOP_ISSUER: issuer,
+		MINIKMS_DPOP_JWKS_URL: `${issuer}/oidc/jwks`,
+		MINIKMS_DPOP_AUDIENCE: apiOrigin,
+		MINIKMS_DPOP_ALLOWED_HTU_ORIGINS: apiOrigin,
+		MINIKMS_DPOP_ALLOW_DOWNGRADE: MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT,
+	};
+}
+
+export const ATRIUM_REPLICAS = 1;
+export const MINIKMS_STOP_GRACE_PERIOD = "30s";
+export const MINIKMS_HEALTHCHECK_TEST = ["CMD-SHELL", "nc -z 127.0.0.1 50051"] as const;
+export const ATRIUM_HEALTHCHECK_TEST = [
+	"CMD",
+	"/busybox",
+	"wget",
+	"-q",
+	"-O",
+	"/dev/null",
+	"http://127.0.0.1:8080/health",
+] as const;
+
+/** Static BusyBox. The Atrium image has no shell or HTTP client. */
+export const ATRIUM_HEALTHCHECK_IMAGE = "busybox:1.36.1-musl";
+export const ATRIUM_HEALTHCHECK_RELATIVE_PATH = "bin/busybox";
+
+export function atriumHealthcheckHostPath(deployRoot: string) {
+	return `${deployRoot}/${ATRIUM_HEALTHCHECK_RELATIVE_PATH}`;
+}
+
+export function databaseImageLock() {
+	return {
+		postgres: POSTGRES_IMAGE,
+		redis: REDIS_IMAGE,
+		digests: {
+			postgres: POSTGRES_IMAGE_DIGEST,
+			redis: REDIS_IMAGE_DIGEST,
+		},
+	};
+}
+
+function renderStartFirstDeploy(replicas: number) {
+	return `      replicas: ${replicas}
+      update_config:
+        parallelism: 1
+        order: start-first
+        failure_action: rollback
+        monitor: ${ROLLING_UPDATE_MONITOR}
+      rollback_config:
+        parallelism: 1
+        order: start-first
+        failure_action: pause
+        monitor: ${ROLLING_UPDATE_MONITOR}`;
+}
 
 function slotServiceName(slot: ApiSlot) {
 	return `envsync_api_${slot}`;
@@ -788,7 +872,7 @@ export function renderFrontendRuntimeConfig(config: DeployConfig, generated: Dep
 		authBaseUrl: publicHttpsUrl(config, hosts.auth),
 		managementApiUrl,
 		webClientId: config.auth.web_client_id,
-		apiDocsUrl: "https://docs.envsync.cloud/docs/api",
+		apiDocsUrl: "https://docs.envsync.cloud/api",
 		docsUrl: "https://docs.envsync.cloud",
 		contactHref: "mailto:team@envsync.cloud",
 		edition,
@@ -1023,6 +1107,28 @@ export function buildApiServiceEnvironment(
 	});
 }
 
+function swarmPgHealthcheck(user: string, database: string) {
+	return [
+		"    healthcheck:",
+		`      test: ["CMD-SHELL", "pg_isready -h 127.0.0.1 -U ${user} -d ${database}"]`,
+		"      interval: 5s",
+		"      timeout: 5s",
+		"      retries: 20",
+		"      start_period: 10s",
+	].join("\n");
+}
+
+function swarmRedisHealthcheck() {
+	return [
+		"    healthcheck:",
+		`      test: ["CMD", "redis-cli", "ping"]`,
+		"      interval: 5s",
+		"      timeout: 5s",
+		"      retries: 20",
+		"      start_period: 5s",
+	].join("\n");
+}
+
 export function renderStack(
 	config: DeployConfig,
 	runtimeEnv: RuntimeEnv,
@@ -1096,7 +1202,7 @@ services:
     networks: [envsync]
 
   postgres:
-    image: postgres:17
+    image: ${POSTGRES_IMAGE}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "postgres",
@@ -1105,12 +1211,14 @@ ${renderEnvList({
 	})}
     volumes:
       - postgres_data:/var/lib/postgresql/data
+${swarmPgHealthcheck("postgres", "envsync")}
     networks: [envsync]
 
   redis:
-    image: redis:7
+    image: ${REDIS_IMAGE}
     volumes:
       - redis_data:/data
+${swarmRedisHealthcheck()}
     networks: [envsync]
 
   rustfs:
@@ -1140,7 +1248,7 @@ ${renderEnvList({
         - traefik.http.services.${s3ConsoleServiceName}.loadbalancer.server.port=9001
 
   atrium_db:
-    image: postgres:17
+    image: ${POSTGRES_IMAGE}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "atrium",
@@ -1149,6 +1257,7 @@ ${renderEnvList({
 	})}
     volumes:
       - atrium_db_data:/var/lib/postgresql/data
+${swarmPgHealthcheck("atrium", "atrium")}
     networks: [envsync]
 ${includeRuntimeInfra ? `
   atrium:
@@ -1160,8 +1269,16 @@ ${includeRuntimeInfra ? `
       - ${paths.deployRoot}/atrium-branding/templates:/branding/templates:ro
       - ${paths.deployRoot}/atrium-branding/assets:/branding/assets:ro
       - ${paths.deployRoot}/atrium-branding/email:/branding/email:ro
+      - ${atriumHealthcheckHostPath(paths.deployRoot)}:/busybox:ro
+    healthcheck:
+      test: ["CMD", "/busybox", "wget", "-q", "-O", "/dev/null", "http://127.0.0.1:8080/health"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 40s
     networks: [envsync]
     deploy:
+${renderStartFirstDeploy(ATRIUM_REPLICAS)}
       labels:
         - traefik.enable=true
         - traefik.http.routers.atrium.rule=Host(\`${hosts.auth}\`)
@@ -1195,7 +1312,7 @@ ${renderEnvList({
         condition: none` : ""}
 
   openfga_db:
-    image: postgres:17
+    image: ${POSTGRES_IMAGE}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "openfga",
@@ -1204,6 +1321,7 @@ ${renderEnvList({
 	})}
     volumes:
       - openfga_db_data:/var/lib/postgresql/data
+${swarmPgHealthcheck("openfga", "openfga")}
     networks: [envsync]
 ${includeRuntimeInfra ? `
   openfga:
@@ -1219,7 +1337,7 @@ ${renderEnvList({
     networks: [envsync]` : ""}
 
   minikms_db:
-    image: postgres:17
+    image: ${POSTGRES_IMAGE}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "postgres",
@@ -1228,10 +1346,11 @@ ${renderEnvList({
 	})}
     volumes:
       - minikms_db_data:/var/lib/postgresql/data
+${swarmPgHealthcheck("postgres", "minikms")}
     networks: [envsync]
 ${includeRuntimeInfra ? `
   minikms:
-    image: ghcr.io/envsync-cloud/minikms:sha-cf531ee
+    image: ${MINIKMS_IMAGE}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - umask 077 && cp /run/secrets/minikms-root-key /tmp/minikms-root-key && cp /run/secrets/minikms-root-ca-key /tmp/minikms-root-ca-key && chmod 600 /tmp/minikms-root-key /tmp/minikms-root-ca-key && exec minikms
@@ -1244,12 +1363,13 @@ ${renderEnvList({
 		MINIKMS_DB_URL: `postgres://postgres:${runtimeEnv.MINIKMS_DB_PASSWORD}@minikms_db:5432/minikms?sslmode=disable`,
 		MINIKMS_REDIS_URL: "redis://redis:6379",
 		MINIKMS_GRPC_ADDR: "0.0.0.0:50051",
-		// sha-cf531ee refreshes the org admin session on CreateOrgCA with TLS on.
+		// 0.2.0-rc.4 refreshes the org admin session on CreateOrgCA with TLS on.
 		// MINIKMS_ALLOW_INSECURE only permits a plaintext listener and is not set here.
 		MINIKMS_TLS_ENABLED: "true",
 		MINIKMS_TLS_CERT: "/run/secrets/minikms-grpc-server-cert",
 		MINIKMS_TLS_KEY: "/run/secrets/minikms-grpc-server-key",
 		MINIKMS_TLS_CA_FILE: "/run/secrets/minikms-grpc-ca-cert",
+		...minikmsDpopEnvironment(runtimeEnv),
 	})}
 ${renderServiceSecretBlock("minikms")}
     volumes:
@@ -1257,7 +1377,16 @@ ${renderServiceSecretBlock("minikms")}
       - ${paths.deployRoot}/minikms-grpc-ca-cert.pem:/run/secrets/minikms-grpc-ca-cert:ro
       - ${paths.deployRoot}/minikms-grpc-server-cert.pem:/run/secrets/minikms-grpc-server-cert:ro
       - ${paths.deployRoot}/minikms-grpc-client-cert.pem:/run/secrets/minikms-grpc-client-cert:ro
-    networks: [envsync]` : ""}
+    healthcheck:
+      test: ["CMD-SHELL", "nc -z 127.0.0.1 50051"]
+      interval: 5s
+      timeout: 3s
+      retries: 3
+      start_period: 20s
+    stop_grace_period: ${MINIKMS_STOP_GRACE_PERIOD}
+    networks: [envsync]
+    deploy:
+${renderStartFirstDeploy(MINIKMS_REPLICAS)}` : ""}
 
   clickstack:
     image: ${config.images.clickstack}

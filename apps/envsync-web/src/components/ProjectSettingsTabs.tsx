@@ -22,18 +22,18 @@ export function ProjectSettingsTabs({
   return (
     <nav className="flex flex-wrap gap-2" data-testid="project-settings-tabs">
       {tabs.map((tab) => (
-        <Link
-          key={tab.id}
-          to={tab.href}
-          data-testid={`project-settings-tab-${tab.id}`}
-          className={
-            tab.id === active
-              ? "rounded-lg border border-border bg-accent px-3 py-1.5 text-sm font-medium text-foreground"
-              : "rounded-lg border border-transparent px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted"
-          }
-        >
-          {tab.label}
-        </Link>
+          <Link
+            key={tab.id}
+            to={tab.href}
+            data-testid={`project-settings-tab-${tab.id}`}
+            className={
+              tab.id === active
+                ? "rounded-lg border border-border bg-accent px-3 py-1.5 text-sm font-medium text-foreground"
+                : "rounded-lg border border-transparent px-3 py-1.5 text-sm text-muted-foreground hover:bg-muted"
+            }
+          >
+            {tab.label}
+          </Link>
       ))}
     </nav>
   );

@@ -1,0 +1,70 @@
+name: Dev build
+
+# Latest dev CLI binaries, without the test suite.
+# https://nightly.link/EnvSync-Cloud/envsync/workflows/dev-build/dev/envsync-linux-amd64.zip
+# The same path works for linux-arm64, darwin-amd64, darwin-arm64, windows-amd64, and windows-arm64.
+
+on:
+  push:
+    branches:
+      - dev
+
+permissions:
+  contents: read
+
+concurrency:
+  group: dev-build
+  cancel-in-progress: true
+
+jobs:
+  cli:
+    name: CLI (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: linux
+            goarch: amd64
+          - goos: linux
+            goarch: arm64
+          - goos: darwin
+            goarch: amd64
+          - goos: darwin
+            goarch: arm64
+          - goos: windows
+            goarch: amd64
+          - goos: windows
+            goarch: arm64
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Setup Go toolchain
+        uses: actions/setup-go@v5
+        with:
+          go-version: "1.25"
+          cache-dependency-path: packages/envsync-cli/go.sum
+
+      - name: Build CLI binary
+        working-directory: packages/envsync-cli
+        env:
+          CGO_ENABLED: "0"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          ext=""
+          if [ "${GOOS}" = "windows" ]; then
+            ext=".exe"
+          fi
+          mkdir -p dist
+          go build -ldflags="-s -w -X github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config.backendURL=https://api.envsync.cloud -X github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config.telemetryURL=https://t.envsync.cloud/obs -X github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/telemetry.version=${GITHUB_SHA}" -o "dist/envsync${ext}" ./cmd/cli/main.go
+          printf '%s\n' "${GITHUB_SHA}" > dist/SHA
+          tar -C dist -cf "envsync-${GOOS}-${GOARCH}.tar" .
+
+      - name: Upload CLI binary
+        uses: actions/upload-artifact@v4
+        with:
+          name: envsync-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: packages/envsync-cli/envsync-${{ matrix.goos }}-${{ matrix.goarch }}.tar
+          if-no-files-found: error

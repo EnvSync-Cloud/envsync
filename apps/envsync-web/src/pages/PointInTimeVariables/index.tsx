@@ -23,6 +23,7 @@ import { Badge } from "@/components/ui/badge";
 import { Card, CardContent } from "@/components/ui/card";
 import { useProjectEnvironments } from "@/hooks/useProjectEnvironments";
 import {
+	buildPitHref,
 	createDefaultTimeRange,
 	createPresetRange,
 	getDefaultSnapshotCompareIds,
@@ -77,6 +78,11 @@ const PointInTime = () => {
 		error: projectError,
 		refetch: refetchProject,
 	} = useProjectEnvironments(appId);
+
+	useEffect(() => {
+		if (!appId || isProjectLoading || projectError || !project || enableSecrets || kind !== "secrets") return;
+		navigate(buildPitHref(appId, "variables", selectedEnvSlug), { replace: true });
+	}, [appId, enableSecrets, isProjectLoading, kind, navigate, project, projectError, selectedEnvSlug]);
 
 	const selectedEnvironment = useMemo(() => {
 		if (!environmentTypes?.length) return null;
@@ -366,24 +372,21 @@ const PointInTime = () => {
 	}
 
 	return (
-		<div className="min-h-full bg-card p-6">
-			<div className="mx-auto flex max-w-7xl flex-col gap-6">
-				<PointInTimeHeader
-					projectName={project?.name || appId || ""}
-					environmentTypes={environmentTypes || []}
-					selectedEnvironmentId={selectedEnvironment.id}
-					isRefetching={snapshotHistoryQuery.isRefetching || rangeHistoryQuery.isRefetching}
-					enableSecrets={enableSecrets}
-					onRefresh={() => {
-						snapshotHistoryQuery.refetch();
-						if (activeMode === "time-range") {
-							rangeHistoryQuery.refetch();
-						}
-					}}
-					onEnvironmentChange={handleEnvironmentChange}
-				/>
-
-				<div className="space-y-4">
+		<PointInTimeHeader
+			projectName={project?.name || appId || ""}
+			environmentTypes={environmentTypes || []}
+			selectedEnvironmentId={selectedEnvironment.id}
+			isRefetching={snapshotHistoryQuery.isRefetching || rangeHistoryQuery.isRefetching}
+			enableSecrets={enableSecrets}
+			onRefresh={() => {
+				snapshotHistoryQuery.refetch();
+				if (activeMode === "time-range") {
+					rangeHistoryQuery.refetch();
+				}
+			}}
+			onEnvironmentChange={handleEnvironmentChange}
+		>
+			<div className="space-y-4">
 					<PitModeSwitch value={activeMode} onValueChange={setActiveMode} />
 
 					{activeMode === "snapshots" ? (
@@ -566,8 +569,7 @@ const PointInTime = () => {
 					onRollbackMessageChange={setRollbackMessage}
 					onConfirm={handleConfirmRollback}
 				/>
-			</div>
-		</div>
+			</PointInTimeHeader>
 	);
 };
 
