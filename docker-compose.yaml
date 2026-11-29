@@ -173,7 +173,7 @@ services:
     restart: "no"
 
   minikms:
-    image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.9
+    image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.11
     ports:
       - "${MINIKMS_GRPC_PORT:-50051}:50051"
     restart: unless-stopped
