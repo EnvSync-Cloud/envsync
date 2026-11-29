@@ -49,10 +49,29 @@ while read -r source dest; do
 	mount_args+=(-v "${source}:${dest}:ro")
 done <<< "$mounts"
 
+keyfile=$(python3 - "$envfile" <<'PY'
+import sys
+path = ""
+with open(sys.argv[1], encoding="utf-8") as handle:
+    for line in handle:
+        if line.startswith("MINIKMS_ROOT_KEY_FILE="):
+            path = line.split("=", 1)[1].strip()
+if path:
+    print(path)
+PY
+)
+keycopy=""
+if [ -n "$keyfile" ]; then
+	keycopy=$(mktemp)
+	chmod 600 "$keycopy"
+	docker cp "${cid}:${keyfile}" "$keycopy"
+	mount_args+=(-v "${keycopy}:${keyfile}:ro")
+fi
+
 image=$(docker inspect --format '{{.Config.Image}}' "$cid")
 errfile=$(mktemp)
 chmod 600 "$errfile"
-trap 'rm -f "$envfile" "$inspectfile" "$errfile" /tmp/minikms-wrap-member-keys' EXIT
+trap 'rm -f "$envfile" "$inspectfile" "$errfile" "$keycopy" /tmp/minikms-wrap-member-keys' EXIT
 set +e
 docker run --rm \
 	--network "container:${cid}" \
