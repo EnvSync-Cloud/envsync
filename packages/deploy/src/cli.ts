@@ -2696,14 +2696,14 @@ function runOpenFgaMigrate(config: DeployConfig, runtimeEnv: RuntimeEnv) {
 }
 
 const MINIKMS_MIGRATE_SQL = [
-	"psql -h minikms_db -U postgres -d minikms -f /migrations/001_initial_schema.sql",
-	"psql -h minikms_db -U postgres -d minikms -f /migrations/002_vault_storage.sql",
-	"psql -h minikms_db -U postgres -d minikms -f /migrations/003_escrow_recovery.sql",
-	"psql -h minikms_db -U postgres -d minikms -f /migrations/004_multi_replica_ha.sql",
-	"psql -h minikms_db -U postgres -d minikms -f /migrations/005_leaf_cert_type.sql",
-	"psql -h minikms_db -U postgres -d minikms -f /migrations/006_env_ca.sql",
-	"psql -h minikms_db -U postgres -d minikms -f /migrations/007_pending_org_ca.sql",
-	"psql -h minikms_db -U postgres -d minikms -f /migrations/008_org_bootstrap_grants.sql",
+	"psql -v ON_ERROR_STOP=1 -h minikms_db -U postgres -d minikms -f /migrations/001_initial_schema.sql",
+	"psql -v ON_ERROR_STOP=1 -h minikms_db -U postgres -d minikms -f /migrations/002_vault_storage.sql",
+	"psql -v ON_ERROR_STOP=1 -h minikms_db -U postgres -d minikms -f /migrations/003_escrow_recovery.sql",
+	"psql -v ON_ERROR_STOP=1 -h minikms_db -U postgres -d minikms -f /migrations/004_multi_replica_ha.sql",
+	"psql -v ON_ERROR_STOP=1 -h minikms_db -U postgres -d minikms -f /migrations/005_leaf_cert_type.sql",
+	"psql -v ON_ERROR_STOP=1 -h minikms_db -U postgres -d minikms -f /migrations/006_env_ca.sql",
+	"psql -v ON_ERROR_STOP=1 -h minikms_db -U postgres -d minikms -f /migrations/007_pending_org_ca.sql",
+	"psql -v ON_ERROR_STOP=1 -h minikms_db -U postgres -d minikms -f /migrations/008_org_bootstrap_grants.sql",
 ].join(" && ");
 
 function runMiniKmsMigrate(config: DeployConfig, runtimeEnv: RuntimeEnv) {
