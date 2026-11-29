@@ -1,0 +1,56 @@
+# Read-only member-key wrap dry run on the production host.
+# Prints counts only. It does not change rows.
+
+name: Member-key dry run
+
+on:
+  workflow_dispatch:
+
+run-name: Member-key dry run
+
+permissions:
+  contents: read
+
+concurrency:
+  group: production-release-deploy
+  cancel-in-progress: false
+
+jobs:
+  dry-run:
+    name: Dry run member-key wrap
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    environment:
+      name: production
+      url: https://app.envsync.cloud
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Prepare SSH key
+        env:
+          PROD_SSH_KEY: ${{ secrets.PROD_SSH_KEY }}
+        run: |
+          if [ -z "$PROD_SSH_KEY" ]; then
+            echo "Missing production secret PROD_SSH_KEY"
+            exit 1
+          fi
+          install -m 600 /dev/null "$RUNNER_TEMP/prod_ssh_key"
+          printf '%s\n' "$PROD_SSH_KEY" > "$RUNNER_TEMP/prod_ssh_key"
+          echo "PROD_SSH_KEY_FILE=$RUNNER_TEMP/prod_ssh_key" >> "$GITHUB_ENV"
+
+      - uses: actions/checkout@v4
+        with:
+          repository: EnvSync-Cloud/minikms
+          ref: v0.2.0-rc.13
+          path: minikms
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version: "1.23"
+          cache-dependency-path: minikms/go.sum
+
+      - name: Run the read-only dry run
+        env:
+          PROD_SSH_HOST: ${{ secrets.PROD_SSH_HOST }}
+          PROD_SSH_USER: ${{ secrets.PROD_SSH_USER }}
+        run: bash .github/scripts/production-member-key-dry-run.sh
