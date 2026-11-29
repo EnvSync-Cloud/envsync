@@ -6,7 +6,7 @@ name: Member-key dry run
 on:
   workflow_dispatch:
 
-run-name: Member-key dry run
+run-name: Member-key wrap
 
 permissions:
   contents: read
