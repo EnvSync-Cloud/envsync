@@ -118,18 +118,47 @@ const benefits = [
   },
 ];
 
-const snippets = [
+type SnippetRow = { key: string; detail: string; tone: "change" | "ok" };
+
+const snippets: {
+  id: string;
+  command: string;
+  context: string;
+  rows: SnippetRow[];
+  foot: string;
+}[] = [
   {
     id: "pull",
-    lines: ["$ envsync pull --env staging", "Synced 12 values from staging"],
+    command: "envsync pull --env staging",
+    context: "billing · staging",
+    rows: [
+      { key: "DATABASE_URL", detail: "updated from origin", tone: "change" },
+      { key: "STRIPE_SECRET_KEY", detail: "unchanged", tone: "ok" },
+      { key: "REDIS_URL", detail: "unchanged", tone: "ok" },
+    ],
+    foot: "3 values written to .env",
   },
   {
     id: "push",
-    lines: ["$ envsync push --env production --strict", "Approval required before prod sync"],
+    command: "envsync push --env production --strict",
+    context: "cr_9f2a · billing · waiting",
+    rows: [
+      { key: "DATABASE_URL", detail: "staging host → production host", tone: "change" },
+      { key: "STRIPE_SECRET_KEY", detail: "added", tone: "change" },
+      { key: "REDIS_URL", detail: "unchanged", tone: "ok" },
+    ],
+    foot: "Production is protected. Nothing applied yet.",
   },
   {
     id: "approve",
-    lines: ["$ envsync request approve --id cr_abc123", "Approved and applied to production"],
+    command: "envsync request approve --id cr_9f2a",
+    context: "cr_9f2a · billing · approved",
+    rows: [
+      { key: "DATABASE_URL", detail: "applied", tone: "change" },
+      { key: "STRIPE_SECRET_KEY", detail: "applied", tone: "change" },
+      { key: "REDIS_URL", detail: "unchanged", tone: "ok" },
+    ],
+    foot: "Change request approved: cr_9f2a",
   },
 ];
 
@@ -679,7 +708,7 @@ export default function HomeLanding() {
         </p>
         <div className="relative mt-12 grid overflow-hidden rounded-md border border-border bg-card lg:grid-cols-[1.3fr_0.7fr]">
           <Corners />
-          <div className="min-h-[320px] bg-background p-5">
+          <div className="bg-background p-5">
             <div className="flex gap-4 font-mono text-[13px]">
               {snippets.map((item, i) => (
                 <button
@@ -692,14 +721,22 @@ export default function HomeLanding() {
                 </button>
               ))}
             </div>
-            <ol className="mt-6 space-y-2 font-mono text-[13px] leading-6">
-              {snippets[snippet].lines.map((line, i) => (
-                <li key={line} className="grid grid-cols-[28px_1fr] gap-3">
-                  <span className="text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
-                  <span className={i === 0 ? "text-accent-ink" : "text-muted-foreground"}>{line}</span>
+            <p className="mt-6 font-mono text-[13px] text-accent-ink">
+              <span className="text-muted-foreground">$ </span>
+              {snippets[snippet].command}
+            </p>
+            <p className="mt-4 font-mono text-[12px] uppercase tracking-[0.08em] text-muted-foreground">
+              {snippets[snippet].context}
+            </p>
+            <ul className="mt-3 divide-y divide-border border-y border-border">
+              {snippets[snippet].rows.map((row) => (
+                <li key={row.key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 py-2.5 font-mono text-[13px]">
+                  <span className="text-foreground">{row.key}</span>
+                  <span className={row.tone === "change" ? "text-accent-ink" : "text-muted-foreground"}>{row.detail}</span>
                 </li>
               ))}
-            </ol>
+            </ul>
+            <p className="mt-4 font-mono text-[13px] text-muted-foreground">{snippets[snippet].foot}</p>
           </div>
           <div className="divide-y divide-border border-t border-border lg:border-l lg:border-t-0">
             {notes.map((note) => (
