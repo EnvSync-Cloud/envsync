@@ -137,15 +137,18 @@ const notes = [
   {
     title: "Change requests",
     body: "Protected production waits for a diff. Apply it, or reject it.",
+    href: "/product/security",
     accent: true,
   },
   {
     title: "Point in time",
     body: "Roll a secret or a whole environment back to an earlier push.",
+    href: "/product/security",
   },
   {
     title: "Certificates",
     body: "Issue a service leaf, or sign a CSR so the private key stays on the box.",
+    href: "/product/certificates",
   },
 ];
 
@@ -700,10 +703,14 @@ export default function HomeLanding() {
           </div>
           <div className="divide-y divide-border border-t border-border lg:border-l lg:border-t-0">
             {notes.map((note) => (
-              <div key={note.title} className={`px-6 py-6 ${note.accent ? "border-l-[3px] border-l-[#1dc379]" : ""}`}>
+              <Link
+                key={note.title}
+                to={note.href}
+                className={`block px-6 py-6 transition-colors hover:bg-background ${note.accent ? "border-l-[3px] border-l-[#1dc379]" : ""}`}
+              >
                 <h3 className="text-[15px] font-semibold text-foreground">{note.title}</h3>
                 <p className="mt-2 text-[14px] leading-6 text-muted-foreground">{note.body}</p>
-              </div>
+              </Link>
             ))}
           </div>
         </div>
