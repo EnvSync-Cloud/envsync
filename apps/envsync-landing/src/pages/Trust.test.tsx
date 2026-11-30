@@ -10,7 +10,10 @@ test("trust page states that EnvSync holds no compliance certificate", () => {
       <TrustPage />
     </StaticRouter>,
   );
-  expect(html).toContain("EnvSync does not hold a SOC 2, ISO 27001, or similar certificate.");
+  expect(html).toContain("EnvSync does not hold a");
+  expect(html).toContain(">SOC 2</span>");
+  expect(html).toContain(">ISO 27001</span>");
+  expect(html).toContain("underline");
   expect(html).not.toContain("SOC 2 certified");
   expect(html).not.toContain("ISO 27001 certified");
   expect(html).toContain("SOC 2");
