@@ -54,12 +54,12 @@ const controlGroups: { title: string; items: { label: string; status: ItemStatus
   },
 ];
 
-const subprocessors = [
+const subprocessors: { name: string; role: string; logo: string; plate?: string }[] = [
   { name: "Cloudflare", role: "DNS, edge, and frontends", logo: "/images/integrations/cloudflare.svg" },
   { name: "NetCup", role: "Cloud provider", logo: "/images/integrations/netcup.svg" },
   { name: "AWS", role: "Cloud services", logo: "/images/integrations/aws.svg" },
   { name: "GitHub", role: "Source control and CI", logo: "/images/integrations/github.svg" },
-  { name: "PostHog", role: "Product analytics", logo: "/images/integrations/posthog.svg" },
+  { name: "PostHog", role: "Product analytics", logo: "/images/integrations/posthog.svg", plate: "bg-white" },
 ];
 
 function StatusMark({ status }: { status: ItemStatus }) {
@@ -142,8 +142,8 @@ export function TrustPage() {
           <ul className="mt-6 grid gap-4 sm:grid-cols-2">
             {subprocessors.map((vendor) => (
               <li key={vendor.name} className="flex items-center gap-4 rounded-lg border border-border px-5 py-5">
-                <span className="flex h-12 w-12 shrink-0 items-center justify-center">
-                  <img src={vendor.logo} alt="" className="max-h-10 max-w-12 object-contain" />
+                <span className={`flex h-12 w-12 shrink-0 items-center justify-center rounded-md ${vendor.plate ?? ""}`}>
+                  <img src={vendor.logo} alt="" className={`object-contain ${vendor.plate ? "max-h-7 max-w-10" : "h-12 w-12"}`} />
                 </span>
                 <div>
                   <p className="text-base font-medium text-foreground">{vendor.name}</p>

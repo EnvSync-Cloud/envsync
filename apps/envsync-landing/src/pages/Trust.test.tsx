@@ -22,6 +22,7 @@ test("trust page states that EnvSync holds no compliance certificate", () => {
   expect(html).toContain("GitHub");
   expect(html).toContain("PostHog");
   expect(html).toContain("/images/integrations/posthog.svg");
+  expect(html).toContain("bg-white");
   expect(html).toContain("/images/integrations/cloudflare.svg");
   expect(html).toContain("/images/integrations/netcup.svg");
   expect(html).toContain("/images/integrations/aws.svg");
