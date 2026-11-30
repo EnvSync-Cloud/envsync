@@ -118,50 +118,6 @@ const benefits = [
   },
 ];
 
-type SnippetRow = { key: string; detail: string; tone: "change" | "ok" };
-
-const snippets: {
-  id: string;
-  command: string;
-  context: string;
-  rows: SnippetRow[];
-  foot: string;
-}[] = [
-  {
-    id: "pull",
-    command: "envsync pull --env staging",
-    context: "billing · staging",
-    rows: [
-      { key: "DATABASE_URL", detail: "updated from origin", tone: "change" },
-      { key: "STRIPE_SECRET_KEY", detail: "unchanged", tone: "ok" },
-      { key: "REDIS_URL", detail: "unchanged", tone: "ok" },
-    ],
-    foot: "3 values written to .env",
-  },
-  {
-    id: "push",
-    command: "envsync push --env production --strict",
-    context: "cr_9f2a · billing · waiting",
-    rows: [
-      { key: "DATABASE_URL", detail: "staging host → production host", tone: "change" },
-      { key: "STRIPE_SECRET_KEY", detail: "added", tone: "change" },
-      { key: "REDIS_URL", detail: "unchanged", tone: "ok" },
-    ],
-    foot: "Production is protected. Nothing applied yet.",
-  },
-  {
-    id: "approve",
-    command: "envsync request approve --id cr_9f2a",
-    context: "cr_9f2a · billing · approved",
-    rows: [
-      { key: "DATABASE_URL", detail: "applied", tone: "change" },
-      { key: "STRIPE_SECRET_KEY", detail: "applied", tone: "change" },
-      { key: "REDIS_URL", detail: "unchanged", tone: "ok" },
-    ],
-    foot: "Change request approved: cr_9f2a",
-  },
-];
-
 const notes = [
   {
     title: "Change requests",
@@ -522,7 +478,6 @@ export default function HomeLanding() {
   const [priceRef, priceIn] = useInView<HTMLElement>();
   const [dirRef, dirIn] = useInView<HTMLElement>();
   const [closeRef, closeIn] = useInView<HTMLElement>();
-  const [snippet, setSnippet] = useState(0);
   const [copied, setCopied] = useState(false);
 
   const command = "envsync pull --env staging";
@@ -706,50 +661,24 @@ export default function HomeLanding() {
         <p className="mx-auto mt-5 max-w-[640px] text-center text-[16px] leading-7 text-muted-foreground">
           The same values in the CLI, the SDK, and the dashboard. Staging moves immediately. Production moves when someone approves the diff.
         </p>
-        <div className="relative mt-12 grid overflow-hidden rounded-md border border-border bg-card lg:grid-cols-[1.3fr_0.7fr]">
+        <p className="mt-8 text-center">
+          <Link to="/product/secrets" className="text-[15px] text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground">
+            See the pull, the protected push, and the .env
+          </Link>
+        </p>
+        <div className="relative mt-10 grid overflow-hidden rounded-md border border-border bg-card md:grid-cols-3">
           <Corners />
-          <div className="bg-background p-5">
-            <div className="flex gap-4 font-mono text-[13px]">
-              {snippets.map((item, i) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={i === snippet ? "text-foreground" : "text-muted-foreground"}
-                  onClick={() => setSnippet(i)}
-                >
-                  {item.id}
-                </button>
-              ))}
-            </div>
-            <p className="mt-6 font-mono text-[13px] text-accent-ink">
-              <span className="text-muted-foreground">$ </span>
-              {snippets[snippet].command}
-            </p>
-            <p className="mt-4 font-mono text-[12px] uppercase tracking-[0.08em] text-muted-foreground">
-              {snippets[snippet].context}
-            </p>
-            <ul className="mt-3 divide-y divide-border border-y border-border">
-              {snippets[snippet].rows.map((row) => (
-                <li key={row.key} className="grid grid-cols-[minmax(0,1fr)_auto] gap-4 py-2.5 font-mono text-[13px]">
-                  <span className="text-foreground">{row.key}</span>
-                  <span className={row.tone === "change" ? "text-accent-ink" : "text-muted-foreground"}>{row.detail}</span>
-                </li>
-              ))}
-            </ul>
-            <p className="mt-4 font-mono text-[13px] text-muted-foreground">{snippets[snippet].foot}</p>
-          </div>
-          <div className="divide-y divide-border border-t border-border lg:border-l lg:border-t-0">
-            {notes.map((note) => (
-              <Link
-                key={note.title}
-                to={note.href}
-                className={`block px-6 py-6 transition-colors hover:bg-background ${note.accent ? "border-l-[3px] border-l-[#1dc379]" : ""}`}
-              >
-                <h3 className="text-[15px] font-semibold text-foreground">{note.title}</h3>
-                <p className="mt-2 text-[14px] leading-6 text-muted-foreground">{note.body}</p>
-              </Link>
-            ))}
-          </div>
+          {notes.map((note) => (
+            <Link
+              key={note.title}
+              to={note.href}
+              className="block border-t border-border px-6 py-6 transition-colors first:border-t-0 hover:bg-background md:border-l md:border-t-0 md:first:border-l-0"
+              style={note.accent ? { boxShadow: "inset 3px 0 0 #1dc379" } : undefined}
+            >
+              <h3 className="text-[15px] font-semibold text-foreground">{note.title}</h3>
+              <p className="mt-2 text-[14px] leading-6 text-muted-foreground">{note.body}</p>
+            </Link>
+          ))}
         </div>
       </section>
 

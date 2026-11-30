@@ -165,18 +165,41 @@ function NavDropdown({
   pathname: string;
 }) {
   const active = pathInGroup(pathname, group);
+  const labelClass = `${linkClasses} inline-flex h-full items-center gap-1 ${active || open ? "!text-foreground" : ""}`;
   return (
     <div className="relative h-full" onMouseEnter={onOpen} onMouseLeave={onClose}>
-      <button
-        type="button"
-        className={`${linkClasses} inline-flex h-full items-center gap-1 ${active || open ? "!text-foreground" : ""}`}
-        aria-expanded={open}
-        data-testid={`landing-nav-${group.id}`}
-        onClick={() => (open ? onClose() : onOpen())}
-      >
-        {group.label}
-        <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
-      </button>
+      {group.href ? (
+        <span className="inline-flex h-full items-center">
+          <Link
+            to={group.href}
+            className={labelClass}
+            data-testid={`landing-nav-${group.id}`}
+            onClick={() => trackAction("landing_nav_clicked", { group: group.id, href: group.href })}
+          >
+            {group.label}
+          </Link>
+          <button
+            type="button"
+            className={`${linkClasses} inline-flex h-full items-center px-1 ${active || open ? "!text-foreground" : ""}`}
+            aria-expanded={open}
+            aria-label={`${group.label} menu`}
+            onClick={() => (open ? onClose() : onOpen())}
+          >
+            <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+          </button>
+        </span>
+      ) : (
+        <button
+          type="button"
+          className={labelClass}
+          aria-expanded={open}
+          data-testid={`landing-nav-${group.id}`}
+          onClick={() => (open ? onClose() : onOpen())}
+        >
+          {group.label}
+          <ChevronDown className={`h-3.5 w-3.5 transition-transform ${open ? "rotate-180" : ""}`} />
+        </button>
+      )}
       {open ? (
         <div className="absolute left-0 top-full z-50 min-w-[240px] border border-border bg-popover py-2">
           {group.items.map((item) => (
