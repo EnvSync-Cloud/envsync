@@ -24,9 +24,12 @@ import {
 	ATRIUM_HEALTHCHECK_TEST,
 	ATRIUM_REPLICAS,
 	MINIKMS_HEALTHCHECK_TEST,
+	MINIKMS_RATE_LIMIT_BURST,
+	MINIKMS_RATE_LIMIT_PER_SECOND,
 	MINIKMS_REPLICAS,
 	MINIKMS_STOP_GRACE_PERIOD,
 	minikmsDpopEnvironment,
+	minikmsRateLimitEnvironment,
 	POSTGRES_IMAGE,
 	REDIS_IMAGE,
 	ROLLING_UPDATE_MONITOR,
@@ -696,6 +699,8 @@ describe("fixture: deploy-minikms-dpop-mode-off", () => {
 				expect(minikmsEnv).toContain(`${key}=${value}`);
 			}
 			expect(minikmsEnv.some(line => line.startsWith("MINIKMS_DPOP_MODE=") && !line.endsWith("=off"))).toBe(false);
+			expect(minikmsEnv).toContain(`MINIKMS_RATE_LIMIT_PER_SECOND=${MINIKMS_RATE_LIMIT_PER_SECOND}`);
+			expect(minikmsEnv).toContain(`MINIKMS_RATE_LIMIT_BURST=${MINIKMS_RATE_LIMIT_BURST}`);
 		}
 
 		const full = fullStack();
@@ -712,5 +717,21 @@ describe("fixture: deploy-minikms-dpop-mode-off", () => {
 		expect(minikmsDpopEnvironment({ ...runtimeEnv, MINIKMS_DPOP_MODE: "monitor" }).MINIKMS_DPOP_MODE).toBe("monitor");
 		expect(minikmsDpopEnvironment({ ...runtimeEnv, MINIKMS_DPOP_MODE: "enforce" }).MINIKMS_DPOP_MODE).toBe("enforce");
 		expect(minikmsDpopEnvironment({ ...runtimeEnv, MINIKMS_DPOP_MODE: "banana" }).MINIKMS_DPOP_MODE).toBe("off");
+	});
+
+	test("rate limit defaults to 200 and keeps a positive deploy.env override", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		expect(minikmsRateLimitEnvironment(runtimeEnv)).toEqual({
+			MINIKMS_RATE_LIMIT_PER_SECOND,
+			MINIKMS_RATE_LIMIT_BURST,
+		});
+		expect(minikmsRateLimitEnvironment({
+			...runtimeEnv,
+			MINIKMS_RATE_LIMIT_PER_SECOND: "400",
+			MINIKMS_RATE_LIMIT_BURST: "0",
+		})).toEqual({
+			MINIKMS_RATE_LIMIT_PER_SECOND: "400",
+			MINIKMS_RATE_LIMIT_BURST,
+		});
 	});
 });

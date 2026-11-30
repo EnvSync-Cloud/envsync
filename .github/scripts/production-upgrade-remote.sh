@@ -35,6 +35,9 @@ fi
 
 # Hosted proof checks. Self-host renders stay off unless that deploy env sets a mode.
 envsync-deploy-enterprise set-env MINIKMS_DPOP_MODE enforce --force
+# 0.2.0-rc.16 refills at the per-second value. Both stay 200, the previous steady cap.
+envsync-deploy-enterprise set-env MINIKMS_RATE_LIMIT_PER_SECOND 200 --force
+envsync-deploy-enterprise set-env MINIKMS_RATE_LIMIT_BURST 200 --force
 envsync-deploy-enterprise upgrade "$RELEASE_VERSION"
 
 # Releases before the issuer audience change render the API origin. Correct the running service.
@@ -56,5 +59,9 @@ if [ -z "$service" ]; then
 	echo "miniKMS service was not found" >&2
 	exit 1
 fi
-echo "Setting proof audience on ${service}"
-docker service update --detach=false --env-add "MINIKMS_DPOP_AUDIENCE=${issuer}" "$service"
+echo "Setting proof audience and rate limit on ${service}"
+docker service update --detach=false \
+	--env-add "MINIKMS_DPOP_AUDIENCE=${issuer}" \
+	--env-add "MINIKMS_RATE_LIMIT_PER_SECOND=200" \
+	--env-add "MINIKMS_RATE_LIMIT_BURST=200" \
+	"$service"
