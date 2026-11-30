@@ -42,6 +42,7 @@ const linkGroups = [
     links: [
       { label: "Pricing", href: "/pricing", external: false },
       { label: "About", href: "/about", external: false },
+      { label: "Trust", href: "/trust", external: false },
       { label: "Docs", href: runtimeConfig.docsUrl, external: true },
       { label: "API Reference", href: runtimeConfig.apiDocsUrl, external: true },
       { label: "Get Started", href: "/onboarding", external: false },

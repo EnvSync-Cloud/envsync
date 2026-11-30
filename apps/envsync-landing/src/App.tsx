@@ -20,6 +20,7 @@ import AcceptUserInvite from "./pages/AcceptUserInvite";
 import Showcase from "./pages/Showcase";
 import MarketingDoc from "./pages/MarketingDoc";
 import Pricing from "./pages/Pricing";
+import Trust from "./pages/Trust";
 
 const queryClient = new QueryClient();
 
@@ -36,6 +37,7 @@ const router = createBrowserRouter(
       <Route path="/" element={<Index />} />
       <Route path="/pricing" element={<Pricing />} />
       <Route path="/about" element={<About />} />
+      <Route path="/trust" element={<Trust />} />
       <Route path="/onboarding" element={<Onboarding />} />
       <Route path="/onboarding/accept-org-invite/:invite_code" element={<AcceptOrgInvite />} />
       <Route path="/onboarding/accept-user-invite/:invite_code" element={<AcceptUserInvite />} />
