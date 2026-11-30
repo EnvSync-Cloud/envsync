@@ -1,46 +1,133 @@
+import { Check, RefreshCw } from "lucide-react";
 import { Link } from "react-router-dom";
+import { buttonVariants } from "@/components/primitives/Button";
 
-const controls = [
+const investHref =
+  "mailto:invest@envsync.cloud?subject=" +
+  encodeURIComponent("We want to help you with ...");
+
+type ItemStatus = "in-place" | "pending";
+
+const compliance = [
+  { name: "SOC 2", status: "Pending" },
+  { name: "GDPR", status: "Pending" },
+  { name: "ISO 27001", status: "Pending" },
+] as const;
+
+const controlGroups: { title: string; items: { label: string; status: ItemStatus }[] }[] = [
   {
-    title: "Encryption",
-    body: "Secrets are encrypted at rest with miniKMS. Managed member private keys are wrapped. The API and miniKMS listen over TLS.",
+    title: "Product security",
+    items: [
+      { label: "Encryption at rest with miniKMS", status: "in-place" },
+      { label: "Encryption in transit on the API and miniKMS", status: "in-place" },
+      { label: "Managed member private keys wrapped at rest", status: "in-place" },
+      { label: "Penetration test", status: "pending" },
+    ],
   },
   {
     title: "Access",
-    body: "Human login uses Atrium. Hosted human sessions are DPoP-bound. Product routes check OpenFGA. An organization is created through one endpoint.",
+    items: [
+      { label: "Product roles checked on every route", status: "in-place" },
+      { label: "Human login through Atrium", status: "in-place" },
+      { label: "Hosted human sessions bound with DPoP", status: "in-place" },
+      { label: "Workforce MFA on admin accounts", status: "pending" },
+      { label: "Quarterly access reviews", status: "pending" },
+    ],
   },
   {
-    title: "Change and audit",
-    body: "Protected environments use change requests. The audit log is hash-chained.",
+    title: "Change and vulnerability handling",
+    items: [
+      { label: "Pull request checks and CodeQL", status: "in-place" },
+      { label: "Dependency scanning", status: "in-place" },
+      { label: "Change requests on protected environments", status: "in-place" },
+      { label: "Signed information security policy", status: "pending" },
+    ],
   },
   {
-    title: "Vulnerability handling",
-    body: "Pull requests run CodeQL and dependency scanning. Report a vulnerability to security@envsync.cloud.",
+    title: "Continuity and response",
+    items: [
+      { label: "Hash-chained audit log", status: "in-place" },
+      { label: "Encrypted production database backup", status: "pending" },
+      { label: "Restore rehearsal", status: "pending" },
+      { label: "Incident response plan and tabletop", status: "pending" },
+    ],
   },
 ];
+
+const subprocessors = [
+  { name: "Cloudflare", role: "DNS, edge, and frontends" },
+  { name: "NetCup", role: "Cloud provider" },
+  { name: "AWS", role: "Cloud services" },
+];
+
+function StatusMark({ status }: { status: ItemStatus }) {
+  if (status === "in-place") {
+    return <Check className="mt-0.5 h-4 w-4 shrink-0 text-foreground" aria-hidden="true" />;
+  }
+  return <RefreshCw className="mt-0.5 h-4 w-4 shrink-0 text-muted-foreground" aria-hidden="true" />;
+}
 
 export function TrustPage() {
   return (
     <main className="pt-16">
       <section className="border-b border-border bg-background">
-        <div className="mx-auto max-w-[1280px] px-4 py-16 text-left sm:px-8 md:py-24">
-          <p className="font-mono text-mono-label uppercase text-accent-ink">Trust</p>
-          <h1 className="mt-4 max-w-3xl text-h1 font-medium text-balance text-foreground">
-            EnvSync does not hold a SOC 2, ISO 27001, or similar certificate.
-          </h1>
+        <div className="mx-auto max-w-[1280px] px-4 py-16 text-left sm:px-8 md:py-20">
+          <p className="font-mono text-mono-label uppercase text-accent-ink">EnvSync Cloud Private Limited</p>
+          <h1 className="mt-4 max-w-3xl text-h1 font-medium text-balance text-foreground">Trust center</h1>
           <p className="mt-6 max-w-2xl text-lead text-muted-foreground">
-            This page lists controls that the hosted product runs today. It is not an attestation.
+            EnvSync does not hold a SOC 2, ISO 27001, or similar certificate. This page is a self-assessment of the controls we run, and the ones still open.
           </p>
+          <p className="mt-4 text-sm text-muted-foreground">
+            <a className="text-foreground underline" href="mailto:security@envsync.cloud">
+              security@envsync.cloud
+            </a>
+          </p>
+          <a className={`${buttonVariants({ variant: "primary", size: "lg" })} mt-8`} href={investHref}>
+            Help us to be compliant !!
+          </a>
         </div>
       </section>
 
       <section className="border-b border-border">
         <div className="mx-auto max-w-[1280px] px-4 py-16 sm:px-8">
-          <ul className="divide-y divide-border border-y border-border">
-            {controls.map((item) => (
-              <li key={item.title} className="grid gap-3 py-8 md:grid-cols-[16rem_1fr] md:gap-12">
-                <h2 className="text-h3 font-medium text-foreground">{item.title}</h2>
-                <p className="max-w-2xl text-lead text-muted-foreground">{item.body}</p>
+          <h2 className="text-h3 font-medium text-foreground">Compliance</h2>
+          <ul className="mt-6 grid gap-4 sm:grid-cols-3">
+            {compliance.map((item) => (
+              <li key={item.name} className="flex items-center justify-between rounded-lg border border-border px-5 py-6">
+                <span className="text-base font-medium text-foreground">{item.name}</span>
+                <span className="inline-flex items-center gap-2 text-sm text-muted-foreground">
+                  {item.status}
+                  <RefreshCw className="h-4 w-4" aria-hidden="true" />
+                </span>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </section>
+
+      <section className="border-b border-border">
+        <div className="mx-auto max-w-[1280px] px-4 py-16 sm:px-8">
+          <h2 className="text-h3 font-medium text-foreground">Controls</h2>
+          <p className="mt-3 max-w-2xl text-sm text-muted-foreground">
+            A check is in place in the hosted product. A loop is still pending from the company SOC checklist.
+          </p>
+          <ul className="mt-8 grid gap-4 md:grid-cols-2">
+            {controlGroups.map((group) => (
+              <li key={group.title} className="rounded-lg border border-border p-6">
+                <h3 className="text-base font-medium text-foreground">{group.title}</h3>
+                <ul className="mt-4 space-y-3">
+                  {group.items.map((item) => (
+                    <li key={item.label} className="flex items-start gap-3 text-sm text-foreground">
+                      <StatusMark status={item.status} />
+                      <span>
+                        {item.label}
+                        {item.status === "pending" ? (
+                          <span className="ml-2 text-muted-foreground">Pending</span>
+                        ) : null}
+                      </span>
+                    </li>
+                  ))}
+                </ul>
               </li>
             ))}
           </ul>
@@ -49,21 +136,20 @@ export function TrustPage() {
 
       <section>
         <div className="mx-auto max-w-[1280px] px-4 py-16 sm:px-8">
-          <h2 className="text-h3 font-medium text-foreground">What we do not claim</h2>
-          <ul className="mt-6 max-w-2xl list-disc space-y-3 pl-5 text-lead text-muted-foreground">
-            <li>No completed penetration-test report is published.</li>
-            <li>No signed SOC report exists.</li>
-            <li>Not every backup has been rehearsed. The production miniKMS database does not yet have an encrypted dump.</li>
+          <h2 className="text-h3 font-medium text-foreground">Subprocessors</h2>
+          <ul className="mt-6 grid gap-4 md:grid-cols-3">
+            {subprocessors.map((vendor) => (
+              <li key={vendor.name} className="rounded-lg border border-border px-5 py-6">
+                <p className="text-base font-medium text-foreground">{vendor.name}</p>
+                <p className="mt-1 text-sm text-muted-foreground">{vendor.role}</p>
+              </li>
+            ))}
           </ul>
-          <p className="mt-8 text-sm text-muted-foreground">
+          <p className="mt-10 text-sm text-muted-foreground">
             Product workflow, including change requests and rotation, is on{" "}
             <Link to="/product/security" className="text-foreground underline">
               Security & operations
             </Link>
-            . Report a vulnerability to{" "}
-            <a className="text-foreground underline" href="mailto:security@envsync.cloud">
-              security@envsync.cloud
-            </a>
             .
           </p>
         </div>

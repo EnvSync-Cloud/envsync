@@ -13,5 +13,13 @@ test("trust page states that EnvSync holds no compliance certificate", () => {
   expect(html).toContain("EnvSync does not hold a SOC 2, ISO 27001, or similar certificate.");
   expect(html).not.toContain("SOC 2 certified");
   expect(html).not.toContain("ISO 27001 certified");
+  expect(html).toContain("SOC 2");
+  expect(html).toContain("GDPR");
+  expect(html).toContain("Pending");
+  expect(html).toContain("Cloudflare");
+  expect(html).toContain("NetCup");
+  expect(html).toContain("AWS");
+  expect(html).toContain("Help us to be compliant !!");
+  expect(html).toContain("mailto:invest@envsync.cloud?subject=We%20want%20to%20help%20you%20with%20...");
   expect(html).toContain('href="/product/security"');
 });
