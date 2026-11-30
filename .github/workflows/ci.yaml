@@ -21,6 +21,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Change scope
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      landing_only: ${{ steps.scope.outputs.landing_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect a landing-only pull request
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          files="$(git diff --name-only "${BASE_SHA}" HEAD)"
+          landing_only=true
+          if [ -z "${files}" ]; then
+            landing_only=false
+          fi
+          while IFS= read -r file; do
+            [ -z "${file}" ] && continue
+            case "${file}" in
+              apps/envsync-landing/*) ;;
+              *) landing_only=false ;;
+            esac
+          done < <(printf '%s\n' "${files}")
+          echo "landing_only=${landing_only}" >> "${GITHUB_OUTPUT}"
+          echo "landing_only=${landing_only}"
+          printf '%s\n' "${files}"
+
   secret-scan:
     name: Secret scan
     if: github.event_name != 'push'
@@ -126,7 +158,8 @@ jobs:
 
   test-e2e:
     name: E2E Tests
-    if: github.event_name != 'push'
+    needs: changes
+    if: github.event_name != 'push' && !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.landing_only != 'true')
     runs-on: ubuntu-latest
     env:
       ENVSYNC_EDITION: enterprise
@@ -157,7 +190,8 @@ jobs:
 
   ui-e2e:
     name: UI E2E Tests
-    if: github.event_name != 'push'
+    needs: changes
+    if: github.event_name != 'push' && !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.landing_only != 'true')
     # ubuntu-latest is 26.04. Playwright 1.59.1 has no Chromium build for it.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
