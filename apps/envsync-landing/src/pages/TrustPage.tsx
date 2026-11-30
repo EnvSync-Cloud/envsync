@@ -59,6 +59,7 @@ const subprocessors = [
   { name: "NetCup", role: "Cloud provider", logo: "/images/integrations/netcup.svg" },
   { name: "AWS", role: "Cloud services", logo: "/images/integrations/aws.svg" },
   { name: "GitHub", role: "Source control and CI", logo: "/images/integrations/github.svg" },
+  { name: "PostHog", role: "Product analytics", logo: "/images/integrations/posthog.svg" },
 ];
 
 function StatusMark({ status }: { status: ItemStatus }) {
