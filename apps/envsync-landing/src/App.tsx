@@ -19,15 +19,6 @@ import AcceptOrgInvite from "./pages/AcceptOrgInvite";
 import AcceptUserInvite from "./pages/AcceptUserInvite";
 import Showcase from "./pages/Showcase";
 import MarketingDoc from "./pages/MarketingDoc";
-import Catalog from "./pages/products/Catalog";
-import {
-  AccessProduct,
-  CertificatesProduct,
-  EncryptionProduct,
-  MinikmsProduct,
-  SecretsProduct,
-  SecurityProduct,
-} from "./pages/products/pages";
 import Pricing from "./pages/Pricing";
 import Trust from "./pages/Trust";
 
@@ -54,14 +45,13 @@ const router = createBrowserRouter(
       <Route path="/companies/startups" element={<MarketingDoc />} />
       <Route path="/companies/msme" element={<MarketingDoc />} />
       <Route path="/companies/enterprise" element={<MarketingDoc />} />
-      <Route path="/products" element={<Catalog />} />
-      <Route path="/product/secrets" element={<SecretsProduct />} />
-      <Route path="/product/certificates" element={<CertificatesProduct />} />
-      <Route path="/product/access" element={<AccessProduct />} />
-      <Route path="/product/security" element={<SecurityProduct />} />
+      <Route path="/product/secrets" element={<MarketingDoc />} />
+      <Route path="/product/certificates" element={<MarketingDoc />} />
+      <Route path="/product/access" element={<MarketingDoc />} />
+      <Route path="/product/security" element={<MarketingDoc />} />
       <Route path="/oss" element={<MarketingDoc />} />
-      <Route path="/oss/minikms" element={<MinikmsProduct />} />
-      <Route path="/oss/encryption" element={<EncryptionProduct />} />
+      <Route path="/oss/minikms" element={<MarketingDoc />} />
+      <Route path="/oss/encryption" element={<MarketingDoc />} />
       {import.meta.env.DEV && <Route path="/__showcase" element={<Showcase />} />}
       <Route path="*" element={<NotFound />} />
     </Route>
