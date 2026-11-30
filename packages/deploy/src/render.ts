@@ -247,6 +247,25 @@ export const MINIKMS_REPLICAS = 2;
 export const MINIKMS_RATE_LIMIT_PER_SECOND = "200";
 export const MINIKMS_RATE_LIMIT_BURST = "200";
 
+function positiveIntEnv(value: string | undefined, fallback: string): string {
+	const trimmed = value?.trim() ?? "";
+	return /^[1-9]\d*$/.test(trimmed) ? trimmed : fallback;
+}
+
+/** Sustained refill and bucket capacity. A deploy.env value wins when it is a positive integer. */
+export function minikmsRateLimitEnvironment(runtimeEnv: RuntimeEnv): Record<string, string> {
+	return {
+		MINIKMS_RATE_LIMIT_PER_SECOND: positiveIntEnv(
+			runtimeEnv.MINIKMS_RATE_LIMIT_PER_SECOND,
+			MINIKMS_RATE_LIMIT_PER_SECOND,
+		),
+		MINIKMS_RATE_LIMIT_BURST: positiveIntEnv(
+			runtimeEnv.MINIKMS_RATE_LIMIT_BURST,
+			MINIKMS_RATE_LIMIT_BURST,
+		),
+	};
+}
+
 /** Combined-stack default. Self-host stays off. Hosted monitor is an operator value in the deploy env. */
 export const MINIKMS_DPOP_MODE_DEFAULT = "off";
 export const MINIKMS_DPOP_MAX_PROOF_AGE_SEC_DEFAULT = "60";
@@ -1377,8 +1396,7 @@ ${renderEnvList({
 		MINIKMS_DB_URL: `postgres://postgres:${runtimeEnv.MINIKMS_DB_PASSWORD}@minikms_db:5432/minikms?sslmode=disable`,
 		MINIKMS_REDIS_URL: "redis://redis:6379",
 		MINIKMS_GRPC_ADDR: "0.0.0.0:50051",
-		MINIKMS_RATE_LIMIT_PER_SECOND,
-		MINIKMS_RATE_LIMIT_BURST,
+		...minikmsRateLimitEnvironment(runtimeEnv),
 		// 0.2.0-rc.4 refreshes the org admin session on CreateOrgCA with TLS on.
 		// MINIKMS_ALLOW_INSECURE only permits a plaintext listener and is not set here.
 		MINIKMS_TLS_ENABLED: "true",
