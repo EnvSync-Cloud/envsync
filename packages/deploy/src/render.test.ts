@@ -24,6 +24,8 @@ import {
 	ATRIUM_HEALTHCHECK_TEST,
 	ATRIUM_REPLICAS,
 	MINIKMS_HEALTHCHECK_TEST,
+	MINIKMS_RATE_LIMIT_BURST,
+	MINIKMS_RATE_LIMIT_PER_SECOND,
 	MINIKMS_REPLICAS,
 	MINIKMS_STOP_GRACE_PERIOD,
 	minikmsDpopEnvironment,
@@ -696,6 +698,8 @@ describe("fixture: deploy-minikms-dpop-mode-off", () => {
 				expect(minikmsEnv).toContain(`${key}=${value}`);
 			}
 			expect(minikmsEnv.some(line => line.startsWith("MINIKMS_DPOP_MODE=") && !line.endsWith("=off"))).toBe(false);
+			expect(minikmsEnv).toContain(`MINIKMS_RATE_LIMIT_PER_SECOND=${MINIKMS_RATE_LIMIT_PER_SECOND}`);
+			expect(minikmsEnv).toContain(`MINIKMS_RATE_LIMIT_BURST=${MINIKMS_RATE_LIMIT_BURST}`);
 		}
 
 		const full = fullStack();

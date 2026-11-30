@@ -272,6 +272,8 @@ services:
       MINIKMS_ROOT_CA_KEY_FILE: /tmp/minikms-root-ca-key
       MINIKMS_DB_URL: postgres://${MINIKMS_DB_USER:-postgres}:${MINIKMS_DB_PASSWORD:?MINIKMS_DB_PASSWORD is required}@minikms_db:5432/minikms?sslmode=disable
       MINIKMS_REDIS_URL: redis://redis:6379
+      MINIKMS_RATE_LIMIT_PER_SECOND: "200"
+      MINIKMS_RATE_LIMIT_BURST: "200"
       # 0.2.0-rc.4 refreshes the org admin session on CreateOrgCA.
       # TLS stays on because MINIKMS_TLS_ENABLED is true.
       MINIKMS_ALLOW_INSECURE: "true"
