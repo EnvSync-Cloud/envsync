@@ -1,6 +1,6 @@
 {
   "name": "@envsync-cloud/deploy-core",
-  "version": "0.27.0-rc.16",
+  "version": "0.27.0-rc.17",
   "license": "MIT",
   "author": "EnvSync Cloud Private Limited",
   "type": "module",
