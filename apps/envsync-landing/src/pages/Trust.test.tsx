@@ -19,6 +19,11 @@ test("trust page states that EnvSync holds no compliance certificate", () => {
   expect(html).toContain("Cloudflare");
   expect(html).toContain("NetCup");
   expect(html).toContain("AWS");
+  expect(html).toContain("GitHub");
+  expect(html).toContain("/images/integrations/cloudflare.svg");
+  expect(html).toContain("/images/integrations/netcup.svg");
+  expect(html).toContain("/images/integrations/aws.svg");
+  expect(html).toContain("/images/integrations/github.svg");
   expect(html).toContain("Help us to be compliant !!");
   expect(html).toContain("mailto:invest@envsync.cloud?subject=We%20want%20to%20help%20you%20with%20...");
   expect(html).toContain('href="/product/security"');

@@ -55,9 +55,10 @@ const controlGroups: { title: string; items: { label: string; status: ItemStatus
 ];
 
 const subprocessors = [
-  { name: "Cloudflare", role: "DNS, edge, and frontends" },
-  { name: "NetCup", role: "Cloud provider" },
-  { name: "AWS", role: "Cloud services" },
+  { name: "Cloudflare", role: "DNS, edge, and frontends", logo: "/images/integrations/cloudflare.svg" },
+  { name: "NetCup", role: "Cloud provider", logo: "/images/integrations/netcup.svg" },
+  { name: "AWS", role: "Cloud services", logo: "/images/integrations/aws.svg" },
+  { name: "GitHub", role: "Source control and CI", logo: "/images/integrations/github.svg" },
 ];
 
 function StatusMark({ status }: { status: ItemStatus }) {
@@ -137,11 +138,14 @@ export function TrustPage() {
       <section>
         <div className="mx-auto max-w-[1280px] px-4 py-16 sm:px-8">
           <h2 className="text-h3 font-medium text-foreground">Subprocessors</h2>
-          <ul className="mt-6 grid gap-4 md:grid-cols-3">
+          <ul className="mt-6 grid gap-4 sm:grid-cols-2">
             {subprocessors.map((vendor) => (
-              <li key={vendor.name} className="rounded-lg border border-border px-5 py-6">
-                <p className="text-base font-medium text-foreground">{vendor.name}</p>
-                <p className="mt-1 text-sm text-muted-foreground">{vendor.role}</p>
+              <li key={vendor.name} className="flex items-center gap-4 rounded-lg border border-border px-5 py-5">
+                <img src={vendor.logo} alt="" className="h-12 w-12 shrink-0 rounded-md" />
+                <div>
+                  <p className="text-base font-medium text-foreground">{vendor.name}</p>
+                  <p className="mt-1 text-sm text-muted-foreground">{vendor.role}</p>
+                </div>
               </li>
             ))}
           </ul>
