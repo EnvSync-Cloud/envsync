@@ -7,9 +7,11 @@ import { AppError } from "@/libs/errors";
 import { loadMinikmsGrpcCredentials as buildMinikmsGrpcCredentials } from "@/libs/kms/grpc-credentials";
 import {
 	bootstrapSessionFromMetadata,
+	asMinikmsSessionError,
 	orgBootstrapSession,
 	peekOrgBootstrapSession,
 	rememberOrgBootstrapSession,
+	requireUsableOrgSession,
 	saveOrgBootstrapSession,
 } from "@/libs/kms/org-session";
 import { resolveKmsProtoDir } from "@/libs/kms/proto-path";
@@ -545,7 +547,7 @@ export class KMSClient {
 					return await dispatchMinikmsUnary<TRes>(stub, method, request, timeoutMs, undefined, onMetadata);
 				} catch (error) {
 					recordGrpcFailure(span, serviceName, method, request, error);
-					throw error;
+					throw asMinikmsSessionError(error);
 				}
 			},
 			SpanKind.CLIENT,
@@ -1471,11 +1473,8 @@ export class KMSClient {
 		timeoutMs = 10_000,
 	): Promise<TRes> {
 		await this.ensureOrgBootstrapSession(orgId);
-		const session = await orgBootstrapSession(orgId);
-		if (session?.token) {
-			return this.rpcCallWithAuth(stub, method, request, session.token, timeoutMs);
-		}
-		return this.rpcCall(stub, method, request, timeoutMs);
+		const session = requireUsableOrgSession(await orgBootstrapSession(orgId));
+		return this.rpcCallWithAuth(stub, method, request, session.token, timeoutMs);
 	}
 
 	/** Promisify a unary gRPC call with a session token in metadata. */
@@ -1512,7 +1511,7 @@ export class KMSClient {
 					return await dispatchMinikmsUnary<TRes>(stub, method, request, timeoutMs, sessionToken);
 				} catch (error) {
 					recordGrpcFailure(span, serviceName, method, request, error);
-					throw error;
+					throw asMinikmsSessionError(error);
 				}
 			},
 			SpanKind.CLIENT,

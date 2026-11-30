@@ -1,3 +1,5 @@
+import { AppError } from "@/libs/errors";
+
 export const MINIKMS_BOOTSTRAP_SESSION_HEADER = "x-minikms-bootstrap-session";
 export const MINIKMS_BOOTSTRAP_MEMBER_SERIAL_HEADER = "x-minikms-member-serial";
 
@@ -59,13 +61,47 @@ function readJwtExp(token: string): number | undefined {
 	}
 }
 
-/** Remember a session for this process. A blank token does not replace a stored one. */
+/** Remember a session for this process. A blank or expired token does not replace a stored one. */
 export function rememberOrgBootstrapSession(orgId: string, token: string, memberSerial: string): boolean {
-	if (!orgId || !token.trim()) {
+	if (!orgId || !token.trim() || !bootstrapSessionUsable(token)) {
 		return false;
 	}
 	sessions.set(orgId, { token, memberSerial });
 	return true;
+}
+
+/** A vault call needs a live org session. An anonymous miniKMS call is not a fallback. */
+export function requireUsableOrgSession(session: OrgBootstrapSession | undefined): OrgBootstrapSession {
+	if (!session?.token || !bootstrapSessionUsable(session.token)) {
+		throw new AppError(
+			"miniKMS session is not available.",
+			503,
+			"MINIKMS_SESSION_UNAVAILABLE",
+		);
+	}
+	return session;
+}
+
+const grpcUnauthenticated = 16;
+const grpcUnavailable = 14;
+
+/** Map a miniKMS auth or transport failure to a client error instead of an unhandled 500. */
+export function asMinikmsSessionError(error: unknown): unknown {
+	if (error instanceof AppError) {
+		return error;
+	}
+	if (!(error instanceof Error) || !("code" in error)) {
+		return error;
+	}
+	const code = (error as { code?: number }).code;
+	if (code === grpcUnauthenticated || code === grpcUnavailable) {
+		return new AppError(
+			"miniKMS session is not available.",
+			503,
+			"MINIKMS_SESSION_UNAVAILABLE",
+		);
+	}
+	return error;
 }
 
 export function peekOrgBootstrapSession(orgId: string): OrgBootstrapSession | undefined {
@@ -100,7 +136,7 @@ export async function orgBootstrapSession(orgId: string): Promise<OrgBootstrapSe
 
 export async function saveOrgBootstrapSession(orgId: string): Promise<void> {
 	const session = sessions.get(orgId);
-	if (!session) {
+	if (!session || !bootstrapSessionUsable(session.token)) {
 		return;
 	}
 	const store = await import("./org-session-store");
