@@ -77,7 +77,7 @@ export function TrustPage() {
           <p className="font-mono text-mono-label uppercase text-accent-ink">EnvSync Cloud Private Limited</p>
           <h1 className="mt-4 max-w-3xl text-h1 font-medium text-balance text-foreground">Trust center</h1>
           <p className="mt-6 max-w-2xl text-lead text-muted-foreground">
-            EnvSync does not hold a <span className="underline">SOC 2</span>, <span className="underline">ISO 27001</span>, or similar certificate. This page is a self-assessment of the controls we run, and the ones still open.
+            EnvSync does not hold a <span className="font-semibold underline">SOC 2</span>, <span className="font-semibold underline">ISO 27001</span>, or similar certificate. This page is a self-assessment of the controls we run, and the ones still open.
           </p>
           <p className="mt-4 text-sm text-muted-foreground">
             <a className="text-foreground underline" href="mailto:security@envsync.cloud">
