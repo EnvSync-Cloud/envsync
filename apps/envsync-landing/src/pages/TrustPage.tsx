@@ -142,7 +142,9 @@ export function TrustPage() {
           <ul className="mt-6 grid gap-4 sm:grid-cols-2">
             {subprocessors.map((vendor) => (
               <li key={vendor.name} className="flex items-center gap-4 rounded-lg border border-border px-5 py-5">
-                <img src={vendor.logo} alt="" className="h-12 w-12 shrink-0 rounded-md" />
+                <span className="flex h-12 w-12 shrink-0 items-center justify-center">
+                  <img src={vendor.logo} alt="" className="max-h-10 max-w-12 object-contain" />
+                </span>
                 <div>
                   <p className="text-base font-medium text-foreground">{vendor.name}</p>
                   <p className="mt-1 text-sm text-muted-foreground">{vendor.role}</p>
