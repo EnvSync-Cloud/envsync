@@ -260,7 +260,7 @@ services:
     restart: "no"
 
   minikms:
-    image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.12
+    image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.16
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:
