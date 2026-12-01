@@ -118,34 +118,22 @@ const benefits = [
   },
 ];
 
-const snippets = [
-  {
-    id: "pull",
-    lines: ["$ envsync pull --env staging", "Synced 12 values from staging"],
-  },
-  {
-    id: "push",
-    lines: ["$ envsync push --env production --strict", "Approval required before prod sync"],
-  },
-  {
-    id: "approve",
-    lines: ["$ envsync request approve --id cr_abc123", "Approved and applied to production"],
-  },
-];
-
 const notes = [
   {
     title: "Change requests",
     body: "Protected production waits for a diff. Apply it, or reject it.",
+    href: "/product/security",
     accent: true,
   },
   {
     title: "Point in time",
     body: "Roll a secret or a whole environment back to an earlier push.",
+    href: "/product/security",
   },
   {
     title: "Certificates",
     body: "Issue a service leaf, or sign a CSR so the private key stays on the box.",
+    href: "/product/certificates",
   },
 ];
 
@@ -490,7 +478,6 @@ export default function HomeLanding() {
   const [priceRef, priceIn] = useInView<HTMLElement>();
   const [dirRef, dirIn] = useInView<HTMLElement>();
   const [closeRef, closeIn] = useInView<HTMLElement>();
-  const [snippet, setSnippet] = useState(0);
   const [copied, setCopied] = useState(false);
 
   const command = "envsync pull --env staging";
@@ -674,38 +661,24 @@ export default function HomeLanding() {
         <p className="mx-auto mt-5 max-w-[640px] text-center text-[16px] leading-7 text-muted-foreground">
           The same values in the CLI, the SDK, and the dashboard. Staging moves immediately. Production moves when someone approves the diff.
         </p>
-        <div className="relative mt-12 grid overflow-hidden rounded-md border border-border bg-card lg:grid-cols-[1.3fr_0.7fr]">
+        <p className="mt-8 text-center">
+          <Link to="/product/secrets" className="text-[15px] text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground">
+            See the pull, the protected push, and the .env
+          </Link>
+        </p>
+        <div className="relative mt-10 grid overflow-hidden rounded-md border border-border bg-card md:grid-cols-3">
           <Corners />
-          <div className="min-h-[320px] bg-background p-5">
-            <div className="flex gap-4 font-mono text-[13px]">
-              {snippets.map((item, i) => (
-                <button
-                  key={item.id}
-                  type="button"
-                  className={i === snippet ? "text-foreground" : "text-muted-foreground"}
-                  onClick={() => setSnippet(i)}
-                >
-                  {item.id}
-                </button>
-              ))}
-            </div>
-            <ol className="mt-6 space-y-2 font-mono text-[13px] leading-6">
-              {snippets[snippet].lines.map((line, i) => (
-                <li key={line} className="grid grid-cols-[28px_1fr] gap-3">
-                  <span className="text-muted-foreground">{String(i + 1).padStart(2, "0")}</span>
-                  <span className={i === 0 ? "text-accent-ink" : "text-muted-foreground"}>{line}</span>
-                </li>
-              ))}
-            </ol>
-          </div>
-          <div className="divide-y divide-border border-t border-border lg:border-l lg:border-t-0">
-            {notes.map((note) => (
-              <div key={note.title} className={`px-6 py-6 ${note.accent ? "border-l-[3px] border-l-[#1dc379]" : ""}`}>
-                <h3 className="text-[15px] font-semibold text-foreground">{note.title}</h3>
-                <p className="mt-2 text-[14px] leading-6 text-muted-foreground">{note.body}</p>
-              </div>
-            ))}
-          </div>
+          {notes.map((note) => (
+            <Link
+              key={note.title}
+              to={note.href}
+              className="block border-t border-border px-6 py-6 transition-colors first:border-t-0 hover:bg-background md:border-l md:border-t-0 md:first:border-l-0"
+              style={note.accent ? { boxShadow: "inset 3px 0 0 #1dc379" } : undefined}
+            >
+              <h3 className="text-[15px] font-semibold text-foreground">{note.title}</h3>
+              <p className="mt-2 text-[14px] leading-6 text-muted-foreground">{note.body}</p>
+            </Link>
+          ))}
         </div>
       </section>
 
