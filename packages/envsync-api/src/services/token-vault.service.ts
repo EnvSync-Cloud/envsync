@@ -7,6 +7,7 @@ import { getVaultSessionToken } from "@/libs/kms/session-manager";
 import { OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
 import { VaultEntryService } from "@/services/vault_entry.service";
+import { config } from "@/utils/env";
 
 import { AuditLogService } from "./audit_log.service";
 import {
@@ -23,6 +24,9 @@ export type TokenVaultCaller = {
 	userId: string;
 	orgId: string;
 	authType: string;
+	directoryUserId?: string;
+	clientId?: string;
+	deviceJkt?: string;
 };
 
 export type TokenVaultFlags = {
@@ -52,8 +56,8 @@ type ReferenceRow = {
 	created_by: string;
 };
 
-// Dashboard user sessions. Approved CLI and service-token principals stay blocked
-// until feat/device-model (#248) records an approval the vault can read.
+// Dashboard sessions stay on jwt, saml, and oidc. A CLI session is a machine
+// principal and may call only when its session device row is active.
 const HUMAN_AUTH = new Set(["jwt", "saml", "oidc"]);
 
 function toPublic(row: ReferenceRow): TokenVaultPublicItem {
@@ -81,17 +85,33 @@ function assertNameIsNotValue(name: string, value: string | undefined) {
 
 export class TokenVaultService {
 	/**
-	 * Device approval for CLI and service tokens lives on feat/device-model.
-	 * Until that merges, API keys and service tokens are rejected here.
+	 * API keys are rejected here. Service tokens are rejected by the route
+	 * allowlist before this runs. CLI devices must already be active.
 	 */
-	public static assertPrincipal(caller: TokenVaultCaller) {
-		if (!HUMAN_AUTH.has(caller.authType)) {
+	public static async assertPrincipal(caller: TokenVaultCaller) {
+		if (!HUMAN_AUTH.has(caller.authType) || !(await this.cliDeviceApproved(caller))) {
 			tokenVaultLog(`principal rejected auth_type=${caller.authType || "missing"}`, "info");
 			throw new ForbiddenError(
 				"Token vault tools are not available for this principal.",
 				"TOKEN_VAULT_PRINCIPAL_DENIED",
 			);
 		}
+	}
+
+	private static async cliDeviceApproved(caller: TokenVaultCaller) {
+		if (caller.clientId !== config.ATRIUM_CLI_CLIENT_ID) return true;
+		if (!caller.directoryUserId || !caller.deviceJkt) return false;
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("session_devices")
+			.select(["approval_status"])
+			.where("directory_user_id", "=", caller.directoryUserId)
+			.where("jkt", "=", caller.deviceJkt)
+			.where("client_id", "=", config.ATRIUM_CLI_CLIENT_ID)
+			.where("revoked_at", "is", null)
+			.executeTakeFirst();
+		if (!row) return false;
+		return row.approval_status !== "pending";
 	}
 
 	public static async readFlags(orgId: string): Promise<TokenVaultFlags> {
@@ -159,7 +179,7 @@ export class TokenVaultService {
 	}
 
 	public static async setEnabled(caller: TokenVaultCaller, enabled: boolean): Promise<TokenVaultFlags> {
-		this.assertPrincipal(caller);
+		await this.assertPrincipal(caller);
 		if (!tokenVaultProcessEnabled()) {
 			tokenVaultLog(`toggle ignored while process gate is off org=${caller.orgId}`, "info");
 			throw new ForbiddenError("Token vault is disabled.", "TOKEN_VAULT_DISABLED");
@@ -184,7 +204,7 @@ export class TokenVaultService {
 		caller: TokenVaultCaller,
 		input: { app_id: string; env_type_id?: string | null; path_prefix?: string | null },
 	) {
-		this.assertPrincipal(caller);
+		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
 		await this.assertPermission(caller, "configure_token_vault");
 
@@ -272,7 +292,7 @@ export class TokenVaultService {
 	}
 
 	public static async readReference(caller: TokenVaultCaller, id: string): Promise<TokenVaultPublicItem> {
-		this.assertPrincipal(caller);
+		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
 		const row = await this.requireOwnReference(caller, id);
 		tokenVaultLog(`read reference ${row.id}`, "info");
@@ -283,7 +303,7 @@ export class TokenVaultService {
 		caller: TokenVaultCaller,
 		filter: { app_id?: string; env_type_id?: string; session_id?: string } = {},
 	): Promise<TokenVaultPublicItem[]> {
-		this.assertPrincipal(caller);
+		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
 		await this.syncStandingReferences(caller, filter);
 
@@ -412,7 +432,7 @@ export class TokenVaultService {
 		caller: TokenVaultCaller,
 		input: { name: string; session_id: string; value?: unknown },
 	): Promise<TokenVaultPublicItem> {
-		this.assertPrincipal(caller);
+		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
 		if (input.value !== undefined) {
 			tokenVaultLog(`rejected value field on token vault request org=${caller.orgId}`, "info");
@@ -456,7 +476,7 @@ export class TokenVaultService {
 	}
 
 	public static async storeCollection(caller: TokenVaultCaller, id: string, value: string) {
-		this.assertPrincipal(caller);
+		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
 		await this.assertPermission(caller, "configure_token_vault");
 		if (!value) throw new ValidationError("A value is required.", "VALIDATION_ERROR");
@@ -496,7 +516,7 @@ export class TokenVaultService {
 		caller: TokenVaultCaller,
 		input: { name: string; session_id: string; value: string },
 	): Promise<TokenVaultPublicItem> {
-		this.assertPrincipal(caller);
+		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
 		await this.assertPermission(caller, "configure_token_vault");
 		const name = input.name?.trim();
@@ -619,7 +639,7 @@ export class TokenVaultService {
 		caller: TokenVaultCaller,
 		input: { reference: string; command: string[]; env_name: string; stdin?: boolean },
 	) {
-		this.assertPrincipal(caller);
+		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
 		const row = await this.requireOwnReference(caller, input.reference);
 		if (!Array.isArray(input.command) || input.command.length === 0 || input.command.some(part => !part)) {

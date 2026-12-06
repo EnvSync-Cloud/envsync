@@ -1,14 +1,35 @@
 import type { Context } from "hono";
+import { decodeJwt } from "jose";
 
+import { confirmationThumbprint, readUnverifiedClientId } from "@/helpers/dpop";
 import { ValidationError } from "@/libs/errors";
 import { handleTokenVaultMcp } from "@/services/token-vault.mcp";
 import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
 
+function textVar(value: unknown) {
+	return typeof value === "string" ? value : "";
+}
+
 function callerFrom(c: Context): TokenVaultCaller {
+	const authorization = c.req.header("Authorization") ?? "";
+	const clientId = readUnverifiedClientId(authorization);
+	let deviceJkt = textVar(c.get("dpop_jkt"));
+	if (!deviceJkt && clientId) {
+		try {
+			deviceJkt = confirmationThumbprint(
+				decodeJwt(authorization.replace(/^(?:Bearer|DPoP)\s+/i, "")) as Record<string, unknown>,
+			);
+		} catch {
+			deviceJkt = "";
+		}
+	}
 	return {
-		userId: c.get("user_id"),
-		orgId: c.get("org_id"),
-		authType: c.get("auth_type") ?? "",
+		userId: textVar(c.get("user_id")),
+		orgId: textVar(c.get("org_id")),
+		authType: textVar(c.get("auth_type")),
+		directoryUserId: textVar(c.get("directory_user_id")),
+		clientId,
+		deviceJkt,
 	};
 }
 
@@ -20,7 +41,7 @@ function readObject(value: unknown): Record<string, unknown> | null {
 export class TokenVaultController {
 	public static readonly getSettings = async (c: Context) => {
 		const caller = callerFrom(c);
-		TokenVaultService.assertPrincipal(caller);
+		await TokenVaultService.assertPrincipal(caller);
 		return c.json(await TokenVaultService.readFlags(caller.orgId));
 	};
 
@@ -87,7 +108,7 @@ export class TokenVaultController {
 
 	public static readonly mcp = async (c: Context) => {
 		const caller = callerFrom(c);
-		TokenVaultService.assertPrincipal(caller);
+		await TokenVaultService.assertPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
 		const body = readObject(await c.req.json().catch(() => null));
 		if (!body || typeof body.method !== "string") {
