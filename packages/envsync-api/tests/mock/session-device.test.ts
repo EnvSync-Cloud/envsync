@@ -13,7 +13,9 @@ import {
 
 import * as identity from "@/helpers/identity";
 import { DB } from "@/libs/db";
+import { AuditLogService } from "@/services/audit_log.service";
 import { OrgService } from "@/services/org.service";
+import { UserService } from "@/services/user.service";
 import { config } from "@/utils/env";
 import { resetFGA, setupUserOrgTuples } from "../helpers/fga";
 import { cleanupDB, seedOrg, type SeedOrgResult } from "../helpers/db";
@@ -556,6 +558,78 @@ describe("device approval flag", () => {
 		expectStatus(401, next.res.status, next.body);
 		expect(next.body.code).toBe("DPOP_DEVICE_PENDING");
 		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
+
+		const registered = await registerCli(session);
+		expectStatus(200, registered.registered.status, registered.body);
+		expect(registered.body).toEqual({ registered: true, pending: true });
+		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
+	});
+
+	test("registration does not report pending when enforcement is off", async () => {
+		config.ENFORCE_BETA_DEVICE = false;
+		const seed = await seedSessionOrg();
+		await setOrgMetadata(seed.org.id, {
+			enforce_beta_device: true,
+			cli_devices_require_approval: true,
+		});
+		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
+		await insertDevice({
+			directoryUserId: seed.masterUser.authServiceId,
+			userId: seed.masterUser.id,
+			jkt: session.jkt,
+			clientId: config.ATRIUM_CLI_CLIENT_ID,
+			approvalStatus: "pending",
+			label: "CLI",
+		});
+		const registered = await registerCli(session);
+		expectStatus(200, registered.registered.status, registered.body);
+		expect(registered.body).toEqual({ registered: true });
+		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
+	});
+
+	test("an identity with no membership still registers an active device", async () => {
+		enableDeviceFlag();
+		const seed = await seedSessionOrg();
+		await setOrgMetadata(seed.org.id, {
+			enforce_beta_device: true,
+			cli_devices_require_approval: true,
+		});
+		const device = await deviceKey();
+		const token = await accessToken({
+			key: device.privateKey,
+			jkt: device.jkt,
+			sub: "idp-user-without-membership",
+			clientId: config.ATRIUM_CLI_CLIENT_ID,
+		});
+		const registered = await registerCli({ ...device, token });
+		expectStatus(200, registered.registered.status, registered.body);
+		expect(registered.body).toEqual({ registered: true });
+		expect((await deviceRows(device.jkt))[0]?.approval_status).toBe("active");
+	});
+
+	test("registration does not store a device when the organization cannot be read", async () => {
+		enableDeviceFlag();
+		const seed = await seedSessionOrg();
+		await setOrgMetadata(seed.org.id, {
+			enforce_beta_device: true,
+			cli_devices_require_approval: true,
+		});
+		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
+		track(spyOn(OrgService, "getOrg")).mockRejectedValue(new Error("org read failed"));
+		const registered = await registerCli(session);
+		expect(registered.registered.status).toBe(500);
+		expect(registered.body).toEqual({ error: "Internal server error" });
+		expect(await deviceRows(session.jkt)).toHaveLength(0);
+	});
+
+	test("registration does not store a device when the membership lookup fails", async () => {
+		const seed = await seedSessionOrg();
+		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
+		track(spyOn(UserService, "resolveActiveMembershipByIdpId")).mockRejectedValue(new Error("membership read failed"));
+		const registered = await registerCli(session);
+		expect(registered.registered.status).toBe(500);
+		expect(registered.body).toEqual({ error: "Internal server error" });
+		expect(await deviceRows(session.jkt)).toHaveLength(0);
 	});
 
 	test("flag on with the CLI policy keeps a new CLI pending until approve", async () => {
@@ -581,6 +655,7 @@ describe("device approval flag", () => {
 		expect(again.body).toEqual({ registered: true, pending: true });
 		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
 
+		const audit = track(spyOn(AuditLogService, "notifyAuditSystem"));
 		const approved = await testRequest(`/api/auth/sessions/${row?.id}/approve`, {
 			method: "POST",
 			token: seed.masterUser.token,
@@ -588,6 +663,7 @@ describe("device approval flag", () => {
 		const approvedBody = (await approved.json()) as { id?: string; approval_status?: string; code?: string };
 		expectStatus(200, approved.status, approvedBody);
 		expect(approvedBody).toEqual({ id: row?.id, approval_status: "active" });
+		expect(audit).toHaveBeenCalledTimes(1);
 
 		const repeated = await testRequest(`/api/auth/sessions/${row?.id}/approve`, {
 			method: "POST",
@@ -596,6 +672,7 @@ describe("device approval flag", () => {
 		const repeatedBody = (await repeated.json()) as { approval_status?: string; code?: string };
 		expectStatus(200, repeated.status, repeatedBody);
 		expect(repeatedBody.approval_status).toBe("active");
+		expect(audit).toHaveBeenCalledTimes(1);
 
 		const allowed = await requestSession(session.token, session);
 		expectStatus(200, allowed.res.status, allowed.body);

@@ -147,15 +147,17 @@ export class AuthController {
 		}
 
 		const approved = await SessionDeviceService.approve(directoryUserId, deviceId);
-		await AuditLogService.notifyAuditSystem({
-			action: "session_device_approved",
-			org_id: c.get("org_id"),
-			user_id: c.get("user_id"),
-			message: "Approved a device",
-			details: {
-				device_id: approved.id,
-			},
-		});
+		if (approved.changed) {
+			await AuditLogService.notifyAuditSystem({
+				action: "session_device_approved",
+				org_id: c.get("org_id"),
+				user_id: c.get("user_id"),
+				message: "Approved a device",
+				details: {
+					device_id: approved.id,
+				},
+			});
+		}
 		return c.json({ id: approved.id, approval_status: approved.approval_status }, 200);
 	};
 

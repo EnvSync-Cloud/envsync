@@ -30,8 +30,8 @@ import {
 	setLoginStateCookie,
 	setWebAuthCookies,
 } from "@/helpers/web-auth";
-import { UserService } from "@/services/user.service";
-import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
+import { MissingDirectoryMembershipError, UserService } from "@/services/user.service";
+import { cliDevicesRequireApproval, enforceBetaDevice, OrgService } from "@/services/org.service";
 import { SessionDeviceService } from "@/services/session-device.service";
 import { verifyJWTToken } from "@/helpers/jwt";
 import { AppError } from "@/libs/errors";
@@ -195,7 +195,7 @@ export class AccessController {
 			metadata = org.metadata;
 		} catch (error) {
 			if (error instanceof AppError) throw error;
-			userId = null;
+			if (!(error instanceof MissingDirectoryMembershipError)) throw error;
 		}
 
 		const approvalStatus = cliDevicesRequireApproval(metadata) ? "pending" : "active";
@@ -210,7 +210,7 @@ export class AccessController {
 			{ approvalStatus },
 		);
 
-		if (approvalStatus === "pending" && status === "pending") {
+		if (status === "pending" && enforceBetaDevice(metadata)) {
 			return c.json({ registered: true, pending: true }, 200);
 		}
 		return c.json({ registered: true }, 200);

@@ -211,22 +211,39 @@ export class SessionDeviceService {
 		const db = await DB.getInstance();
 		const row = await db
 			.selectFrom("session_devices")
-			.select(["id", "revoked_at"])
+			.select(["id", "revoked_at", "approval_status"])
 			.where("id", "=", deviceId)
 			.where("directory_user_id", "=", directoryUserId)
 			.executeTakeFirst();
 		if (!row || row.revoked_at) {
 			throw new AppError("Device not found", 404, "NOT_FOUND");
 		}
+		if (approvalStatus(row.approval_status) === "active") {
+			return { id: row.id, approval_status: "active" as const, changed: false };
+		}
 
-		await db
+		const updated = await db
 			.updateTable("session_devices")
 			.set({ approval_status: "active" })
 			.where("id", "=", row.id)
+			.where("directory_user_id", "=", directoryUserId)
 			.where("revoked_at", "is", null)
-			.execute();
+			.where("approval_status", "=", "pending")
+			.executeTakeFirst();
+		if (Number(updated.numUpdatedRows ?? 0) > 0) {
+			return { id: row.id, approval_status: "active" as const, changed: true };
+		}
 
-		return { id: row.id, approval_status: "active" as const };
+		const current = await db
+			.selectFrom("session_devices")
+			.select(["id", "revoked_at", "approval_status"])
+			.where("id", "=", row.id)
+			.where("directory_user_id", "=", directoryUserId)
+			.executeTakeFirst();
+		if (!current || current.revoked_at || approvalStatus(current.approval_status) !== "active") {
+			throw new AppError("Device not found", 404, "NOT_FOUND");
+		}
+		return { id: current.id, approval_status: "active" as const, changed: false };
 	}
 
 	static async revoke(directoryUserId: string, deviceId: string, currentJkt = "") {
