@@ -1,0 +1,221 @@
+import type { Context } from "hono";
+
+import { AgentClientService } from "@/services/mcp/agent-client.service";
+import { atriumAgentDcrAllows, atriumAgentDcrClientView, readBasicCredentials, registrarMatches } from "@/services/mcp/atrium-dcr";
+import { applyMcpChange } from "@/services/mcp/mcp-apply.service";
+import { callMcpTool, MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
+import { RoleService } from "@/services/role.service";
+
+function jsonError(c: Context, status: 400 | 401 | 403 | 404 | 409, error: string, code: string) {
+	return c.json({ error, code }, status);
+}
+
+async function readObject(c: Context) {
+	try {
+		const body = await c.req.json();
+		if (!body || typeof body !== "object" || Array.isArray(body)) return null;
+		return body as Record<string, unknown>;
+	} catch {
+		return null;
+	}
+}
+
+function rejectsStaticCredential(c: Context) {
+	const authorization = c.req.header("Authorization") ?? "";
+	return Boolean(c.req.header("X-API-Key") || /^Bearer\s+/i.test(authorization));
+}
+
+function requireRegistrar(c: Context) {
+	if (rejectsStaticCredential(c)) {
+		return jsonError(c, 401, "Agent registration does not accept this credential", "AGENT_DCR_AUTH_REJECTED");
+	}
+	if (!registrarMatches(readBasicCredentials(c.req.header("Authorization")))) {
+		return jsonError(c, 401, "Agent registration authentication failed", "AGENT_DCR_AUTH_REJECTED");
+	}
+	return null;
+}
+
+function actor(c: Context) {
+	const orgId = c.get("org_id");
+	const roleId = c.get("role_id");
+	const userId = c.get("user_id");
+	if (typeof orgId !== "string" || typeof roleId !== "string" || typeof userId !== "string") return null;
+	return { orgId, roleId, userId };
+}
+
+export class McpController {
+	public static readonly register = async (c: Context) => {
+		const rejected = requireRegistrar(c);
+		if (rejected) return rejected;
+		const body = await readObject(c);
+		const created = await AgentClientService.register({
+			orgId: typeof body?.org_id === "string" ? body.org_id : "",
+			clientName: body?.client_name,
+		});
+		if (!created.ok) return jsonError(c, created.status, created.error, created.code);
+		return c.json(
+			{
+				id: created.id,
+				client_id: created.client_id,
+				client_secret: created.client_secret,
+				client_name: created.client_name,
+				approval_status: created.approval_status,
+			},
+			201,
+		);
+	};
+
+	public static readonly token = async (c: Context) => {
+		if (rejectsStaticCredential(c)) {
+			return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		}
+		const body = await readObject(c);
+		if (!body || body.grant_type !== "client_credentials") {
+			return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		}
+		if (typeof body.client_id !== "string" || typeof body.client_secret !== "string") {
+			return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		}
+		const issued = await AgentClientService.issueToken({
+			clientId: body.client_id,
+			clientSecret: body.client_secret,
+		});
+		if (!issued.ok) return jsonError(c, issued.status, issued.error, issued.code);
+		return c.json({ access_token: issued.access_token, token_type: issued.token_type });
+	};
+
+	public static readonly execute = async (c: Context) => {
+		const rejected = requireRegistrar(c);
+		if (rejected) return rejected;
+		const body = await readObject(c);
+		const operation = typeof body?.operation === "string" ? body.operation : "";
+		if (!atriumAgentDcrAllows(operation)) {
+			return jsonError(c, 403, "Atrium client is not granted this operation", "ATRIUM_GRANT_DENIED");
+		}
+		return c.json({ allowed: true, grants: atriumAgentDcrClientView().grants });
+	};
+
+	public static readonly client = async (c: Context) => {
+		const rejected = requireRegistrar(c);
+		if (rejected) return rejected;
+		return c.json(atriumAgentDcrClientView());
+	};
+
+	public static readonly rpc = async (c: Context) => {
+		if (c.req.header("X-API-Key")) {
+			return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		}
+		const authorization = c.req.header("Authorization") ?? "";
+		const match = /^Bearer\s+(\S+)/i.exec(authorization);
+		if (!match) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		const agent = await AgentClientService.findByAccessToken(match[1]);
+		if (!agent) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+
+		const body = await readObject(c);
+		if (!body || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
+			return jsonError(c, 400, "MCP request is invalid", "MCP_INVALID");
+		}
+		const id = "id" in body ? body.id : null;
+		if (agent.approval_status === "revoked") {
+			return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
+		}
+
+		if (body.method === "tools/call") {
+			const params =
+				body.params && typeof body.params === "object" && !Array.isArray(body.params)
+					? (body.params as Record<string, unknown>)
+					: {};
+			const name = typeof params.name === "string" ? params.name : "";
+			const args =
+				params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
+					? (params.arguments as Record<string, unknown>)
+					: {};
+			const result = await callMcpTool(agent, name, args);
+			if (result.status !== 200) return c.json(result.body, result.status);
+			return c.json({ jsonrpc: "2.0", id, result: result.body });
+		}
+
+		if (agent.approval_status !== "approved") {
+			return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
+		}
+		if (body.method === "tools/list") {
+			return c.json({ jsonrpc: "2.0", id, result: { tools: MCP_TOOL_NAMES } });
+		}
+		return jsonError(c, 404, "Unknown MCP method", "MCP_METHOD");
+	};
+
+	public static readonly listAgentAccess = async (c: Context) => {
+		const current = actor(c);
+		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const items = await AgentClientService.list(current.orgId);
+		return c.json({ queue: "agent_access", items });
+	};
+
+	public static readonly approveAgent = async (c: Context) => {
+		const current = actor(c);
+		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const updated = await AgentClientService.approve({
+			id: c.req.param("id"),
+			orgId: current.orgId,
+			roleId: current.roleId,
+		});
+		if (!updated.ok) return jsonError(c, updated.status, updated.error, updated.code);
+		return c.json({ id: updated.id, approval_status: updated.approval_status, kind: updated.kind });
+	};
+
+	public static readonly revokeAgent = async (c: Context) => {
+		const current = actor(c);
+		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const updated = await AgentClientService.revoke({
+			id: c.req.param("id"),
+			orgId: current.orgId,
+			roleId: current.roleId,
+		});
+		if (!updated.ok) return jsonError(c, updated.status, updated.error, updated.code);
+		return c.json({ id: updated.id, approval_status: updated.approval_status, kind: updated.kind });
+	};
+
+	public static readonly getRegistration = async (c: Context) => {
+		const current = actor(c);
+		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const enabled = await AgentClientService.registrationFlag(current.orgId);
+		return c.json({ agent_dcr_registration: enabled });
+	};
+
+	public static readonly setRegistration = async (c: Context) => {
+		const current = actor(c);
+		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const body = await readObject(c);
+		const enabled =
+			typeof body?.enabled === "boolean"
+				? body.enabled
+				: typeof body?.agent_dcr_registration === "boolean"
+					? body.agent_dcr_registration
+					: null;
+		if (enabled === null) return jsonError(c, 400, "enabled is required", "AGENT_DCR_INVALID");
+		const updated = await AgentClientService.setRegistrationFlag({
+			orgId: current.orgId,
+			roleId: current.roleId,
+			userId: current.userId,
+			enabled,
+		});
+		if (!updated.ok) return jsonError(c, updated.status, updated.error, updated.code);
+		return c.json({ agent_dcr_registration: updated.agent_dcr_registration });
+	};
+
+	public static readonly approveChange = async (c: Context) => {
+		const current = actor(c);
+		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const allowed = await RoleService.checkPermission(current.roleId, "can_manage_agent_dcr");
+		if (!allowed) {
+			return jsonError(c, 403, "Only an admin or manager can approve this change", "AGENT_DCR_FORBIDDEN");
+		}
+		const applied = await applyMcpChange({ id: c.req.param("id"), orgId: current.orgId });
+		if (!applied.ok) return jsonError(c, applied.status, applied.error, applied.code);
+		return c.json({
+			id: applied.id,
+			status: applied.status,
+			reference: `change-request://${applied.id}`,
+		});
+	};
+}

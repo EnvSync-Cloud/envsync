@@ -47,6 +47,16 @@
       "scopes": ["openid", "profile", "email"],
       "token_endpoint_auth_method": "client_secret_post",
       "skip_consent": true
+    },
+    {
+      "id": "envsync-agent-dcr",
+      "secret": "dev-agent-dcr-secret",
+      "name": "EnvSync Agent DCR",
+      "redirect_uris": [],
+      "grant_types": ["client_credentials"],
+      "scopes": ["dcr:client.create"],
+      "token_endpoint_auth_method": "client_secret_basic",
+      "skip_consent": true
     }
   ],
   "organizations": [],

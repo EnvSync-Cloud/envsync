@@ -37,6 +37,16 @@
       "token_endpoint_auth_method": "none",
       "dpop_bound_access_tokens": true,
       "skip_consent": true
+    },
+    {
+      "id": "envsync-agent-dcr",
+      "secret": "CHANGE_ME_ATRIUM_AGENT_DCR_SECRET",
+      "name": "EnvSync Agent DCR",
+      "redirect_uris": [],
+      "grant_types": ["client_credentials"],
+      "scopes": ["dcr:client.create"],
+      "token_endpoint_auth_method": "client_secret_basic",
+      "skip_consent": true
     }
   ],
   "organizations": [],

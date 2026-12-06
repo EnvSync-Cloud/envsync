@@ -49,6 +49,9 @@ export const BaseEnvSchema = z.object({
 	ATRIUM_API_CLIENT_SECRET: z.string(),
 	ATRIUM_E2E_CLIENT_ID: z.string().optional(),
 	ATRIUM_E2E_CLIENT_SECRET: z.string().optional(),
+	// Registrar that may only create agent DCR clients. Not a user or admin client.
+	ATRIUM_AGENT_DCR_CLIENT_ID: z.string().default("envsync-agent-dcr"),
+	ATRIUM_AGENT_DCR_CLIENT_SECRET: z.string().default("dev-agent-dcr-secret"),
 	ATRIUM_WEB_REDIRECT_URI: z.string(),
 	ATRIUM_WEB_CALLBACK_URL: z.string(),
 	ATRIUM_API_REDIRECT_URI: z.string(),

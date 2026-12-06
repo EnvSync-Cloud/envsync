@@ -21,6 +21,7 @@ import {
   orgTeamsPath,
   orgUsersPath,
   orgChangeRequestsPath,
+  orgAgentAccessPath,
   orgSettingsPath,
   orgWebhooksPath,
   projectsPath,
@@ -186,6 +187,12 @@ export const coreWebModules: WebModule[] = [
         layout: "root",
         path: "org/change-requests",
         loadComponent: () => import("@/pages/ChangeRequests"),
+      },
+      {
+        id: "org-agent-access",
+        layout: "root",
+        path: orgAgentAccessPath().slice(1),
+        loadComponent: () => import("@/pages/AgentAccess"),
       },
       {
         id: "org-index",
