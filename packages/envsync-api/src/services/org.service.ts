@@ -8,6 +8,26 @@ import { DB } from "@/libs/db";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
 import { AuthorizationService } from "@/services/authorization.service";
 import { UserService } from "@/services/user.service";
+import { config } from "@/utils/env";
+
+export function orgMetadataEnabled(metadata: object | null | undefined, key: string) {
+	if (!metadata || Array.isArray(metadata)) return false;
+	return (metadata as Record<string, unknown>)[key] === true;
+}
+
+/** Env and org metadata must both be true. Env false ignores the org value. */
+export function enforceBetaDevice(metadata: object | null | undefined) {
+	return config.ENFORCE_BETA_DEVICE === true && orgMetadataEnabled(metadata, "enforce_beta_device");
+}
+
+/**
+ * CLI approval policy. Read only while enforce_beta_device is on.
+ * The org key follows certificates_require_approval.
+ */
+export function cliDevicesRequireApproval(metadata: object | null | undefined) {
+	if (!enforceBetaDevice(metadata)) return false;
+	return orgMetadataEnabled(metadata, "cli_devices_require_approval");
+}
 
 export class OrgService {
 	public static createOrg = async (data: {

@@ -78,6 +78,11 @@ export const BaseEnvSchema = z.object({
 	ENVSYNC_OBSERVABILITY_ENABLED: z.string().default("true"),
 	ENVSYNC_MANAGEMENT_ENABLED: z.string().optional(),
 	ENVSYNC_SINGLE_ORG_MODE: z.string().default("false"),
+	// Off unless the value is the string "true". Unset is the rollback.
+	ENFORCE_BETA_DEVICE: z
+		.string()
+		.optional()
+		.transform(value => value === "true"),
 	ENVSYNC_LANDING_ENABLED: z.string().optional(),
 	ENVSYNC_LICENSE_ENFORCEMENT: z.string().default("false"),
 	ENVSYNC_LICENSE_MODE: z.enum(["none", "lease", "certificate", "entitlement"]).default("certificate"),
