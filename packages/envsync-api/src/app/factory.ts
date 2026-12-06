@@ -10,6 +10,7 @@ import { prettyJSON } from "hono/pretty-json";
 import { generateSpecs, uniqueSymbol } from "hono-openapi";
 import {
 	disambiguateOpenApiOperationIds,
+	requireDocumentedRequestBodies,
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
 
@@ -71,7 +72,7 @@ function restoreWrappedOpenApiHandlers(app: Hono): void {
 		const seen = new Set<unknown>();
 		while (typeof current === "function" && !seen.has(current)) {
 			seen.add(current);
-			const next = (current as Record<string, unknown>)[COMPOSED_HANDLER];
+			const next = (current as unknown as Record<string, unknown>)[COMPOSED_HANDLER];
 			if (typeof next !== "function") break;
 			current = next;
 		}
@@ -411,7 +412,7 @@ export async function createApiApp(surface: ApiSurface) {
 		const raw = (await generateSpecs(app, {
 			documentation: openApiDocumentation,
 		})) as OpenApiDocument;
-		return c.json(disambiguateOpenApiOperationIds(raw));
+		return c.json(requireDocumentedRequestBodies(disambiguateOpenApiOperationIds(raw)));
 	});
 
 	app.get(

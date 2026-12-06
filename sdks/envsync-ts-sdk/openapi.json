@@ -9969,7 +9969,32 @@
         ],
         "parameters": [],
         "summary": "Exchange Web Login Code",
-        "description": "Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie."
+        "description": "Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "state"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "device_label": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/access/web/refresh": {
@@ -13731,7 +13756,8 @@
                 "$ref": "#/components/schemas/SetOwnPasswordRequest"
               }
             }
-          }
+          },
+          "required": true
         }
       }
     },
@@ -13785,7 +13811,8 @@
                 "$ref": "#/components/schemas/ConfirmMfaRequest"
               }
             }
-          }
+          },
+          "required": true
         }
       }
     },
@@ -13816,7 +13843,8 @@
                 "$ref": "#/components/schemas/DisableMfaRequest"
               }
             }
-          }
+          },
+          "required": true
         }
       }
     },

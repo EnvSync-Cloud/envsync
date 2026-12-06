@@ -81,13 +81,22 @@ export class AccessService {
     /**
      * Exchange Web Login Code
      * Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.
+     * @param requestBody
      * @returns WebSessionResponse Browser session created
      * @throws ApiError
      */
-    public exchangeWebLogin(): CancelablePromise<WebSessionResponse> {
+    public exchangeWebLogin(
+        requestBody: {
+            code: string;
+            state: string;
+            device_label?: string;
+        },
+    ): CancelablePromise<WebSessionResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/access/web/exchange',
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 400: `Invalid login state`,
                 401: `DPoP proof or code exchange failed`,

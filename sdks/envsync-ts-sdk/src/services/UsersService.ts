@@ -35,7 +35,7 @@ export class UsersService {
      * @throws ApiError
      */
     public setOwnPassword(
-        requestBody?: SetOwnPasswordRequest,
+        requestBody: SetOwnPasswordRequest,
     ): CancelablePromise<AccountMessageResponse> {
         return this.httpRequest.request({
             method: 'POST',
@@ -63,7 +63,7 @@ export class UsersService {
      * @throws ApiError
      */
     public confirmMfa(
-        requestBody?: ConfirmMfaRequest,
+        requestBody: ConfirmMfaRequest,
     ): CancelablePromise<AccountMessageResponse> {
         return this.httpRequest.request({
             method: 'POST',
@@ -79,7 +79,7 @@ export class UsersService {
      * @throws ApiError
      */
     public disableMfa(
-        requestBody?: DisableMfaRequest,
+        requestBody: DisableMfaRequest,
     ): CancelablePromise<AccountMessageResponse> {
         return this.httpRequest.request({
             method: 'POST',

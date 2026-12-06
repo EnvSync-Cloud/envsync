@@ -144,6 +144,22 @@ app.post(
 		description:
 			"Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
 		tags: ["Access"],
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						required: ["code", "state"],
+						properties: {
+							code: { type: "string" },
+							state: { type: "string" },
+							device_label: { type: "string" },
+						},
+					},
+				},
+			},
+		},
 		responses: {
 			200: {
 				description: "Browser session created",

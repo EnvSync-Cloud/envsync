@@ -6,6 +6,7 @@ import { createApiApp } from "@/app/factory";
 import {
 	disambiguateOpenApiOperationIds,
 	findDuplicateOperationIds,
+	requireDocumentedRequestBodies,
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
 import {
@@ -42,6 +43,54 @@ describe("OpenAPI operationId disambiguation", () => {
 		expect(findDuplicateOperationIds(doc).size).toBe(0);
 	});
 
+	test("requireDocumentedRequestBodies marks only the account routes that reject a missing body", () => {
+		const doc: OpenApiDocument = {
+			paths: {
+				"/api/user/me/password": {
+					post: {
+						operationId: "setOwnPassword",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+				"/api/user/me/mfa/confirm": {
+					post: {
+						operationId: "confirmMfa",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+				"/api/user/me/mfa/disable": {
+					post: {
+						operationId: "disableMfa",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+				"/api/user/{id}": {
+					patch: {
+						operationId: "updateUser",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+			},
+		};
+		requireDocumentedRequestBodies(doc);
+		expect(doc.paths!["/api/user/me/password"]!.post).toMatchObject({
+			requestBody: { required: true },
+		});
+		expect(doc.paths!["/api/user/me/mfa/confirm"]!.post).toMatchObject({
+			requestBody: { required: true },
+		});
+		expect(doc.paths!["/api/user/me/mfa/disable"]!.post).toMatchObject({
+			requestBody: { required: true },
+		});
+		expect(doc.paths!["/api/user/{id}"]!.patch).toMatchObject({
+			requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+		});
+		expect(
+			(doc.paths!["/api/user/{id}"]!.patch as { requestBody?: { required?: boolean } }).requestBody
+				?.required,
+		).toBeUndefined();
+	});
+
 	test("unified core+manage /openapi has unique operationIds", async () => {
 		clearManagementModulesForTests();
 		registerManagementModules(enterpriseManagementModules);
@@ -63,5 +112,33 @@ describe("OpenAPI operationId disambiguation", () => {
 		)?.schemas;
 		expect(schemas?.SessionDevice?.properties).toHaveProperty("approval_status");
 		expect(schemas?.SessionDeviceList?.properties).toHaveProperty("device_approval");
+
+		const exchange = spec.paths?.["/api/access/web/exchange"]?.post as {
+			requestBody?: {
+				required?: boolean;
+				content?: { "application/json"?: { schema?: { required?: string[]; properties?: object } } };
+			};
+		};
+		expect(exchange?.requestBody?.required).toBe(true);
+		expect(exchange?.requestBody?.content?.["application/json"]?.schema?.required).toEqual([
+			"code",
+			"state",
+		]);
+		expect(exchange?.requestBody?.content?.["application/json"]?.schema?.properties).toHaveProperty(
+			"device_label",
+		);
+
+		for (const [path, operationId] of [
+			["/api/user/me/password", "setOwnPassword"],
+			["/api/user/me/mfa/confirm", "confirmMfa"],
+			["/api/user/me/mfa/disable", "disableMfa"],
+		] as const) {
+			const operation = spec.paths?.[path]?.post as {
+				operationId?: string;
+				requestBody?: { required?: boolean };
+			};
+			expect(operation?.operationId).toBe(operationId);
+			expect(operation?.requestBody?.required).toBe(true);
+		}
 	});
 });
