@@ -36,6 +36,7 @@ const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Dashboard",
   teams: "Teams",
   "change-requests": "Change Requests",
+  "agent-access": "Agent access",
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
