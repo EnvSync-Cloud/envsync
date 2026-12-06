@@ -512,6 +512,7 @@ export interface SessionDevice {
 	created_at: ColumnType<Date>;
 	last_used_at: ColumnType<Date>;
 	revoked_at: ColumnType<Date | null>;
+	approval_status: ColumnType<string, string | undefined, string>;
 }
 
 export interface MinikmsOrgSession {
