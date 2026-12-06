@@ -1,0 +1,665 @@
+import { randomUUID } from "node:crypto";
+
+import { DB } from "@/libs/db";
+import { AppError, BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import { KMSClient } from "@/libs/kms/client";
+import { getVaultSessionToken } from "@/libs/kms/session-manager";
+import { OrgService } from "@/services/org.service";
+import { RoleService } from "@/services/role.service";
+import { VaultEntryService } from "@/services/vault_entry.service";
+
+import { AuditLogService } from "./audit_log.service";
+import {
+	isTokenVaultEnvName,
+	scrubSecrets,
+	TOKEN_VAULT_SCOPE_ID,
+	TOKEN_VAULT_STUB,
+	tokenVaultProcessEnabled,
+} from "./token-vault.contract";
+import { runReferenceChild } from "./token-vault.exec";
+import { tokenVaultLog } from "./token-vault.log";
+
+export type TokenVaultCaller = {
+	userId: string;
+	orgId: string;
+	authType: string;
+};
+
+export type TokenVaultFlags = {
+	process_enabled: boolean;
+	org_enabled: boolean;
+	enabled: boolean;
+};
+
+export type TokenVaultPublicItem = {
+	reference: string;
+	name: string;
+	kind: "standing" | "session" | "llm_request";
+	status: "active" | "pending_collection";
+	stub: typeof TOKEN_VAULT_STUB;
+};
+
+type ReferenceRow = {
+	id: string;
+	org_id: string;
+	kind: "standing" | "session" | "llm_request";
+	name: string;
+	app_id: string | null;
+	env_type_id: string | null;
+	env_key: string | null;
+	session_id: string | null;
+	status: "active" | "pending_collection";
+	created_by: string;
+};
+
+// Dashboard user sessions. Approved CLI and service-token principals stay blocked
+// until feat/device-model (#248) records an approval the vault can read.
+const HUMAN_AUTH = new Set(["jwt", "saml", "oidc"]);
+
+function toPublic(row: ReferenceRow): TokenVaultPublicItem {
+	return {
+		reference: row.id,
+		name: row.name,
+		kind: row.kind,
+		status: row.status,
+		stub: TOKEN_VAULT_STUB,
+	};
+}
+
+function keyInPath(key: string, prefix: string | null): boolean {
+	if (!prefix || prefix === "/") return true;
+	const normalized = prefix.replace(/^\//, "").replace(/\/$/, "");
+	if (!normalized) return true;
+	return key === normalized || key.startsWith(`${normalized}/`);
+}
+
+function assertNameIsNotValue(name: string, value: string | undefined) {
+	if (value && (name === value || name.includes(value))) {
+		throw new ValidationError("Token vault name must not contain the stored material.", "TOKEN_VAULT_NAME_REJECTED");
+	}
+}
+
+export class TokenVaultService {
+	/**
+	 * Device approval for CLI and service tokens lives on feat/device-model.
+	 * Until that merges, API keys and service tokens are rejected here.
+	 */
+	public static assertPrincipal(caller: TokenVaultCaller) {
+		if (!HUMAN_AUTH.has(caller.authType)) {
+			tokenVaultLog(`principal rejected auth_type=${caller.authType || "missing"}`, "info");
+			throw new ForbiddenError(
+				"Token vault tools are not available for this principal.",
+				"TOKEN_VAULT_PRINCIPAL_DENIED",
+			);
+		}
+	}
+
+	public static async readFlags(orgId: string): Promise<TokenVaultFlags> {
+		const org = await OrgService.getOrg(orgId);
+		const orgEnabled = org.metadata?.token_vault_enabled === true;
+		const processEnabled = tokenVaultProcessEnabled();
+		return {
+			process_enabled: processEnabled,
+			org_enabled: orgEnabled,
+			enabled: processEnabled && orgEnabled,
+		};
+	}
+
+	public static async assertEnabled(orgId: string) {
+		const flags = await this.readFlags(orgId);
+		if (!flags.enabled) {
+			tokenVaultLog(`token vault disabled org=${orgId}`, "info");
+			throw new ForbiddenError("Token vault is disabled.", "TOKEN_VAULT_DISABLED");
+		}
+		return flags;
+	}
+
+	public static async userHasPermission(
+		userId: string,
+		orgId: string,
+		permission: "toggle_token_vault" | "configure_token_vault",
+	) {
+		const db = await DB.getInstance();
+		const user = await db
+			.selectFrom("users")
+			.select("role_id")
+			.where("id", "=", userId)
+			.where("org_id", "=", orgId)
+			.executeTakeFirst();
+		if (!user) return false;
+
+		const teamRoles = await db
+			.selectFrom("team_members")
+			.innerJoin("teams", "teams.id", "team_members.team_id")
+			.select("teams.role_id as role_id")
+			.where("team_members.user_id", "=", userId)
+			.where("teams.org_id", "=", orgId)
+			.execute();
+
+		const roleIds = [user.role_id, ...teamRoles.map(row => row.role_id).filter((id): id is string => Boolean(id))];
+		for (const roleId of roleIds) {
+			try {
+				if (await RoleService.checkPermission(roleId, permission)) return true;
+			} catch {
+				continue;
+			}
+		}
+		return false;
+	}
+
+	private static async assertPermission(
+		caller: TokenVaultCaller,
+		permission: "toggle_token_vault" | "configure_token_vault",
+	) {
+		const allowed = await this.userHasPermission(caller.userId, caller.orgId, permission);
+		if (!allowed) {
+			tokenVaultLog(`permission denied ${permission} org=${caller.orgId}`, "info");
+			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
+		}
+	}
+
+	public static async setEnabled(caller: TokenVaultCaller, enabled: boolean): Promise<TokenVaultFlags> {
+		this.assertPrincipal(caller);
+		if (!tokenVaultProcessEnabled()) {
+			tokenVaultLog(`toggle ignored while process gate is off org=${caller.orgId}`, "info");
+			throw new ForbiddenError("Token vault is disabled.", "TOKEN_VAULT_DISABLED");
+		}
+		await this.assertPermission(caller, "toggle_token_vault");
+
+		const org = await OrgService.getOrg(caller.orgId);
+		const metadata = { ...(org.metadata ?? {}), token_vault_enabled: enabled };
+		await OrgService.updateOrg(caller.orgId, { metadata });
+		await AuditLogService.notifyAuditSystem({
+			action: "token_vault_toggled",
+			org_id: caller.orgId,
+			user_id: caller.userId,
+			message: enabled ? "Token vault enabled." : "Token vault disabled.",
+			details: { enabled },
+		});
+		tokenVaultLog(`token vault toggled org=${caller.orgId} enabled=${enabled}`, "info");
+		return this.readFlags(caller.orgId);
+	}
+
+	public static async addAttachment(
+		caller: TokenVaultCaller,
+		input: { app_id: string; env_type_id?: string | null; path_prefix?: string | null },
+	) {
+		this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		await this.assertPermission(caller, "configure_token_vault");
+
+		const db = await DB.getInstance();
+		const app = await db
+			.selectFrom("app")
+			.select(["id", "org_id"])
+			.where("id", "=", input.app_id)
+			.executeTakeFirst();
+		if (!app || app.org_id !== caller.orgId) {
+			throw new ForbiddenError("Application is not in this organization.", "TOKEN_VAULT_SCOPE_DENIED");
+		}
+		if (input.env_type_id) {
+			const envType = await db
+				.selectFrom("env_type")
+				.select(["id", "org_id", "app_id"])
+				.where("id", "=", input.env_type_id)
+				.executeTakeFirst();
+			if (!envType || envType.org_id !== caller.orgId || envType.app_id !== input.app_id) {
+				throw new ForbiddenError("Environment is not in this organization.", "TOKEN_VAULT_SCOPE_DENIED");
+			}
+		}
+
+		const pathPrefix = input.path_prefix?.trim() ? input.path_prefix.trim() : null;
+		const id = randomUUID();
+		const now = new Date();
+		await db
+			.insertInto("token_vault_attachment")
+			.values({
+				id,
+				org_id: caller.orgId,
+				app_id: input.app_id,
+				env_type_id: input.env_type_id ?? null,
+				path_prefix: pathPrefix,
+				created_by: caller.userId,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+
+		await AuditLogService.notifyAuditSystem({
+			action: "token_vault_attachment_changed",
+			org_id: caller.orgId,
+			user_id: caller.userId,
+			message: "Token vault attachment updated.",
+			details: {
+				attachment_id: id,
+				app_id: input.app_id,
+				env_type_id: input.env_type_id ?? null,
+				path_prefix: pathPrefix,
+			},
+		});
+		tokenVaultLog(`attachment created org=${caller.orgId} attachment=${id}`, "info");
+		return {
+			id,
+			app_id: input.app_id,
+			env_type_id: input.env_type_id ?? null,
+			path_prefix: pathPrefix,
+		};
+	}
+
+	private static async loadReference(id: string): Promise<ReferenceRow | undefined> {
+		const db = await DB.getInstance();
+		return db
+			.selectFrom("token_vault_reference")
+			.selectAll()
+			.where("id", "=", id)
+			.executeTakeFirst() as Promise<ReferenceRow | undefined>;
+	}
+
+	private static async requireOwnReference(caller: TokenVaultCaller, id: string) {
+		const row = await this.loadReference(id);
+		if (!row) {
+			tokenVaultLog(`missing reference ${id}`, "info");
+			throw new NotFoundError("Token vault reference", id);
+		}
+		if (row.org_id !== caller.orgId) {
+			tokenVaultLog(`cross-tenant reference ${id}`, "info");
+			throw new ForbiddenError(
+				"Token vault reference is not in this organization.",
+				"TOKEN_VAULT_CROSS_TENANT",
+			);
+		}
+		return row;
+	}
+
+	public static async readReference(caller: TokenVaultCaller, id: string): Promise<TokenVaultPublicItem> {
+		this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		const row = await this.requireOwnReference(caller, id);
+		tokenVaultLog(`read reference ${row.id}`, "info");
+		return toPublic(row);
+	}
+
+	public static async listReferences(
+		caller: TokenVaultCaller,
+		filter: { app_id?: string; env_type_id?: string; session_id?: string } = {},
+	): Promise<TokenVaultPublicItem[]> {
+		this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		await this.syncStandingReferences(caller, filter);
+
+		const db = await DB.getInstance();
+		const rows = (await db
+			.selectFrom("token_vault_reference")
+			.selectAll()
+			.where("org_id", "=", caller.orgId)
+			.execute()) as ReferenceRow[];
+		const items = rows
+			.filter(row => {
+				if (row.kind !== "standing") {
+					return Boolean(filter.session_id) && row.session_id === filter.session_id;
+				}
+				if (filter.app_id && row.app_id !== filter.app_id) return false;
+				if (filter.env_type_id && row.env_type_id !== filter.env_type_id) return false;
+				return true;
+			})
+			.map(toPublic);
+		tokenVaultLog(`listed references org=${caller.orgId} count=${items.length}`, "info");
+		return items;
+	}
+
+	private static async syncStandingReferences(
+		caller: TokenVaultCaller,
+		filter: { app_id?: string; env_type_id?: string },
+	) {
+		const db = await DB.getInstance();
+		let attachments = await db
+			.selectFrom("token_vault_attachment")
+			.selectAll()
+			.where("org_id", "=", caller.orgId)
+			.execute();
+		if (filter.app_id) attachments = attachments.filter(row => row.app_id === filter.app_id);
+
+		for (const attachment of attachments) {
+			let envTypeIds: string[] = [];
+			if (attachment.env_type_id) {
+				envTypeIds = [attachment.env_type_id];
+			} else {
+				const envTypes = await db
+					.selectFrom("env_type")
+					.select("id")
+					.where("org_id", "=", caller.orgId)
+					.where("app_id", "=", attachment.app_id)
+					.execute();
+				envTypeIds = envTypes.map(row => row.id);
+			}
+			if (filter.env_type_id) envTypeIds = envTypeIds.filter(id => id === filter.env_type_id);
+
+			for (const envTypeId of envTypeIds) {
+				const kms = await KMSClient.getInstance();
+				const sessionToken = await getVaultSessionToken(caller.userId, caller.orgId, "vault:read");
+				const entries = await kms.vaultList(
+					caller.orgId,
+					attachment.app_id,
+					"env",
+					envTypeId,
+					sessionToken,
+				);
+				for (const entry of entries) {
+					if (!keyInPath(entry.key, attachment.path_prefix)) continue;
+					await this.ensureStandingReference(caller, {
+						appId: attachment.app_id,
+						envTypeId,
+						envKey: entry.key,
+					});
+				}
+			}
+		}
+	}
+
+	private static async ensureStandingReference(
+		caller: TokenVaultCaller,
+		input: { appId: string; envTypeId: string; envKey: string },
+	) {
+		const db = await DB.getInstance();
+		const existing = await db
+			.selectFrom("token_vault_reference")
+			.selectAll()
+			.where("org_id", "=", caller.orgId)
+			.where("kind", "=", "standing")
+			.where("app_id", "=", input.appId)
+			.where("env_type_id", "=", input.envTypeId)
+			.where("env_key", "=", input.envKey)
+			.executeTakeFirst();
+		if (existing) return existing;
+
+		const now = new Date();
+		const id = randomUUID();
+		try {
+			await db
+				.insertInto("token_vault_reference")
+				.values({
+					id,
+					org_id: caller.orgId,
+					kind: "standing",
+					name: input.envKey,
+					app_id: input.appId,
+					env_type_id: input.envTypeId,
+					env_key: input.envKey,
+					session_id: null,
+					status: "active",
+					created_by: caller.userId,
+					created_at: now,
+					updated_at: now,
+				})
+				.execute();
+		} catch (error) {
+			const again = await db
+				.selectFrom("token_vault_reference")
+				.selectAll()
+				.where("org_id", "=", caller.orgId)
+				.where("kind", "=", "standing")
+				.where("app_id", "=", input.appId)
+				.where("env_type_id", "=", input.envTypeId)
+				.where("env_key", "=", input.envKey)
+				.executeTakeFirst();
+			if (again) return again;
+			throw error;
+		}
+		return { id };
+	}
+
+	public static async requestSecret(
+		caller: TokenVaultCaller,
+		input: { name: string; session_id: string; value?: unknown },
+	): Promise<TokenVaultPublicItem> {
+		this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		if (input.value !== undefined) {
+			tokenVaultLog(`rejected value field on token vault request org=${caller.orgId}`, "info");
+			throw new ValidationError(
+				"Token vault does not accept a value from this client.",
+				"TOKEN_VAULT_VALUE_REJECTED",
+			);
+		}
+		const name = input.name?.trim();
+		if (!name) throw new ValidationError("A name is required.", "VALIDATION_ERROR");
+		if (!input.session_id) throw new ValidationError("A session id is required.", "VALIDATION_ERROR");
+
+		const db = await DB.getInstance();
+		const now = new Date();
+		const id = randomUUID();
+		await db
+			.insertInto("token_vault_reference")
+			.values({
+				id,
+				org_id: caller.orgId,
+				kind: "llm_request",
+				name,
+				app_id: null,
+				env_type_id: null,
+				env_key: null,
+				session_id: input.session_id,
+				status: "pending_collection",
+				created_by: caller.userId,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		tokenVaultLog(`opened collection reference ${id}`, "info");
+		return {
+			reference: id,
+			name,
+			kind: "llm_request",
+			status: "pending_collection",
+			stub: TOKEN_VAULT_STUB,
+		};
+	}
+
+	public static async storeCollection(caller: TokenVaultCaller, id: string, value: string) {
+		this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		await this.assertPermission(caller, "configure_token_vault");
+		if (!value) throw new ValidationError("A value is required.", "VALIDATION_ERROR");
+
+		const row = await this.requireOwnReference(caller, id);
+		if (row.kind === "standing") {
+			throw new BusinessRuleError(
+				"Standing environment values use the existing change paths.",
+				422,
+				"TOKEN_VAULT_STANDING_WRITE_DENIED",
+			);
+		}
+		if (row.status === "active") {
+			throw new BusinessRuleError("Token vault item is already stored.", 409, "TOKEN_VAULT_WRITE_ONCE");
+		}
+		assertNameIsNotValue(row.name, value);
+		await this.writeSessionMaterial(caller, row.id, row.session_id ?? row.id, value);
+		const db = await DB.getInstance();
+		await db
+			.updateTable("token_vault_reference")
+			.set({ status: "active", updated_at: new Date() })
+			.where("id", "=", row.id)
+			.where("org_id", "=", caller.orgId)
+			.execute();
+		await AuditLogService.notifyAuditSystem({
+			action: "token_vault_collection_stored",
+			org_id: caller.orgId,
+			user_id: caller.userId,
+			message: "Token vault collection stored.",
+			details: { reference_id: row.id, kind: row.kind },
+		});
+		tokenVaultLog(`collection stored reference ${row.id}`, "info", [value]);
+		return toPublic({ ...row, status: "active" });
+	}
+
+	public static async storeSession(
+		caller: TokenVaultCaller,
+		input: { name: string; session_id: string; value: string },
+	): Promise<TokenVaultPublicItem> {
+		this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		await this.assertPermission(caller, "configure_token_vault");
+		const name = input.name?.trim();
+		if (!name || !input.session_id || !input.value) {
+			throw new ValidationError("Name, session id, and value are required.", "VALIDATION_ERROR");
+		}
+		assertNameIsNotValue(name, input.value);
+
+		const id = randomUUID();
+		await this.writeSessionMaterial(caller, id, input.session_id, input.value);
+		const db = await DB.getInstance();
+		const now = new Date();
+		await db
+			.insertInto("token_vault_reference")
+			.values({
+				id,
+				org_id: caller.orgId,
+				kind: "session",
+				name,
+				app_id: null,
+				env_type_id: null,
+				env_key: null,
+				session_id: input.session_id,
+				status: "active",
+				created_by: caller.userId,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		await AuditLogService.notifyAuditSystem({
+			action: "token_vault_collection_stored",
+			org_id: caller.orgId,
+			user_id: caller.userId,
+			message: "Token vault session item stored.",
+			details: { reference_id: id, kind: "session" },
+		});
+		tokenVaultLog(`session item stored reference ${id}`, "info", [input.value]);
+		return {
+			reference: id,
+			name,
+			kind: "session",
+			status: "active",
+			stub: TOKEN_VAULT_STUB,
+		};
+	}
+
+	private static async writeSessionMaterial(
+		caller: TokenVaultCaller,
+		referenceId: string,
+		sessionId: string,
+		value: string,
+	) {
+		try {
+			const kms = await KMSClient.getInstance();
+			const sessionToken = await getVaultSessionToken(caller.userId, caller.orgId, "vault:write");
+			await kms.vaultWrite(
+				{
+					orgId: caller.orgId,
+					scopeId: TOKEN_VAULT_SCOPE_ID,
+					entryType: "secret",
+					key: referenceId,
+					envTypeId: sessionId,
+					value: Buffer.from(value, "utf-8"),
+					createdBy: caller.userId,
+				},
+				sessionToken,
+			);
+		} catch (error) {
+			const raw = error instanceof Error ? error.message : "store failed";
+			tokenVaultLog(`session store failed reference ${referenceId}: ${raw}`, "error", [value]);
+			throw new BusinessRuleError(
+				scrubSecrets("Token vault store failed.", [value]),
+				422,
+				"TOKEN_VAULT_STORE_FAILED",
+			);
+		}
+	}
+
+	private static async resolveValue(caller: TokenVaultCaller, row: ReferenceRow): Promise<string> {
+		if (row.status !== "active") {
+			tokenVaultLog(`reference not ready ${row.id}`, "info");
+			throw new BusinessRuleError("Token vault reference is not ready.", 422, "TOKEN_VAULT_NOT_READY");
+		}
+		try {
+			if (row.kind === "standing") {
+				const record = await VaultEntryService.get("env", {
+					key: row.env_key ?? "",
+					env_type_id: row.env_type_id ?? "",
+					app_id: row.app_id ?? "",
+					org_id: caller.orgId,
+					user_id: caller.userId,
+				});
+				if (!record?.value) {
+					throw new NotFoundError("Token vault reference", row.id);
+				}
+				return record.value;
+			}
+			const kms = await KMSClient.getInstance();
+			const sessionToken = await getVaultSessionToken(caller.userId, caller.orgId, "vault:read");
+			const result = await kms.vaultRead(
+				{
+					orgId: caller.orgId,
+					scopeId: TOKEN_VAULT_SCOPE_ID,
+					entryType: "secret",
+					key: row.id,
+					envTypeId: row.session_id ?? row.id,
+					clientSideDecrypt: false,
+				},
+				sessionToken,
+			);
+			return result.encryptedValue.toString("utf-8");
+		} catch (error) {
+			if (error instanceof AppError) throw error;
+			tokenVaultLog(`resolve failed reference ${row.id}`, "error");
+			throw new BusinessRuleError("Token vault reference could not be resolved.", 422, "TOKEN_VAULT_RESOLVE_FAILED");
+		}
+	}
+
+	public static async execReference(
+		caller: TokenVaultCaller,
+		input: { reference: string; command: string[]; env_name: string; stdin?: boolean },
+	) {
+		this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		const row = await this.requireOwnReference(caller, input.reference);
+		if (!Array.isArray(input.command) || input.command.length === 0 || input.command.some(part => !part)) {
+			throw new ValidationError("A command is required.", "VALIDATION_ERROR");
+		}
+		if (!isTokenVaultEnvName(input.env_name)) {
+			throw new ValidationError("An environment name is required.", "VALIDATION_ERROR");
+		}
+
+		const value = await this.resolveValue(caller, row);
+		const secrets = [value];
+		if (input.command.some(part => part.includes(value))) {
+			tokenVaultLog(`execution refused reference ${row.id}`, "info", secrets);
+			throw new BusinessRuleError("Token vault execution refused.", 422, "TOKEN_VAULT_EXEC_REFUSED");
+		}
+
+		try {
+			const child = await runReferenceChild({
+				command: input.command,
+				envName: input.env_name,
+				value,
+				useStdin: input.stdin === true,
+			});
+			const payload = {
+				reference: row.id,
+				stub: TOKEN_VAULT_STUB,
+				exit_code: child.code,
+				stdout: scrubSecrets(child.stdout, secrets),
+				stderr: scrubSecrets(child.stderr, secrets),
+			};
+			tokenVaultLog(`exec reference ${row.id} exit=${child.code}`, "info", secrets);
+			return payload;
+		} catch (error) {
+			const raw = error instanceof Error ? error.message : "execution failed";
+			tokenVaultLog(`injection failed reference ${row.id}: ${raw}`, "error", secrets);
+			throw new BusinessRuleError(
+				scrubSecrets("Token vault execution failed.", secrets),
+				422,
+				"TOKEN_VAULT_EXEC_FAILED",
+			);
+		}
+	}
+}
