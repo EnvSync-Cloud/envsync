@@ -5,6 +5,7 @@
 import type { ApiKeyResponse } from '../models/ApiKeyResponse';
 import type { ApiKeysResponse } from '../models/ApiKeysResponse';
 import type { CreateApiKeyRequest } from '../models/CreateApiKeyRequest';
+import type { CreateApiKeyResponse } from '../models/CreateApiKeyResponse';
 import type { RegenerateApiKeyResponse } from '../models/RegenerateApiKeyResponse';
 import type { UpdateApiKeyRequest } from '../models/UpdateApiKeyRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -13,14 +14,14 @@ export class ApiKeysService {
     constructor(public readonly httpRequest: BaseHttpRequest) {}
     /**
      * Create API Key
-     * Create a new API key for the organization
+     * Create a new API key for the organization. The full key is returned only in this response.
      * @param requestBody
-     * @returns ApiKeyResponse API key created successfully
+     * @returns CreateApiKeyResponse API key created successfully
      * @throws ApiError
      */
     public createApiKey(
         requestBody?: CreateApiKeyRequest,
-    ): CancelablePromise<ApiKeyResponse> {
+    ): CancelablePromise<CreateApiKeyResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/api_key',
@@ -33,7 +34,7 @@ export class ApiKeysService {
     }
     /**
      * Get All API Keys
-     * Retrieve all API keys for the organization
+     * Retrieve API key metadata for the organization. Secrets and hashes are not included.
      * @returns ApiKeysResponse API keys retrieved successfully
      * @throws ApiError
      */
@@ -48,7 +49,7 @@ export class ApiKeysService {
     }
     /**
      * Get API Key
-     * Retrieve a specific API key
+     * Retrieve API key metadata. The secret and its hash are not included.
      * @param id
      * @returns ApiKeyResponse API key retrieved successfully
      * @throws ApiError
@@ -115,7 +116,7 @@ export class ApiKeysService {
     }
     /**
      * Regenerate API Key
-     * Generate a new value for an existing API key
+     * Rotate an existing API key. The previous secret stops working immediately. The new secret is returned once.
      * @param id
      * @returns RegenerateApiKeyResponse API key regenerated successfully
      * @throws ApiError
@@ -124,7 +125,7 @@ export class ApiKeysService {
         id: string,
     ): CancelablePromise<RegenerateApiKeyResponse> {
         return this.httpRequest.request({
-            method: 'GET',
+            method: 'POST',
             url: '/api/api_key/{id}/regenerate',
             path: {
                 'id': id,

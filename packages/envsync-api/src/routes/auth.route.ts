@@ -5,6 +5,7 @@ import { resolver, validator as zValidator } from "hono-openapi/zod";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { AuthController } from "@/controllers/auth.controller";
 import {
+	approveSessionDeviceResponseSchema,
 	createOrganizationRequestSchema,
 	revokeSessionDeviceResponseSchema,
 	sessionDeviceListSchema,
@@ -127,6 +128,36 @@ app.get(
 		},
 	}),
 	AuthController.listSessionDevices,
+);
+
+app.post(
+	"/sessions/:deviceId/approve",
+	describeRoute({
+		operationId: "approveSessionDevice",
+		summary: "Approve a Device",
+		description:
+			"Mark a pending CLI device active for the current user. Available when device approval is on for the organization.",
+		tags: ["Authentication"],
+		responses: {
+			200: {
+				description: "Device approved",
+				content: {
+					"application/json": {
+						schema: resolver(approveSessionDeviceResponseSchema),
+					},
+				},
+			},
+			404: {
+				description: "Device not found",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	AuthController.approveSessionDevice,
 );
 
 app.delete(

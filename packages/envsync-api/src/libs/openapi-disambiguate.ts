@@ -85,6 +85,35 @@ export function disambiguateOpenApiOperationIds<T extends OpenApiDocument>(doc: 
 	return doc;
 }
 
+/**
+ * hono-openapi leaves JSON request bodies optional.
+ * These routes reject a missing body, so the document marks them required.
+ */
+const REQUIRED_REQUEST_BODIES = new Set(["setOwnPassword", "confirmMfa", "disableMfa"]);
+
+export function requireDocumentedRequestBodies<T extends OpenApiDocument>(doc: T): T {
+	const paths = doc.paths;
+	if (!paths) return doc;
+
+	for (const item of Object.values(paths)) {
+		if (!item || typeof item !== "object") continue;
+		for (const [method, raw] of Object.entries(item as OpenApiPathItem)) {
+			if (!HTTP_METHODS.has(method.toLowerCase())) continue;
+			if (!raw || typeof raw !== "object") continue;
+			const op = raw as OpenApiOperation & {
+				requestBody?: { required?: boolean; content?: unknown } | { $ref?: string };
+			};
+			if (!op.operationId || !REQUIRED_REQUEST_BODIES.has(op.operationId)) continue;
+			if (!op.requestBody || typeof op.requestBody !== "object" || !("content" in op.requestBody)) {
+				continue;
+			}
+			op.requestBody.required = true;
+		}
+	}
+
+	return doc;
+}
+
 /** Collect operationIds; returns duplicates map id → paths. */
 export function findDuplicateOperationIds(doc: OpenApiDocument): Map<string, string[]> {
 	const byId = new Map<string, string[]>();

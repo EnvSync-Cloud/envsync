@@ -1,7 +1,7 @@
 import { type Context } from "hono";
 
 import { UserService } from "@/services/user.service";
-import { OrgService } from "@/services/org.service";
+import { enforceBetaDevice, OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { EntitlementService } from "@/services/entitlement.service";
@@ -113,17 +113,52 @@ export class AuthController {
 		if (!directoryUserId) {
 			return c.json({ devices: [] }, 200);
 		}
+		const org = await OrgService.getOrg(c.get("org_id"));
+		const deviceApproval = enforceBetaDevice(org.metadata);
 		const devices = await SessionDeviceService.list(directoryUserId, c.get("dpop_jkt") ?? "");
-		return c.json(
-			{
-				devices: devices.map(device => ({
-					...device,
-					created_at: new Date(device.created_at).toISOString(),
-					last_used_at: new Date(device.last_used_at).toISOString(),
-				})),
-			},
-			200,
-		);
+		const listed = devices.map(device => {
+			const row = {
+				id: device.id,
+				label: device.label,
+				client_id: device.client_id,
+				created_at: new Date(device.created_at).toISOString(),
+				last_used_at: new Date(device.last_used_at).toISOString(),
+				current: device.current,
+			};
+			if (!deviceApproval) return row;
+			return { ...row, approval_status: device.approval_status };
+		});
+		if (!deviceApproval) {
+			return c.json({ devices: listed }, 200);
+		}
+		return c.json({ devices: listed, device_approval: true }, 200);
+	};
+
+	public static readonly approveSessionDevice = async (c: Context) => {
+		const directoryUserId = c.get("directory_user_id");
+		const deviceId = c.req.param("deviceId");
+		if (!directoryUserId || !deviceId) {
+			return c.json({ error: "Device not found", code: "NOT_FOUND" }, 404);
+		}
+
+		const org = await OrgService.getOrg(c.get("org_id"));
+		if (!enforceBetaDevice(org.metadata)) {
+			return c.json({ error: "Device not found", code: "NOT_FOUND" }, 404);
+		}
+
+		const approved = await SessionDeviceService.approve(directoryUserId, deviceId);
+		if (approved.changed) {
+			await AuditLogService.notifyAuditSystem({
+				action: "session_device_approved",
+				org_id: c.get("org_id"),
+				user_id: c.get("user_id"),
+				message: "Approved a device",
+				details: {
+					device_id: approved.id,
+				},
+			});
+		}
+		return c.json({ id: approved.id, approval_status: approved.approval_status }, 200);
 	};
 
 	public static readonly revokeSessionDevice = async (c: Context) => {

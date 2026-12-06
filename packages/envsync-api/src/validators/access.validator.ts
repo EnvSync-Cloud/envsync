@@ -41,6 +41,7 @@ export const cliLoginResponseSchema = z
 export const cliSessionResponseSchema = z
 	.object({
 		registered: z.literal(true),
+		pending: z.boolean().optional().openapi({ example: false }),
 	})
 	.openapi({ ref: "CliSessionResponse" });
 

@@ -30,7 +30,8 @@ import {
 	setLoginStateCookie,
 	setWebAuthCookies,
 } from "@/helpers/web-auth";
-import { UserService } from "@/services/user.service";
+import { MissingDirectoryMembershipError, UserService } from "@/services/user.service";
+import { cliDevicesRequireApproval, enforceBetaDevice, OrgService } from "@/services/org.service";
 import { SessionDeviceService } from "@/services/session-device.service";
 import { verifyJWTToken } from "@/helpers/jwt";
 import { AppError } from "@/libs/errors";
@@ -186,22 +187,32 @@ export class AccessController {
 		});
 
 		let userId: string | null = null;
+		let metadata: object | null = null;
 		try {
 			const user = await UserService.resolveActiveMembershipByIdpId(directoryUserId);
 			userId = user.id;
+			const org = await OrgService.getOrg(user.org_id);
+			metadata = org.metadata;
 		} catch (error) {
 			if (error instanceof AppError) throw error;
-			userId = null;
+			if (!(error instanceof MissingDirectoryMembershipError)) throw error;
 		}
 
-		await SessionDeviceService.touch({
-			directoryUserId,
-			userId,
-			clientId,
-			jkt,
-			label: defaultDeviceLabel(clientId, c.req.header("user-agent")),
-		});
+		const approvalStatus = cliDevicesRequireApproval(metadata) ? "pending" : "active";
+		const status = await SessionDeviceService.touch(
+			{
+				directoryUserId,
+				userId,
+				clientId,
+				jkt,
+				label: defaultDeviceLabel(clientId, c.req.header("user-agent")),
+			},
+			{ approvalStatus },
+		);
 
+		if (status === "pending" && enforceBetaDevice(metadata)) {
+			return c.json({ registered: true, pending: true }, 200);
+		}
 		return c.json({ registered: true }, 200);
 	};
 

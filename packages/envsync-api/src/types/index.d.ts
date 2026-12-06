@@ -84,7 +84,8 @@ type UserAuditActions =
 	| "mfa_enrollment_started"
 	| "mfa_enabled"
 	| "mfa_disabled"
-	| "session_device_revoked";
+	| "session_device_revoked"
+	| "session_device_approved";
 
 type ApiKeyAuditActions =
 	| "apikeys_viewed"

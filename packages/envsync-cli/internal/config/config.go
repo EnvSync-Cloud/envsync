@@ -29,6 +29,9 @@ type AuthConfig struct {
 	// before the device row was recorded. The next command records the device
 	// before using that access token.
 	DeviceRegistrationPending bool `json:"device_registration_pending,omitempty"`
+	// DeviceApprovalPending is true when the device row exists and is waiting.
+	// It is not a registration retry.
+	DeviceApprovalPending bool `json:"device_approval_pending,omitempty"`
 }
 
 type OTELConfig struct {

@@ -13,6 +13,14 @@ import type { Database } from "@/types/db";
 
 type UserMembershipRecord = Selectable<Database["users"]>;
 
+/** Directory identity with no org membership. Registration treats this as no policy, not as a failed read. */
+export class MissingDirectoryMembershipError extends Error {
+	constructor(authServiceId: string) {
+		super(`User not found for auth service id ${authServiceId}`);
+		this.name = "MissingDirectoryMembershipError";
+	}
+}
+
 export interface MembershipSummary {
 	user_id: string;
 	org_id: string;
@@ -359,7 +367,7 @@ export class UserService {
 		const users = await UserService.listUsersByIdpId(auth_service_id);
 
 		if (users.length === 0) {
-			throw new Error(`User not found for auth service id ${auth_service_id}`);
+			throw new MissingDirectoryMembershipError(auth_service_id);
 		}
 
 		if (requestedMembershipId) {
@@ -379,7 +387,7 @@ export class UserService {
 		const users = await UserService.listUsersByIdpId(auth_service_id);
 
 		if (users.length === 0) {
-			throw new Error(`User not found for auth service id ${auth_service_id}`);
+			throw new MissingDirectoryMembershipError(auth_service_id);
 		}
 
 		const membership = users.find(user => user.org_id === org_id);

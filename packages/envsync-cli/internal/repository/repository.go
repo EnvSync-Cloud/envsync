@@ -117,8 +117,26 @@ func resolveToken(cfg config.AppConfig, now time.Time) string {
 		return ""
 	}
 	if !tokenExpired(auth, now) {
+		if auth.DeviceApprovalPending {
+			err := RegisterDeviceSession(context.Background(), cfg.BackendURL, auth.AccessToken)
+			if err != nil {
+				return ""
+			}
+			auth.DeviceApprovalPending = false
+			auth.DeviceRegistrationPending = false
+			cfg.AuthConfig = auth
+			_ = cfg.WriteConfigFile()
+			return auth.AccessToken
+		}
 		if auth.DeviceRegistrationPending {
 			err := RegisterDeviceSession(context.Background(), cfg.BackendURL, auth.AccessToken)
+			if errors.Is(err, ErrDeviceApprovalPending) {
+				auth.DeviceRegistrationPending = false
+				auth.DeviceApprovalPending = true
+				cfg.AuthConfig = auth
+				_ = cfg.WriteConfigFile()
+				return ""
+			}
 			if err == nil || !registrationRetryable(err) {
 				auth.DeviceRegistrationPending = false
 				cfg.AuthConfig = auth
@@ -145,11 +163,19 @@ func resolveToken(cfg config.AppConfig, now time.Time) string {
 	// Store the rotated credentials before registration. A crash during the
 	// registration request must not drop a refresh token the provider already rotated.
 	fresh.DeviceRegistrationPending = true
+	fresh.DeviceApprovalPending = false
 	cfg.AuthConfig = fresh
 	// A failed write leaves any previous file intact. Registration still runs
 	// when the token endpoint has already returned new credentials.
 	_ = cfg.WriteConfigFile()
 	regErr := RegisterDeviceSession(context.Background(), cfg.BackendURL, fresh.AccessToken)
+	if errors.Is(regErr, ErrDeviceApprovalPending) {
+		fresh.DeviceRegistrationPending = false
+		fresh.DeviceApprovalPending = true
+		cfg.AuthConfig = fresh
+		_ = cfg.WriteConfigFile()
+		return ""
+	}
 	if regErr != nil && registrationRetryable(regErr) {
 		return auth.AccessToken
 	}

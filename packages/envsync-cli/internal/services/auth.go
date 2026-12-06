@@ -2,6 +2,7 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -90,10 +91,16 @@ func (s *auth) PollForToken(ctx context.Context, credentials *domain.LoginCreden
 
 // SaveToken persists the access token and the token endpoint details needed
 // for later refresh grants to configuration
+func IsDeviceApprovalPending(err error) bool {
+	return errors.Is(err, repository.ErrDeviceApprovalPending)
+}
+
 func (s *auth) SaveToken(token *domain.AccessToken, credentials *domain.LoginCredentials) error {
 	cfg := config.New()
-	if err := repository.RegisterDeviceSession(context.Background(), cfg.BackendURL, token.Token); err != nil {
-		return fmt.Errorf("failed to register device session: %w", err)
+	regErr := repository.RegisterDeviceSession(context.Background(), cfg.BackendURL, token.Token)
+	pending := IsDeviceApprovalPending(regErr)
+	if regErr != nil && !pending {
+		return fmt.Errorf("failed to register device session: %w", regErr)
 	}
 
 	cfg.AuthConfig.AccessToken = token.Token
@@ -102,9 +109,13 @@ func (s *auth) SaveToken(token *domain.AccessToken, credentials *domain.LoginCre
 	cfg.AuthConfig.ClientID = credentials.ClientId
 	cfg.AuthConfig.TokenURL = credentials.TokenUrl
 	cfg.AuthConfig.DeviceRegistrationPending = false
+	cfg.AuthConfig.DeviceApprovalPending = pending
 
 	if err := cfg.WriteConfigFile(); err != nil {
 		return fmt.Errorf("failed to save refresh/access token: %w", err)
+	}
+	if pending {
+		return repository.ErrDeviceApprovalPending
 	}
 
 	return nil
