@@ -11,7 +11,7 @@ import { AppError } from "@/libs/errors";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { config } from "@/utils/env";
 import { getActiveSpan } from "@/libs/telemetry";
-import { OrgService } from "@/services/org.service";
+import { enforceBetaDevice, OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
 import { SystemCertificateProvisioningService } from "@/services/system-certificate-provisioning.service";
 import { UserService } from "@/services/user.service";
@@ -210,6 +210,20 @@ export const authMiddleware = (): MiddlewareHandler => {
 					);
 				}
 
+				const [org, role] = await Promise.all([
+					OrgService.getOrg(user.org_id),
+					RoleService.getRole(user.role_id),
+				]);
+
+				if (
+					dpopClientId === config.ATRIUM_CLI_CLIENT_ID &&
+					dpopSub &&
+					dpopJkt &&
+					enforceBetaDevice(org.metadata)
+				) {
+					await SessionDeviceService.assertApproved(dpopSub, dpopJkt);
+				}
+
 				if (dpopJkt && dpopSub) {
 					try {
 						await SessionDeviceService.touch(
@@ -231,11 +245,6 @@ export const authMiddleware = (): MiddlewareHandler => {
 						);
 					}
 				}
-
-				const [org, role] = await Promise.all([
-					OrgService.getOrg(user.org_id),
-					RoleService.getRole(user.role_id),
-				]);
 
 				ctx.set("user_id", user.id);
 				ctx.set("directory_user_id", access_info.auth_service_id ?? access_info.user_id);

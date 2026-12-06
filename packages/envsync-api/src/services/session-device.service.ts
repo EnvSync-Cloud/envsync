@@ -15,6 +15,7 @@ export type SessionDeviceRecord = {
 	created_at: Date;
 	last_used_at: Date;
 	revoked_at: Date | null;
+	approval_status: string;
 };
 
 function isUniqueViolation(error: unknown) {
@@ -36,6 +37,14 @@ function unknownDevice() {
 
 function revokedDevice() {
 	return new AppError("This device was signed out. Sign in again.", 401, "DPOP_REVOKED");
+}
+
+function pendingDevice() {
+	return new AppError("This device is waiting for approval.", 401, "DPOP_DEVICE_PENDING");
+}
+
+function approvalStatus(value: string | null | undefined): "active" | "pending" {
+	return value === "pending" ? "pending" : "active";
 }
 
 export class SessionDeviceService {
@@ -68,6 +77,28 @@ export class SessionDeviceService {
 		throw unknownDevice();
 	}
 
+	/** Flag-on CLI calls. A pending row is rejected. Missing rows are not created here. */
+	static async assertApproved(directoryUserId: string, jkt: string) {
+		if (!directoryUserId || !jkt) {
+			throw unknownDevice();
+		}
+
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("session_devices")
+			.select(["id", "approval_status"])
+			.where("directory_user_id", "=", directoryUserId)
+			.where("jkt", "=", jkt)
+			.where("revoked_at", "is", null)
+			.executeTakeFirst();
+		if (!row) {
+			throw unknownDevice();
+		}
+		if (approvalStatus(row.approval_status) !== "active") {
+			throw pendingDevice();
+		}
+	}
+
 	/**
 	 * Records a device seen with a session.
 	 * Issuance passes `createIfMissing` (the default) so the row exists before later requests.
@@ -81,22 +112,25 @@ export class SessionDeviceService {
 			jkt: string;
 			label: string;
 		},
-		options?: { createIfMissing?: boolean },
-	): Promise<void> {
-		if (!input.directoryUserId || !input.jkt) return;
+		options?: { createIfMissing?: boolean; approvalStatus?: "active" | "pending" },
+	): Promise<"active" | "pending"> {
+		if (!input.directoryUserId || !input.jkt) return "active";
 		const createIfMissing = options?.createIfMissing !== false;
+		const insertedStatus = options?.approvalStatus === "pending" ? "pending" : "active";
 		const db = await DB.getInstance();
 		const now = new Date();
 		const active = await db
 			.selectFrom("session_devices")
-			.select(["id", "last_used_at"])
+			.select(["id", "last_used_at", "approval_status"])
 			.where("directory_user_id", "=", input.directoryUserId)
 			.where("jkt", "=", input.jkt)
 			.where("revoked_at", "is", null)
 			.executeTakeFirst();
 
 		if (active) {
-			if (now.getTime() - new Date(active.last_used_at).getTime() < touchIntervalMs) return;
+			if (now.getTime() - new Date(active.last_used_at).getTime() < touchIntervalMs) {
+				return approvalStatus(active.approval_status);
+			}
 			await db
 				.updateTable("session_devices")
 				.set({
@@ -105,7 +139,7 @@ export class SessionDeviceService {
 				})
 				.where("id", "=", active.id)
 				.execute();
-			return;
+			return approvalStatus(active.approval_status);
 		}
 
 		const revoked = await db
@@ -119,7 +153,7 @@ export class SessionDeviceService {
 			throw revokedDevice();
 		}
 
-		if (!createIfMissing) return;
+		if (!createIfMissing) return "active";
 
 		try {
 			await db
@@ -134,18 +168,29 @@ export class SessionDeviceService {
 					created_at: now,
 					last_used_at: now,
 					revoked_at: null,
+					approval_status: insertedStatus,
 				})
 				.execute();
+			return insertedStatus;
 		} catch (error) {
 			if (!isUniqueViolation(error)) throw error;
 		}
+
+		const raced = await db
+			.selectFrom("session_devices")
+			.select(["approval_status"])
+			.where("directory_user_id", "=", input.directoryUserId)
+			.where("jkt", "=", input.jkt)
+			.where("revoked_at", "is", null)
+			.executeTakeFirst();
+		return approvalStatus(raced?.approval_status);
 	}
 
 	static async list(directoryUserId: string, currentJkt = "") {
 		const db = await DB.getInstance();
 		const rows = await db
 			.selectFrom("session_devices")
-			.select(["id", "label", "client_id", "jkt", "created_at", "last_used_at"])
+			.select(["id", "label", "client_id", "jkt", "created_at", "last_used_at", "approval_status"])
 			.where("directory_user_id", "=", directoryUserId)
 			.where("revoked_at", "is", null)
 			.orderBy("last_used_at", "desc")
@@ -158,7 +203,30 @@ export class SessionDeviceService {
 			created_at: row.created_at,
 			last_used_at: row.last_used_at,
 			current: currentJkt !== "" && row.jkt === currentJkt,
+			approval_status: approvalStatus(row.approval_status),
 		}));
+	}
+
+	static async approve(directoryUserId: string, deviceId: string) {
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("session_devices")
+			.select(["id", "revoked_at"])
+			.where("id", "=", deviceId)
+			.where("directory_user_id", "=", directoryUserId)
+			.executeTakeFirst();
+		if (!row || row.revoked_at) {
+			throw new AppError("Device not found", 404, "NOT_FOUND");
+		}
+
+		await db
+			.updateTable("session_devices")
+			.set({ approval_status: "active" })
+			.where("id", "=", row.id)
+			.where("revoked_at", "is", null)
+			.execute();
+
+		return { id: row.id, approval_status: "active" as const };
 	}
 
 	static async revoke(directoryUserId: string, deviceId: string, currentJkt = "") {

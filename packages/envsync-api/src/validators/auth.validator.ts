@@ -93,14 +93,23 @@ export const sessionDeviceSchema = z
 		created_at: z.string().openapi({ example: "2026-01-01T00:00:00.000Z" }),
 		last_used_at: z.string().openapi({ example: "2026-01-01T00:00:00.000Z" }),
 		current: z.boolean().openapi({ example: true }),
+		approval_status: z.enum(["active", "pending"]).optional().openapi({ example: "active" }),
 	})
 	.openapi({ ref: "SessionDevice" });
 
 export const sessionDeviceListSchema = z
 	.object({
 		devices: z.array(sessionDeviceSchema),
+		device_approval: z.boolean().optional().openapi({ example: false }),
 	})
 	.openapi({ ref: "SessionDeviceList" });
+
+export const approveSessionDeviceResponseSchema = z
+	.object({
+		id: z.string().openapi({ example: "6d9f0b1e-1c2a-4d3e-9f00-a1b2c3d4e5f6" }),
+		approval_status: z.literal("active").openapi({ example: "active" }),
+	})
+	.openapi({ ref: "ApproveSessionDeviceResponse" });
 
 export const revokeSessionDeviceResponseSchema = z
 	.object({
