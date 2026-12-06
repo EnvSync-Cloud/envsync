@@ -102,6 +102,46 @@
           "error"
         ]
       },
+      "CliSessionResponse": {
+        "type": "object",
+        "properties": {
+          "registered": {
+            "type": "boolean",
+            "const": true
+          },
+          "pending": {
+            "type": "boolean",
+            "example": false
+          }
+        },
+        "required": [
+          "registered"
+        ]
+      },
+      "WebSessionResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "example": "Web login completed."
+          },
+          "access_token": {
+            "type": "string",
+            "example": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9..."
+          },
+          "expires_in": {
+            "type": "number",
+            "example": 3600
+          },
+          "token_type": {
+            "type": "string",
+            "example": "DPoP"
+          }
+        },
+        "required": [
+          "access_token"
+        ]
+      },
       "LogoutUrlResponse": {
         "type": "object",
         "properties": {
@@ -513,9 +553,13 @@
             "type": "boolean",
             "example": true
           },
-          "key": {
-            "type": "string",
-            "example": "eVs_xxxxx"
+          "key_hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "eVs_ab12…",
+            "description": "Non-secret prefix used to recognize the key. Not the secret and not the hash."
           },
           "created_at": {
             "type": "string",
@@ -539,10 +583,27 @@
           "org_id",
           "description",
           "is_active",
-          "key",
+          "key_hint",
           "created_at",
           "updated_at",
           "last_used_at"
+        ]
+      },
+      "CreateApiKeyResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiKeyResponse"
+          }
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "example": "eVs_xxxxx",
+            "description": "Full API key. Returned only once, when the key is created."
+          }
+        },
+        "required": [
+          "key"
         ]
       },
       "CreateApiKeyRequest": {
@@ -1032,6 +1093,104 @@
           "is_master",
           "created_at",
           "updated_at"
+        ]
+      },
+      "SessionDeviceList": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionDevice"
+            }
+          },
+          "device_approval": {
+            "type": "boolean",
+            "example": false
+          }
+        },
+        "required": [
+          "devices"
+        ]
+      },
+      "SessionDevice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "6d9f0b1e-1c2a-4d3e-9f00-a1b2c3d4e5f6"
+          },
+          "label": {
+            "type": "string",
+            "example": "Chrome on macOS"
+          },
+          "client_id": {
+            "type": "string",
+            "example": "envsync-web"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-01-01T00:00:00.000Z"
+          },
+          "last_used_at": {
+            "type": "string",
+            "example": "2026-01-01T00:00:00.000Z"
+          },
+          "current": {
+            "type": "boolean",
+            "example": true
+          },
+          "approval_status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending"
+            ],
+            "example": "active"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "client_id",
+          "created_at",
+          "last_used_at",
+          "current"
+        ]
+      },
+      "ApproveSessionDeviceResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "6d9f0b1e-1c2a-4d3e-9f00-a1b2c3d4e5f6"
+          },
+          "approval_status": {
+            "type": "string",
+            "const": "active",
+            "example": "active"
+          }
+        },
+        "required": [
+          "id",
+          "approval_status"
+        ]
+      },
+      "RevokeSessionDeviceResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "6d9f0b1e-1c2a-4d3e-9f00-a1b2c3d4e5f6"
+          },
+          "current": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "id",
+          "current"
         ]
       },
       "EnvTypesResponse": {
@@ -3760,6 +3919,147 @@
           "error"
         ]
       },
+      "AccountSecurityResponse": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "example": "Ada"
+          },
+          "last_name": {
+            "type": "string",
+            "example": "Lovelace"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "ada@example.com"
+          },
+          "has_password": {
+            "type": "boolean",
+            "example": true
+          },
+          "mfa_enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "sign_in_methods": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "example": "password"
+                },
+                "name": {
+                  "type": "string",
+                  "example": "Password"
+                },
+                "linked": {
+                  "type": "boolean",
+                  "example": true
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "linked"
+              ]
+            },
+            "example": [
+              {
+                "id": "password",
+                "name": "Password",
+                "linked": true
+              }
+            ]
+          }
+        },
+        "required": [
+          "first_name",
+          "last_name",
+          "email",
+          "has_password",
+          "mfa_enabled",
+          "sign_in_methods"
+        ]
+      },
+      "AccountMessageResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "example": "Password set."
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "SetOwnPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "example": "a-new-password"
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
+      "MfaSetupResponse": {
+        "type": "object",
+        "properties": {
+          "otpauth_url": {
+            "type": "string",
+            "example": "otpauth://totp/EnvSync:ada?secret=ABC&issuer=EnvSync"
+          },
+          "qr_image": {
+            "type": "string",
+            "example": "data:image/png;base64,..."
+          },
+          "secret": {
+            "type": "string",
+            "example": "ABC"
+          }
+        },
+        "required": [
+          "otpauth_url",
+          "qr_image",
+          "secret"
+        ]
+      },
+      "ConfirmMfaRequest": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6,8}$",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "DisableMfaRequest": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "example": "current-password"
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
       "UsersResponse": {
         "type": "array",
         "items": {
@@ -3836,6 +4136,14 @@
           "full_name": {
             "type": "string",
             "example": "John Smith"
+          },
+          "first_name": {
+            "type": "string",
+            "example": "John"
+          },
+          "last_name": {
+            "type": "string",
+            "example": "Smith"
           },
           "profile_picture_url": {
             "type": "string",
@@ -7221,7 +7529,6 @@
           "id",
           "org_id",
           "key",
-          "value",
           "metadata",
           "created_at",
           "updated_at"
@@ -7801,7 +8108,7 @@
             "example": [
               "repo:myorg/myrepo:*"
             ],
-            "description": "Subject patterns to allow (glob matching). Empty = allow all subjects from this issuer."
+            "description": "Subject patterns to allow. Only * is a wildcard; every other character is literal. An empty list rejects every token from this issuer."
           }
         },
         "required": [
@@ -9521,6 +9828,39 @@
         "description": "Generate authentication URL for CLI login"
       }
     },
+    "/api/access/cli/session": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "CLI device registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "DPoP proof or session token was not accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "registerCliSession",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [],
+        "summary": "Register CLI Session Device",
+        "description": "Record the CLI device for a DPoP-bound access token before later session requests. The proof is signed for this request and must match the token."
+      }
+    },
     "/api/access/web": {
       "get": {
         "responses": {
@@ -9587,6 +9927,82 @@
         ],
         "summary": "Web Login Callback",
         "description": "Handle web login callback from Atrium"
+      }
+    },
+    "/api/access/web/exchange": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Browser session created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid login state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "DPoP proof or code exchange failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "exchangeWebLogin",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [],
+        "summary": "Exchange Web Login Code",
+        "description": "Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie."
+      }
+    },
+    "/api/access/web/refresh": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Access token refreshed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "refreshWebSession",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [],
+        "summary": "Refresh Web Session",
+        "description": "Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint."
       }
     },
     "/api/access/web/logout": {
@@ -9909,7 +10325,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiKeyResponse"
+                  "$ref": "#/components/schemas/CreateApiKeyResponse"
                 }
               }
             }
@@ -9931,7 +10347,7 @@
         ],
         "parameters": [],
         "summary": "Create API Key",
-        "description": "Create a new API key for the organization",
+        "description": "Create a new API key for the organization. The full key is returned only in this response.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9971,7 +10387,7 @@
         ],
         "parameters": [],
         "summary": "Get All API Keys",
-        "description": "Retrieve all API keys for the organization"
+        "description": "Retrieve API key metadata for the organization. Secrets and hashes are not included."
       }
     },
     "/api/api_key/{id}": {
@@ -10013,7 +10429,7 @@
           }
         ],
         "summary": "Get API Key",
-        "description": "Retrieve a specific API key"
+        "description": "Retrieve API key metadata. The secret and its hash are not included."
       },
       "put": {
         "responses": {
@@ -10106,7 +10522,7 @@
       }
     },
     "/api/api_key/{id}/regenerate": {
-      "get": {
+      "post": {
         "responses": {
           "200": {
             "description": "API key regenerated successfully",
@@ -10144,7 +10560,7 @@
           }
         ],
         "summary": "Regenerate API Key",
-        "description": "Generate a new value for an existing API key"
+        "description": "Rotate an existing API key. The previous secret stops working immediately. The new secret is returned once."
       }
     },
     "/api/audit_log": {
@@ -10378,6 +10794,113 @@
             }
           }
         }
+      }
+    },
+    "/api/auth/sessions": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Signed-in devices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDeviceList"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listSessionDevices",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [],
+        "summary": "List Signed-in Devices",
+        "description": "List browser and CLI sessions bound to the current user. The access token's device key is marked current."
+      }
+    },
+    "/api/auth/sessions/{deviceId}/approve": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Device approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveSessionDeviceResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "approveSessionDevice",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "deviceId",
+            "required": true
+          }
+        ],
+        "summary": "Approve a Device",
+        "description": "Mark a pending CLI device active for the current user. Available when device approval is on for the organization."
+      }
+    },
+    "/api/auth/sessions/{deviceId}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Device signed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeSessionDeviceResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "revokeSessionDevice",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "deviceId",
+            "required": true
+          }
+        ],
+        "summary": "Sign Out a Device",
+        "description": "Reject further API calls from a device key. Signing out this browser also clears its refresh cookie."
       }
     },
     "/api/auth/switch-org": {
@@ -13158,6 +13681,145 @@
         }
       }
     },
+    "/api/user/me/security": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Account security",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSecurityResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getAccountSecurity",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Get the current account's sign-in settings",
+        "description": "Name parts, whether a password is set, authenticator status, and linked sign-in methods."
+      }
+    },
+    "/api/user/me/password": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Password set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "setOwnPassword",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Set a password when the account does not have one",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetOwnPasswordRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/user/me/mfa/setup": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Enrollment started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaSetupResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "setupMfa",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Start authenticator enrollment",
+        "description": "Returns a one-time otpauth URL, QR image, and secret. The secret is not stored in the audit log."
+      }
+    },
+    "/api/user/me/mfa/confirm": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Authenticator enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "confirmMfa",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Confirm authenticator enrollment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmMfaRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/user/me/mfa/disable": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Authenticator disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "disableMfa",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Turn off the authenticator",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisableMfaRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/user": {
       "get": {
         "responses": {
@@ -13411,8 +14073,8 @@
             "required": true
           }
         ],
-        "summary": "Update User Password",
-        "description": "Update a user's password (Admin only)"
+        "summary": "Email a password reset",
+        "description": "Emails a reset link. The account owner can reset their own password. Managing another user requires can_manage_users."
       }
     },
     "/api/team": {
@@ -16324,7 +16986,7 @@
           }
         ],
         "summary": "Provision a Hosted organization (SuperAdmin)",
-        "description": "Hosted platform API. existing_identity attaches a new org to a membership. fresh_tenant creates Atrium user + org. Source is hosted_ops; per-user org caps are skipped.",
+        "description": "Hosted platform API. existing_identity attaches a new org to a membership. fresh_tenant creates an Atrium user and org. Source is hosted_ops; per-user org caps are skipped.",
         "requestBody": {
           "content": {
             "application/json": {

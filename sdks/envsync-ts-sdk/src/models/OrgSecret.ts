@@ -6,7 +6,7 @@ export type OrgSecret = {
     id: string;
     org_id: string;
     key: string;
-    value: string;
+    value?: string;
     description?: string | null;
     metadata: Record<string, any>;
     created_at: string;

@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { ApproveSessionDeviceResponse } from '../models/ApproveSessionDeviceResponse';
+import type { RevokeSessionDeviceResponse } from '../models/RevokeSessionDeviceResponse';
+import type { SessionDeviceList } from '../models/SessionDeviceList';
 import type { WhoAmIResponse } from '../models/WhoAmIResponse';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
@@ -44,6 +47,60 @@ export class AuthenticationService {
                 401: `Cookie session required`,
                 403: `Not allowed on this deployment (e.g. self-host)`,
                 409: `Organization slug conflict or org limit reached`,
+            },
+        });
+    }
+    /**
+     * List Signed-in Devices
+     * List browser and CLI sessions bound to the current user. The access token's device key is marked current.
+     * @returns SessionDeviceList Signed-in devices
+     * @throws ApiError
+     */
+    public listSessionDevices(): CancelablePromise<SessionDeviceList> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/auth/sessions',
+        });
+    }
+    /**
+     * Approve a Device
+     * Mark a pending CLI device active for the current user. Available when device approval is on for the organization.
+     * @param deviceId
+     * @returns ApproveSessionDeviceResponse Device approved
+     * @throws ApiError
+     */
+    public approveSessionDevice(
+        deviceId: string,
+    ): CancelablePromise<ApproveSessionDeviceResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/auth/sessions/{deviceId}/approve',
+            path: {
+                'deviceId': deviceId,
+            },
+            errors: {
+                404: `Device not found`,
+            },
+        });
+    }
+    /**
+     * Sign Out a Device
+     * Reject further API calls from a device key. Signing out this browser also clears its refresh cookie.
+     * @param deviceId
+     * @returns RevokeSessionDeviceResponse Device signed out
+     * @throws ApiError
+     */
+    public revokeSessionDevice(
+        deviceId: string,
+    ): CancelablePromise<RevokeSessionDeviceResponse> {
+        return this.httpRequest.request({
+            method: 'DELETE',
+            url: '/api/auth/sessions/{deviceId}',
+            path: {
+                'deviceId': deviceId,
+            },
+            errors: {
+                404: `Device not found`,
             },
         });
     }
