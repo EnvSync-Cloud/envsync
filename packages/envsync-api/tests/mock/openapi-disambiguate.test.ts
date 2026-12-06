@@ -56,5 +56,12 @@ describe("OpenAPI operationId disambiguation", () => {
 		expect(paths.some(p => p.startsWith("/api/") && !p.startsWith(MANAGE_API_PREFIX))).toBe(
 			true,
 		);
+		expect(paths).toContain("/api/auth/sessions/{deviceId}/approve");
+		expect(paths).toContain(`${MANAGE_API_PREFIX}/license/status`);
+		const schemas = (
+			spec.components as { schemas?: Record<string, { properties?: Record<string, unknown> }> }
+		)?.schemas;
+		expect(schemas?.SessionDevice?.properties).toHaveProperty("approval_status");
+		expect(schemas?.SessionDeviceList?.properties).toHaveProperty("device_approval");
 	});
 });

@@ -7,7 +7,7 @@ import { cors } from "hono/cors";
 import { logger } from "hono/logger";
 import { poweredBy } from "hono/powered-by";
 import { prettyJSON } from "hono/pretty-json";
-import { generateSpecs } from "hono-openapi";
+import { generateSpecs, uniqueSymbol } from "hono-openapi";
 import {
 	disambiguateOpenApiOperationIds,
 	type OpenApiDocument,
@@ -55,6 +55,34 @@ function enterpriseManageOpenApiTags() {
 		name,
 		description: ENTERPRISE_MANAGE_TAG_DESCRIPTION,
 	}));
+}
+
+const COMPOSED_HANDLER = "__COMPOSED_HANDLER";
+
+/**
+ * Hono wraps each handler when a mounted sub-app sets its own onError.
+ * That wrapper drops the symbol describeRoute stored on the original handler,
+ * so generateSpecs skips the route. Copy the symbol back before building the document.
+ */
+function restoreWrappedOpenApiHandlers(app: Hono): void {
+	for (const route of app.routes) {
+		const wrapped = route.handler as unknown as Record<string | symbol, unknown>;
+		let current: unknown = wrapped[COMPOSED_HANDLER];
+		const seen = new Set<unknown>();
+		while (typeof current === "function" && !seen.has(current)) {
+			seen.add(current);
+			const next = (current as Record<string, unknown>)[COMPOSED_HANDLER];
+			if (typeof next !== "function") break;
+			current = next;
+		}
+		if (
+			typeof current === "function" &&
+			uniqueSymbol in current &&
+			!(uniqueSymbol in wrapped)
+		) {
+			wrapped[uniqueSymbol] = (current as Record<symbol, unknown>)[uniqueSymbol];
+		}
+	}
 }
 
 function isHttpException(err: unknown): err is { getResponse: () => Response } {
@@ -329,6 +357,8 @@ export async function createApiApp(surface: ApiSurface) {
 		app.route("/api/saml", publicSamlRouter);
 		app.route("/api/acme", publicAcmeRouter);
 	}
+
+	restoreWrappedOpenApiHandlers(app);
 
 	const openApiDocumentation = {
 		info: {
