@@ -29,6 +29,11 @@ export function cliDevicesRequireApproval(metadata: object | null | undefined) {
 	return orgMetadataEnabled(metadata, "cli_devices_require_approval");
 }
 
+/** Tenant flag `agent DCR registration`. Unset and false keep registration closed. */
+export function agentDcrRegistrationEnabled(metadata: object | null | undefined) {
+	return orgMetadataEnabled(metadata, "agent_dcr_registration");
+}
+
 export class OrgService {
 	public static createOrg = async (data: {
 		name: string;
