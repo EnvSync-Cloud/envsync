@@ -34,6 +34,8 @@ const TABLES_IN_ORDER = [
 	"audit_log",
 	"api_keys",
 	"service_tokens",
+	"token_vault_reference",
+	"token_vault_attachment",
 	"session_devices",
 	"org_certificates",
 	"gpg_keys",
@@ -65,6 +67,8 @@ const DEFAULT_ROLES = [
 		have_audit_access: true,
 		is_admin: true,
 		is_master: true,
+		toggle_token_vault: true,
+		configure_token_vault: true,
 		color: "#FF5733",
 	},
 	{
@@ -79,6 +83,8 @@ const DEFAULT_ROLES = [
 		have_audit_access: false,
 		is_admin: false,
 		is_master: false,
+		toggle_token_vault: false,
+		configure_token_vault: false,
 		color: "#33FF57",
 	},
 	{
@@ -93,6 +99,8 @@ const DEFAULT_ROLES = [
 		have_audit_access: true,
 		is_admin: false,
 		is_master: false,
+		toggle_token_vault: false,
+		configure_token_vault: true,
 		color: "#3357FF",
 	},
 	{
@@ -107,6 +115,8 @@ const DEFAULT_ROLES = [
 		have_audit_access: false,
 		is_admin: false,
 		is_master: false,
+		toggle_token_vault: false,
+		configure_token_vault: false,
 		color: "#572F13",
 	},
 	{
@@ -121,6 +131,8 @@ const DEFAULT_ROLES = [
 		have_audit_access: false,
 		is_admin: false,
 		is_master: false,
+		toggle_token_vault: false,
+		configure_token_vault: false,
 		color: "#FF33A1",
 	},
 ] as const;
