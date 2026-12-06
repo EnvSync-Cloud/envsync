@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MonitorSmartphone } from "lucide-react";
 
 import { apiRequest, isReloginError, redirectToLogin } from "@/api";
@@ -13,6 +13,9 @@ import { useAuthContext } from "@/contexts/auth";
 import { deleteDeviceKey } from "@/lib/dpop-session";
 
 import {
+  beginDeviceAction,
+  endDeviceAction,
+  type DeviceAction,
   type SessionDeviceListBody,
   type SessionDeviceView,
 } from "./device-approval";
@@ -23,10 +26,8 @@ export function SignedInDevicesCard() {
   const [devices, setDevices] = useState<SessionDeviceView[] | null>(null);
   const [deviceApproval, setDeviceApproval] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pending, setPending] = useState<{
-    id: string;
-    action: "approve" | "revoke";
-  } | null>(null);
+  const [pending, setPending] = useState<Record<string, DeviceAction>>({});
+  const inFlight = useRef(new Set<string>());
 
   useEffect(() => {
     if (user && user.auth_type !== "jwt") return;
@@ -55,65 +56,71 @@ export function SignedInDevicesCard() {
     };
   }, [user]);
 
-  const approve = async (device: SessionDeviceView) => {
-    setPending({ id: device.id, action: "approve" });
+  const runDeviceAction = async (
+    device: SessionDeviceView,
+    action: DeviceAction,
+    work: () => Promise<void>,
+    fallback: string,
+  ) => {
+    if (inFlight.current.has(device.id)) return;
+    inFlight.current.add(device.id);
+    setPending((current) => beginDeviceAction(current, device.id, action) ?? current);
     setError(null);
     try {
-      await apiRequest<{ id: string; approval_status: "active" }>(
-        `/api/auth/sessions/${device.id}/approve`,
-        { method: "POST" },
-      );
-      setDevices(
-        (current) =>
-          current?.map((item) =>
-            item.id === device.id ? { ...item, approval_status: "active" } : item,
-          ) ?? [],
-      );
+      await work();
     } catch (cause) {
       if (isReloginError(cause)) {
         await redirectToLogin(cause);
         return;
       }
-      setError(
-        cause instanceof Error ? cause.message : "Could not approve that device.",
-      );
+      setError(cause instanceof Error ? cause.message : fallback);
     } finally {
-      setPending(null);
+      inFlight.current.delete(device.id);
+      setPending((current) => endDeviceAction(current, device.id));
     }
   };
 
-  const revoke = async (device: SessionDeviceView) => {
-    setPending({ id: device.id, action: "revoke" });
-    setError(null);
-    try {
-      const result = await apiRequest<{ id: string; current: boolean }>(
-        `/api/auth/sessions/${device.id}`,
-        {
-          method: "DELETE",
-        },
-      );
-      if (result.current || device.current) {
-        await deleteDeviceKey();
-        window.location.assign("/login");
-        return;
-      }
-      setDevices(
-        (current) => current?.filter((item) => item.id !== device.id) ?? [],
-      );
-    } catch (cause) {
-      if (isReloginError(cause)) {
-        await redirectToLogin(cause);
-        return;
-      }
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not sign out that device.",
-      );
-    } finally {
-      setPending(null);
-    }
-  };
+  const approve = (device: SessionDeviceView) =>
+    runDeviceAction(
+      device,
+      "approve",
+      async () => {
+        await apiRequest<{ id: string; approval_status: "active" }>(
+          `/api/auth/sessions/${device.id}/approve`,
+          { method: "POST" },
+        );
+        setDevices(
+          (current) =>
+            current?.map((item) =>
+              item.id === device.id ? { ...item, approval_status: "active" } : item,
+            ) ?? [],
+        );
+      },
+      "Could not approve that device.",
+    );
+
+  const revoke = (device: SessionDeviceView) =>
+    runDeviceAction(
+      device,
+      "revoke",
+      async () => {
+        const result = await apiRequest<{ id: string; current: boolean }>(
+          `/api/auth/sessions/${device.id}`,
+          {
+            method: "DELETE",
+          },
+        );
+        if (result.current || device.current) {
+          await deleteDeviceKey();
+          window.location.assign("/login");
+          return;
+        }
+        setDevices(
+          (current) => current?.filter((item) => item.id !== device.id) ?? [],
+        );
+      },
+      "Could not sign out that device.",
+    );
 
   if (user && user.auth_type !== "jwt") return null;
 
@@ -148,7 +155,7 @@ export function SignedInDevicesCard() {
             key={device.id}
             device={device}
             deviceApproval={deviceApproval}
-            pendingAction={pending?.id === device.id ? pending.action : null}
+            pendingAction={pending[device.id] ?? null}
             onApprove={() => void approve(device)}
             onRevoke={() => void revoke(device)}
           />

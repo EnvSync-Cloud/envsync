@@ -2,7 +2,12 @@ import { describe, expect, test } from "bun:test";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
-import { showDeviceApprove, type SessionDeviceView } from "./device-approval";
+import {
+  beginDeviceAction,
+  endDeviceAction,
+  showDeviceApprove,
+  type SessionDeviceView,
+} from "./device-approval";
 import { SignedInDeviceRow } from "./device-row";
 
 const pendingDevice: SessionDeviceView = {
@@ -57,5 +62,31 @@ describe("device approval on the signed-in devices card", () => {
     expect(active).not.toContain('data-testid="approve-device"');
     expect(active).not.toContain("Waiting for approval");
     expect(active).toContain('data-testid="revoke-device"');
+  });
+
+  test("one device action does not clear another device", () => {
+    const started = beginDeviceAction({}, "device-a", "approve");
+    expect(started).toEqual({ "device-a": "approve" });
+    const both = beginDeviceAction(started ?? {}, "device-b", "revoke");
+    expect(both).toEqual({ "device-a": "approve", "device-b": "revoke" });
+    expect(beginDeviceAction(both ?? {}, "device-a", "approve")).toBeNull();
+    expect(endDeviceAction(both ?? {}, "device-a")).toEqual({ "device-b": "revoke" });
+    expect(endDeviceAction({ "device-b": "revoke" }, "device-a")).toEqual({
+      "device-b": "revoke",
+    });
+  });
+
+  test("a pending action disables that row until it finishes", () => {
+    const html = renderToStaticMarkup(
+      createElement(SignedInDeviceRow, {
+        device: pendingDevice,
+        deviceApproval: true,
+        pendingAction: "approve",
+        onApprove: () => {},
+        onRevoke: () => {},
+      }),
+    );
+    expect(html).toContain("Approving…");
+    expect(html.match(/disabled=""/g)?.length).toBe(2);
   });
 });
