@@ -333,7 +333,8 @@ export const WEBHOOK_EVENT_CATEGORIES = [
           { value: "user_role_updated", label: "User Role Updated" },
           { value: "user_updated", label: "User Updated" },
           { value: "password_update_requested", label: "Password Update Requested" },
-          { value: "session_device_revoked", label: "Device Signed Out" }
+          { value: "session_device_revoked", label: "Device Signed Out" },
+          { value: "session_device_approved", label: "Device Approved" }
         ]
       },
       {
@@ -360,7 +361,8 @@ export const WEBHOOK_EVENT_CATEGORIES = [
       { value: "user_role_updated", label: "User Role Updated" },
       { value: "user_updated", label: "User Updated" },
       { value: "password_update_requested", label: "Password Update Requested" },
-      { value: "session_device_revoked", label: "Device Signed Out" }
+      { value: "session_device_revoked", label: "Device Signed Out" },
+      { value: "session_device_approved", label: "Device Approved" }
     ]
   },
   {
