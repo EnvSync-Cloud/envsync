@@ -14,6 +14,32 @@ export function tokenVaultProcessEnabled(env: NodeJS.ProcessEnv = process.env): 
 	return raw === "on" || raw === "true" || raw === "1";
 }
 
+export const TOKEN_VAULT_OAUTH_SCOPE = "token_vault";
+
+export type TokenVaultScopeGrant = {
+	/** null means the token carried no scope claim. An empty array is an explicit empty list. */
+	scopes: string[] | null;
+	consentSelected: boolean;
+};
+
+/**
+ * Session lockout flag. Unset stays off, same on/true/1 values as TOKEN_VAULT.
+ * Off: a missing scope claim, and an explicit scope list without the consent marker, still reach the tools.
+ * On: every session needs token_vault.
+ * A token from the consent screen sets consentSelected even when token_vault was left unchecked, so those tools stay hidden while this flag is off.
+ */
+export function tokenVaultRequireScope(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = env.TOKEN_VAULT_REQUIRE_SCOPE?.trim().toLowerCase() ?? "";
+	return raw === "on" || raw === "true" || raw === "1";
+}
+
+export function tokenVaultScopeAllowsTools(grant: TokenVaultScopeGrant, env: NodeJS.ProcessEnv = process.env): boolean {
+	if (grant.scopes?.includes(TOKEN_VAULT_OAUTH_SCOPE)) return true;
+	if (tokenVaultRequireScope(env)) return false;
+	if (grant.scopes == null) return true;
+	return !grant.consentSelected;
+}
+
 export const TOKEN_VAULT_RESOURCE_TEXT = `EnvSync Token Vault piped execution
 
 The model supplies only an opaque reference id. Pass a reference, not a value.

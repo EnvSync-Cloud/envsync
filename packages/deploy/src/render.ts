@@ -188,6 +188,7 @@ function domainMap(rootDomain: string) {
 		landing: rootDomain,
 		app: `app.${rootDomain}`,
 		api: `api.${rootDomain}`,
+		mcp: `mcp.${rootDomain}`,
 		auth: `auth.${rootDomain}`,
 		obs: `obs.${rootDomain}`,
 		track: `t.${rootDomain}`,
@@ -221,7 +222,7 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 	return publicHttpsOriginVariants(config, host).map(origin => `${origin}${urlPath}`);
 }
 
-export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.17";
+export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.18";
 export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.16";
 
 /** Pinned Postgres patch tag. Shared by every Postgres service and CLI helper. */
@@ -457,6 +458,8 @@ export function buildRuntimeEnv(
 		OPENFGA_MODEL_ID: generated.openfga.model_id,
 		OPENFGA_DB_PASSWORD: generated.secrets.openfga_db_password,
 		API_URL: publicHttpsUrl(config, hosts.api),
+		// API-host aliases. The MCP process ignores this and always serves the root host.
+		MCP_API_ALIASES: "true",
 		SAML_SESSION_SECRET: generated.secrets.saml_session_secret,
 		MANAGEMENT_API_URL: oss ? "" : publicHttpsUrl(config, hosts.api, "/api/v1/manage"),
 		CLICKSTACK_OPERATOR_EMAIL: generated.clickstack.operator_email,
@@ -581,6 +584,11 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		`  client_id: ${yamlQuote(runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_ID)}`,
 		`  client_secret: ${yamlQuote(runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_SECRET)}`,
 		"",
+		"oidc:",
+		"  optional_scopes:",
+		"    - name: token_vault",
+		"      label: \"Provide agent access to Token Vault\"",
+		"",
 		"smtp:",
 		"  enabled: true",
 		`  host: ${yamlQuote(config.smtp.host)}`,
@@ -683,15 +691,23 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 					name: "EnvSync CLI",
 					redirect_uris: [],
 					grant_types: ["urn:ietf:params:oauth:grant-type:device_code"],
-					scopes: ["openid", "profile", "email"],
+					scopes: ["openid", "profile", "email", "token_vault"],
+					optional_scopes: ["token_vault"],
 					token_endpoint_auth_method: "none",
 					dpop_bound_access_tokens: true,
-					skip_consent: true,
+					skip_consent: false,
 				},
 			],
 			organizations: [],
 			consents: [],
-			scopes: [],
+			scopes: [
+				{
+					name: "token_vault",
+					label: "Provide agent access to Token Vault",
+					optional: true,
+					is_default: false,
+				},
+			],
 			resources: [],
 			webhooks: [],
 			social_identities: [],
@@ -772,6 +788,14 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"      loadBalancer:",
 		"        servers:",
 		"          - url: http://api_maintenance:8080",
+		"    envsync-mcp:",
+		"      loadBalancer:",
+		"        healthCheck:",
+		"          path: /health",
+		"          interval: 5s",
+		"          timeout: 3s",
+		"        servers:",
+		"          - url: http://envsync_mcp:4000",
 		...(landingEnabled ? [
 			"    landing:",
 			"      loadBalancer:",
@@ -830,6 +854,12 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"    api-router:",
 		`      rule: Host(\`${hosts.api}\`)`,
 		`      service: ${apiServiceName}`,
+		"      entryPoints: [websecure]",
+		"      tls:",
+		"        certResolver: letsencrypt",
+		"    mcp-router:",
+		`      rule: Host(\`${hosts.mcp}\`)`,
+		"      service: envsync-mcp",
 		"      entryPoints: [websecure]",
 		"      tls:",
 		"        certResolver: letsencrypt",
@@ -1196,6 +1226,16 @@ export function renderStack(
 	const apiEnvironment = buildApiServiceEnvironment(runtimeEnv, {
 		S3_BUCKET_URL: publicBucketUrl(config, hosts.s3, runtimeEnv.S3_BUCKET),
 	});
+	const mcpEnvironment = {
+		...apiEnvironment,
+		OTEL_SERVICE_NAME: "envsync-mcp",
+		// This process is mcp.<domain>. Root is MCP. /token_vault is Token Vault.
+		// The API service keeps the /api/mcp aliases and does not set these.
+		MCP_PUBLIC_BASE_URL: publicHttpsUrl(config, hosts.mcp),
+		MCP_RESOURCE_PATH: "/",
+		MCP_TOKEN_VAULT_RESOURCE_PATH: "/token_vault",
+	};
+	const mcpImage = deployment.slots[deployment.active_slot].api_image || config.images.api;
 	const protectedServices: ProtectedService[] = [];
 	if (includeRuntimeInfra) protectedServices.push("minikms");
 	if (includeAppServices) protectedServices.push("api");
@@ -1476,6 +1516,19 @@ ${landingEnabled ? `
     volumes:
       - ${paths.releasesRoot}/web/current:/srv/web:ro
     networks: [envsync]
+
+  envsync_mcp:
+    image: ${mcpImage}
+    command: ["bun", "run", "src/entrypoint.mcp.ts"]
+    environment:
+${renderEnvList(mcpEnvironment)}
+${apiLicenseVolume}
+${apiSecretBlock}
+    networks: [envsync]
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: 1
 
   envsync_api_blue:
     image: ${deployment.slots.blue.api_image || config.images.api}

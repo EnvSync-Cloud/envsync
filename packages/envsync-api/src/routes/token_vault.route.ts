@@ -4,9 +4,19 @@ import { describeRoute } from "hono-openapi";
 import { TokenVaultController } from "@/controllers/token_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
+import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
+import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
 
 const app = new Hono();
 
+// Before auth so a disabled alias is a missing route, not a 401.
+app.use("/mcp", async (ctx, next) => {
+	if (!mcpApiAliasesEnabled()) {
+		return ctx.notFound();
+	}
+	await next();
+});
+app.use("/mcp", mcpUnauthorizedChallenge("token_vault"));
 app.use(authMiddleware());
 app.use(cliMiddleware());
 
@@ -16,7 +26,7 @@ app.get(
 		operationId: "getTokenVaultSettings",
 		summary: "Get Token Vault settings",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Token vault flag state" } },
+		responses: { 200: { description: "Token vault flag and approval policy state" } },
 	}),
 	TokenVaultController.getSettings,
 );
@@ -25,11 +35,33 @@ app.put(
 	"/settings",
 	describeRoute({
 		operationId: "setTokenVaultEnabled",
-		summary: "Enable or disable Token Vault",
+		summary: "Update Token Vault settings",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Updated token vault flag state" } },
+		responses: { 200: { description: "Updated token vault flag and approval policy state" } },
 	}),
 	TokenVaultController.setEnabled,
+);
+
+app.get(
+	"/requests",
+	describeRoute({
+		operationId: "listTokenVaultRequests",
+		summary: "List Token Vault requests",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Request metadata" } },
+	}),
+	TokenVaultController.listRequests,
+);
+
+app.post(
+	"/requests/:reference/authorize",
+	describeRoute({
+		operationId: "authorizeTokenVaultRequest",
+		summary: "Authorize a Token Vault request",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Reference metadata" } },
+	}),
+	TokenVaultController.authorizeRequest,
 );
 
 app.post(

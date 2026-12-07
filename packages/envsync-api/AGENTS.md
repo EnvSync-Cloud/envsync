@@ -20,6 +20,7 @@ Backend API for the EnvSync platform.
 src/
   entrypoint.ts              # OSS image / `dev:oss`
   entrypoint.enterprise.ts   # EE image + local `dev` (registers enterprise modules first)
+  entrypoint.mcp.ts          # optional MCP root host (`/` + `/mcp`, Token Vault MCP at `/token_vault`)
   app/factory.ts             # createApiApp — core + optional manage mount
   modules/load-modules.ts    # ModuleRegistry bags; tryRegisterEnterpriseManageModules
   routes/                    # core product routers

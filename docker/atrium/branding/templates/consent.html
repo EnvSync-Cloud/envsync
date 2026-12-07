@@ -3,13 +3,13 @@
     <p class="sub">wants access to your {{.Brand.ProductName}} account{{if .Username}} ({{.Username}}){{end}}.</p>
     {{if .ActorName}}<p class="sub">This lets <strong>{{.ActorName}}</strong> act on your behalf.</p>{{end}}
     {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
-    {{if .Scopes}}
-    <ul class="scopes">
-        {{range .Scopes}}<li><i class="dot"></i><div>{{scopeLabel .}}<span>{{.}}</span></div></li>{{end}}
-    </ul>
-    {{end}}
     <form method="POST" action="/consent">
         {{template "oauth_fields" .}}
+        {{if .Scopes}}
+        <ul class="scopes">
+            {{range .Scopes}}<li>{{if .Optional}}<label class="scope-choice"><input type="checkbox" name="optional_scope" value="{{.Name}}"><div>{{.Label}}{{if .Description}}<span>{{.Description}}</span>{{end}}<span>{{.Name}}</span></div></label>{{else}}<i class="dot"></i><div>{{.Label}}<span>{{.Name}}</span></div>{{end}}</li>{{end}}
+        </ul>
+        {{end}}
         <div class="row">
             <button class="ghost" type="submit" name="action" value="deny">Deny</button>
             <button class="primary" type="submit" name="action" value="approve">Allow</button>

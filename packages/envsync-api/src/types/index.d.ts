@@ -204,8 +204,10 @@ type EnterpriseAuditActions =
 
 type TokenVaultAuditActions =
 	| "token_vault_toggled"
+	| "token_vault_approval_policy_updated"
 	| "token_vault_attachment_changed"
-	| "token_vault_collection_stored";
+	| "token_vault_collection_stored"
+	| "token_vault_request_authorized";
 
 type KmsAuditActions =
 	| "kms_source_changed"

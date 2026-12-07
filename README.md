@@ -110,7 +110,7 @@ envsync push
 
 | Path | Purpose |
 |------|---------|
-| `packages/envsync-api` | Bun + Hono API (product + optional manage surface) |
+| `packages/envsync-api` | Bun + Hono API (product + optional manage surface). Optional MCP process: `src/entrypoint.mcp.ts` |
 | `packages/envsync-enterprise` | Proprietary EE modules/routes (mounted at `/api/v1/manage`) |
 | `packages/envsync-enterprise-web` | Proprietary dashboard modules (injected into web) |
 | `packages/envsync-cli` | Go CLI |
@@ -156,6 +156,7 @@ bun run dev
 |---------|-----|
 | 🖥️ Dashboard | `http://app.lvh.me:8001` |
 | ⚡ API | `http://api.lvh.me:4000` |
+| 🤖 MCP (optional process) | `http://127.0.0.1:4001` (`bun run --filter envsync-api dev:mcp`) |
 | 🔐 Atrium | `http://auth.lvh.me:8080` |
 | 📊 HyperDX | `http://localhost:8800` |
 | 📧 Mailpit | `http://localhost:8025` |

@@ -1,6 +1,7 @@
 import {
   Activity,
   Anchor,
+  Bot,
   Database,
   Globe,
   Key,
@@ -9,6 +10,7 @@ import {
   Settings,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   User,
   Users,
 } from "lucide-react";
@@ -22,6 +24,8 @@ import {
   orgUsersPath,
   orgChangeRequestsPath,
   orgAgentAccessPath,
+  orgAgentWorkspacePath,
+  orgPreferencesPath,
   orgSettingsPath,
   orgWebhooksPath,
   projectsPath,
@@ -195,6 +199,18 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/AgentAccess"),
       },
       {
+        id: "org-preferences",
+        layout: "root",
+        path: orgPreferencesPath().slice(1),
+        loadComponent: () => import("@/pages/Preferences"),
+      },
+      {
+        id: "org-agent-workspace",
+        layout: "root",
+        path: orgAgentWorkspacePath().slice(1),
+        loadComponent: () => import("@/pages/AgentWorkspace"),
+      },
+      {
         id: "org-index",
         layout: "root",
         path: "org",
@@ -279,6 +295,13 @@ export const coreWebModules: WebModule[] = [
           { id: "audit", name: "Activity", href: "/audit", icon: Activity },
           { id: "settings", name: "Account", href: "/settings", icon: Settings },
           { id: "organisation", name: "Organization", href: orgSettingsPath(), icon: Globe },
+          { id: "preferences", name: "Preferences", href: orgPreferencesPath(), icon: SlidersHorizontal },
+        ],
+      },
+      {
+        label: "Agents",
+        items: [
+          { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: Bot },
         ],
       },
     ],
@@ -294,6 +317,8 @@ export const coreWebModules: WebModule[] = [
         (user.role.can_edit || user.role.is_admin || user.role.is_master)
         && planAllows(user, "change_requests"),
       organisation: user => user.role.is_admin || user.role.is_master,
+      preferences: user => user.role.is_admin || user.role.is_master,
+      "agent-workspace": user => user.role.is_admin || user.role.is_master,
       audit: user => user.role.is_admin || user.role.is_master,
       settings: () => true,
       webhooks: () => true,

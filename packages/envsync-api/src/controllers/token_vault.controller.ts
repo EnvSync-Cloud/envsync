@@ -23,6 +23,7 @@ function callerFrom(c: Context): TokenVaultCaller {
 			deviceJkt = "";
 		}
 	}
+	const grant = scopeGrantFrom(authorization);
 	return {
 		userId: textVar(c.get("user_id")),
 		orgId: textVar(c.get("org_id")),
@@ -30,7 +31,27 @@ function callerFrom(c: Context): TokenVaultCaller {
 		directoryUserId: textVar(c.get("directory_user_id")),
 		clientId,
 		deviceJkt,
+		scopes: grant.scopes,
+		consentSelected: grant.consentSelected,
 	};
+}
+
+function scopeGrantFrom(authorization: string): { scopes: string[] | null; consentSelected: boolean } {
+	const token = authorization.replace(/^(?:Bearer|DPoP)\s+/i, "").trim();
+	const parts = token.split(".");
+	if (parts.length !== 3) return { scopes: null, consentSelected: false };
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
+		let scopes: string[] | null = null;
+		if (typeof payload.scope === "string") {
+			scopes = payload.scope.length === 0 ? [] : payload.scope.split(/\s+/).filter(Boolean);
+		} else if (Array.isArray(payload.scope)) {
+			scopes = payload.scope.filter((item): item is string => typeof item === "string");
+		}
+		return { scopes, consentSelected: payload.scope_consent === "selected" };
+	} catch {
+		return { scopes: null, consentSelected: false };
+	}
 }
 
 function readObject(value: unknown): Record<string, unknown> | null {
@@ -48,10 +69,45 @@ export class TokenVaultController {
 	public static readonly setEnabled = async (c: Context) => {
 		const caller = callerFrom(c);
 		const body = readObject(await c.req.json().catch(() => null));
-		if (!body || typeof body.enabled !== "boolean") {
+		if (!body) throw new ValidationError("A settings object is required.", "VALIDATION_ERROR");
+		if ("enabled" in body && typeof body.enabled !== "boolean") {
 			throw new ValidationError("enabled must be a boolean.", "VALIDATION_ERROR");
 		}
-		return c.json(await TokenVaultService.setEnabled(caller, body.enabled));
+		if ("auto_approve_non_protected" in body && typeof body.auto_approve_non_protected !== "boolean") {
+			throw new ValidationError("auto_approve_non_protected must be a boolean.", "VALIDATION_ERROR");
+		}
+		if ("protected_requires_approval" in body && body.protected_requires_approval !== true) {
+			throw new ValidationError(
+				"Protected environments always require human approval.",
+				"TOKEN_VAULT_PROTECTED_APPROVAL_LOCKED",
+			);
+		}
+		return c.json(
+			await TokenVaultService.updateSettings(caller, {
+				enabled: typeof body.enabled === "boolean" ? body.enabled : undefined,
+				auto_approve_non_protected:
+					typeof body.auto_approve_non_protected === "boolean" ? body.auto_approve_non_protected : undefined,
+			}),
+		);
+	};
+
+	public static readonly listRequests = async (c: Context) => {
+		const caller = callerFrom(c);
+		const items = await TokenVaultService.listRequests(caller);
+		return c.json({ items });
+	};
+
+	public static readonly authorizeRequest = async (c: Context) => {
+		const caller = callerFrom(c);
+		const id = c.req.param("reference") ?? "";
+		const body = readObject(await c.req.json().catch(() => null));
+		if (body && ["value", "secret", "plaintext", "resolved"].some(key => key in body)) {
+			throw new ValidationError(
+				"Token vault does not accept a value from this client.",
+				"TOKEN_VAULT_VALUE_REJECTED",
+			);
+		}
+		return c.json(await TokenVaultService.authorizeRequest(caller, id));
 	};
 
 	public static readonly addAttachment = async (c: Context) => {

@@ -12,14 +12,14 @@
         <h1>Connect {{if .ClientName}}{{.ClientName}}{{else}}EnvSync CLI{{end}}</h1>
         <p class="sub">Approve this sign-in{{if .Username}} for {{.Username}}{{end}}.</p>
         {{if .Error}}<div class="error">{{.Error}}</div>{{end}}
-        {{if .Scopes}}
-        <ul class="scopes">
-            {{range .Scopes}}<li><i class="dot"></i><div>{{scopeLabel .}}<span>{{.}}</span></div></li>{{end}}
-        </ul>
-        {{end}}
         <form method="POST" action="/device">
             {{template "csrf_field" .}}
             <input type="hidden" name="user_code" value="{{.UserCode}}">
+            {{if .Scopes}}
+            <ul class="scopes">
+                {{range .Scopes}}<li>{{if .Optional}}<label class="scope-choice"><input type="checkbox" name="optional_scope" value="{{.Name}}"><div>{{.Label}}{{if .Description}}<span>{{.Description}}</span>{{end}}<span>{{.Name}}</span></div></label>{{else}}<i class="dot"></i><div>{{.Label}}<span>{{.Name}}</span></div>{{end}}</li>{{end}}
+            </ul>
+            {{end}}
             <div class="row">
                 <button class="ghost" type="submit" name="action" value="deny">Deny</button>
                 <button class="primary" type="submit" name="action" value="approve">Approve this CLI</button>

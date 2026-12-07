@@ -1,6 +1,6 @@
-import { ValidationError } from "@/libs/errors";
+import { ForbiddenError, ValidationError } from "@/libs/errors";
 
-import { TOKEN_VAULT_RESOURCE_TEXT, TOKEN_VAULT_RESOURCE_URI, scrubUnknown } from "./token-vault.contract";
+import { TOKEN_VAULT_RESOURCE_TEXT, TOKEN_VAULT_RESOURCE_URI, scrubUnknown, tokenVaultScopeAllowsTools } from "./token-vault.contract";
 import { TokenVaultService, type TokenVaultCaller } from "./token-vault.service";
 
 function rpcId(value: unknown): string | number | null {
@@ -57,13 +57,26 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 		});
 	}
 
+	if (method === "tools/list" || method === "tools/call") {
+		if (!tokenVaultScopeAllowsTools({
+			scopes: caller.scopes === undefined ? null : caller.scopes,
+			consentSelected: caller.consentSelected === true,
+		})) {
+			if (method === "tools/list") return rpcResult(id, { tools: [] });
+			throw new ForbiddenError("Token vault tools require the token_vault scope.", "TOKEN_VAULT_SCOPE_REQUIRED");
+		}
+	}
+
 	if (method === "tools/list") {
 		return rpcResult(id, {
 			tools: [
 				{ name: "token_vault_list", description: "List token vault names and reference ids." },
 				{ name: "token_vault_read", description: "Read a reference or masked stub." },
 				{ name: "token_vault_exec", description: "Inject a reference into a child process." },
-				{ name: "token_vault_request_secret", description: "Open a collection. Returns a reference only." },
+				{
+					name: "token_vault_request_secret",
+					description: "Open a collection. Returns a reference only. Optional app_id and env_type_id select the environment.",
+				},
 			],
 		});
 	}
@@ -102,6 +115,8 @@ async function callTool(
 		return TokenVaultService.requestSecret(caller, {
 			name: typeof args.name === "string" ? args.name : "",
 			session_id: typeof args.session_id === "string" ? args.session_id : "",
+			app_id: typeof args.app_id === "string" ? args.app_id : undefined,
+			env_type_id: typeof args.env_type_id === "string" ? args.env_type_id : undefined,
 			value: "value" in args ? args.value : undefined,
 		});
 	}

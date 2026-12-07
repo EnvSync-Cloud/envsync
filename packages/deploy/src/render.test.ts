@@ -51,7 +51,7 @@ const config: DeployConfig = {
 	},
 	images: {
 		api: "ghcr.io/envsync-cloud/envsync-api:0.8.7",
-		atrium: "ghcr.io/bravo68web/atrium:0.2.0-rc.17",
+		atrium: "ghcr.io/bravo68web/atrium:0.2.0-rc.18",
 		web: "ghcr.io/envsync-cloud/envsync-web-static:0.8.7",
 		landing: "ghcr.io/envsync-cloud/envsync-landing-static:0.8.7",
 		clickstack: "ghcr.io/envsync-cloud/clickstack:0.8.7",
@@ -285,6 +285,7 @@ describe("renderStack", () => {
 		const stackBase = renderStack(config, runtimeEnv, generated, "base", paths);
 		expect(stackBase).not.toContain("landing_nginx");
 		expect(stackBase).not.toContain("envsync_api_blue");
+		expect(stackBase).not.toContain("envsync_mcp");
 		expect(stackBase).not.toContain("minikms_root_key:");
 		expect(stackBase).not.toContain("SENTINEL_ROOT_KEY_DO_NOT_LEAK");
 	});
@@ -310,6 +311,20 @@ describe("renderStack", () => {
 		expect(stackFull).toContain("web_nginx");
 		expect(stackFull).toContain("envsync_api_blue");
 		expect(stackFull).toContain("envsync_api_green");
+		expect(stackFull).toContain("envsync_mcp:");
+		expect(stackFull).toContain("src/entrypoint.mcp.ts");
+		expect(stackFull).toContain("OTEL_SERVICE_NAME=envsync-mcp");
+		expect(stackFull).toContain("MCP_API_ALIASES=true");
+		expect(stackFull).toContain("MCP_PUBLIC_BASE_URL=https://mcp.enterprise.example.com");
+		expect(stackFull).toContain("MCP_RESOURCE_PATH=/");
+		expect(stackFull).toContain("MCP_TOKEN_VAULT_RESOURCE_PATH=/token_vault");
+		const apiService = stackFull.slice(
+			stackFull.indexOf("  envsync_api_blue:"),
+			stackFull.indexOf("  envsync_api_green:"),
+		);
+		expect(apiService).not.toContain("MCP_PUBLIC_BASE_URL=");
+		expect(apiService).not.toContain("MCP_RESOURCE_PATH=");
+		expect(apiService).not.toContain("MCP_TOKEN_VAULT_RESOURCE_PATH=");
 		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");
@@ -341,7 +356,7 @@ describe("renderStack", () => {
 		expect(stackFull).not.toContain("/opt/envsync/releases/landing/current:/srv/landing:ro");
 		expect(stackFull).toContain("/opt/envsync/deploy/atrium-config.yaml");
 		expect(stackFull).toContain("name: envsync_atrium_config_0_8_7");
-		expect(stackFull).toContain("ghcr.io/bravo68web/atrium:0.2.0-rc.17");
+		expect(stackFull).toContain("ghcr.io/bravo68web/atrium:0.2.0-rc.18");
 		expect(stackFull).not.toContain("keycloak");
 		expect(stackFull).not.toContain("--override true");
 		expect(stackFull).toContain("https://s3.enterprise.example.com/envsync-bucket");
@@ -359,6 +374,9 @@ describe("renderTraefikDynamicConfig", () => {
 		const traefik = renderTraefikDynamicConfig(config, generated);
 		expect(traefik).toContain("Host(`app.enterprise.example.com`)");
 		expect(traefik).toContain("Host(`api.enterprise.example.com`)");
+		expect(traefik).toContain("Host(`mcp.enterprise.example.com`)");
+		expect(traefik).toContain("service: envsync-mcp");
+		expect(traefik).toContain("http://envsync_mcp:4000");
 		expect(traefik).not.toContain("Host(`manage-api.enterprise.example.com`)");
 		// Apex landing host is Hosted-only; self-host stack does not route marketing site.
 		expect(traefik).not.toContain("Host(`enterprise.example.com`)");
@@ -377,6 +395,22 @@ describe("renderAtriumClients", () => {
 		expect(clients).toContain("\"id\": \"envsync-web\"");
 		const web = JSON.parse(clients).clients.find((client: { id: string }) => client.id === "envsync-web");
 		expect(web.dpop_bound_access_tokens).toBe(true);
+		expect(web.skip_consent).toBe(true);
+		expect(web.scopes).not.toContain("token_vault");
+		expect(web.optional_scopes).toBeUndefined();
+		const parsed = JSON.parse(clients);
+		const cli = parsed.clients.find((client: { id: string }) => client.id === "envsync-cli");
+		expect(cli.scopes).toContain("token_vault");
+		expect(cli.optional_scopes).toEqual(["token_vault"]);
+		expect(cli.skip_consent).toBe(false);
+		expect(parsed.scopes).toEqual([
+			{
+				name: "token_vault",
+				label: "Provide agent access to Token Vault",
+				optional: true,
+				is_default: false,
+			},
+		]);
 		expect(clients).toContain("https://api.enterprise.example.com/api/access/web/callback");
 		expect(clients).toContain("https://app.enterprise.example.com/auth/callback");
 		expect(configYaml).toContain("issuer: \"https://auth.enterprise.example.com\"");
@@ -388,6 +422,10 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("id: gitlab");
 		expect(configYaml).toContain("issuer: EnvSync");
 		expect(configYaml).toContain('data_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="');
+		expect(configYaml).toContain("optional_scopes:");
+		expect(configYaml).toContain("name: token_vault");
+		expect(configYaml).toContain('label: "Provide agent access to Token Vault"');
+		expect(configYaml).not.toContain("supported_scopes:");
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
 	});

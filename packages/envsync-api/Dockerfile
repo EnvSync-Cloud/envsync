@@ -40,5 +40,7 @@ WORKDIR /app/packages/envsync-api
 EXPOSE 4000
 
 # Swarm must not SIGKILL a listening API. The deploy CLI probes /health itself.
+# MCP root host uses this same image with:
+#   bun run src/entrypoint.mcp.ts
 
 CMD ["bun", "run", "src/entrypoint.ts"]

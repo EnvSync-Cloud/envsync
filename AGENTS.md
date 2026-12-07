@@ -20,7 +20,7 @@ Prefer **Organization** in product UI; org create is `POST /auth/create-organiza
 
 | Fact | Detail |
 |------|--------|
-| API processes | **One** (`envsync-api`); product at `/api/*` |
+| API processes | **One** API process by default (`envsync-api`); product at `/api/*`. Optional MCP process (`entrypoint.mcp.ts`) for `mcp.<domain>` at `/` and `/mcp` |
 | Manage surface | `/api/v1/manage/{module}/...` on the **same** process when EE modules load |
 | EE image | `docker/api-enterprise.Dockerfile` → `envsync-api-enterprise` (bundles enterprise) |
 | OpenAPI | Single doc at `/openapi` (+ `/docs`); enterprise tags marked in spec |
@@ -121,7 +121,7 @@ bun run clickstack:sync
 bun run dev
 ```
 
-Atrium is the pinned upstream image `ghcr.io/bravo68web/atrium:0.2.0-rc.17`. EnvSync does not publish an Atrium image. Dev and E2E mount `docker/atrium` for config and branding. Production sign-in is an email code.
+Atrium is the pinned upstream image `ghcr.io/bravo68web/atrium:0.2.0-rc.18`. EnvSync does not publish an Atrium image. Dev and E2E mount `docker/atrium` for config and branding. Production sign-in is an email code.
 
 For the sim test after local is up:
 ```

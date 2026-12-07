@@ -59,8 +59,19 @@ export const BaseEnvSchema = z.object({
 	LANDING_PAGE_URL: z.string(),
 	DASHBOARD_URL: z.string(),
 	API_URL: z.string().optional(),
+	// Public origin for MCP OAuth discovery. Defaults to API_URL.
+	// Set this when MCP is published on its own host. Resource paths are separate.
+	MCP_PUBLIC_BASE_URL: z.string().optional(),
+	// "/" is the origin root. The default is the current API mount.
+	MCP_RESOURCE_PATH: z.string().optional(),
+	MCP_TOKEN_VAULT_RESOURCE_PATH: z.string().optional(),
 	// Alias of the product API origin + /api/v1/manage (same process; not a second host).
 	MANAGEMENT_API_URL: z.string().default("http://localhost:4000/api/v1/manage"),
+	// Keep /api/mcp and /api/token_vault/mcp on the API process. Set false or 0 to remove them.
+	// The MCP root host (entrypoint.mcp.ts) does not use this flag.
+	MCP_API_ALIASES: z.string().default("true"),
+	// Listen port for the MCP process. Unset uses PORT.
+	MCP_PORT: z.string().optional(),
 	// Required. Docker/deploy/.env.example must set oss or enterprise — no silent default.
 	ENVSYNC_EDITION: z.enum(["oss", "enterprise"]),
 	// Optional: when unset, EditionPolicyService maps OSS→selfhosted, enterprise→hosted.
@@ -152,12 +163,53 @@ export function composeEnvSchema(extensions: ZodRawShape[] = []): ZodObject<ZodR
 	return z.object(mergedShape);
 }
 
+function mcpResourcePathOk(value: string | undefined): boolean {
+	if (value === undefined || value.trim() === "") return true;
+	const path = value.trim().replace(/\/+$/, "") || "/";
+	if (path === "/") return true;
+	if (path.includes("..") || path.includes("//")) return false;
+	return /^\/[A-Za-z0-9._~/-]+$/.test(path);
+}
+
+function absoluteHttpUrlOk(value: string | undefined): boolean {
+	if (value === undefined || value.trim() === "") return true;
+	try {
+		const url = new URL(value.trim());
+		return (
+			(url.protocol === "http:" || url.protocol === "https:") && !url.username && !url.password
+		);
+	} catch {
+		return false;
+	}
+}
+
 export const env = composeEnvSchema(collectEnvSchemaExtensions()).superRefine((data, ctx) => {
 	if (data.NODE_ENV === "production" && !data.API_URL) {
 		ctx.addIssue({
 			code: z.ZodIssueCode.custom,
 			path: ["API_URL"],
 			message: "API_URL is required in production",
+		});
+	}
+	if (!absoluteHttpUrlOk(data.MCP_PUBLIC_BASE_URL)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_PUBLIC_BASE_URL"],
+			message: "MCP_PUBLIC_BASE_URL must be an absolute http(s) URL",
+		});
+	}
+	if (!mcpResourcePathOk(data.MCP_RESOURCE_PATH)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_RESOURCE_PATH"],
+			message: "MCP_RESOURCE_PATH must be / or an absolute path",
+		});
+	}
+	if (!mcpResourcePathOk(data.MCP_TOKEN_VAULT_RESOURCE_PATH)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_TOKEN_VAULT_RESOURCE_PATH"],
+			message: "MCP_TOKEN_VAULT_RESOURCE_PATH must be / or an absolute path",
 		});
 	}
 	for (const issue of minikmsTlsIssues({

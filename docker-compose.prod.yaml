@@ -43,6 +43,58 @@ services:
         condition: service_started
     networks: [envsync_network]
 
+  # MCP root host. Same image as the API, different entrypoint.
+  # Traefik (or another proxy) should send mcp.<domain> here. The API service
+  # keeps /api/mcp and /api/token_vault/mcp unless MCP_API_ALIASES=false.
+  envsync_mcp:
+    image: ghcr.io/envsync-cloud/envsync-api:latest
+    command: ["bun", "run", "src/entrypoint.mcp.ts"]
+    env_file: [.env]
+    restart: unless-stopped
+    ports:
+      - "${MCP_PUBLISH_PORT:-4001}:4000"
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      OTEL_SERVICE_NAME: envsync-mcp
+      # Discovery for this process only. Leave these unset on the API service.
+      MCP_PUBLIC_BASE_URL: ${MCP_PUBLIC_BASE_URL:-http://localhost:4001}
+      MCP_RESOURCE_PATH: /
+      MCP_TOKEN_VAULT_RESOURCE_PATH: /token_vault
+      DATABASE_HOST: postgres
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://rustfs:9000
+      S3_BUCKET_URL: http://rustfs:9000
+      OPENFGA_API_URL: http://openfga:8090
+      ATRIUM_INTERNAL_URL: http://atrium:8080
+      MINIKMS_GRPC_ADDR: minikms:50051
+      MINIKMS_TLS_ENABLED: "true"
+      MINIKMS_TLS_INSECURE: "false"
+      MINIKMS_TLS_CA_CERT_FILE: /run/secrets/minikms-grpc-ca-cert
+      MINIKMS_TLS_CLIENT_CERT_FILE: /run/secrets/minikms-grpc-client-cert
+      MINIKMS_TLS_CLIENT_KEY_FILE: /run/secrets/minikms-grpc-client-key
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-agent:4318
+    volumes:
+      - ${MINIKMS_GRPC_CA_CERT_PATH:?Set MINIKMS_GRPC_CA_CERT_PATH to the miniKMS gRPC CA certificate}:/run/secrets/minikms-grpc-ca-cert:ro
+      - ${MINIKMS_GRPC_CLIENT_CERT_PATH:?Set MINIKMS_GRPC_CLIENT_CERT_PATH to the miniKMS gRPC client certificate}:/run/secrets/minikms-grpc-client-cert:ro
+      - ${MINIKMS_GRPC_CLIENT_KEY_PATH:?Set MINIKMS_GRPC_CLIENT_KEY_PATH to the miniKMS gRPC client key}:/run/secrets/minikms-grpc-client-key:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
+      openfga:
+        condition: service_started
+      atrium-seed:
+        condition: service_completed_successfully
+      minikms:
+        condition: service_started
+      clickstack:
+        condition: service_started
+    networks: [envsync_network]
+
   envsync_init:
     image: ghcr.io/envsync-cloud/envsync-api:latest
     command: ["bun", "run", "scripts/prod-init.ts"]
@@ -142,7 +194,7 @@ services:
     networks: [envsync_network]
 
   atrium:
-    image: ${ATRIUM_IMAGE:-ghcr.io/bravo68web/atrium:0.2.0-rc.17}
+    image: ${ATRIUM_IMAGE:-ghcr.io/bravo68web/atrium:0.2.0-rc.18}
     restart: unless-stopped
     ports:
       - "${ATRIUM_PORT:-8080}:8080"
