@@ -17,7 +17,7 @@
             <input type="hidden" name="user_code" value="{{.UserCode}}">
             {{if .Scopes}}
             <ul class="scopes">
-                {{range .Scopes}}<li>{{if scopeOptional .}}<label class="scope-choice"><input type="checkbox" name="optional_scope" value="{{.}}"><div>{{scopeLabel .}}<span>{{.}}</span></div></label>{{else}}<i class="dot"></i><div>{{scopeLabel .}}<span>{{.}}</span></div>{{end}}</li>{{end}}
+                {{range .Scopes}}<li>{{if .Optional}}<label class="scope-choice"><input type="checkbox" name="optional_scope" value="{{.Name}}"><div>{{.Label}}{{if .Description}}<span>{{.Description}}</span>{{end}}<span>{{.Name}}</span></div></label>{{else}}<i class="dot"></i><div>{{.Label}}<span>{{.Name}}</span></div>{{end}}</li>{{end}}
             </ul>
             {{end}}
             <div class="row">

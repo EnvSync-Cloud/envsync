@@ -34,6 +34,7 @@
       "redirect_uris": [],
       "grant_types": ["urn:ietf:params:oauth:grant-type:device_code"],
       "scopes": ["openid", "profile", "email", "token_vault"],
+      "optional_scopes": ["token_vault"],
       "token_endpoint_auth_method": "none",
       "dpop_bound_access_tokens": true,
       "skip_consent": false
@@ -64,7 +65,8 @@
   "scopes": [
     {
       "name": "token_vault",
-      "description": "Provide agent access to Token Vault",
+      "label": "Provide agent access to Token Vault",
+      "optional": true,
       "is_default": false
     }
   ],

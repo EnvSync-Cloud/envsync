@@ -397,14 +397,17 @@ describe("renderAtriumClients", () => {
 		expect(web.dpop_bound_access_tokens).toBe(true);
 		expect(web.skip_consent).toBe(true);
 		expect(web.scopes).not.toContain("token_vault");
+		expect(web.optional_scopes).toBeUndefined();
 		const parsed = JSON.parse(clients);
 		const cli = parsed.clients.find((client: { id: string }) => client.id === "envsync-cli");
 		expect(cli.scopes).toContain("token_vault");
+		expect(cli.optional_scopes).toEqual(["token_vault"]);
 		expect(cli.skip_consent).toBe(false);
 		expect(parsed.scopes).toEqual([
 			{
 				name: "token_vault",
-				description: "Provide agent access to Token Vault",
+				label: "Provide agent access to Token Vault",
+				optional: true,
 				is_default: false,
 			},
 		]);
@@ -419,6 +422,10 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("id: gitlab");
 		expect(configYaml).toContain("issuer: EnvSync");
 		expect(configYaml).toContain('data_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="');
+		expect(configYaml).toContain("optional_scopes:");
+		expect(configYaml).toContain("name: token_vault");
+		expect(configYaml).toContain('label: "Provide agent access to Token Vault"');
+		expect(configYaml).not.toContain("supported_scopes:");
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
 	});
