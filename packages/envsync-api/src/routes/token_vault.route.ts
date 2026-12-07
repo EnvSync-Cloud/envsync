@@ -1,0 +1,101 @@
+import { Hono } from "hono";
+import { describeRoute } from "hono-openapi";
+
+import { TokenVaultController } from "@/controllers/token_vault.controller";
+import { authMiddleware } from "@/middlewares/auth.middleware";
+import { cliMiddleware } from "@/middlewares/cli.middleware";
+
+const app = new Hono();
+
+app.use(authMiddleware());
+app.use(cliMiddleware());
+
+app.get(
+	"/settings",
+	describeRoute({
+		operationId: "getTokenVaultSettings",
+		summary: "Get Token Vault settings",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Token vault flag state" } },
+	}),
+	TokenVaultController.getSettings,
+);
+
+app.put(
+	"/settings",
+	describeRoute({
+		operationId: "setTokenVaultEnabled",
+		summary: "Enable or disable Token Vault",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Updated token vault flag state" } },
+	}),
+	TokenVaultController.setEnabled,
+);
+
+app.post(
+	"/attachments",
+	describeRoute({
+		operationId: "createTokenVaultAttachment",
+		summary: "Attach a project scope to Token Vault",
+		tags: ["Token Vault"],
+		responses: { 201: { description: "Attachment created" } },
+	}),
+	TokenVaultController.addAttachment,
+);
+
+app.get(
+	"/references",
+	describeRoute({
+		operationId: "listTokenVaultReferences",
+		summary: "List Token Vault names and references",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "References" } },
+	}),
+	TokenVaultController.listReferences,
+);
+
+app.get(
+	"/references/:reference",
+	describeRoute({
+		operationId: "getTokenVaultReference",
+		summary: "Read a Token Vault reference",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Reference" } },
+	}),
+	TokenVaultController.readReference,
+);
+
+app.post(
+	"/collections/:reference",
+	describeRoute({
+		operationId: "storeTokenVaultCollection",
+		summary: "Store a collected token vault item",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Reference stored" } },
+	}),
+	TokenVaultController.storeCollection,
+);
+
+app.post(
+	"/sessions",
+	describeRoute({
+		operationId: "storeTokenVaultSession",
+		summary: "Store a session token vault item",
+		tags: ["Token Vault"],
+		responses: { 201: { description: "Session reference stored" } },
+	}),
+	TokenVaultController.storeSession,
+);
+
+app.post(
+	"/mcp",
+	describeRoute({
+		operationId: "callTokenVaultMcp",
+		summary: "Token Vault MCP endpoint",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "MCP result" } },
+	}),
+	TokenVaultController.mcp,
+);
+
+export default app;

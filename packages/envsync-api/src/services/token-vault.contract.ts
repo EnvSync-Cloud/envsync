@@ -1,0 +1,77 @@
+/** Masked stub returned at the token vault response boundary. */
+export const TOKEN_VAULT_STUB = "********";
+
+export const TOKEN_VAULT_RESOURCE_URI = "envsync://token-vault/piped-exec";
+
+export const TOKEN_VAULT_SCOPE_ID = "token-vault";
+
+/**
+ * Process gate. Unset, blank, and any value other than on/true/1 stay off.
+ * This is read from the process environment so the device-model branch can keep env.ts.
+ */
+export function tokenVaultProcessEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	const raw = env.TOKEN_VAULT?.trim().toLowerCase() ?? "";
+	return raw === "on" || raw === "true" || raw === "1";
+}
+
+export const TOKEN_VAULT_RESOURCE_TEXT = `EnvSync Token Vault piped execution
+
+The model supplies only an opaque reference id. Pass a reference, not a value.
+
+Piped format:
+  envsync token-vault exec --ref <reference_id> --env <ENV_NAME> -- <command>
+
+EnvSync resolves the reference and injects the value into the child process at execution.
+The value is placed in the named environment variable, or on the child standard input when stdin is requested.
+The value is not placed in model context and is not returned by the tool.
+
+Forbidden:
+- Do not echo resolved values.
+- Do not capture resolved values into variables, files, or logs.
+- Do not display resolved values.
+
+Values are pass-through only. The executed command may use the injected value.
+The value must not be copied, printed, or written anywhere the model or a log can see.
+
+Responses contain a reference id or a masked stub only.
+`;
+
+const ENV_NAME = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+export function isTokenVaultEnvName(name: string): boolean {
+	return ENV_NAME.test(name);
+}
+
+export function scrubSecrets(input: string, secrets: readonly string[]): string {
+	let out = input;
+	for (const secret of secrets) {
+		if (!secret) continue;
+		out = out.split(secret).join(TOKEN_VAULT_STUB);
+	}
+	return out;
+}
+
+export function scrubUnknown(value: unknown, secrets: readonly string[]): unknown {
+	if (typeof value === "string") return scrubSecrets(value, secrets);
+	if (typeof value === "number" || typeof value === "boolean" || value === null || value === undefined) {
+		return value;
+	}
+	if (Array.isArray(value)) return value.map(item => scrubUnknown(item, secrets));
+	if (typeof value === "object") {
+		const out: Record<string, unknown> = {};
+		for (const [key, nested] of Object.entries(value as Record<string, unknown>)) {
+			if (key === "value" || key === "secret" || key === "plaintext" || key === "resolved") {
+				out[key] = TOKEN_VAULT_STUB;
+				continue;
+			}
+			out[key] = scrubUnknown(nested, secrets);
+		}
+		return out;
+	}
+	return value;
+}
+
+export function containsSecret(value: unknown, secrets: readonly string[]): boolean {
+	const text = typeof value === "string" ? value : JSON.stringify(value);
+	return secrets.some(secret => secret.length > 0 && text.includes(secret));
+}

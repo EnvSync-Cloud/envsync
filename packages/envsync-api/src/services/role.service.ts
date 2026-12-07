@@ -7,6 +7,15 @@ import { orNotFound, BusinessRuleError, ValidationError } from "@/libs/errors";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
 import { AuthorizationService } from "@/services/authorization.service";
 
+function tokenVaultRoleGrants(role: { name: string; is_admin?: boolean | null; is_master?: boolean | null }) {
+	const admin = Boolean(role.is_admin || role.is_master);
+	const manager = role.name.trim().toLowerCase() === "manager";
+	return {
+		toggle_token_vault: admin,
+		configure_token_vault: admin || manager,
+	};
+}
+
 export class RoleService {
 	public static createRole = async ({
 		name,
@@ -59,6 +68,7 @@ export class RoleService {
 				can_manage_agent_dcr,
 				is_admin,
 				is_master,
+				...tokenVaultRoleGrants({ name, is_admin, is_master }),
 				created_at: new Date(),
 				updated_at: new Date(),
 			})
@@ -150,6 +160,7 @@ export class RoleService {
 		const roleInserts = rawRoles.map(role => ({
 			id: uuidv4(),
 			...role,
+			...tokenVaultRoleGrants(role),
 			org_id,
 			created_at: new Date(),
 			updated_at: new Date(),
@@ -320,7 +331,9 @@ export class RoleService {
 			| "have_audit_access"
 			| "can_manage_agent_dcr"
 			| "is_admin"
-			| "is_master",
+			| "is_master"
+			| "toggle_token_vault"
+			| "configure_token_vault",
 	) => {
 		const role = await RoleService.getRole(role_id);
 

@@ -1,0 +1,120 @@
+import type { Context } from "hono";
+import { decodeJwt } from "jose";
+
+import { confirmationThumbprint, readUnverifiedClientId } from "@/helpers/dpop";
+import { ValidationError } from "@/libs/errors";
+import { handleTokenVaultMcp } from "@/services/token-vault.mcp";
+import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
+
+function textVar(value: unknown) {
+	return typeof value === "string" ? value : "";
+}
+
+function callerFrom(c: Context): TokenVaultCaller {
+	const authorization = c.req.header("Authorization") ?? "";
+	const clientId = readUnverifiedClientId(authorization);
+	let deviceJkt = textVar(c.get("dpop_jkt"));
+	if (!deviceJkt && clientId) {
+		try {
+			deviceJkt = confirmationThumbprint(
+				decodeJwt(authorization.replace(/^(?:Bearer|DPoP)\s+/i, "")) as Record<string, unknown>,
+			);
+		} catch {
+			deviceJkt = "";
+		}
+	}
+	return {
+		userId: textVar(c.get("user_id")),
+		orgId: textVar(c.get("org_id")),
+		authType: textVar(c.get("auth_type")),
+		directoryUserId: textVar(c.get("directory_user_id")),
+		clientId,
+		deviceJkt,
+	};
+}
+
+function readObject(value: unknown): Record<string, unknown> | null {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+	return value as Record<string, unknown>;
+}
+
+export class TokenVaultController {
+	public static readonly getSettings = async (c: Context) => {
+		const caller = callerFrom(c);
+		await TokenVaultService.assertPrincipal(caller);
+		return c.json(await TokenVaultService.readFlags(caller.orgId));
+	};
+
+	public static readonly setEnabled = async (c: Context) => {
+		const caller = callerFrom(c);
+		const body = readObject(await c.req.json().catch(() => null));
+		if (!body || typeof body.enabled !== "boolean") {
+			throw new ValidationError("enabled must be a boolean.", "VALIDATION_ERROR");
+		}
+		return c.json(await TokenVaultService.setEnabled(caller, body.enabled));
+	};
+
+	public static readonly addAttachment = async (c: Context) => {
+		const caller = callerFrom(c);
+		const body = readObject(await c.req.json().catch(() => null));
+		const appId = typeof body?.app_id === "string" ? body.app_id : "";
+		if (!appId) throw new ValidationError("app_id is required.", "VALIDATION_ERROR");
+		const created = await TokenVaultService.addAttachment(caller, {
+			app_id: appId,
+			env_type_id: typeof body?.env_type_id === "string" ? body.env_type_id : null,
+			path_prefix: typeof body?.path_prefix === "string" ? body.path_prefix : null,
+		});
+		return c.json(created, 201);
+	};
+
+	public static readonly listReferences = async (c: Context) => {
+		const caller = callerFrom(c);
+		const items = await TokenVaultService.listReferences(caller, {
+			app_id: c.req.query("app_id"),
+			env_type_id: c.req.query("env_type_id"),
+			session_id: c.req.query("session_id"),
+		});
+		return c.json({ items });
+	};
+
+	public static readonly readReference = async (c: Context) => {
+		const caller = callerFrom(c);
+		const id = c.req.param("reference") ?? "";
+		return c.json(await TokenVaultService.readReference(caller, id));
+	};
+
+	public static readonly storeCollection = async (c: Context) => {
+		const caller = callerFrom(c);
+		const id = c.req.param("reference") ?? "";
+		const body = readObject(await c.req.json().catch(() => null));
+		if (!body || typeof body.value !== "string" || body.value.length === 0) {
+			throw new ValidationError("A value is required.", "VALIDATION_ERROR");
+		}
+		return c.json(await TokenVaultService.storeCollection(caller, id, body.value));
+	};
+
+	public static readonly storeSession = async (c: Context) => {
+		const caller = callerFrom(c);
+		const body = readObject(await c.req.json().catch(() => null));
+		if (!body || typeof body.value !== "string" || typeof body.name !== "string" || typeof body.session_id !== "string") {
+			throw new ValidationError("Name, session id, and value are required.", "VALIDATION_ERROR");
+		}
+		return c.json(await TokenVaultService.storeSession(caller, {
+			name: body.name,
+			session_id: body.session_id,
+			value: body.value,
+		}), 201);
+	};
+
+	public static readonly mcp = async (c: Context) => {
+		const caller = callerFrom(c);
+		await TokenVaultService.assertPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		const body = readObject(await c.req.json().catch(() => null));
+		if (!body || typeof body.method !== "string") {
+			throw new ValidationError("A method is required.", "VALIDATION_ERROR");
+		}
+		const result = await handleTokenVaultMcp(caller, body);
+		return c.json(result);
+	};
+}

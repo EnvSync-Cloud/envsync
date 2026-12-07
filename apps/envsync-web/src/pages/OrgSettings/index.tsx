@@ -3,6 +3,7 @@ import { OrgSettingsLoadingPage } from "./loading";
 import { OrgSettingsErrorPage } from "./error";
 import { OrgSettingsHeader } from "@/components/org-settings/OrgSettingsHeader";
 import { OrgInfoCard } from "@/components/org-settings//OrgInfoCard";
+import { TokenVaultCard } from "@/components/org-settings/TokenVaultCard";
 import { DangerZoneCard } from "@/components/org-settings//DangerZoneCard";
 import { DeleteOrgModal } from "@/components/org-settings//DeleteOrgModal";
 import { useAuthContext } from "@/contexts/auth";
@@ -80,6 +81,8 @@ export const OrgSettings = () => {
         isSaving={isSaving}
         logoPreview={logoPreview}
       />
+
+      <TokenVaultCard />
 
       <DangerZoneCard
         onDeleteClick={handleOpenDeleteModal}

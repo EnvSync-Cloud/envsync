@@ -202,6 +202,11 @@ type EnterpriseAuditActions =
 	| "enterprise_env_mapping_updated"
 	| "enterprise_sync_run_created";
 
+type TokenVaultAuditActions =
+	| "token_vault_toggled"
+	| "token_vault_attachment_changed"
+	| "token_vault_collection_stored";
+
 type KmsAuditActions =
 	| "kms_source_changed"
 	| "kms_credential_created"
@@ -236,4 +241,5 @@ type AuditActions =
 	| SamlAuditActions
 	| RotationAuditActions
 	| DynamicSecretAuditActions
-	| KmsAuditActions;
+	| KmsAuditActions
+	| TokenVaultAuditActions;

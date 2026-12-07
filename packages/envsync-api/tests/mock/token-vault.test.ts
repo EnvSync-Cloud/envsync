@@ -1,0 +1,858 @@
+import { createHash, randomUUID } from "node:crypto";
+import { readFileSync } from "node:fs";
+import { join } from "node:path";
+
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import {
+	calculateJwkThumbprint,
+	decodeJwt,
+	exportJWK,
+	generateKeyPair,
+	SignJWT,
+	type JWK,
+	type JWTHeaderParameters,
+} from "jose";
+
+import * as identity from "@/helpers/identity";
+import { OrgService } from "@/services/org.service";
+import {
+	TOKEN_VAULT_RESOURCE_URI,
+	TOKEN_VAULT_STUB,
+	scrubSecrets,
+	tokenVaultProcessEnabled,
+} from "@/services/token-vault.contract";
+import { setTokenVaultLogSink } from "@/services/token-vault.log";
+import { config } from "@/utils/env";
+import { getDB, seedApp, seedEnvType, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
+import { MockFGAClient, setupUserOrgTuples } from "../helpers/fga";
+import { testRequest, type TestResponse } from "../helpers/request";
+
+mock.module("@/helpers/jwt", () => ({
+	verifyJWTToken: async (token: string) => {
+		if (token.startsWith("test-token-")) {
+			const sub = token.slice("test-token-".length);
+			return { sub, iss: "http://localhost:8080", aud: "test" };
+		}
+		return decodeJwt(token);
+	},
+}));
+
+const HASH_SCRIPT = `
+const { createHash } = require("node:crypto");
+const got = process.env.TV_INJECT || "";
+const digest = createHash("sha256").update(got).digest("hex");
+const leaked = Boolean(process.env.TOKEN_VAULT_PARENT_MARKER);
+process.stdout.write(digest === process.argv[1] && got.length > 0 && !leaked ? "CHILD_SAW_VALUE" : "CHILD_MISSED");
+`;
+
+const ECHO_SCRIPT = `process.stdout.write(process.env.TV_INJECT || "");`;
+
+const STDIN_SCRIPT = `
+const { createHash } = require("node:crypto");
+let data = "";
+process.stdin.setEncoding("utf8");
+process.stdin.on("data", (chunk) => { data += chunk; });
+process.stdin.on("end", () => {
+	const digest = createHash("sha256").update(data).digest("hex");
+	const leaked = Boolean(process.env.TV_INJECT || process.env.TOKEN_VAULT_PARENT_MARKER);
+	process.stdout.write(digest === process.argv[1] && data.length > 0 && !leaked ? "CHILD_SAW_VALUE" : "CHILD_MISSED");
+});
+`;
+
+const logs: string[] = [];
+let previousGate: string | undefined;
+let seed: SeedOrgResult;
+let managerToken: string;
+let developerToken: string;
+let viewerToken: string;
+let appId: string;
+let envTypeId: string;
+
+function digest(value: string) {
+	return createHash("sha256").update(value).digest("hex");
+}
+
+function assertAbsent(payload: unknown, secret: string) {
+	const text = typeof payload === "string" ? payload : JSON.stringify(payload);
+	if (secret.length > 0 && text.includes(secret)) {
+		throw new Error("payload contained stored material");
+	}
+}
+
+function assertMarker(actual: string, marker: string) {
+	if (actual !== marker) {
+		throw new Error(`expected marker length ${marker.length}, received ${actual.length}`);
+	}
+}
+
+async function readBody(res: TestResponse) {
+	return res.json<Record<string, any>>();
+}
+
+async function expectError(res: TestResponse, status: number, code?: string) {
+	const body = await readBody(res);
+	if (res.status !== status || (code && body.code !== code)) {
+		throw new Error(`expected ${status} ${code ?? ""} but received ${res.status} ${body.code ?? ""}`);
+	}
+	return body;
+}
+
+async function orgEnabled(orgId: string) {
+	const db = await getDB();
+	const org = await db.selectFrom("orgs").select("metadata").where("id", "=", orgId).executeTakeFirstOrThrow();
+	return org.metadata?.token_vault_enabled === true;
+}
+
+async function referenceCount(orgId: string) {
+	const db = await getDB();
+	const rows = await db.selectFrom("token_vault_reference").select("id").where("org_id", "=", orgId).execute();
+	return rows.length;
+}
+
+async function auditRows(orgId: string, action: string) {
+	const db = await getDB();
+	const rows = await db
+		.selectFrom("audit_log")
+		.select(["action", "message", "details"])
+		.where("org_id", "=", orgId)
+		.where("action", "=", action)
+		.execute();
+	return rows.map(row => ({
+		action: row.action,
+		message: row.message,
+		details: JSON.parse(row.details) as Record<string, unknown>,
+	}));
+}
+
+async function withGate(value: string | undefined, run: () => Promise<void>) {
+	const current = process.env.TOKEN_VAULT;
+	if (value === undefined) delete process.env.TOKEN_VAULT;
+	else process.env.TOKEN_VAULT = value;
+	try {
+		await run();
+	} finally {
+		if (current === undefined) delete process.env.TOKEN_VAULT;
+		else process.env.TOKEN_VAULT = current;
+	}
+}
+
+function mcp(token: string, body: Record<string, unknown>) {
+	return testRequest("/api/token_vault/mcp", { method: "POST", token, body });
+}
+
+function toolCall(token: string, name: string, args: Record<string, unknown>) {
+	return mcp(token, {
+		jsonrpc: "2.0",
+		id: "token-vault",
+		method: "tools/call",
+		params: { name, arguments: args },
+	});
+}
+
+async function putEnabled(token: string, enabled: boolean) {
+	return testRequest("/api/token_vault/settings", {
+		method: "PUT",
+		token,
+		body: { enabled },
+	});
+}
+
+async function enableFor(token: string) {
+	const res = await putEnabled(token, true);
+	const body = await expectError(res, 200);
+	if (body.enabled !== true) throw new Error("token vault flag was not enabled");
+	return body;
+}
+
+async function attach(token: string, pathPrefix?: string) {
+	const res = await testRequest("/api/token_vault/attachments", {
+		method: "POST",
+		token,
+		body: {
+			app_id: appId,
+			env_type_id: envTypeId,
+			path_prefix: pathPrefix ?? null,
+		},
+	});
+	const body = await readBody(res);
+	if (res.status !== 201) {
+		throw new Error(`attachment failed status=${res.status} code=${body.code ?? ""}`);
+	}
+	return body;
+}
+
+async function createEnv(key: string, value: string) {
+	const res = await testRequest("/api/env/single", {
+		method: "PUT",
+		token: seed.masterUser.token,
+		body: { key, value, app_id: appId, env_type_id: envTypeId },
+	});
+	const body = await readBody(res);
+	if (res.status !== 201) {
+		throw new Error(`env create failed status=${res.status} code=${body.code ?? ""}`);
+	}
+	return body;
+}
+
+async function listedReference(token: string, name: string, sessionId?: string) {
+	const res = await toolCall(token, "token_vault_list", sessionId ? { session_id: sessionId } : {});
+	const body = await readBody(res);
+	if (res.status !== 200) {
+		throw new Error(`list failed status=${res.status} code=${body.code ?? ""}`);
+	}
+	const parsed = JSON.parse(body.result.content[0].text) as { items: Array<Record<string, string>> };
+	return { body, item: parsed.items.find(item => item.name === name) };
+}
+
+describe.serial("token vault", () => {
+	beforeAll(async () => {
+		previousGate = process.env.TOKEN_VAULT;
+		process.env.TOKEN_VAULT = "on";
+		seed = await seedOrg();
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+			have_api_access: true,
+			have_billing_options: true,
+			have_webhook_access: true,
+		});
+		const manager = await seedUser(seed.org.id, seed.roles.manager.id);
+		const developer = await seedUser(seed.org.id, seed.roles.developer.id);
+		const viewer = await seedUser(seed.org.id, seed.roles.viewer.id);
+		managerToken = manager.token;
+		developerToken = developer.token;
+		viewerToken = viewer.token;
+		setupUserOrgTuples(manager.id, seed.org.id, { can_view: true, can_edit: true, have_api_access: true });
+		setupUserOrgTuples(developer.id, seed.org.id, { can_view: true, can_edit: true });
+		setupUserOrgTuples(viewer.id, seed.org.id, { can_view: true });
+
+		const app = await seedApp(seed.org.id);
+		appId = app.id;
+		const envType = await seedEnvType(seed.org.id, appId);
+		envTypeId = envType.id;
+		await MockFGAClient.writeTuples([
+			{ user: `app:${appId}`, relation: "app", object: `env_type:${envTypeId}` },
+			{ user: `org:${seed.org.id}`, relation: "org", object: `env_type:${envTypeId}` },
+			{ user: `org:${seed.org.id}`, relation: "org", object: `app:${appId}` },
+		]);
+	}, 120000);
+
+	afterAll(() => {
+		if (previousGate === undefined) delete process.env.TOKEN_VAULT;
+		else process.env.TOKEN_VAULT = previousGate;
+		setTokenVaultLogSink(null);
+	});
+
+	beforeEach(() => {
+		logs.length = 0;
+		setTokenVaultLogSink(line => {
+			logs.push(line);
+		});
+	});
+
+	afterEach(() => {
+		setTokenVaultLogSink(null);
+	});
+
+	test("process gate stays off unless it is on, true, or 1", () => {
+		expect(tokenVaultProcessEnabled({})).toBe(false);
+		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "" })).toBe(false);
+		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "off" })).toBe(false);
+		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "yes" })).toBe(false);
+		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "on" })).toBe(true);
+		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: " TRUE " })).toBe(true);
+		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "1" })).toBe(true);
+		expect(scrubSecrets("alpha-secret-tail", ["alpha-secret-tail"])).toBe(TOKEN_VAULT_STUB);
+	});
+
+	test("vault calls use the existing vault session helper", () => {
+		const root = join(import.meta.dir, "../../src");
+		const service = readFileSync(join(root, "services/token-vault.service.ts"), "utf8");
+		const exec = readFileSync(join(root, "services/token-vault.exec.ts"), "utf8");
+		const route = readFileSync(join(root, "routes/token_vault.route.ts"), "utf8");
+		expect(service.includes("getVaultSessionToken")).toBe(true);
+		expect(service.includes("createSessionByCert")).toBe(false);
+		expect(service.includes("createSessionManaged")).toBe(false);
+		expect(exec.includes("...process.env")).toBe(false);
+		expect(route.includes("dpop")).toBe(false);
+	});
+
+	test("a new org is off and tools are rejected until an admin enables it", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		const settings = await testRequest("/api/token_vault/settings", { token: seed.masterUser.token });
+		const flags = await readBody(settings);
+		expect(settings.status).toBe(200);
+		expect(flags.org_enabled).toBe(false);
+		expect(flags.enabled).toBe(false);
+		expect(await orgEnabled(seed.org.id)).toBe(false);
+
+		const listed = await toolCall(seed.masterUser.token, "token_vault_list", {});
+		const listedBody = await expectError(listed, 403, "TOKEN_VAULT_DISABLED");
+		const attached = await testRequest("/api/token_vault/attachments", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { app_id: appId, env_type_id: envTypeId },
+		});
+		const attachedBody = await expectError(attached, 403, "TOKEN_VAULT_DISABLED");
+		assertAbsent([listedBody, attachedBody, logs], fixture);
+
+		const manager = await putEnabled(managerToken, true);
+		const managerBody = await expectError(manager, 403, "TOKEN_VAULT_FORBIDDEN");
+		const developer = await putEnabled(developerToken, true);
+		const developerBody = await expectError(developer, 403, "TOKEN_VAULT_FORBIDDEN");
+		const viewer = await putEnabled(viewerToken, true);
+		const viewerBody = await expectError(viewer, 403, "TOKEN_VAULT_FORBIDDEN");
+		expect(await orgEnabled(seed.org.id)).toBe(false);
+		assertAbsent([managerBody, developerBody, viewerBody, logs], fixture);
+
+		await withGate(undefined, async () => {
+			const blocked = await putEnabled(seed.masterUser.token, true);
+			const blockedBody = await expectError(blocked, 403, "TOKEN_VAULT_DISABLED");
+			assertAbsent(blockedBody, fixture);
+			expect(await orgEnabled(seed.org.id)).toBe(false);
+		});
+
+		const enabled = await enableFor(seed.masterUser.token);
+		expect(enabled.org_enabled).toBe(true);
+		expect(Object.keys(enabled).sort()).toEqual(["enabled", "org_enabled", "process_enabled"]);
+		const toggles = await auditRows(seed.org.id, "token_vault_toggled");
+		expect(toggles.length).toBeGreaterThan(0);
+		expect(toggles.at(-1)?.details.enabled).toBe(true);
+		assertAbsent([enabled, toggles, logs], fixture);
+
+		const managerAgain = await putEnabled(managerToken, false);
+		const managerAgainBody = await expectError(managerAgain, 403, "TOKEN_VAULT_FORBIDDEN");
+		expect(await orgEnabled(seed.org.id)).toBe(true);
+		assertAbsent(managerAgainBody, fixture);
+
+		await withGate("off", async () => {
+			const hidden = await toolCall(seed.masterUser.token, "token_vault_list", {});
+			const hiddenBody = await expectError(hidden, 403, "TOKEN_VAULT_DISABLED");
+			const keep = await putEnabled(seed.masterUser.token, false);
+			const keepBody = await expectError(keep, 403, "TOKEN_VAULT_DISABLED");
+			assertAbsent([hiddenBody, keepBody, logs], fixture);
+		});
+		expect(await orgEnabled(seed.org.id)).toBe(true);
+	});
+
+	test("managers can attach a scope and lower roles cannot", async () => {
+		const viewerAttach = await testRequest("/api/token_vault/attachments", {
+			method: "POST",
+			token: viewerToken,
+			body: { app_id: appId, env_type_id: envTypeId },
+		});
+		await expectError(viewerAttach, 403, "TOKEN_VAULT_FORBIDDEN");
+		const developerAttach = await testRequest("/api/token_vault/attachments", {
+			method: "POST",
+			token: developerToken,
+			body: { app_id: appId, env_type_id: envTypeId },
+		});
+		await expectError(developerAttach, 403, "TOKEN_VAULT_FORBIDDEN");
+
+		const created = await attach(managerToken, "/db");
+		expect(created.path_prefix).toBe("/db");
+		const rows = await auditRows(seed.org.id, "token_vault_attachment_changed");
+		expect(rows.some(row => row.details.attachment_id === created.id && row.details.path_prefix === "/db")).toBe(true);
+		assertAbsent([created, rows, logs], `fixture-${randomUUID()}`);
+	});
+
+	test("standing references inject into the child and stay off the model payload", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		const key = `TV_${randomUUID().slice(0, 8).toUpperCase()}`;
+		await attach(seed.masterUser.token, "/");
+		await createEnv(key, fixture);
+
+		const human = await testRequest(`/api/env/i/${key}`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { app_id: appId, env_type_id: envTypeId },
+		});
+		const humanBody = await readBody(human);
+		if (human.status !== 200 || digest(String(humanBody.value ?? "")) !== digest(fixture)) {
+			throw new Error(`human env read failed status=${human.status}`);
+		}
+
+		const { body: listedBody, item } = await listedReference(seed.masterUser.token, key);
+		if (!item?.reference) throw new Error("standing reference was not listed");
+		expect(item.stub).toBe(TOKEN_VAULT_STUB);
+		expect(item.reference).not.toBe(key);
+		assertAbsent([listedBody, item, logs], fixture);
+
+		const resource = await mcp(seed.masterUser.token, {
+			jsonrpc: "2.0",
+			id: 2,
+			method: "resources/read",
+			params: { uri: TOKEN_VAULT_RESOURCE_URI },
+		});
+		const resourceBody = await readBody(resource);
+		const text = String(resourceBody.result?.contents?.[0]?.text ?? "");
+		expect(resource.status).toBe(200);
+		const lowered = text.toLowerCase();
+		for (const phrase of ["echo", "captur", "display", "variables", "files", "logs", "pass-through only", "reference", "piped", "not a value"]) {
+			expect(lowered.includes(phrase)).toBe(true);
+		}
+		expect(text.includes("envsync token-vault exec --ref <reference_id> --env <ENV_NAME> -- <command>")).toBe(true);
+		assertAbsent(resourceBody, fixture);
+
+		process.env.TOKEN_VAULT_PARENT_MARKER = "parent-only";
+		try {
+			const ran = await toolCall(seed.masterUser.token, "token_vault_exec", {
+				reference: item.reference,
+				command: [process.execPath, "-e", HASH_SCRIPT, digest(fixture)],
+				env_name: "TV_INJECT",
+			});
+			const ranBody = await readBody(ran);
+			if (ran.status !== 200) throw new Error(`exec failed status=${ran.status} code=${ranBody.code ?? ""}`);
+			const parsed = JSON.parse(ranBody.result.content[0].text);
+			assertMarker(parsed.stdout, "CHILD_SAW_VALUE");
+			expect(parsed.stub).toBe(TOKEN_VAULT_STUB);
+			expect(parsed.reference).toBe(item.reference);
+			assertAbsent([ranBody, parsed, logs], fixture);
+
+			const echoed = await toolCall(seed.masterUser.token, "token_vault_exec", {
+				reference: item.reference,
+				command: [process.execPath, "-e", ECHO_SCRIPT],
+				env_name: "TV_INJECT",
+			});
+			const echoedBody = await readBody(echoed);
+			const echoedParsed = JSON.parse(echoedBody.result.content[0].text);
+			assertMarker(echoedParsed.stdout, TOKEN_VAULT_STUB);
+			assertAbsent([echoedBody, echoedParsed, logs], fixture);
+
+			const piped = await toolCall(seed.masterUser.token, "token_vault_exec", {
+				reference: item.reference,
+				command: [process.execPath, "-e", STDIN_SCRIPT, digest(fixture)],
+				env_name: "TV_INJECT",
+				stdin: true,
+			});
+			const pipedBody = await readBody(piped);
+			const pipedParsed = JSON.parse(pipedBody.result.content[0].text);
+			assertMarker(pipedParsed.stdout, "CHILD_SAW_VALUE");
+			assertAbsent([pipedBody, pipedParsed, logs], fixture);
+		} finally {
+			delete process.env.TOKEN_VAULT_PARENT_MARKER;
+		}
+
+		const missing = await toolCall(seed.masterUser.token, "token_vault_exec", {
+			reference: randomUUID(),
+			command: [process.execPath, "-e", "process.exit(0)"],
+			env_name: "TV_INJECT",
+		});
+		const missingBody = await expectError(missing, 404, "NOT_FOUND");
+		const refused = await toolCall(seed.masterUser.token, "token_vault_exec", {
+			reference: item.reference,
+			command: [process.execPath, "-e", "process.exit(0)", fixture],
+			env_name: "TV_INJECT",
+		});
+		const refusedBody = await expectError(refused, 422, "TOKEN_VAULT_EXEC_REFUSED");
+		const failed = await toolCall(seed.masterUser.token, "token_vault_exec", {
+			reference: item.reference,
+			command: ["/tmp/envsync-missing-token-vault-bin"],
+			env_name: "TV_INJECT",
+		});
+		const failedBody = await expectError(failed, 422, "TOKEN_VAULT_EXEC_FAILED");
+		assertAbsent([missingBody, refusedBody, failedBody, logs], fixture);
+
+		const other = await seedOrg();
+		setupUserOrgTuples(other.masterUser.id, other.org.id, { is_master: true, is_admin: true, can_view: true, can_edit: true });
+		await enableFor(other.masterUser.token);
+		const cross = await toolCall(other.masterUser.token, "token_vault_exec", {
+			reference: item.reference,
+			command: [process.execPath, "-e", HASH_SCRIPT, digest(fixture)],
+			env_name: "TV_INJECT",
+		});
+		const crossBody = await expectError(cross, 403, "TOKEN_VAULT_CROSS_TENANT");
+		assertAbsent([crossBody, logs], fixture);
+
+		const standingWrite = await testRequest(`/api/token_vault/collections/${item.reference}`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { value: fixture },
+		});
+		const standingBody = await expectError(standingWrite, 422, "TOKEN_VAULT_STANDING_WRITE_DENIED");
+		assertAbsent([standingBody, logs], fixture);
+	});
+
+	test("api keys and service tokens cannot call token vault", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		const apiKeyRes = await testRequest("/api/api_key", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "vault-check", description: "vault-check" },
+		});
+		const apiKeyBody = await readBody(apiKeyRes);
+		if (apiKeyRes.status !== 201 || typeof apiKeyBody.key !== "string" || apiKeyBody.key.length < 8) {
+			throw new Error(`api key was not issued status=${apiKeyRes.status}`);
+		}
+		const deniedKey = await testRequest("/api/token_vault/settings", { apiKey: apiKeyBody.key });
+		const deniedKeyBody = await expectError(deniedKey, 403, "TOKEN_VAULT_PRINCIPAL_DENIED");
+
+		const serviceRes = await testRequest("/api/service_token", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {
+				name: "vault-check",
+				app_id: appId,
+				scopes: [{ env_type_id: envTypeId, path: "/" }],
+				expires_in_days: 30,
+			},
+		});
+		const serviceBody = await readBody(serviceRes);
+		if (serviceRes.status !== 201 || typeof serviceBody.token !== "string" || serviceBody.token.length < 8) {
+			throw new Error(`service token was not issued status=${serviceRes.status}`);
+		}
+		const deniedService = await testRequest("/api/token_vault/mcp", {
+			method: "POST",
+			token: serviceBody.token,
+			body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+		});
+		const deniedServiceBody = await readBody(deniedService);
+		if (deniedService.status !== 403) {
+			throw new Error(`service token status=${deniedService.status}`);
+		}
+		assertAbsent([deniedKeyBody, deniedServiceBody, logs], fixture);
+	});
+
+	test("session and requested items are collected outside chat and are not readable", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		const sessionId = randomUUID();
+		const name = `session-${randomUUID().slice(0, 8)}`;
+		const before = await referenceCount(seed.org.id);
+
+		const rejected = await toolCall(seed.masterUser.token, "token_vault_request_secret", {
+			name,
+			session_id: sessionId,
+			value: fixture,
+		});
+		const rejectedBody = await expectError(rejected, 422, "TOKEN_VAULT_VALUE_REJECTED");
+		expect(await referenceCount(seed.org.id)).toBe(before);
+		assertAbsent([rejectedBody, logs], fixture);
+
+		const requested = await toolCall(seed.masterUser.token, "token_vault_request_secret", {
+			name,
+			session_id: sessionId,
+		});
+		const requestedBody = await readBody(requested);
+		if (requested.status !== 200) {
+			throw new Error(`request failed status=${requested.status} code=${requestedBody.code ?? ""}`);
+		}
+		const requestedItem = JSON.parse(requestedBody.result.content[0].text) as Record<string, string>;
+		expect(requestedItem.status).toBe("pending_collection");
+		expect(requestedItem.stub).toBe(TOKEN_VAULT_STUB);
+		expect(requestedItem.reference.includes(fixture)).toBe(false);
+		assertAbsent([requestedBody, requestedItem, logs], fixture);
+
+		const early = await toolCall(seed.masterUser.token, "token_vault_exec", {
+			reference: requestedItem.reference,
+			command: [process.execPath, "-e", "process.exit(0)"],
+			env_name: "TV_INJECT",
+		});
+		const earlyBody = await expectError(early, 422, "TOKEN_VAULT_NOT_READY");
+		assertAbsent(earlyBody, fixture);
+
+		const stored = await testRequest(`/api/token_vault/collections/${requestedItem.reference}`, {
+			method: "POST",
+			token: managerToken,
+			body: { value: fixture },
+		});
+		const storedBody = await readBody(stored);
+		if (stored.status !== 200) throw new Error(`collection failed status=${stored.status} code=${storedBody.code ?? ""}`);
+		expect(storedBody.reference).toBe(requestedItem.reference);
+		expect(storedBody.status).toBe("active");
+		expect(storedBody.stub).toBe(TOKEN_VAULT_STUB);
+		expect(storedBody.value).toBeUndefined();
+		const collectionAudit = await auditRows(seed.org.id, "token_vault_collection_stored");
+		expect(collectionAudit.some(row => row.details.reference_id === requestedItem.reference && row.details.kind === "llm_request")).toBe(true);
+		assertAbsent([storedBody, collectionAudit, logs], fixture);
+
+		const again = await testRequest(`/api/token_vault/collections/${requestedItem.reference}`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { value: fixture },
+		});
+		const againBody = await expectError(again, 409, "TOKEN_VAULT_WRITE_ONCE");
+		assertAbsent(againBody, fixture);
+
+		const readBack = await testRequest(`/api/token_vault/references/${requestedItem.reference}`, {
+			token: seed.masterUser.token,
+		});
+		const readBodyJson = await readBody(readBack);
+		const mcpRead = await toolCall(seed.masterUser.token, "token_vault_read", { reference: requestedItem.reference });
+		const mcpReadBody = await readBody(mcpRead);
+		const { body: sessionList } = await listedReference(seed.masterUser.token, name, sessionId);
+		const { body: unscopedList } = await listedReference(seed.masterUser.token, name);
+		expect(readBack.status).toBe(200);
+		expect(readBodyJson.stub).toBe(TOKEN_VAULT_STUB);
+		expect(readBodyJson.value).toBeUndefined();
+		assertAbsent([readBodyJson, mcpReadBody, sessionList, unscopedList, logs], fixture);
+		const scoped = JSON.parse(sessionList.result.content[0].text).items as Array<Record<string, string>>;
+		const unscoped = JSON.parse(unscopedList.result.content[0].text).items as Array<Record<string, string>>;
+		expect(scoped.some(item => item.reference === requestedItem.reference && item.stub === TOKEN_VAULT_STUB)).toBe(true);
+		expect(unscoped.some(item => item.reference === requestedItem.reference)).toBe(false);
+
+		const sessionFixture = `fixture-${randomUUID()}`;
+		const sessionName = `once-${randomUUID().slice(0, 8)}`;
+		const direct = await testRequest("/api/token_vault/sessions", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: sessionName, session_id: sessionId, value: sessionFixture },
+		});
+		const directBody = await readBody(direct);
+		if (direct.status !== 201) throw new Error(`session store failed status=${direct.status} code=${directBody.code ?? ""}`);
+		expect(directBody.stub).toBe(TOKEN_VAULT_STUB);
+		expect(directBody.value).toBeUndefined();
+		assertAbsent([directBody, logs], sessionFixture);
+
+		process.env.TOKEN_VAULT_PARENT_MARKER = "parent-only";
+		try {
+			const ran = await toolCall(seed.masterUser.token, "token_vault_exec", {
+				reference: directBody.reference,
+				command: [process.execPath, "-e", HASH_SCRIPT, digest(sessionFixture)],
+				env_name: "TV_INJECT",
+			});
+			const ranBody = await readBody(ran);
+			if (ran.status !== 200) throw new Error(`session exec failed status=${ran.status} code=${ranBody.code ?? ""}`);
+			const parsed = JSON.parse(ranBody.result.content[0].text);
+			assertMarker(parsed.stdout, "CHILD_SAW_VALUE");
+			assertAbsent([ranBody, parsed, logs], sessionFixture);
+		} finally {
+			delete process.env.TOKEN_VAULT_PARENT_MARKER;
+		}
+
+		const writerRead = await toolCall(seed.masterUser.token, "token_vault_read", { reference: directBody.reference });
+		const writerBody = await readBody(writerRead);
+		assertAbsent(writerBody, sessionFixture);
+		expect(JSON.parse(writerBody.result.content[0].text).stub).toBe(TOKEN_VAULT_STUB);
+	});
+
+	test("an approved cli device injects by reference and stays off the model payload", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		const key = `TV_${randomUUID().slice(0, 8).toUpperCase()}`;
+		await enableFor(seed.masterUser.token);
+		await attach(seed.masterUser.token, "/");
+		await createEnv(key, fixture);
+
+		const session = await cliSession(seed);
+		const registered = await registerCli(session);
+		if (registered.status !== 200 || registered.body.registered !== true || registered.body.pending === true) {
+			throw new Error(`cli registration failed status=${registered.status}`);
+		}
+
+		const listed = await cliTool(session, "token_vault_list", {});
+		const listedBody = await readBody(listed.res);
+		if (listed.res.status !== 200) {
+			throw new Error(`cli list failed status=${listed.res.status} code=${listedBody.code ?? ""}`);
+		}
+		const items = JSON.parse(listedBody.result.content[0].text).items as Array<Record<string, string>>;
+		const item = items.find(row => row.name === key);
+		if (!item?.reference) throw new Error("standing reference was not listed for the cli");
+		expect(item.stub).toBe(TOKEN_VAULT_STUB);
+		assertAbsent([listedBody, item, logs], fixture);
+
+		const rejected = await cliTool(session, "token_vault_request_secret", {
+			name: `ask-${randomUUID().slice(0, 8)}`,
+			session_id: randomUUID(),
+			value: fixture,
+		});
+		const rejectedBody = await expectError(rejected.res, 422, "TOKEN_VAULT_VALUE_REJECTED");
+		assertAbsent([rejectedBody, logs], fixture);
+
+		process.env.TOKEN_VAULT_PARENT_MARKER = "parent-only";
+		try {
+			const ran = await cliTool(session, "token_vault_exec", {
+				reference: item.reference,
+				command: [process.execPath, "-e", HASH_SCRIPT, digest(fixture)],
+				env_name: "TV_INJECT",
+			});
+			const ranBody = await readBody(ran.res);
+			if (ran.res.status !== 200) {
+				throw new Error(`cli exec failed status=${ran.res.status} code=${ranBody.code ?? ""}`);
+			}
+			const parsed = JSON.parse(ranBody.result.content[0].text);
+			assertMarker(parsed.stdout, "CHILD_SAW_VALUE");
+			expect(parsed.stub).toBe(TOKEN_VAULT_STUB);
+			expect(parsed.reference).toBe(item.reference);
+			assertAbsent([ranBody, parsed, logs], fixture);
+		} finally {
+			delete process.env.TOKEN_VAULT_PARENT_MARKER;
+		}
+
+		const other = await seedOrg();
+		setupUserOrgTuples(other.masterUser.id, other.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		await enableFor(other.masterUser.token);
+		const otherSession = await cliSession(other);
+		const otherRegistered = await registerCli(otherSession);
+		if (otherRegistered.status !== 200) throw new Error(`other cli registration failed status=${otherRegistered.status}`);
+		const cross = await cliTool(otherSession, "token_vault_exec", {
+			reference: item.reference,
+			command: [process.execPath, "-e", HASH_SCRIPT, digest(fixture)],
+			env_name: "TV_INJECT",
+		});
+		const crossBody = await expectError(cross.res, 403, "TOKEN_VAULT_CROSS_TENANT");
+		assertAbsent([crossBody, logs], fixture);
+	});
+
+	test("a pending cli stays out until the dashboard approves the device", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		await enableFor(seed.masterUser.token);
+		const previousFlag = config.ENFORCE_BETA_DEVICE;
+		const previousMetadata = await orgMetadata(seed.org.id);
+		try {
+			config.ENFORCE_BETA_DEVICE = true;
+			await OrgService.updateOrg(seed.org.id, {
+				metadata: {
+					...previousMetadata,
+					token_vault_enabled: true,
+					enforce_beta_device: true,
+					cli_devices_require_approval: true,
+				},
+			});
+
+			const session = await cliSession(seed);
+			const registered = await registerCli(session);
+			if (registered.status !== 200 || registered.body.pending !== true) {
+				throw new Error(`pending registration failed status=${registered.status}`);
+			}
+			const row = await deviceByThumbprint(session.jkt);
+			if (!row?.id || row.approval_status !== "pending") throw new Error("pending device row was not stored");
+
+			const blocked = await cliTool(session, "token_vault_list", {});
+			const blockedBody = await expectError(blocked.res, 401, "DPOP_DEVICE_PENDING");
+			assertAbsent([blockedBody, logs], fixture);
+
+			config.ENFORCE_BETA_DEVICE = false;
+			const vaultDenied = await cliTool(session, "token_vault_list", {});
+			const vaultDeniedBody = await expectError(vaultDenied.res, 403, "TOKEN_VAULT_PRINCIPAL_DENIED");
+			assertAbsent([vaultDeniedBody, logs], fixture);
+
+			config.ENFORCE_BETA_DEVICE = true;
+			const approved = await testRequest(`/api/auth/sessions/${row.id}/approve`, {
+				method: "POST",
+				token: seed.masterUser.token,
+			});
+			const approvedBody = await readBody(approved);
+			if (approved.status !== 200 || approvedBody.approval_status !== "active") {
+				throw new Error(`approve failed status=${approved.status} code=${approvedBody.code ?? ""}`);
+			}
+
+			const allowed = await cliTool(session, "token_vault_list", {});
+			const allowedBody = await readBody(allowed.res);
+			if (allowed.res.status !== 200) {
+				throw new Error(`approved cli list failed status=${allowed.res.status} code=${allowedBody.code ?? ""}`);
+			}
+			const parsed = JSON.parse(allowedBody.result.content[0].text) as { items: Array<Record<string, string>> };
+			expect(Array.isArray(parsed.items)).toBe(true);
+			for (const item of parsed.items) {
+				expect(item.stub).toBe(TOKEN_VAULT_STUB);
+				expect(item.value).toBeUndefined();
+			}
+			assertAbsent([allowedBody, parsed, logs], fixture);
+		} finally {
+			config.ENFORCE_BETA_DEVICE = previousFlag;
+			await OrgService.updateOrg(seed.org.id, { metadata: previousMetadata });
+		}
+	});
+});
+
+async function deviceKey() {
+	const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+	const jwk = await exportJWK(publicKey);
+	const jkt = await calculateJwkThumbprint(jwk, "sha256");
+	return { privateKey, jwk, jkt };
+}
+
+async function dpopProof(input: {
+	key: CryptoKey;
+	jwk: JWK;
+	method: string;
+	url: string;
+	accessToken: string;
+}) {
+	const digestBytes = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(input.accessToken));
+	return new SignJWT({
+		htm: input.method,
+		htu: input.url,
+		jti: crypto.randomUUID(),
+		ath: Buffer.from(digestBytes).toString("base64url"),
+	})
+		.setProtectedHeader({ alg: "ES256", typ: "dpop+jwt", jwk: input.jwk as JWTHeaderParameters["jwk"] })
+		.setIssuedAt()
+		.sign(input.key);
+}
+
+async function cliSession(seeded: SeedOrgResult) {
+	const device = await deviceKey();
+	const token = await new SignJWT({
+		client_id: config.ATRIUM_CLI_CLIENT_ID,
+		cnf: { jkt: device.jkt },
+	})
+		.setProtectedHeader({ alg: "ES256" })
+		.setIssuer(identity.getIdentityIssuer())
+		.setSubject(seeded.masterUser.authServiceId)
+		.setIssuedAt()
+		.setExpirationTime("15m")
+		.sign(device.privateKey);
+	return { ...device, token };
+}
+
+async function cliRequest(
+	session: Awaited<ReturnType<typeof cliSession>>,
+	path: string,
+	method: string,
+	body?: Record<string, unknown>,
+) {
+	const url = `http://localhost${path}`;
+	const proof = await dpopProof({
+		key: session.privateKey,
+		jwk: session.jwk,
+		method,
+		url,
+		accessToken: session.token,
+	});
+	const res = await testRequest(path, {
+		method,
+		headers: {
+			Authorization: `DPoP ${session.token}`,
+			DPoP: proof,
+		},
+		body,
+	});
+	return { res };
+}
+
+async function registerCli(session: Awaited<ReturnType<typeof cliSession>>) {
+	const call = await cliRequest(session, "/api/access/cli/session", "POST");
+	const body = await readBody(call.res);
+	return { status: call.res.status, body };
+}
+
+function cliTool(session: Awaited<ReturnType<typeof cliSession>>, name: string, args: Record<string, unknown>) {
+	return cliRequest(session, "/api/token_vault/mcp", "POST", {
+		jsonrpc: "2.0",
+		id: "token-vault-cli",
+		method: "tools/call",
+		params: { name, arguments: args },
+	});
+}
+
+async function deviceByThumbprint(jkt: string) {
+	const db = await getDB();
+	return db
+		.selectFrom("session_devices")
+		.select(["id", "approval_status"])
+		.where("jkt", "=", jkt)
+		.where("revoked_at", "is", null)
+		.executeTakeFirst();
+}
+
+async function orgMetadata(orgId: string) {
+	const org = await OrgService.getOrg(orgId);
+	return { ...(org.metadata ?? {}) } as Record<string, unknown>;
+}

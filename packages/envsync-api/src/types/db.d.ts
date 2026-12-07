@@ -35,6 +35,8 @@ export interface OrgRole extends BaseTable {
 	can_manage_agent_dcr: ColumnType<boolean, boolean | undefined, boolean | undefined>;
 	color: ColumnType<string>;
 	is_master?: ColumnType<boolean>;
+	toggle_token_vault: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	configure_token_vault: ColumnType<boolean, boolean | undefined, boolean | undefined>;
 }
 
 export interface EnvStore extends BaseTable {
@@ -516,6 +518,26 @@ export interface SessionDevice {
 	approval_status: ColumnType<string, string | undefined, string>;
 }
 
+export interface TokenVaultAttachment extends BaseTable {
+	org_id: ColumnType<string>;
+	app_id: ColumnType<string>;
+	env_type_id: ColumnType<string | null>;
+	path_prefix: ColumnType<string | null>;
+	created_by: ColumnType<string>;
+}
+
+export interface TokenVaultReference extends BaseTable {
+	org_id: ColumnType<string>;
+	kind: ColumnType<"standing" | "session" | "llm_request">;
+	name: ColumnType<string>;
+	app_id: ColumnType<string | null>;
+	env_type_id: ColumnType<string | null>;
+	env_key: ColumnType<string | null>;
+	session_id: ColumnType<string | null>;
+	status: ColumnType<"active" | "pending_collection">;
+	created_by: ColumnType<string>;
+}
+
 export interface MinikmsOrgSession {
 	org_id: ColumnType<string>;
 	session_token: ColumnType<string>;
@@ -619,6 +641,8 @@ export interface BaseDatabase {
 	acme_orders: AcmeOrder;
 	session_devices: SessionDevice;
 	minikms_org_sessions: MinikmsOrgSession;
+	token_vault_attachment: TokenVaultAttachment;
+	token_vault_reference: TokenVaultReference;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;
