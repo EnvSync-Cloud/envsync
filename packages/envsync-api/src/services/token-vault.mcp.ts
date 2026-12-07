@@ -63,7 +63,10 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 				{ name: "token_vault_list", description: "List token vault names and reference ids." },
 				{ name: "token_vault_read", description: "Read a reference or masked stub." },
 				{ name: "token_vault_exec", description: "Inject a reference into a child process." },
-				{ name: "token_vault_request_secret", description: "Open a collection. Returns a reference only." },
+				{
+					name: "token_vault_request_secret",
+					description: "Open a collection. Returns a reference only. Optional app_id and env_type_id select the environment.",
+				},
 			],
 		});
 	}
@@ -102,6 +105,8 @@ async function callTool(
 		return TokenVaultService.requestSecret(caller, {
 			name: typeof args.name === "string" ? args.name : "",
 			session_id: typeof args.session_id === "string" ? args.session_id : "",
+			app_id: typeof args.app_id === "string" ? args.app_id : undefined,
+			env_type_id: typeof args.env_type_id === "string" ? args.env_type_id : undefined,
 			value: "value" in args ? args.value : undefined,
 		});
 	}

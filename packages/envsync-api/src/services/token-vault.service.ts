@@ -20,6 +20,21 @@ import {
 import { runReferenceChild } from "./token-vault.exec";
 import { tokenVaultLog } from "./token-vault.log";
 
+/** Org metadata key. Unset means non-protected requests may auto-approve. */
+export const TOKEN_VAULT_AUTO_APPROVE_METADATA = "token_vault_auto_approve_non_protected";
+
+export function readAutoApproveNonProtected(metadata: Record<string, unknown> | null | undefined): boolean {
+	const value = metadata?.[TOKEN_VAULT_AUTO_APPROVE_METADATA];
+	if (typeof value === "boolean") return value;
+	return true;
+}
+
+function optionalScopeId(value: string | null | undefined): string | null {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+
 export type TokenVaultCaller = {
 	userId: string;
 	orgId: string;
@@ -33,6 +48,14 @@ export type TokenVaultFlags = {
 	process_enabled: boolean;
 	org_enabled: boolean;
 	enabled: boolean;
+	auto_approve_non_protected: boolean;
+	/** Locked. Protected env types always wait for a person. */
+	protected_requires_approval: true;
+};
+
+export type TokenVaultSettingsUpdate = {
+	enabled?: boolean;
+	auto_approve_non_protected?: boolean;
 };
 
 export type TokenVaultPublicItem = {
@@ -122,6 +145,8 @@ export class TokenVaultService {
 			process_enabled: processEnabled,
 			org_enabled: orgEnabled,
 			enabled: processEnabled && orgEnabled,
+			auto_approve_non_protected: readAutoApproveNonProtected(org.metadata),
+			protected_requires_approval: true,
 		};
 	}
 
@@ -179,24 +204,62 @@ export class TokenVaultService {
 	}
 
 	public static async setEnabled(caller: TokenVaultCaller, enabled: boolean): Promise<TokenVaultFlags> {
+		return this.updateSettings(caller, { enabled });
+	}
+
+	/**
+	 * Partial update. Omitted fields stay as they are.
+	 * `enabled` still requires `toggle_token_vault`.
+	 * `auto_approve_non_protected` requires `configure_token_vault`.
+	 * A request that includes both is applied only when every included field is allowed.
+	 * Protected human approval is not a stored setting.
+	 */
+	public static async updateSettings(
+		caller: TokenVaultCaller,
+		input: TokenVaultSettingsUpdate,
+	): Promise<TokenVaultFlags> {
 		await this.assertPrincipal(caller);
-		if (!tokenVaultProcessEnabled()) {
+		const setEnabledFlag = input.enabled !== undefined;
+		const setPolicy = input.auto_approve_non_protected !== undefined;
+		if (!setEnabledFlag && !setPolicy) {
+			throw new ValidationError("No token vault settings were provided.", "VALIDATION_ERROR");
+		}
+		if (setEnabledFlag && !tokenVaultProcessEnabled()) {
 			tokenVaultLog(`toggle ignored while process gate is off org=${caller.orgId}`, "info");
 			throw new ForbiddenError("Token vault is disabled.", "TOKEN_VAULT_DISABLED");
 		}
-		await this.assertPermission(caller, "toggle_token_vault");
+		if (setEnabledFlag) await this.assertPermission(caller, "toggle_token_vault");
+		if (setPolicy) await this.assertPermission(caller, "configure_token_vault");
 
 		const org = await OrgService.getOrg(caller.orgId);
-		const metadata = { ...(org.metadata ?? {}), token_vault_enabled: enabled };
+		const metadata: Record<string, unknown> = { ...(org.metadata ?? {}) };
+		if (setEnabledFlag) metadata.token_vault_enabled = input.enabled;
+		if (setPolicy) metadata[TOKEN_VAULT_AUTO_APPROVE_METADATA] = input.auto_approve_non_protected;
 		await OrgService.updateOrg(caller.orgId, { metadata });
-		await AuditLogService.notifyAuditSystem({
-			action: "token_vault_toggled",
-			org_id: caller.orgId,
-			user_id: caller.userId,
-			message: enabled ? "Token vault enabled." : "Token vault disabled.",
-			details: { enabled },
-		});
-		tokenVaultLog(`token vault toggled org=${caller.orgId} enabled=${enabled}`, "info");
+
+		if (setEnabledFlag) {
+			await AuditLogService.notifyAuditSystem({
+				action: "token_vault_toggled",
+				org_id: caller.orgId,
+				user_id: caller.userId,
+				message: input.enabled ? "Token vault enabled." : "Token vault disabled.",
+				details: { enabled: input.enabled },
+			});
+			tokenVaultLog(`token vault toggled org=${caller.orgId} enabled=${input.enabled}`, "info");
+		}
+		if (setPolicy) {
+			await AuditLogService.notifyAuditSystem({
+				action: "token_vault_approval_policy_updated",
+				org_id: caller.orgId,
+				user_id: caller.userId,
+				message: "Token vault approval policy updated.",
+				details: { auto_approve_non_protected: input.auto_approve_non_protected === true },
+			});
+			tokenVaultLog(
+				`token vault approval policy updated org=${caller.orgId} auto_approve_non_protected=${input.auto_approve_non_protected === true}`,
+				"info",
+			);
+		}
 		return this.readFlags(caller.orgId);
 	}
 
@@ -428,9 +491,23 @@ export class TokenVaultService {
 		return { id };
 	}
 
+	/**
+	 * Opens a collection reference.
+	 * Protected env types always stay pending_collection.
+	 * A request with no env_type_id cannot be classified and stays pending_collection.
+	 * Non-protected requests become active only when auto-approve is on and standing
+	 * vault material already exists for that app, env type, and name.
+	 * Missing material stays pending_collection. This path does not create a secret.
+	 */
 	public static async requestSecret(
 		caller: TokenVaultCaller,
-		input: { name: string; session_id: string; value?: unknown },
+		input: {
+			name: string;
+			session_id: string;
+			value?: unknown;
+			app_id?: string | null;
+			env_type_id?: string | null;
+		},
 	): Promise<TokenVaultPublicItem> {
 		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
@@ -445,6 +522,12 @@ export class TokenVaultService {
 		if (!name) throw new ValidationError("A name is required.", "VALIDATION_ERROR");
 		if (!input.session_id) throw new ValidationError("A session id is required.", "VALIDATION_ERROR");
 
+		const decision = await this.decideCollection(
+			caller,
+			name,
+			optionalScopeId(input.app_id),
+			optionalScopeId(input.env_type_id),
+		);
 		const db = await DB.getInstance();
 		const now = new Date();
 		const id = randomUUID();
@@ -455,24 +538,135 @@ export class TokenVaultService {
 				org_id: caller.orgId,
 				kind: "llm_request",
 				name,
-				app_id: null,
-				env_type_id: null,
-				env_key: null,
+				app_id: decision.appId,
+				env_type_id: decision.envTypeId,
+				env_key: decision.envKey,
 				session_id: input.session_id,
-				status: "pending_collection",
+				status: decision.status,
 				created_by: caller.userId,
 				created_at: now,
 				updated_at: now,
 			})
 			.execute();
-		tokenVaultLog(`opened collection reference ${id}`, "info");
+		tokenVaultLog(`opened collection reference ${id} status=${decision.status}`, "info");
 		return {
 			reference: id,
 			name,
 			kind: "llm_request",
-			status: "pending_collection",
+			status: decision.status,
 			stub: TOKEN_VAULT_STUB,
 		};
+	}
+
+	/**
+	 * Protected env types always need a person.
+	 * No env type means the request cannot be classified, so it stays pending.
+	 * Auto-approve binds app_id to the env type's app when the client omitted it,
+	 * so a later read can use the standing vault entry. Pending rows store app_id
+	 * only when the client sent it.
+	 */
+	private static async decideCollection(
+		caller: TokenVaultCaller,
+		name: string,
+		appId: string | null,
+		envTypeId: string | null,
+	): Promise<{
+		status: "active" | "pending_collection";
+		appId: string | null;
+		envTypeId: string | null;
+		envKey: string | null;
+	}> {
+		const scope = await this.resolveRequestScope(caller, appId, envTypeId);
+		const pending = {
+			status: "pending_collection" as const,
+			appId: scope.suppliedAppId,
+			envTypeId: scope.envTypeId,
+			envKey: null,
+		};
+		if (scope.isProtected !== false || !scope.envTypeId || !scope.materialAppId) return pending;
+		const flags = await this.readFlags(caller.orgId);
+		if (!flags.auto_approve_non_protected) return pending;
+		const exists = await this.hasStandingMaterial(caller, scope.materialAppId, scope.envTypeId, name);
+		if (!exists) return pending;
+		return {
+			status: "active",
+			appId: scope.materialAppId,
+			envTypeId: scope.envTypeId,
+			envKey: name,
+		};
+	}
+
+	private static async resolveRequestScope(caller: TokenVaultCaller, appId: string | null, envTypeId: string | null) {
+		const db = await DB.getInstance();
+		if (appId) {
+			const app = await db
+				.selectFrom("app")
+				.select(["id", "org_id"])
+				.where("id", "=", appId)
+				.executeTakeFirst();
+			if (!app || app.org_id !== caller.orgId) {
+				throw new ForbiddenError("Application is not in this organization.", "TOKEN_VAULT_SCOPE_DENIED");
+			}
+		}
+		if (!envTypeId) {
+			return { suppliedAppId: appId, envTypeId: null, isProtected: null, materialAppId: null };
+		}
+		const envType = await db
+			.selectFrom("env_type")
+			.select(["id", "org_id", "app_id", "is_protected"])
+			.where("id", "=", envTypeId)
+			.executeTakeFirst();
+		if (!envType || envType.org_id !== caller.orgId) {
+			throw new ForbiddenError("Environment is not in this organization.", "TOKEN_VAULT_SCOPE_DENIED");
+		}
+		if (appId && envType.app_id !== appId) {
+			throw new ForbiddenError("Environment is not in this organization.", "TOKEN_VAULT_SCOPE_DENIED");
+		}
+		return {
+			suppliedAppId: appId,
+			envTypeId,
+			isProtected: envType.is_protected === true,
+			materialAppId: appId ?? envType.app_id,
+		};
+	}
+
+	private static async hasStandingMaterial(
+		caller: TokenVaultCaller,
+		appId: string,
+		envTypeId: string,
+		key: string,
+	) {
+		try {
+			const value = await this.readStandingMaterial(caller, { appId, envTypeId, key });
+			return typeof value === "string" && value.length > 0;
+		} catch (error) {
+			if (error instanceof AppError) throw error;
+			tokenVaultLog(`standing material lookup failed org=${caller.orgId}`, "error");
+			throw new BusinessRuleError(
+				"Token vault could not check existing material.",
+				422,
+				"TOKEN_VAULT_LOOKUP_FAILED",
+			);
+		}
+	}
+
+	/** Env vault first, then secret vault. Does not create material. */
+	private static async readStandingMaterial(
+		caller: TokenVaultCaller,
+		input: { appId: string; envTypeId: string; key: string },
+	): Promise<string | undefined> {
+		const query = {
+			key: input.key,
+			env_type_id: input.envTypeId,
+			app_id: input.appId,
+			org_id: caller.orgId,
+			user_id: caller.userId,
+		};
+		const env = await VaultEntryService.get("env", query);
+		if (typeof env?.value === "string" && env.value.length > 0) return env.value;
+		const secret = await VaultEntryService.get("secret", query);
+		if (typeof secret?.value === "string" && secret.value.length > 0) return secret.value;
+		return undefined;
 	}
 
 	public static async storeCollection(caller: TokenVaultCaller, id: string, value: string) {
@@ -601,18 +795,19 @@ export class TokenVaultService {
 			throw new BusinessRuleError("Token vault reference is not ready.", 422, "TOKEN_VAULT_NOT_READY");
 		}
 		try {
-			if (row.kind === "standing") {
-				const record = await VaultEntryService.get("env", {
-					key: row.env_key ?? "",
-					env_type_id: row.env_type_id ?? "",
-					app_id: row.app_id ?? "",
-					org_id: caller.orgId,
-					user_id: caller.userId,
+			const vaultBacked =
+				row.kind === "standing" ||
+				(row.kind === "llm_request" && Boolean(row.env_key && row.app_id && row.env_type_id));
+			if (vaultBacked) {
+				const value = await this.readStandingMaterial(caller, {
+					appId: row.app_id ?? "",
+					envTypeId: row.env_type_id ?? "",
+					key: row.env_key ?? row.name,
 				});
-				if (!record?.value) {
+				if (!value) {
 					throw new NotFoundError("Token vault reference", row.id);
 				}
-				return record.value;
+				return value;
 			}
 			const kms = await KMSClient.getInstance();
 			const sessionToken = await getVaultSessionToken(caller.userId, caller.orgId, "vault:read");

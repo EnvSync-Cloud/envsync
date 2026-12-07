@@ -16,7 +16,7 @@ app.get(
 		operationId: "getTokenVaultSettings",
 		summary: "Get Token Vault settings",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Token vault flag state" } },
+		responses: { 200: { description: "Token vault flag and approval policy state" } },
 	}),
 	TokenVaultController.getSettings,
 );
@@ -25,9 +25,9 @@ app.put(
 	"/settings",
 	describeRoute({
 		operationId: "setTokenVaultEnabled",
-		summary: "Enable or disable Token Vault",
+		summary: "Update Token Vault settings",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Updated token vault flag state" } },
+		responses: { 200: { description: "Updated token vault flag and approval policy state" } },
 	}),
 	TokenVaultController.setEnabled,
 );

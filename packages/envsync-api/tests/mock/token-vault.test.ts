@@ -157,6 +157,51 @@ async function putEnabled(token: string, enabled: boolean) {
 	});
 }
 
+async function putSettings(token: string, body: Record<string, unknown>) {
+	return testRequest("/api/token_vault/settings", { method: "PUT", token, body });
+}
+
+async function getSettings(token: string) {
+	const res = await testRequest("/api/token_vault/settings", { token });
+	const body = await readBody(res);
+	if (res.status !== 200) throw new Error(`settings status=${res.status} code=${body.code ?? ""}`);
+	return body;
+}
+
+async function orgMeta(orgId: string) {
+	const db = await getDB();
+	const org = await db.selectFrom("orgs").select("metadata").where("id", "=", orgId).executeTakeFirstOrThrow();
+	return (org.metadata ?? {}) as Record<string, unknown>;
+}
+
+async function referenceRow(id: string) {
+	const db = await getDB();
+	return db.selectFrom("token_vault_reference").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+}
+
+async function requestCollection(token: string, args: Record<string, unknown>) {
+	const res = await toolCall(token, "token_vault_request_secret", args);
+	const body = await readBody(res);
+	if (res.status !== 200) {
+		throw new Error(`request failed status=${res.status} code=${body.code ?? ""}`);
+	}
+	const item = JSON.parse(body.result.content[0].text) as Record<string, unknown>;
+	return { body, item };
+}
+
+async function createEnvOn(targetEnvTypeId: string, key: string, value: string) {
+	const res = await testRequest("/api/env/single", {
+		method: "PUT",
+		token: seed.masterUser.token,
+		body: { key, value, app_id: appId, env_type_id: targetEnvTypeId },
+	});
+	const body = await readBody(res);
+	if (res.status !== 201) {
+		throw new Error(`env create failed status=${res.status} code=${body.code ?? ""}`);
+	}
+	return body;
+}
+
 async function enableFor(token: string) {
 	const res = await putEnabled(token, true);
 	const body = await expectError(res, 200);
@@ -286,6 +331,8 @@ describe.serial("token vault", () => {
 		expect(settings.status).toBe(200);
 		expect(flags.org_enabled).toBe(false);
 		expect(flags.enabled).toBe(false);
+		expect(flags.auto_approve_non_protected).toBe(true);
+		expect(flags.protected_requires_approval).toBe(true);
 		expect(await orgEnabled(seed.org.id)).toBe(false);
 
 		const listed = await toolCall(seed.masterUser.token, "token_vault_list", {});
@@ -316,7 +363,15 @@ describe.serial("token vault", () => {
 
 		const enabled = await enableFor(seed.masterUser.token);
 		expect(enabled.org_enabled).toBe(true);
-		expect(Object.keys(enabled).sort()).toEqual(["enabled", "org_enabled", "process_enabled"]);
+		expect(enabled.auto_approve_non_protected).toBe(true);
+		expect(enabled.protected_requires_approval).toBe(true);
+		expect(Object.keys(enabled).sort()).toEqual([
+			"auto_approve_non_protected",
+			"enabled",
+			"org_enabled",
+			"process_enabled",
+			"protected_requires_approval",
+		]);
 		const toggles = await auditRows(seed.org.id, "token_vault_toggled");
 		expect(toggles.length).toBeGreaterThan(0);
 		expect(toggles.at(-1)?.details.enabled).toBe(true);
@@ -758,6 +813,227 @@ describe.serial("token vault", () => {
 			config.ENFORCE_BETA_DEVICE = previousFlag;
 			await OrgService.updateOrg(seed.org.id, { metadata: previousMetadata });
 		}
+	});
+
+	test("approval policy auto-approves only non-protected requests that already have material", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		const key = `TV_${randomUUID().slice(0, 8).toUpperCase()}`;
+		const missingName = `TV_${randomUUID().slice(0, 8).toUpperCase()}`;
+		const sessionId = randomUUID();
+
+		const initial = await getSettings(seed.masterUser.token);
+		expect(initial.auto_approve_non_protected).toBe(true);
+		expect(initial.protected_requires_approval).toBe(true);
+		expect(initial.org_enabled).toBe(true);
+		expect(initial.enabled).toBe(true);
+		const initialMeta = await orgMeta(seed.org.id);
+		expect(initialMeta.token_vault_auto_approve_non_protected).toBeUndefined();
+		expect(initialMeta.protected_requires_approval).toBeUndefined();
+
+		await createEnv(key, fixture);
+		const approved = await requestCollection(seed.masterUser.token, {
+			name: key,
+			session_id: sessionId,
+			app_id: appId,
+			env_type_id: envTypeId,
+		});
+		expect(approved.item.status).toBe("active");
+		expect(approved.item.kind).toBe("llm_request");
+		expect(approved.item.stub).toBe(TOKEN_VAULT_STUB);
+		expect(approved.item.value).toBeUndefined();
+		const approvedRow = await referenceRow(String(approved.item.reference));
+		expect(approvedRow.status).toBe("active");
+		expect(approvedRow.app_id).toBe(appId);
+		expect(approvedRow.env_type_id).toBe(envTypeId);
+		expect(approvedRow.env_key).toBe(key);
+		expect(approvedRow.kind).toBe("llm_request");
+		assertAbsent([approved.body, approved.item, logs], fixture);
+
+		const writeOnce = await testRequest(`/api/token_vault/collections/${approved.item.reference}`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { value: fixture },
+		});
+		const writeOnceBody = await expectError(writeOnce, 409, "TOKEN_VAULT_WRITE_ONCE");
+		assertAbsent(writeOnceBody, fixture);
+
+		process.env.TOKEN_VAULT_PARENT_MARKER = "parent-only";
+		try {
+			const ran = await toolCall(seed.masterUser.token, "token_vault_exec", {
+				reference: approved.item.reference,
+				command: [process.execPath, "-e", HASH_SCRIPT, digest(fixture)],
+				env_name: "TV_INJECT",
+			});
+			const ranBody = await readBody(ran);
+			if (ran.status !== 200) throw new Error(`auto-approve exec failed status=${ran.status} code=${ranBody.code ?? ""}`);
+			const parsed = JSON.parse(ranBody.result.content[0].text);
+			assertMarker(parsed.stdout, "CHILD_SAW_VALUE");
+			expect(parsed.stub).toBe(TOKEN_VAULT_STUB);
+			assertAbsent([ranBody, parsed, logs], fixture);
+		} finally {
+			delete process.env.TOKEN_VAULT_PARENT_MARKER;
+		}
+
+		const missing = await requestCollection(seed.masterUser.token, {
+			name: missingName,
+			session_id: sessionId,
+			app_id: appId,
+			env_type_id: envTypeId,
+		});
+		expect(missing.item.status).toBe("pending_collection");
+		expect(missing.item.stub).toBe(TOKEN_VAULT_STUB);
+		expect(missing.item.value).toBeUndefined();
+		const missingRow = await referenceRow(String(missing.item.reference));
+		expect(missingRow.status).toBe("pending_collection");
+		expect(missingRow.app_id).toBe(appId);
+		expect(missingRow.env_type_id).toBe(envTypeId);
+		expect(missingRow.env_key).toBeNull();
+		assertAbsent([missing.body, missing.item, logs], fixture);
+
+		const unclassified = await requestCollection(seed.masterUser.token, {
+			name: key,
+			session_id: sessionId,
+			app_id: appId,
+		});
+		expect(unclassified.item.status).toBe("pending_collection");
+		const unclassifiedRow = await referenceRow(String(unclassified.item.reference));
+		expect(unclassifiedRow.status).toBe("pending_collection");
+		expect(unclassifiedRow.app_id).toBe(appId);
+		expect(unclassifiedRow.env_type_id).toBeNull();
+		expect(unclassifiedRow.env_key).toBeNull();
+		assertAbsent([unclassified.body, unclassified.item, logs], fixture);
+
+		const disabledPolicy = await putSettings(seed.masterUser.token, { auto_approve_non_protected: false });
+		const disabledPolicyBody = await readBody(disabledPolicy);
+		expect(disabledPolicy.status).toBe(200);
+		expect(disabledPolicyBody.auto_approve_non_protected).toBe(false);
+		expect(disabledPolicyBody.org_enabled).toBe(true);
+		expect(disabledPolicyBody.enabled).toBe(true);
+		expect(disabledPolicyBody.process_enabled).toBe(true);
+		expect(disabledPolicyBody.protected_requires_approval).toBe(true);
+		expect(await orgEnabled(seed.org.id)).toBe(true);
+
+		const held = await requestCollection(seed.masterUser.token, {
+			name: key,
+			session_id: sessionId,
+			app_id: appId,
+			env_type_id: envTypeId,
+		});
+		expect(held.item.status).toBe("pending_collection");
+		const heldRow = await referenceRow(String(held.item.reference));
+		expect(heldRow.status).toBe("pending_collection");
+		expect(heldRow.env_key).toBeNull();
+		assertAbsent([held.body, held.item, logs], fixture);
+
+		const enabledOnly = await putEnabled(seed.masterUser.token, true);
+		const enabledOnlyBody = await readBody(enabledOnly);
+		expect(enabledOnly.status).toBe(200);
+		expect(enabledOnlyBody.auto_approve_non_protected).toBe(false);
+		expect(enabledOnlyBody.org_enabled).toBe(true);
+		expect(enabledOnlyBody.enabled).toBe(true);
+		expect(await orgEnabled(seed.org.id)).toBe(true);
+
+		await withGate("off", async () => {
+			const blocked = await putEnabled(seed.masterUser.token, false);
+			await expectError(blocked, 403, "TOKEN_VAULT_DISABLED");
+			const duringGate = await putSettings(seed.masterUser.token, { auto_approve_non_protected: false });
+			const duringGateBody = await readBody(duringGate);
+			expect(duringGate.status).toBe(200);
+			expect(duringGateBody.org_enabled).toBe(true);
+			expect(duringGateBody.process_enabled).toBe(false);
+			expect(duringGateBody.enabled).toBe(false);
+			expect(duringGateBody.auto_approve_non_protected).toBe(false);
+		});
+		expect(await orgEnabled(seed.org.id)).toBe(true);
+		const afterGate = await getSettings(seed.masterUser.token);
+		expect(afterGate.process_enabled).toBe(true);
+		expect(afterGate.enabled).toBe(true);
+		expect(afterGate.org_enabled).toBe(true);
+		expect(afterGate.auto_approve_non_protected).toBe(false);
+
+		const managerPolicy = await putSettings(managerToken, { auto_approve_non_protected: true });
+		const managerPolicyBody = await readBody(managerPolicy);
+		expect(managerPolicy.status).toBe(200);
+		expect(managerPolicyBody.auto_approve_non_protected).toBe(true);
+		expect(managerPolicyBody.org_enabled).toBe(true);
+		const managerToggle = await putEnabled(managerToken, false);
+		await expectError(managerToggle, 403, "TOKEN_VAULT_FORBIDDEN");
+		expect(await orgEnabled(seed.org.id)).toBe(true);
+
+		const combined = await putSettings(managerToken, {
+			enabled: false,
+			auto_approve_non_protected: false,
+		});
+		await expectError(combined, 403, "TOKEN_VAULT_FORBIDDEN");
+		const afterCombined = await getSettings(seed.masterUser.token);
+		expect(afterCombined.auto_approve_non_protected).toBe(true);
+		expect(afterCombined.org_enabled).toBe(true);
+		expect(await orgEnabled(seed.org.id)).toBe(true);
+
+		const denied = await putSettings(developerToken, { auto_approve_non_protected: false });
+		await expectError(denied, 403, "TOKEN_VAULT_FORBIDDEN");
+		const afterDenied = await getSettings(seed.masterUser.token);
+		expect(afterDenied.auto_approve_non_protected).toBe(true);
+		expect((await orgMeta(seed.org.id)).token_vault_auto_approve_non_protected).toBe(true);
+
+		const protectedType = await seedEnvType(seed.org.id, appId, {
+			name: `protected-${randomUUID().slice(0, 8)}`,
+			isProtected: false,
+		});
+		await MockFGAClient.writeTuples([
+			{ user: `app:${appId}`, relation: "app", object: `env_type:${protectedType.id}` },
+			{ user: `org:${seed.org.id}`, relation: "org", object: `env_type:${protectedType.id}` },
+		]);
+		const protectedKey = `TV_${randomUUID().slice(0, 8).toUpperCase()}`;
+		await createEnvOn(protectedType.id, protectedKey, fixture);
+		const db = await getDB();
+		await db
+			.updateTable("env_type")
+			.set({ is_protected: true, updated_at: new Date() })
+			.where("id", "=", protectedType.id)
+			.where("org_id", "=", seed.org.id)
+			.execute();
+		const protectedRequest = await requestCollection(seed.masterUser.token, {
+			name: protectedKey,
+			session_id: sessionId,
+			app_id: appId,
+			env_type_id: protectedType.id,
+		});
+		expect(protectedRequest.item.status).toBe("pending_collection");
+		expect(protectedRequest.item.stub).toBe(TOKEN_VAULT_STUB);
+		expect(protectedRequest.item.value).toBeUndefined();
+		const protectedRow = await referenceRow(String(protectedRequest.item.reference));
+		expect(protectedRow.status).toBe("pending_collection");
+		expect(protectedRow.app_id).toBe(appId);
+		expect(protectedRow.env_type_id).toBe(protectedType.id);
+		expect(protectedRow.env_key).toBeNull();
+		const early = await toolCall(seed.masterUser.token, "token_vault_exec", {
+			reference: protectedRequest.item.reference,
+			command: [process.execPath, "-e", "process.exit(0)"],
+			env_name: "TV_INJECT",
+		});
+		const earlyBody = await expectError(early, 422, "TOKEN_VAULT_NOT_READY");
+		assertAbsent([protectedRequest.body, protectedRequest.item, earlyBody, logs], fixture);
+
+		const locked = await putSettings(seed.masterUser.token, { protected_requires_approval: false });
+		await expectError(locked, 422, "TOKEN_VAULT_PROTECTED_APPROVAL_LOCKED");
+		const echoed = await putSettings(seed.masterUser.token, {
+			auto_approve_non_protected: true,
+			protected_requires_approval: true,
+		});
+		const echoedBody = await readBody(echoed);
+		expect(echoed.status).toBe(200);
+		expect(echoedBody.protected_requires_approval).toBe(true);
+		expect(echoedBody.auto_approve_non_protected).toBe(true);
+		const finalMeta = await orgMeta(seed.org.id);
+		expect(finalMeta.protected_requires_approval).toBeUndefined();
+		expect(finalMeta.token_vault_auto_approve_non_protected).toBe(true);
+		expect(finalMeta.token_vault_enabled).toBe(true);
+
+		const audits = await auditRows(seed.org.id, "token_vault_approval_policy_updated");
+		expect(audits.some(row => row.details.auto_approve_non_protected === false)).toBe(true);
+		expect(audits.some(row => row.details.auto_approve_non_protected === true)).toBe(true);
+		assertAbsent([audits, logs], fixture);
 	});
 });
 
