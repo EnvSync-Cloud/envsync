@@ -32,6 +32,7 @@ export interface OrgRole extends BaseTable {
 	have_gpg_access: ColumnType<boolean>;
 	have_cert_access: ColumnType<boolean>;
 	have_audit_access: ColumnType<boolean>;
+	can_manage_agent_dcr: ColumnType<boolean, boolean | undefined, boolean | undefined>;
 	color: ColumnType<string>;
 	is_master?: ColumnType<boolean>;
 	toggle_token_vault: ColumnType<boolean, boolean | undefined, boolean | undefined>;
@@ -544,6 +545,55 @@ export interface MinikmsOrgSession {
 	created_at: ColumnType<Date>;
 }
 
+export interface McpAgentClient extends BaseTable {
+	org_id: ColumnType<string>;
+	client_id: ColumnType<string>;
+	client_name: ColumnType<string>;
+	secret_hash: ColumnType<string>;
+	approval_status: ColumnType<"pending" | "approved" | "revoked">;
+	approved_at: ColumnType<Date | null>;
+	revoked_at: ColumnType<Date | null>;
+}
+
+export interface McpAgentToken {
+	id: ColumnType<string>;
+	agent_client_id: ColumnType<string>;
+	token_hash: ColumnType<string>;
+	created_at: ColumnType<Date>;
+	revoked_at: ColumnType<Date | null>;
+}
+
+export interface McpSecret extends BaseTable {
+	org_id: ColumnType<string>;
+	app_id: ColumnType<string>;
+	env_type_id: ColumnType<string>;
+	key: ColumnType<string>;
+	value: ColumnType<string>;
+}
+
+export interface McpChangeRequest extends BaseTable {
+	org_id: ColumnType<string>;
+	agent_client_id: ColumnType<string>;
+	app_id: ColumnType<string>;
+	env_type_id: ColumnType<string>;
+	key: ColumnType<string>;
+	proposed_value: ColumnType<string>;
+	operation: ColumnType<"CREATE" | "UPDATE">;
+	status: ColumnType<"pending" | "approved">;
+	applied_at: ColumnType<Date | null>;
+}
+
+export interface AtriumAuditEvent {
+	id: ColumnType<string>;
+	actor_client_id: ColumnType<string>;
+	action: ColumnType<string>;
+	target_type: ColumnType<string>;
+	target_id: ColumnType<string>;
+	org_id: ColumnType<string | null>;
+	metadata: ColumnType<Record<string, unknown>>;
+	created_at: ColumnType<Date>;
+}
+
 export interface BaseDatabase {
 	invite_org: InviteOrg;
 	invite_user: InviteUser;
@@ -593,6 +643,11 @@ export interface BaseDatabase {
 	minikms_org_sessions: MinikmsOrgSession;
 	token_vault_attachment: TokenVaultAttachment;
 	token_vault_reference: TokenVaultReference;
+	mcp_agent_client: McpAgentClient;
+	mcp_agent_token: McpAgentToken;
+	mcp_secret: McpSecret;
+	mcp_change_request: McpChangeRequest;
+	atrium_audit_event: AtriumAuditEvent;
 }
 
 /**

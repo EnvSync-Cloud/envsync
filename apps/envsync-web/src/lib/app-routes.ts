@@ -30,6 +30,7 @@ export const orgRolesPath = () => orgAccessPath("roles");
 export const orgCertificatesPath = () => "/org/certificates";
 export const orgWebhooksPath = () => "/org/webhooks";
 export const orgChangeRequestsPath = () => "/org/change-requests";
+export const orgAgentAccessPath = () => "/org/agent-access";
 export const orgSettingsPath = () => "/org";
 export const orgIntegrationsPath = () => "/organisation/integrations";
 export const orgOidcPath = () => "/organisation/oidc";

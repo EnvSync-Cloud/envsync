@@ -8,6 +8,7 @@ import { DangerZoneCard } from "@/components/org-settings//DangerZoneCard";
 import { DeleteOrgModal } from "@/components/org-settings//DeleteOrgModal";
 import { useAuthContext } from "@/contexts/auth";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
+import { AgentAccessSettingsLink } from "@/components/org-settings/agent-access-queue";
 import { getSettingsSections } from "@/modules/load-modules";
 import { runtimeConfig } from "@/utils/runtime-config";
 
@@ -105,6 +106,7 @@ export const OrgSettings = () => {
               Request Plus+
             </a>
           ) : null}
+          <AgentAccessSettingsLink />
         </div>
         {showEnterpriseCard ? (
           <nav className="space-y-1">

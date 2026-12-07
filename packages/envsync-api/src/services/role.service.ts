@@ -28,6 +28,7 @@ export class RoleService {
 		have_gpg_access,
 		have_cert_access,
 		have_audit_access,
+		can_manage_agent_dcr = false,
 		is_admin,
 		is_master,
 		color,
@@ -42,6 +43,7 @@ export class RoleService {
 		have_gpg_access: boolean;
 		have_cert_access: boolean;
 		have_audit_access: boolean;
+		can_manage_agent_dcr?: boolean;
 		is_admin: boolean;
 		is_master: boolean;
 		color: string;
@@ -63,6 +65,7 @@ export class RoleService {
 				have_gpg_access,
 				have_cert_access,
 				have_audit_access,
+				can_manage_agent_dcr,
 				is_admin,
 				is_master,
 				...tokenVaultRoleGrants({ name, is_admin, is_master }),
@@ -91,6 +94,7 @@ export class RoleService {
 				have_gpg_access: true,
 				have_cert_access: true,
 				have_audit_access: true,
+				can_manage_agent_dcr: true,
 				is_admin: true,
 				is_master: true,
 				color: "#FF5733", // Example color for Org Admin
@@ -105,6 +109,7 @@ export class RoleService {
 				have_gpg_access: false,
 				have_cert_access: false,
 				have_audit_access: false,
+				can_manage_agent_dcr: false,
 				is_admin: false,
 				color: "#33FF57", // Example color for Billing Admin
 			},
@@ -118,6 +123,7 @@ export class RoleService {
 				have_gpg_access: false,
 				have_cert_access: false,
 				have_audit_access: true,
+				can_manage_agent_dcr: true,
 				is_admin: false,
 				color: "#3357FF", // Example color for Manager
 			},
@@ -131,6 +137,7 @@ export class RoleService {
 				have_gpg_access: false,
 				have_cert_access: false,
 				have_audit_access: false,
+				can_manage_agent_dcr: false,
 				is_admin: false,
 				color: "#572F13", // Example color for Developer
 			},
@@ -144,6 +151,7 @@ export class RoleService {
 				have_gpg_access: false,
 				have_cert_access: false,
 				have_audit_access: false,
+				can_manage_agent_dcr: false,
 				is_admin: false,
 				color: "#FF33A1", // Example color for Viewer
 			},
@@ -321,6 +329,7 @@ export class RoleService {
 			| "have_gpg_access"
 			| "have_cert_access"
 			| "have_audit_access"
+			| "can_manage_agent_dcr"
 			| "is_admin"
 			| "is_master"
 			| "toggle_token_vault"
@@ -338,6 +347,10 @@ export class RoleService {
 
 		if (role.is_admin && permission !== "is_master") {
 			return true; // Admin role has all permissions except is_master
+		}
+
+		if (permission === "can_manage_agent_dcr") {
+			return role.can_manage_agent_dcr === true || role.name === "Manager";
 		}
 
 		// Check if the permission exists on the role

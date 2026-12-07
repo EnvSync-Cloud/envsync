@@ -129,4 +129,9 @@ export const coreApiModules: ApiModule[] = [
 		mountPath: "/platform",
 		createRouter: async () => (await import("@/routes/platform.route")).default,
 	},
+	{
+		name: "mcp",
+		mountPath: "/mcp",
+		createRouter: async () => (await import("@/routes/mcp.route")).default,
+	},
 ];
