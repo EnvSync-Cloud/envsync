@@ -188,6 +188,7 @@ function domainMap(rootDomain: string) {
 		landing: rootDomain,
 		app: `app.${rootDomain}`,
 		api: `api.${rootDomain}`,
+		mcp: `mcp.${rootDomain}`,
 		auth: `auth.${rootDomain}`,
 		obs: `obs.${rootDomain}`,
 		track: `t.${rootDomain}`,
@@ -457,6 +458,8 @@ export function buildRuntimeEnv(
 		OPENFGA_MODEL_ID: generated.openfga.model_id,
 		OPENFGA_DB_PASSWORD: generated.secrets.openfga_db_password,
 		API_URL: publicHttpsUrl(config, hosts.api),
+		// API-host aliases. The MCP process ignores this and always serves the root host.
+		MCP_API_ALIASES: "true",
 		SAML_SESSION_SECRET: generated.secrets.saml_session_secret,
 		MANAGEMENT_API_URL: oss ? "" : publicHttpsUrl(config, hosts.api, "/api/v1/manage"),
 		CLICKSTACK_OPERATOR_EMAIL: generated.clickstack.operator_email,
@@ -772,6 +775,14 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"      loadBalancer:",
 		"        servers:",
 		"          - url: http://api_maintenance:8080",
+		"    envsync-mcp:",
+		"      loadBalancer:",
+		"        healthCheck:",
+		"          path: /health",
+		"          interval: 5s",
+		"          timeout: 3s",
+		"        servers:",
+		"          - url: http://envsync_mcp:4000",
 		...(landingEnabled ? [
 			"    landing:",
 			"      loadBalancer:",
@@ -830,6 +841,12 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"    api-router:",
 		`      rule: Host(\`${hosts.api}\`)`,
 		`      service: ${apiServiceName}`,
+		"      entryPoints: [websecure]",
+		"      tls:",
+		"        certResolver: letsencrypt",
+		"    mcp-router:",
+		`      rule: Host(\`${hosts.mcp}\`)`,
+		"      service: envsync-mcp",
 		"      entryPoints: [websecure]",
 		"      tls:",
 		"        certResolver: letsencrypt",
@@ -1196,6 +1213,11 @@ export function renderStack(
 	const apiEnvironment = buildApiServiceEnvironment(runtimeEnv, {
 		S3_BUCKET_URL: publicBucketUrl(config, hosts.s3, runtimeEnv.S3_BUCKET),
 	});
+	const mcpEnvironment = {
+		...apiEnvironment,
+		OTEL_SERVICE_NAME: "envsync-mcp",
+	};
+	const mcpImage = deployment.slots[deployment.active_slot].api_image || config.images.api;
 	const protectedServices: ProtectedService[] = [];
 	if (includeRuntimeInfra) protectedServices.push("minikms");
 	if (includeAppServices) protectedServices.push("api");
@@ -1476,6 +1498,19 @@ ${landingEnabled ? `
     volumes:
       - ${paths.releasesRoot}/web/current:/srv/web:ro
     networks: [envsync]
+
+  envsync_mcp:
+    image: ${mcpImage}
+    command: ["bun", "run", "src/entrypoint.mcp.ts"]
+    environment:
+${renderEnvList(mcpEnvironment)}
+${apiLicenseVolume}
+${apiSecretBlock}
+    networks: [envsync]
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: 1
 
   envsync_api_blue:
     image: ${deployment.slots.blue.api_image || config.images.api}

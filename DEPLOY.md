@@ -68,8 +68,9 @@ Most Hosted installs split **frontend** and **API/data plane**:
          └─────────────┬─────────────┘
                        ▼
               Your API host (VPS / k8s)
-         Traefik → api.*  / t.*  / auth.*  / obs.*  / s3.*
+         Traefik → api.*  / mcp.*  / t.*  / auth.*  / obs.*  / s3.*
          envsync-api (+ manage /api/v1/manage)
+         envsync-mcp (same image, entrypoint.mcp.ts) at mcp.*
          Postgres, Redis, Atrium, OpenFGA, miniKMS, RustFS, …
 ```
 
@@ -89,6 +90,7 @@ Most Hosted installs split **frontend** and **API/data plane**:
 | `app.envsync.example` | Cloudflare (Workers/Pages) |
 | Apex / marketing | Cloudflare (landing) |
 | `api.envsync.example` | VPS A-record / LB → Traefik |
+| `mcp.envsync.example` | VPS → Traefik → MCP process (`/`, `/mcp`, `/token_vault`) |
 | `t.envsync.example` | VPS → Traefik → API `/ph` (PostHog) and `/obs` (OTLP) |
 | `auth.envsync.example` | VPS → Atrium |
 | `obs.` / `s3.` | VPS (optional) |

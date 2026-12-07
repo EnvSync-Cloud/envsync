@@ -2,7 +2,9 @@
 
 The EnvSync API is the Bun + Hono backend in the monorepo. It handles auth, orgs, apps, envs, secrets, certificates, audit events, and CLI-facing workflows.
 
-**One process:** product API at `/api/*`. Enterprise manage modules (when enabled) mount at `/api/v1/manage/{module}/...` on the same server — license, integrations, rotation, OIDC/SAML, dynamic secrets, log forwarding. OSS images do not ship those modules.
+**One API process by default:** product API at `/api/*`. Enterprise manage modules (when enabled) mount at `/api/v1/manage/{module}/...` on the same server — license, integrations, rotation, OIDC/SAML, dynamic secrets, log forwarding. OSS images do not ship those modules.
+
+**MCP host (optional second process):** `bun run dev:mcp` runs `src/entrypoint.mcp.ts` on `MCP_PORT` (default 4001) from the same image. On that process, main MCP is `POST /` and `POST /mcp` (the same router as `/api/mcp`, including `/oauth/*`). Token Vault MCP is `POST /token_vault` and `POST /token_vault/mcp` (the same handler as `/api/token_vault/mcp`). The API process keeps `/api/mcp` and `/api/token_vault/mcp` until `MCP_API_ALIASES=false`. Which hostname reaches the MCP process is deploy config (`mcp.<domain>`), not an in-app Host check.
 
 - OpenAPI: `http://api.lvh.me:4000/openapi` · docs UI: `/docs`
 - EE production image: monorepo `docker/api-enterprise.Dockerfile` (bundles `envsync-enterprise`)

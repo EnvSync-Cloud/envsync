@@ -20,6 +20,8 @@
     "db": "bun run scripts/migrate.ts",
     "dev": "bun run --hot src/entrypoint.enterprise.ts",
     "dev:oss": "bun run --hot src/entrypoint.ts",
+    "dev:mcp": "MCP_PORT=${MCP_PORT:-4001} bun run --hot src/entrypoint.mcp.ts",
+    "start:mcp": "MCP_PORT=${MCP_PORT:-4001} bun run src/entrypoint.mcp.ts",
     "format": "prettier --write .",
     "start": "bun run src/entrypoint.ts",
     "test": "bun test tests/mock",

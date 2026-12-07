@@ -22,6 +22,7 @@ Recommended public hosts:
 
 - `app.<root-domain>` for the dashboard
 - `api.<root-domain>` for the API (product **and** Enterprise manage at `/api/v1/manage/...`)
+- `mcp.<root-domain>` for MCP (`POST /` and `POST /mcp`; Token Vault MCP at `POST /token_vault` and `POST /token_vault/mcp`)
 - `auth.<root-domain>` for Atrium
 - `obs.<root-domain>` for ClickStack (if observability enabled)
 - `t.<root-domain>` for first-party analytics (`/ph` → PostHog, `/obs` → OTLP)
@@ -29,6 +30,8 @@ Recommended public hosts:
 - `console.s3.<root-domain>` for the object storage console
 
 There is **no** separate `manage-api.<root-domain>` service. Enterprise self-host uses the enterprise API image (`envsync-api-enterprise`) with manage routes on the same API host.
+
+MCP can run as its own Swarm service (`envsync_mcp`) from that same API image (`bun run src/entrypoint.mcp.ts`). Traefik routes `mcp.<root-domain>` to it. The API service still serves `/api/mcp` and `/api/token_vault/mcp` unless `MCP_API_ALIASES=false`. Leaving the MCP service off does not remove those API paths.
 
 Self-host does **not** require a marketing landing host. Public signup is Hosted-only.
 

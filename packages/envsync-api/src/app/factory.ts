@@ -4,6 +4,7 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { cors } from "hono/cors";
+import { registerApiErrorHandler } from "@/app/error-handler";
 import { logger } from "hono/logger";
 import { poweredBy } from "hono/powered-by";
 import { prettyJSON } from "hono/pretty-json";
@@ -14,8 +15,7 @@ import {
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
 
-import { AppError, isNoResultError } from "@/libs/errors";
-import log, { LogTypes, apiResponseLogger } from "@/libs/logger";
+import { apiResponseLogger } from "@/libs/logger";
 import { getTracer } from "@/libs/telemetry";
 import { httpRequestDuration } from "@/libs/telemetry/metrics";
 import { analyticsContextMiddleware } from "@/middlewares/analytics.middleware";
@@ -87,14 +87,9 @@ function restoreWrappedOpenApiHandlers(app: Hono): void {
 	}
 }
 
-function isHttpException(err: unknown): err is { getResponse: () => Response } {
-	if (typeof err !== "object" || err === null) return false;
-	const candidate = err as { getResponse?: unknown; status?: unknown };
-	return typeof candidate.getResponse === "function" && typeof candidate.status === "number";
-}
-
 export async function createApiApp(surface: ApiSurface) {
 	const app = new Hono();
+	registerApiErrorHandler(app);
 	const isManagement = surface === "management";
 	// Product path is always /api/v1/manage/{module}/... (core process when EE enabled;
 	// surface "management" is tests/OpenAPI codegen only — no second process in prod).
@@ -128,32 +123,6 @@ export async function createApiApp(surface: ApiSurface) {
 		"",
 		"Bearer-token clients can optionally send the `X-EnvSync-Org-Id` header to select an active organization for that request. Cookie sessions continue to use `envsync_active_membership`, and API-key requests ignore this header.",
 	].join("\n");
-
-	app.onError((err, c) => {
-		if (isHttpException(err)) {
-			return err.getResponse();
-		}
-
-		if (err instanceof AppError) {
-			return c.json({ error: err.message, code: err.code }, err.statusCode as ContentfulStatusCode);
-		}
-
-		if (isNoResultError(err)) {
-			return c.json({ error: "Resource not found", code: "NOT_FOUND" }, 404);
-		}
-
-		if (err instanceof SyntaxError || err.message?.includes("JSON Parse error")) {
-			return c.json({ error: "Invalid JSON in request body", code: "BAD_REQUEST" }, 400);
-		}
-
-		if ((err as { code?: string }).code === "23503") {
-			const detail = (err as { detail?: string; message?: string }).detail ?? err.message;
-			return c.json({ error: `Foreign key constraint violation: ${detail}`, code: "VALIDATION_ERROR" }, 422);
-		}
-
-		log(`Unhandled error: ${err.message}`, LogTypes.ERROR, "GlobalErrorHandler");
-		return c.json({ error: "Internal server error" }, 500);
-	});
 
 	app.use(async (ctx, next) => {
 		const tracer = getTracer();

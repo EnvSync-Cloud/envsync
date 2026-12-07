@@ -1,4 +1,46 @@
 import type { ApiModule } from "./types";
+import {
+	MCP_PREFIX_MOUNT,
+	MCP_ROOT_MOUNT,
+	TOKEN_VAULT_MCP_MOUNT,
+	TOKEN_VAULT_MCP_PREFIX_MOUNT,
+} from "./mcp-host";
+
+async function createMainMcpRouter() {
+	return (await import("@/routes/mcp.route")).default;
+}
+
+async function createTokenVaultMcpRouter() {
+	return (await import("@/routes/token_vault_mcp.route")).createTokenVaultMcpRouter();
+}
+
+/**
+ * Mounts for the MCP root host process (not the `/api` alias surface).
+ * Main MCP is at `/` and `/mcp`. Token Vault MCP is at `/token_vault` and
+ * `/token_vault/mcp`, matching that pair.
+ */
+export const mcpRootHostModules: ApiModule[] = [
+	{
+		name: "mcp",
+		mountPath: MCP_ROOT_MOUNT,
+		createRouter: createMainMcpRouter,
+	},
+	{
+		name: "mcp_prefix",
+		mountPath: MCP_PREFIX_MOUNT,
+		createRouter: createMainMcpRouter,
+	},
+	{
+		name: "token_vault_mcp",
+		mountPath: TOKEN_VAULT_MCP_MOUNT,
+		createRouter: createTokenVaultMcpRouter,
+	},
+	{
+		name: "token_vault_mcp_prefix",
+		mountPath: TOKEN_VAULT_MCP_PREFIX_MOUNT,
+		createRouter: createTokenVaultMcpRouter,
+	},
+];
 
 export const coreApiModules: ApiModule[] = [
 	{

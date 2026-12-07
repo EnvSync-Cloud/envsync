@@ -67,6 +67,11 @@ export const BaseEnvSchema = z.object({
 	MCP_TOKEN_VAULT_RESOURCE_PATH: z.string().optional(),
 	// Alias of the product API origin + /api/v1/manage (same process; not a second host).
 	MANAGEMENT_API_URL: z.string().default("http://localhost:4000/api/v1/manage"),
+	// Keep /api/mcp and /api/token_vault/mcp on the API process. Set false or 0 to remove them.
+	// The MCP root host (entrypoint.mcp.ts) does not use this flag.
+	MCP_API_ALIASES: z.string().default("true"),
+	// Listen port for the MCP process. Unset uses PORT.
+	MCP_PORT: z.string().optional(),
 	// Required. Docker/deploy/.env.example must set oss or enterprise — no silent default.
 	ENVSYNC_EDITION: z.enum(["oss", "enterprise"]),
 	// Optional: when unset, EditionPolicyService maps OSS→selfhosted, enterprise→hosted.

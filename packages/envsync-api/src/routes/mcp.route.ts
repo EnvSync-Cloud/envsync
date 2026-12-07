@@ -12,7 +12,10 @@ app.post("/oauth/execute", McpController.execute);
 app.get("/oauth/client", McpController.client);
 app.post("/", mcpUnauthorizedChallenge("mcp"), McpController.rpc);
 
-app.use(authMiddleware());
+// Scoped so a mount at `/` does not run this middleware on `/health`.
+for (const path of ["/agent-access/*", "/agent-dcr/*", "/change-requests/*"]) {
+	app.use(path, authMiddleware());
+}
 
 app.get("/agent-access", McpController.listAgentAccess);
 app.post("/agent-access/:id/approve", McpController.approveAgent);

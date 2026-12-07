@@ -4,10 +4,18 @@ import { describeRoute } from "hono-openapi";
 import { TokenVaultController } from "@/controllers/token_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
+import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
 
 const app = new Hono();
 
+// Before auth so a disabled alias is a missing route, not a 401.
+app.use("/mcp", async (ctx, next) => {
+	if (!mcpApiAliasesEnabled()) {
+		return ctx.notFound();
+	}
+	await next();
+});
 app.use("/mcp", mcpUnauthorizedChallenge("token_vault"));
 app.use(authMiddleware());
 app.use(cliMiddleware());

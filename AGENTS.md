@@ -20,7 +20,7 @@ Prefer **Organization** in product UI; org create is `POST /auth/create-organiza
 
 | Fact | Detail |
 |------|--------|
-| API processes | **One** (`envsync-api`); product at `/api/*` |
+| API processes | **One** API process by default (`envsync-api`); product at `/api/*`. Optional MCP process (`entrypoint.mcp.ts`) for `mcp.<domain>` at `/` and `/mcp` |
 | Manage surface | `/api/v1/manage/{module}/...` on the **same** process when EE modules load |
 | EE image | `docker/api-enterprise.Dockerfile` → `envsync-api-enterprise` (bundles enterprise) |
 | OpenAPI | Single doc at `/openapi` (+ `/docs`); enterprise tags marked in spec |

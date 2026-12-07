@@ -285,6 +285,7 @@ describe("renderStack", () => {
 		const stackBase = renderStack(config, runtimeEnv, generated, "base", paths);
 		expect(stackBase).not.toContain("landing_nginx");
 		expect(stackBase).not.toContain("envsync_api_blue");
+		expect(stackBase).not.toContain("envsync_mcp");
 		expect(stackBase).not.toContain("minikms_root_key:");
 		expect(stackBase).not.toContain("SENTINEL_ROOT_KEY_DO_NOT_LEAK");
 	});
@@ -310,6 +311,10 @@ describe("renderStack", () => {
 		expect(stackFull).toContain("web_nginx");
 		expect(stackFull).toContain("envsync_api_blue");
 		expect(stackFull).toContain("envsync_api_green");
+		expect(stackFull).toContain("envsync_mcp:");
+		expect(stackFull).toContain("src/entrypoint.mcp.ts");
+		expect(stackFull).toContain("OTEL_SERVICE_NAME=envsync-mcp");
+		expect(stackFull).toContain("MCP_API_ALIASES=true");
 		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");
@@ -359,6 +364,9 @@ describe("renderTraefikDynamicConfig", () => {
 		const traefik = renderTraefikDynamicConfig(config, generated);
 		expect(traefik).toContain("Host(`app.enterprise.example.com`)");
 		expect(traefik).toContain("Host(`api.enterprise.example.com`)");
+		expect(traefik).toContain("Host(`mcp.enterprise.example.com`)");
+		expect(traefik).toContain("service: envsync-mcp");
+		expect(traefik).toContain("http://envsync_mcp:4000");
 		expect(traefik).not.toContain("Host(`manage-api.enterprise.example.com`)");
 		// Apex landing host is Hosted-only; self-host stack does not route marketing site.
 		expect(traefik).not.toContain("Host(`enterprise.example.com`)");
