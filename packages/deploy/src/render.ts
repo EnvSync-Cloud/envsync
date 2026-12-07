@@ -222,7 +222,7 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 	return publicHttpsOriginVariants(config, host).map(origin => `${origin}${urlPath}`);
 }
 
-export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.17";
+export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.18";
 export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.16";
 
 /** Pinned Postgres patch tag. Shared by every Postgres service and CLI helper. */
