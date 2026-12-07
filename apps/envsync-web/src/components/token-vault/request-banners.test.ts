@@ -67,8 +67,10 @@ describe("token vault request banners", () => {
     expect(html).toContain('data-protected="false"');
   });
 
-  test("requires Provide for protected requests and auto-approves others when policy is absent", () => {
-    const html = workspace({ settings: { org_enabled: true } });
+  test("requires Provide for protected requests and auto-approves others when the policy is on", () => {
+    const html = workspace({
+      settings: { org_enabled: true, auto_approve_non_protected: true },
+    });
     expect(html).toContain('data-testid="provide-r1"');
     expect(html).toContain("Provide");
     expect(html).toContain("pending human");

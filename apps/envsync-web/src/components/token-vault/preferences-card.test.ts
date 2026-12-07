@@ -63,12 +63,19 @@ describe("token vault preferences", () => {
     expect(html).not.toContain('data-testid="token-vault-toggle"');
   });
 
-  test("defaults non-protected auto-approve on when the policy field is absent", () => {
-    const html = renderPreferences({ settings: { org_enabled: false } });
+  test("shows non-protected auto-approve from the settings field", () => {
+    const html = renderPreferences({
+      settings: { org_enabled: false, auto_approve_non_protected: true },
+    });
     expect(html).toContain('data-testid="approval-policy-non-protected"');
     expect(html).toContain("Non-protected: auto-approve is on.");
     expect(html).toContain("Always on");
     expect(html).toContain("env type: protected");
+  });
+
+  test("shows auto-approve off when the policy field is absent", () => {
+    const html = renderPreferences({ settings: { org_enabled: false } });
+    expect(html).toContain("Non-protected: auto-approve is off, so a human authorizes every request.");
   });
 
   test("shows auto-approve off when the policy field is false", () => {

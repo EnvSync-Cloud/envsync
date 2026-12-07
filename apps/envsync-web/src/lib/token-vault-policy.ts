@@ -1,16 +1,12 @@
 /**
  * Approval-policy read for Token Vault banners.
- * DEV-145 persists `auto_approve_non_protected` on GET /api/token_vault/settings.
- * Until that field is present, a missing or undefined value means auto-approve is on.
+ * Uses `auto_approve_non_protected` from GET /api/token_vault/settings.
+ * A missing value is not treated as on; the API returns the org's boolean.
  */
 export function readAutoApproveNonProtected(
-  settings: object | null | undefined,
+  settings: { auto_approve_non_protected?: boolean } | null | undefined,
 ): boolean {
-  if (!settings || !("auto_approve_non_protected" in settings)) return true;
-  const value = (settings as { auto_approve_non_protected?: unknown })
-    .auto_approve_non_protected;
-  if (value === undefined) return true;
-  return value === true;
+  return settings?.auto_approve_non_protected === true;
 }
 
 /** Org flag `token_vault_enabled`. Missing or false stays off. */
