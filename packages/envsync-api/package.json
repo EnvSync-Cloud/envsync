@@ -1,6 +1,6 @@
 {
   "name": "envsync-api",
-  "version": "0.27.0-rc.21",
+  "version": "0.27.0-rc.22",
   "license": "MIT",
   "type": "module",
   "module": "index.ts",
