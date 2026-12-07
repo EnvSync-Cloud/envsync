@@ -7,6 +7,7 @@ import { evaluateReadiness } from "@/libs/readiness";
 import { csrfMiddleware } from "@/middlewares/csrf.middleware";
 import { enterpriseLicenseLockMiddleware } from "@/middlewares/license-lock.middleware";
 import { mcpRootHostModules } from "@/modules/core-modules";
+import oauthDiscoveryRoutes from "@/routes/oauth-discovery.route";
 
 import { registerApiErrorHandler } from "./error-handler";
 
@@ -14,7 +15,7 @@ const licenseLock = enterpriseLicenseLockMiddleware([]);
 const csrf = csrfMiddleware();
 
 /**
- * MCP root host. Mounts only MCP routes plus health.
+ * MCP root host. Mounts MCP routes, OAuth discovery, and health.
  * `/api/*` aliases stay on the main API app.
  */
 export async function createMcpApp() {
@@ -42,6 +43,7 @@ export async function createMcpApp() {
 		);
 	});
 
+	app.route("/", oauthDiscoveryRoutes);
 	await mountModules(app, mcpRootHostModules);
 	return app;
 }

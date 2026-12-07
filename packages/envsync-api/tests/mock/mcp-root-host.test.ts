@@ -10,6 +10,7 @@ import { resetStartupReadinessForTests } from "@/libs/readiness";
 import { loadApiModules } from "@/modules/load-modules";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import { createApiRoutes } from "@/routes";
+import { config } from "@/utils/env";
 
 const apiRoot = path.resolve(import.meta.dir, "../..");
 
@@ -26,10 +27,14 @@ async function postJson(app: { request: Hono["request"] }, url: string) {
 		body: "{}",
 	});
 	const body = await response.json().catch(() => null);
-	return { status: response.status, body };
+	return {
+		status: response.status,
+		body,
+		wwwAuthenticate: response.headers.get("WWW-Authenticate"),
+	};
 }
 
-describe("mcp root host", () => {
+describe.serial("mcp root host", () => {
 	test("serves main MCP at / and /mcp, and Token Vault MCP at /token_vault and /token_vault/mcp", async () => {
 		const app = await createMcpApp();
 		for (const pathName of ["/", "/mcp"]) {
@@ -71,10 +76,15 @@ describe("mcp root host", () => {
 		const main = await postJson(app, "http://api.lvh.me/api/mcp");
 		expect(main.status).toBe(401);
 		expect(main.body.code).toBe("AGENT_AUTH_REJECTED");
+		expect(main.wwwAuthenticate ?? "").toContain("/.well-known/oauth-protected-resource/api/mcp");
 
 		const vault = await postJson(app, "http://api.lvh.me/api/token_vault/mcp");
 		expect(vault.status).toBe(401);
 		expect(vault.body.code).toBe("AUTH_MISSING");
+		expect(vault.wwwAuthenticate ?? "").toContain(
+			"/.well-known/oauth-protected-resource/api/token_vault/mcp",
+		);
+		expect(vault.wwwAuthenticate ?? "").toContain('scope="token_vault"');
 
 		const rootOnApiHost = await postJson(app, "http://api.lvh.me/");
 		expect(rootOnApiHost.status).toBe(404);
@@ -113,6 +123,62 @@ describe("mcp root host", () => {
 		const tokenVault = await postJson(mcpApp, "http://mcp.envsync.cloud/token_vault");
 		expect(tokenVault.status).toBe(401);
 		expect(tokenVault.body.code).toBe("AUTH_MISSING");
+	});
+
+	test("MCP host discovery uses the public origin, root MCP, and /token_vault", async () => {
+		const previous = {
+			base: config.MCP_PUBLIC_BASE_URL,
+			mcp: config.MCP_RESOURCE_PATH,
+			vault: config.MCP_TOKEN_VAULT_RESOURCE_PATH,
+		};
+		config.MCP_PUBLIC_BASE_URL = "https://mcp.example.test";
+		config.MCP_RESOURCE_PATH = "/";
+		config.MCP_TOKEN_VAULT_RESOURCE_PATH = "/token_vault";
+		try {
+			const app = await createMcpApp();
+			const root = await app.request("https://mcp.example.test/.well-known/oauth-protected-resource");
+			expect(root.status).toBe(200);
+			expect((await root.json()).resource).toBe("https://mcp.example.test");
+
+			const vaultMeta = await app.request(
+				"https://mcp.example.test/.well-known/oauth-protected-resource/token_vault",
+			);
+			expect(vaultMeta.status).toBe(200);
+			const vaultBody = await vaultMeta.json();
+			expect(vaultBody.resource).toBe("https://mcp.example.test/token_vault");
+			expect(vaultBody.scopes_supported).toEqual(["token_vault"]);
+
+			const legacyMeta = await app.request(
+				"https://mcp.example.test/.well-known/oauth-protected-resource/api/mcp",
+			);
+			expect(legacyMeta.status).toBe(404);
+
+			for (const pathName of ["/", "/mcp"]) {
+				const res = await postJson(app, `https://mcp.example.test${pathName}`);
+				expect(res.status).toBe(401);
+				expect(res.body.code).toBe("AGENT_AUTH_REJECTED");
+				expect(res.wwwAuthenticate ?? "").toContain(
+					'resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource"',
+				);
+			}
+			for (const pathName of ["/token_vault", "/token_vault/mcp"]) {
+				const res = await postJson(app, `https://mcp.example.test${pathName}`);
+				expect(res.status).toBe(401);
+				expect(res.body.code).toBe("AUTH_MISSING");
+				const header = res.wwwAuthenticate ?? "";
+				expect(header).toContain(
+					'resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/token_vault"',
+				);
+				expect(header).toContain('scope="token_vault"');
+			}
+
+			expect((await postJson(app, "https://mcp.example.test/api/mcp")).status).toBe(404);
+			expect((await postJson(app, "https://mcp.example.test/api/token_vault/mcp")).status).toBe(404);
+		} finally {
+			config.MCP_PUBLIC_BASE_URL = previous.base;
+			config.MCP_RESOURCE_PATH = previous.mcp;
+			config.MCP_TOKEN_VAULT_RESOURCE_PATH = previous.vault;
+		}
 	});
 
 	test("separate MCP entrypoint boots a listener", async () => {

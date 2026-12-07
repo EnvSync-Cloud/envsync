@@ -1216,6 +1216,11 @@ export function renderStack(
 	const mcpEnvironment = {
 		...apiEnvironment,
 		OTEL_SERVICE_NAME: "envsync-mcp",
+		// This process is mcp.<domain>. Root is MCP. /token_vault is Token Vault.
+		// The API service keeps the /api/mcp aliases and does not set these.
+		MCP_PUBLIC_BASE_URL: publicHttpsUrl(config, hosts.mcp),
+		MCP_RESOURCE_PATH: "/",
+		MCP_TOKEN_VAULT_RESOURCE_PATH: "/token_vault",
 	};
 	const mcpImage = deployment.slots[deployment.active_slot].api_image || config.images.api;
 	const protectedServices: ProtectedService[] = [];
