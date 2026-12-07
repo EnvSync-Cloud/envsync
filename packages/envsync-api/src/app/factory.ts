@@ -28,6 +28,7 @@ import {
 	tryRegisterEnterpriseManageModules,
 } from "@/modules/load-modules";
 import { createApiRoutes } from "@/routes";
+import oauthDiscoveryRoutes from "@/routes/oauth-discovery.route";
 import { obsProxyRouter, posthogProxyRouter } from "@/routes/telemetry-proxy.route";
 import { expandBrowserOrigins } from "@/libs/browser-origins";
 import { evaluateReadiness } from "@/libs/readiness";
@@ -349,6 +350,7 @@ export async function createApiApp(surface: ApiSurface) {
 
 	// Core product at /api/* (skipped on dedicated management process).
 	if (!isManagement) {
+		app.route("/", oauthDiscoveryRoutes);
 		app.route("/api", await createApiRoutes("core"));
 	}
 	// Single manage product path (core + optional second process).

@@ -4,9 +4,11 @@ import { describeRoute } from "hono-openapi";
 import { TokenVaultController } from "@/controllers/token_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
+import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
 
 const app = new Hono();
 
+app.use("/mcp", mcpUnauthorizedChallenge("token_vault"));
 app.use(authMiddleware());
 app.use(cliMiddleware());
 

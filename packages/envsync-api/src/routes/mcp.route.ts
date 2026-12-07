@@ -2,6 +2,7 @@ import { Hono } from "hono";
 
 import { McpController } from "@/controllers/mcp.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
+import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
 
 const app = new Hono();
 
@@ -9,7 +10,7 @@ app.post("/oauth/register", McpController.register);
 app.post("/oauth/token", McpController.token);
 app.post("/oauth/execute", McpController.execute);
 app.get("/oauth/client", McpController.client);
-app.post("/", McpController.rpc);
+app.post("/", mcpUnauthorizedChallenge("mcp"), McpController.rpc);
 
 app.use(authMiddleware());
 
