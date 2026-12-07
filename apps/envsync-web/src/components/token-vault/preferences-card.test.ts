@@ -1,0 +1,88 @@
+import { describe, expect, test } from "bun:test";
+import { createElement } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { MemoryRouter } from "react-router-dom";
+
+import { TokenVaultPreferences, PreferencesSettingsLink } from "./preferences-card";
+
+function renderPreferences(props: Partial<Parameters<typeof TokenVaultPreferences>[0]> = {}) {
+  return renderToStaticMarkup(
+    createElement(TokenVaultPreferences, {
+      isAdmin: true,
+      status: "ready",
+      settings: {},
+      onEnabledChange: () => {},
+      ...props,
+    }),
+  );
+}
+
+function controlTag(html: string, testId: string) {
+  const match = html.match(new RegExp(`<[^>]*data-testid="${testId}"[^>]*>`));
+  return match?.[0] ?? "";
+}
+
+describe("token vault preferences", () => {
+  test("defaults the toggle off and describes that state", () => {
+    const html = renderPreferences({ settings: {} });
+    expect(controlTag(html, "token-vault-toggle")).toContain('data-state="unchecked"');
+    expect(html).toContain("Off (default). Agents cannot request secrets until this is on.");
+    expect(html).toContain("Let AI agents use your secrets by reference only.");
+    expect(html).not.toContain("<textarea");
+    expect(html).not.toContain('type="password"');
+    expect(html).not.toContain('type="text"');
+  });
+
+  test("shows the on state from org_enabled", () => {
+    const html = renderPreferences({ settings: { org_enabled: true, enabled: true } });
+    expect(controlTag(html, "token-vault-toggle")).toContain('data-state="checked"');
+    expect(html).toContain("On. Agents can now request secrets");
+  });
+
+  test("shows loading and error states", () => {
+    const loading = renderPreferences({ status: "loading", settings: null });
+    expect(loading).toContain('data-testid="token-vault-preferences-loading"');
+    expect(loading).toContain("Loading preferences");
+    expect(loading).not.toContain('data-testid="token-vault-toggle"');
+
+    const error = renderPreferences({
+      status: "error",
+      error: "Preferences could not be loaded",
+      settings: null,
+      onRetry: () => {},
+    });
+    expect(error).toContain('data-testid="token-vault-preferences-error"');
+    expect(error).toContain("Try Again");
+    expect(error).not.toContain('data-testid="token-vault-toggle"');
+  });
+
+  test("hides the toggle from non-admins", () => {
+    const html = renderPreferences({ isAdmin: false, settings: { org_enabled: true } });
+    expect(html).toContain('data-testid="token-vault-preferences-forbidden"');
+    expect(html).toContain("Only org admins can change these.");
+    expect(html).not.toContain('data-testid="token-vault-toggle"');
+  });
+
+  test("defaults non-protected auto-approve on when the policy field is absent", () => {
+    const html = renderPreferences({ settings: { org_enabled: false } });
+    expect(html).toContain('data-testid="approval-policy-non-protected"');
+    expect(html).toContain("Non-protected: auto-approve is on.");
+    expect(html).toContain("Always on");
+    expect(html).toContain("env type: protected");
+  });
+
+  test("shows auto-approve off when the policy field is false", () => {
+    const html = renderPreferences({
+      settings: { auto_approve_non_protected: false },
+    });
+    expect(html).toContain("Non-protected: auto-approve is off, so a human authorizes every request.");
+  });
+
+  test("links organization settings to preferences", () => {
+    const html = renderToStaticMarkup(
+      createElement(MemoryRouter, null, createElement(PreferencesSettingsLink)),
+    );
+    expect(html).toContain('data-testid="token-vault-preferences-link"');
+    expect(html).toContain('href="/org/preferences"');
+  });
+});

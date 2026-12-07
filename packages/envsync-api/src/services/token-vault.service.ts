@@ -66,6 +66,22 @@ export type TokenVaultPublicItem = {
 	stub: typeof TOKEN_VAULT_STUB;
 };
 
+export type TokenVaultRequestView = {
+	reference: string;
+	name: string;
+	secret_name: string;
+	agent_label: string;
+	app_id: string | null;
+	app_name: string;
+	env_type_id: string | null;
+	environment_type: string;
+	protected: boolean | null;
+	session_id: string;
+	status: "active" | "pending_collection";
+	kind: "standing" | "session" | "llm_request";
+	stub: typeof TOKEN_VAULT_STUB;
+};
+
 type ReferenceRow = {
 	id: string;
 	org_id: string;
@@ -828,6 +844,135 @@ export class TokenVaultService {
 			tokenVaultLog(`resolve failed reference ${row.id}`, "error");
 			throw new BusinessRuleError("Token vault reference could not be resolved.", 422, "TOKEN_VAULT_RESOLVE_FAILED");
 		}
+	}
+
+	public static async listRequests(caller: TokenVaultCaller): Promise<TokenVaultRequestView[]> {
+		await this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		await this.assertPermission(caller, "configure_token_vault");
+
+		const db = await DB.getInstance();
+		const rows = (await db
+			.selectFrom("token_vault_reference")
+			.selectAll()
+			.where("org_id", "=", caller.orgId)
+			.where("kind", "in", ["llm_request", "session"])
+			.orderBy("created_at", "desc")
+			.execute()) as ReferenceRow[];
+
+		const appIds = [...new Set(rows.map(row => row.app_id).filter((id): id is string => Boolean(id)))];
+		const envTypeIds = [...new Set(rows.map(row => row.env_type_id).filter((id): id is string => Boolean(id)))];
+		const apps = appIds.length === 0
+			? []
+			: await db
+				.selectFrom("app")
+				.select(["id", "name"])
+				.where("org_id", "=", caller.orgId)
+				.where("id", "in", appIds)
+				.execute();
+		const envTypes = envTypeIds.length === 0
+			? []
+			: await db
+				.selectFrom("env_type")
+				.select(["id", "name", "is_protected"])
+				.where("org_id", "=", caller.orgId)
+				.where("id", "in", envTypeIds)
+				.execute();
+		const appNames = new Map(apps.map(app => [app.id, app.name]));
+		const envById = new Map(envTypes.map(envType => [envType.id, envType]));
+
+		return rows.map(row => {
+			const envType = row.env_type_id ? envById.get(row.env_type_id) : undefined;
+			return {
+				reference: row.id,
+				name: row.name,
+				secret_name: row.name,
+				agent_label: "Agent",
+				app_id: row.app_id,
+				app_name: row.app_id ? appNames.get(row.app_id) ?? "" : "",
+				env_type_id: row.env_type_id,
+				environment_type: envType?.name ?? "",
+				protected: envType ? envType.is_protected === true : null,
+				session_id: row.session_id ?? "",
+				status: row.status,
+				kind: row.kind,
+				stub: TOKEN_VAULT_STUB,
+			};
+		});
+	}
+
+	/**
+	 * Human authorization. The caller supplies a reference id only.
+	 * Existing vault material is copied server-side. The response is metadata.
+	 */
+	public static async authorizeRequest(caller: TokenVaultCaller, id: string): Promise<TokenVaultPublicItem> {
+		await this.assertPrincipal(caller);
+		await this.assertEnabled(caller.orgId);
+		await this.assertPermission(caller, "configure_token_vault");
+
+		const row = await this.requireOwnReference(caller, id);
+		if (row.status === "active") {
+			tokenVaultLog(`authorize already active reference ${row.id}`, "info");
+			return toPublic(row);
+		}
+
+		const material = await this.readExistingMaterial(caller, row);
+		if (!material) {
+			tokenVaultLog(`authorize not ready reference ${row.id}`, "info");
+			throw new BusinessRuleError("Token vault reference is not ready.", 422, "TOKEN_VAULT_NOT_READY");
+		}
+
+		if (row.kind !== "standing") {
+			await this.writeSessionMaterial(caller, row.id, row.session_id ?? row.id, material);
+		}
+
+		const db = await DB.getInstance();
+		await db
+			.updateTable("token_vault_reference")
+			.set({ status: "active", updated_at: new Date() })
+			.where("id", "=", row.id)
+			.where("org_id", "=", caller.orgId)
+			.where("status", "=", "pending_collection")
+			.execute();
+
+		await AuditLogService.notifyAuditSystem({
+			action: "token_vault_request_authorized",
+			org_id: caller.orgId,
+			user_id: caller.userId,
+			message: "Token vault request authorized.",
+			details: { reference_id: row.id, kind: row.kind },
+		});
+		tokenVaultLog(`authorized reference ${row.id}`, "info");
+		return toPublic({ ...row, status: "active" });
+	}
+
+	private static async readExistingMaterial(caller: TokenVaultCaller, row: ReferenceRow): Promise<string | null> {
+		const appId = row.app_id;
+		const envTypeId = row.env_type_id;
+		const key = row.env_key || row.name;
+		if (!appId || !envTypeId || !key) return null;
+
+		for (const entryType of ["env", "secret"] as const) {
+			try {
+				const record = await VaultEntryService.get(entryType, {
+					key,
+					env_type_id: envTypeId,
+					app_id: appId,
+					org_id: caller.orgId,
+					user_id: caller.userId,
+				});
+				if (record?.value) return record.value;
+			} catch (error) {
+				if (error instanceof AppError) throw error;
+				tokenVaultLog(`authorize lookup failed reference ${row.id}`, "error");
+				throw new BusinessRuleError(
+					"Token vault reference could not be resolved.",
+					422,
+					"TOKEN_VAULT_RESOLVE_FAILED",
+				);
+			}
+		}
+		return null;
 	}
 
 	public static async execReference(

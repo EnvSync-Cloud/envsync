@@ -1035,6 +1035,151 @@ describe.serial("token vault", () => {
 		expect(audits.some(row => row.details.auto_approve_non_protected === true)).toBe(true);
 		assertAbsent([audits, logs], fixture);
 	});
+
+	test("a human authorizes a pending request without sending a value", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		const key = `TV_${randomUUID().slice(0, 8).toUpperCase()}`;
+		const sessionId = randomUUID();
+		await enableFor(seed.masterUser.token);
+		await createEnv(key, fixture);
+
+		const db = await getDB();
+		const app = await db.selectFrom("app").select("name").where("id", "=", appId).executeTakeFirstOrThrow();
+		const reference = randomUUID();
+		const now = new Date();
+		await db.insertInto("token_vault_reference").values({
+			id: reference,
+			org_id: seed.org.id,
+			kind: "llm_request",
+			name: key,
+			app_id: appId,
+			env_type_id: envTypeId,
+			env_key: key,
+			session_id: sessionId,
+			status: "pending_collection",
+			created_by: seed.masterUser.id,
+			created_at: now,
+			updated_at: now,
+		}).execute();
+
+		const rejected = await testRequest(`/api/token_vault/requests/${reference}/authorize`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { value: fixture },
+		});
+		const rejectedBody = await expectError(rejected, 422, "TOKEN_VAULT_VALUE_REJECTED");
+		assertAbsent([rejectedBody, logs], fixture);
+
+		const denied = await testRequest(`/api/token_vault/requests/${reference}/authorize`, {
+			method: "POST",
+			token: viewerToken,
+			body: {},
+		});
+		const deniedBody = await expectError(denied, 403, "TOKEN_VAULT_FORBIDDEN");
+		assertAbsent(deniedBody, fixture);
+
+		const listed = await testRequest("/api/token_vault/requests", { token: seed.masterUser.token });
+		const listedBody = await readBody(listed);
+		if (listed.status !== 200) {
+			throw new Error(`list requests failed status=${listed.status} code=${listedBody.code ?? ""}`);
+		}
+		const items = listedBody.items as Array<Record<string, unknown>>;
+		const item = items.find(row => row.reference === reference);
+		if (!item) throw new Error("pending request was not listed");
+		expect(item.secret_name).toBe(key);
+		expect(item.app_name).toBe(app.name);
+		expect(item.environment_type).toBe("development");
+		expect(item.protected).toBe(false);
+		expect(item.session_id).toBe(sessionId);
+		expect(item.status).toBe("pending_collection");
+		expect(item.stub).toBe(TOKEN_VAULT_STUB);
+		expect(item.value).toBeUndefined();
+		assertAbsent([listedBody, logs], fixture);
+
+		const authorized = await testRequest(`/api/token_vault/requests/${reference}/authorize`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {},
+		});
+		const authorizedBody = await readBody(authorized);
+		if (authorized.status !== 200) {
+			throw new Error(`authorize failed status=${authorized.status} code=${authorizedBody.code ?? ""}`);
+		}
+		expect(authorizedBody.reference).toBe(reference);
+		expect(authorizedBody.status).toBe("active");
+		expect(authorizedBody.stub).toBe(TOKEN_VAULT_STUB);
+		expect(authorizedBody.value).toBeUndefined();
+		const audits = await auditRows(seed.org.id, "token_vault_request_authorized");
+		expect(audits.some(row => row.details.reference_id === reference)).toBe(true);
+		assertAbsent([authorizedBody, audits, logs], fixture);
+
+		process.env.TOKEN_VAULT_PARENT_MARKER = "parent-only";
+		try {
+			const ran = await toolCall(seed.masterUser.token, "token_vault_exec", {
+				reference,
+				command: [process.execPath, "-e", HASH_SCRIPT, digest(fixture)],
+				env_name: "TV_INJECT",
+			});
+			const ranBody = await readBody(ran);
+			if (ran.status !== 200) {
+				throw new Error(`exec after authorize failed status=${ran.status} code=${ranBody.code ?? ""}`);
+			}
+			const parsed = JSON.parse(ranBody.result.content[0].text);
+			assertMarker(parsed.stdout, "CHILD_SAW_VALUE");
+			expect(parsed.stub).toBe(TOKEN_VAULT_STUB);
+			assertAbsent([ranBody, parsed, logs], fixture);
+		} finally {
+			delete process.env.TOKEN_VAULT_PARENT_MARKER;
+		}
+
+		const protectedEnv = await seedEnvType(seed.org.id, appId, {
+			name: `production-${randomUUID().slice(0, 8)}`,
+			isProtected: true,
+			isDefault: false,
+		});
+		const protectedReference = randomUUID();
+		const protectedName = `PROT_${randomUUID().slice(0, 8).toUpperCase()}`;
+		await db.insertInto("token_vault_reference").values({
+			id: protectedReference,
+			org_id: seed.org.id,
+			kind: "llm_request",
+			name: protectedName,
+			app_id: appId,
+			env_type_id: protectedEnv.id,
+			env_key: protectedName,
+			session_id: randomUUID(),
+			status: "pending_collection",
+			created_by: seed.masterUser.id,
+			created_at: new Date(),
+			updated_at: new Date(),
+		}).execute();
+
+		const again = await testRequest("/api/token_vault/requests", { token: seed.masterUser.token });
+		const againBody = await readBody(again);
+		const protectedItem = (againBody.items as Array<Record<string, unknown>>).find(
+			row => row.reference === protectedReference,
+		);
+		if (!protectedItem) throw new Error("protected request was not listed");
+		expect(protectedItem.protected).toBe(true);
+		expect(protectedItem.environment_type).toBe(protectedEnv.name);
+		expect(protectedItem.app_name).toBe(app.name);
+		expect(protectedItem.secret_name).toBe(protectedName);
+		expect(protectedItem.value).toBeUndefined();
+
+		const notReady = await testRequest(`/api/token_vault/requests/${protectedReference}/authorize`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {},
+		});
+		const notReadyBody = await expectError(notReady, 422, "TOKEN_VAULT_NOT_READY");
+		assertAbsent([againBody, notReadyBody, logs], fixture);
+		const still = await db
+			.selectFrom("token_vault_reference")
+			.select("status")
+			.where("id", "=", protectedReference)
+			.executeTakeFirstOrThrow();
+		expect(still.status).toBe("pending_collection");
+	});
 });
 
 async function deviceKey() {

@@ -70,6 +70,25 @@ export class TokenVaultController {
 		);
 	};
 
+	public static readonly listRequests = async (c: Context) => {
+		const caller = callerFrom(c);
+		const items = await TokenVaultService.listRequests(caller);
+		return c.json({ items });
+	};
+
+	public static readonly authorizeRequest = async (c: Context) => {
+		const caller = callerFrom(c);
+		const id = c.req.param("reference") ?? "";
+		const body = readObject(await c.req.json().catch(() => null));
+		if (body && ["value", "secret", "plaintext", "resolved"].some(key => key in body)) {
+			throw new ValidationError(
+				"Token vault does not accept a value from this client.",
+				"TOKEN_VAULT_VALUE_REJECTED",
+			);
+		}
+		return c.json(await TokenVaultService.authorizeRequest(caller, id));
+	};
+
 	public static readonly addAttachment = async (c: Context) => {
 		const caller = callerFrom(c);
 		const body = readObject(await c.req.json().catch(() => null));

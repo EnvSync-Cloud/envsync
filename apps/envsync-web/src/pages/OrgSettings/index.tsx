@@ -8,6 +8,7 @@ import { DeleteOrgModal } from "@/components/org-settings//DeleteOrgModal";
 import { useAuthContext } from "@/contexts/auth";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { AgentAccessSettingsLink } from "@/components/org-settings/agent-access-queue";
+import { PreferencesSettingsLink } from "@/components/token-vault/preferences-card";
 import { getSettingsSections } from "@/modules/load-modules";
 import { runtimeConfig } from "@/utils/runtime-config";
 
@@ -103,6 +104,7 @@ export const OrgSettings = () => {
               Request Plus+
             </a>
           ) : null}
+          <PreferencesSettingsLink />
           <AgentAccessSettingsLink />
         </div>
         {showEnterpriseCard ? (

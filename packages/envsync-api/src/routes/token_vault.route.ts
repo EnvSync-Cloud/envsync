@@ -32,6 +32,28 @@ app.put(
 	TokenVaultController.setEnabled,
 );
 
+app.get(
+	"/requests",
+	describeRoute({
+		operationId: "listTokenVaultRequests",
+		summary: "List Token Vault requests",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Request metadata" } },
+	}),
+	TokenVaultController.listRequests,
+);
+
+app.post(
+	"/requests/:reference/authorize",
+	describeRoute({
+		operationId: "authorizeTokenVaultRequest",
+		summary: "Authorize a Token Vault request",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Reference metadata" } },
+	}),
+	TokenVaultController.authorizeRequest,
+);
+
 app.post(
 	"/attachments",
 	describeRoute({
