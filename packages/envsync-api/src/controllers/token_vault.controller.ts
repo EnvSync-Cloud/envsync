@@ -23,6 +23,7 @@ function callerFrom(c: Context): TokenVaultCaller {
 			deviceJkt = "";
 		}
 	}
+	const grant = scopeGrantFrom(authorization);
 	return {
 		userId: textVar(c.get("user_id")),
 		orgId: textVar(c.get("org_id")),
@@ -30,7 +31,27 @@ function callerFrom(c: Context): TokenVaultCaller {
 		directoryUserId: textVar(c.get("directory_user_id")),
 		clientId,
 		deviceJkt,
+		scopes: grant.scopes,
+		consentSelected: grant.consentSelected,
 	};
+}
+
+function scopeGrantFrom(authorization: string): { scopes: string[] | null; consentSelected: boolean } {
+	const token = authorization.replace(/^(?:Bearer|DPoP)\s+/i, "").trim();
+	const parts = token.split(".");
+	if (parts.length !== 3) return { scopes: null, consentSelected: false };
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
+		let scopes: string[] | null = null;
+		if (typeof payload.scope === "string") {
+			scopes = payload.scope.length === 0 ? [] : payload.scope.split(/\s+/).filter(Boolean);
+		} else if (Array.isArray(payload.scope)) {
+			scopes = payload.scope.filter((item): item is string => typeof item === "string");
+		}
+		return { scopes, consentSelected: payload.scope_consent === "selected" };
+	} catch {
+		return { scopes: null, consentSelected: false };
+	}
 }
 
 function readObject(value: unknown): Record<string, unknown> | null {

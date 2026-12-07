@@ -1180,7 +1180,84 @@ describe.serial("token vault", () => {
 			.executeTakeFirstOrThrow();
 		expect(still.status).toBe("pending_collection");
 	});
+
+	test("token_vault scope gates tool list and call", async () => {
+		await enableFor(seed.masterUser.token);
+		const legacy = seed.masterUser.token;
+		const explicit = vaultJwt({ scope: "openid profile email" });
+		const consentedOff = vaultJwt({ scope: "openid", scope_consent: "selected" });
+		const consentedOn = vaultJwt({ scope: "openid token_vault", scope_consent: "selected" });
+		const names = ["token_vault_list", "token_vault_read", "token_vault_exec", "token_vault_request_secret"];
+
+		expect(await toolNames(legacy)).toEqual(names);
+		expect(await toolNames(explicit)).toEqual(names);
+		expect(await toolNames(consentedOn)).toEqual(names);
+		const allowedCall = await toolCall(consentedOn, "token_vault_list", {});
+		if (allowedCall.status !== 200) {
+			const body = await readBody(allowedCall);
+			throw new Error(`checked call failed status=${allowedCall.status} code=${body.code ?? ""}`);
+		}
+
+		expect(await toolNames(consentedOff)).toEqual([]);
+		await expectError(await toolCall(consentedOff, "token_vault_list", {}), 403, "TOKEN_VAULT_SCOPE_REQUIRED");
+		await expectError(await toolCall(consentedOff, "token_vault_read", { reference: "missing" }), 403, "TOKEN_VAULT_SCOPE_REQUIRED");
+
+		const started = await mcp(consentedOff, { jsonrpc: "2.0", id: "init", method: "initialize" });
+		const startedBody = await readBody(started);
+		expect(started.status).toBe(200);
+		expect(startedBody.result.protocolVersion).toBe("2024-11-05");
+
+		await withRequireScope("on", async () => {
+			expect(await toolNames(legacy)).toEqual([]);
+			expect(await toolNames(explicit)).toEqual([]);
+			await expectError(await toolCall(legacy, "token_vault_exec", {}), 403, "TOKEN_VAULT_SCOPE_REQUIRED");
+			await expectError(await toolCall(explicit, "token_vault_request_secret", {}), 403, "TOKEN_VAULT_SCOPE_REQUIRED");
+			expect(await toolNames(consentedOn)).toEqual(names);
+			const still = await mcp(legacy, { jsonrpc: "2.0", id: "init", method: "initialize" });
+			expect(still.status).toBe(200);
+		});
+
+		expect(await toolNames(legacy)).toEqual(names);
+
+		await withGate(undefined, async () => {
+			await expectError(await toolCall(consentedOff, "token_vault_list", {}), 403, "TOKEN_VAULT_DISABLED");
+		});
+	});
 });
+
+function vaultJwt(claims: Record<string, unknown>) {
+	const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+	const payload = Buffer.from(JSON.stringify({
+		sub: seed.masterUser.authServiceId,
+		iss: config.ATRIUM_ISSUER.replace(/\/$/, ""),
+		aud: "test",
+		...claims,
+	})).toString("base64url");
+	return `${header}.${payload}.sig`;
+}
+
+async function withRequireScope(value: string | undefined, run: () => Promise<void>) {
+	const current = process.env.TOKEN_VAULT_REQUIRE_SCOPE;
+	if (value === undefined) delete process.env.TOKEN_VAULT_REQUIRE_SCOPE;
+	else process.env.TOKEN_VAULT_REQUIRE_SCOPE = value;
+	try {
+		await run();
+	} finally {
+		if (current === undefined) delete process.env.TOKEN_VAULT_REQUIRE_SCOPE;
+		else process.env.TOKEN_VAULT_REQUIRE_SCOPE = current;
+	}
+}
+
+async function toolNames(token: string) {
+	const res = await mcp(token, { jsonrpc: "2.0", id: "scope", method: "tools/list" });
+	const body = await readBody(res);
+	if (res.status !== 200) {
+		throw new Error(`tools/list failed status=${res.status} code=${body.code ?? ""}`);
+	}
+	const tools = body.result?.tools;
+	if (!Array.isArray(tools)) throw new Error("tools list missing");
+	return tools.map(tool => tool.name);
+}
 
 async function deviceKey() {
 	const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });

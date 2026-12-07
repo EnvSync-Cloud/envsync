@@ -33,10 +33,10 @@
       "name": "EnvSync CLI",
       "redirect_uris": [],
       "grant_types": ["urn:ietf:params:oauth:grant-type:device_code"],
-      "scopes": ["openid", "profile", "email"],
+      "scopes": ["openid", "profile", "email", "token_vault"],
       "token_endpoint_auth_method": "none",
       "dpop_bound_access_tokens": true,
-      "skip_consent": true
+      "skip_consent": false
     },
     {
       "id": "envsync-e2e",
@@ -61,7 +61,13 @@
   ],
   "organizations": [],
   "consents": [],
-  "scopes": [],
+  "scopes": [
+    {
+      "name": "token_vault",
+      "description": "Provide agent access to Token Vault",
+      "is_default": false
+    }
+  ],
   "resources": [],
   "webhooks": [],
   "social_identities": [],

@@ -395,6 +395,19 @@ describe("renderAtriumClients", () => {
 		expect(clients).toContain("\"id\": \"envsync-web\"");
 		const web = JSON.parse(clients).clients.find((client: { id: string }) => client.id === "envsync-web");
 		expect(web.dpop_bound_access_tokens).toBe(true);
+		expect(web.skip_consent).toBe(true);
+		expect(web.scopes).not.toContain("token_vault");
+		const parsed = JSON.parse(clients);
+		const cli = parsed.clients.find((client: { id: string }) => client.id === "envsync-cli");
+		expect(cli.scopes).toContain("token_vault");
+		expect(cli.skip_consent).toBe(false);
+		expect(parsed.scopes).toEqual([
+			{
+				name: "token_vault",
+				description: "Provide agent access to Token Vault",
+				is_default: false,
+			},
+		]);
 		expect(clients).toContain("https://api.enterprise.example.com/api/access/web/callback");
 		expect(clients).toContain("https://app.enterprise.example.com/auth/callback");
 		expect(configYaml).toContain("issuer: \"https://auth.enterprise.example.com\"");

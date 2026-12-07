@@ -42,6 +42,9 @@ export type TokenVaultCaller = {
 	directoryUserId?: string;
 	clientId?: string;
 	deviceJkt?: string;
+	/** null when the token has no scope claim. */
+	scopes?: string[] | null;
+	consentSelected?: boolean;
 };
 
 export type TokenVaultFlags = {

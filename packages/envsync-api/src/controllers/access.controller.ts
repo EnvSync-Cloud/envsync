@@ -126,7 +126,8 @@ export class AccessController {
 		);
 
 		const deviceAuthInit = await openid.initiateDeviceAuthorization(authConfig, {
-			scope: "openid email profile",
+			// token_vault stays unchecked until the user opts in on the consent screen.
+			scope: "openid email profile token_vault",
 		});
 
 		return c.json(

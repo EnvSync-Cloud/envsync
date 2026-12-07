@@ -1,6 +1,6 @@
-import { ValidationError } from "@/libs/errors";
+import { ForbiddenError, ValidationError } from "@/libs/errors";
 
-import { TOKEN_VAULT_RESOURCE_TEXT, TOKEN_VAULT_RESOURCE_URI, scrubUnknown } from "./token-vault.contract";
+import { TOKEN_VAULT_RESOURCE_TEXT, TOKEN_VAULT_RESOURCE_URI, scrubUnknown, tokenVaultScopeAllowsTools } from "./token-vault.contract";
 import { TokenVaultService, type TokenVaultCaller } from "./token-vault.service";
 
 function rpcId(value: unknown): string | number | null {
@@ -55,6 +55,16 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 				},
 			],
 		});
+	}
+
+	if (method === "tools/list" || method === "tools/call") {
+		if (!tokenVaultScopeAllowsTools({
+			scopes: caller.scopes === undefined ? null : caller.scopes,
+			consentSelected: caller.consentSelected === true,
+		})) {
+			if (method === "tools/list") return rpcResult(id, { tools: [] });
+			throw new ForbiddenError("Token vault tools require the token_vault scope.", "TOKEN_VAULT_SCOPE_REQUIRED");
+		}
 	}
 
 	if (method === "tools/list") {
