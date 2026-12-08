@@ -22,6 +22,11 @@ import { config } from "@/utils/env";
  * MCP_ATRIUM_ORG_CLAIM (default `org_id`) is read as the EnvSync org id.
  * Atrium org → tenant mapping is not applied in this step.
  * The presented access token is not sent on the JWKS request.
+ *
+ * A failed JWKS fetch is remembered for MCP_JWKS_FAILURE_BACKOFF_MS
+ * (default 5000). Callers in that window share one in-flight fetch, or
+ * fail without sending another request. A cold cache and an unknown kid
+ * still fetch when that window is clear.
  */
 
 const ALLOWED_ALGS = [
@@ -39,6 +44,8 @@ const ALLOWED_ALG_SET = new Set<string>(ALLOWED_ALGS);
 const JWKS_TIMEOUT_MS = 2_000;
 const JWKS_MAX_BYTES = 1_000_000;
 const DEFAULT_COOLDOWN_MS = 30_000;
+/** Default for MCP_JWKS_FAILURE_BACKOFF_MS. */
+export const DEFAULT_JWKS_FAILURE_BACKOFF_MS = 5_000;
 const ORG_ID_PATTERN = /^[A-Za-z0-9_.:-]{1,128}$/;
 
 type AllowedAlg = (typeof ALLOWED_ALGS)[number];
@@ -51,7 +58,13 @@ type Cache = {
 type Hooks = {
 	now: () => number;
 	cooldownMs: number;
+	failureBackoffMs: number;
 	jwksUrl: string | null;
+};
+
+type JwksFailure = {
+	url: string;
+	failedAt: number;
 };
 
 export type AtriumMcpAccessToken =
@@ -66,18 +79,28 @@ export type AtriumMcpAccessToken =
 	  }
 	| { ok: false };
 
+function configuredFailureBackoffMs(): number {
+	const raw = config.MCP_JWKS_FAILURE_BACKOFF_MS.trim();
+	if (!/^\d{1,7}$/.test(raw)) return DEFAULT_JWKS_FAILURE_BACKOFF_MS;
+	return Number(raw);
+}
+
 const defaultHooks = (): Hooks => ({
 	now: () => Date.now(),
 	cooldownMs: DEFAULT_COOLDOWN_MS,
+	failureBackoffMs: configuredFailureBackoffMs(),
 	jwksUrl: null,
 });
 
 let hooks: Hooks = defaultHooks();
 let cache: Cache | null = null;
 let inflight: Promise<JSONWebKeySet> | null = null;
+/** Last failed JWKS fetch. Further fetches for that URL wait until the backoff ends. */
+let jwksFailure: JwksFailure | null = null;
 /**
- * When an unknown kid last started a JWKS fetch after a document was already cached.
+ * When an unknown kid last completed a JWKS fetch that still did not contain it.
  * Repeated misses inside the cooldown do not start another fetch.
+ * A failed fetch does not start this cooldown.
  */
 let lastUnknownKidFetchAt: number | null = null;
 
@@ -85,6 +108,7 @@ export function resetAtriumMcpAccessTokenForTests() {
 	hooks = defaultHooks();
 	cache = null;
 	inflight = null;
+	jwksFailure = null;
 	lastUnknownKidFetchAt = null;
 }
 
@@ -147,15 +171,26 @@ function hasKid(jwks: JSONWebKeySet, kid: string): boolean {
 	return (jwks.keys ?? []).some(key => key.kid === kid);
 }
 
+function jwksFailureActive(url: string): boolean {
+	if (!jwksFailure || jwksFailure.url !== url) return false;
+	return hooks.now() - jwksFailure.failedAt < hooks.failureBackoffMs;
+}
+
 async function fetchJwks(url: string): Promise<JSONWebKeySet> {
 	// No Authorization header. The MCP access token must not leave this process.
-	const response = await fetch(url, {
-		method: "GET",
-		redirect: "error",
-		cache: "no-store",
-		headers: { accept: "application/json" },
-		signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
-	});
+	let response: Response;
+	try {
+		response = await fetch(url, {
+			method: "GET",
+			redirect: "error",
+			cache: "no-store",
+			headers: { accept: "application/json" },
+			signal: AbortSignal.timeout(JWKS_TIMEOUT_MS),
+		});
+	} catch {
+		infoLogs("Atrium JWKS request failed", LogTypes.ERROR, "McpAtriumToken");
+		throw new Error("JWKS request failed");
+	}
 	if (!response.ok) {
 		infoLogs(
 			`Atrium JWKS request failed: HTTP ${response.status}`,
@@ -168,7 +203,12 @@ async function fetchJwks(url: string): Promise<JSONWebKeySet> {
 	if (text.length === 0 || text.length > JWKS_MAX_BYTES) {
 		throw new Error("JWKS document is empty or too large");
 	}
-	const parsed = JSON.parse(text) as unknown;
+	let parsed: unknown;
+	try {
+		parsed = JSON.parse(text) as unknown;
+	} catch {
+		throw new Error("JWKS document is invalid");
+	}
 	if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
 		throw new Error("JWKS document is invalid");
 	}
@@ -178,14 +218,23 @@ async function fetchJwks(url: string): Promise<JSONWebKeySet> {
 }
 
 async function loadJwks(url: string): Promise<JSONWebKeySet> {
-	if (!inflight) {
-		inflight = fetchJwks(url).finally(() => {
-			inflight = null;
+	if (inflight) return inflight;
+	if (jwksFailureActive(url)) throw new Error("JWKS fetch is backing off");
+	const pending = fetchJwks(url)
+		.then(jwks => {
+			cache = { url, jwks };
+			jwksFailure = null;
+			return jwks;
+		})
+		.catch(error => {
+			jwksFailure = { url, failedAt: hooks.now() };
+			throw error;
+		})
+		.finally(() => {
+			if (inflight === pending) inflight = null;
 		});
-	}
-	const jwks = await inflight;
-	cache = { url, jwks };
-	return jwks;
+	inflight = pending;
+	return pending;
 }
 
 function readSingleOrg(payload: JWTPayload): string | null {
@@ -256,9 +305,11 @@ export async function verifyAtriumMcpAccessToken(token: string): Promise<AtriumM
 			// Share a fetch that is already running. The cooldown starts only after
 			// a completed miss, so a cold cache and the first unknown kid still fetch.
 			if (coolingDown && !inflight) return { ok: false };
-			if (!coolingDown) lastUnknownKidFetchAt = now;
 			jwks = await loadJwks(url);
-			if (!hasKid(jwks, kid)) return { ok: false };
+			if (!hasKid(jwks, kid)) {
+				lastUnknownKidFetchAt = now;
+				return { ok: false };
+			}
 		}
 		if (!jwks.keys || jwks.keys.length === 0) return { ok: false };
 

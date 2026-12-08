@@ -23,6 +23,7 @@ import { testRequest } from "../helpers/request";
 const ISSUER = "https://auth.envsync.cloud";
 const AUDIENCE = "https://mcp.envsync.cloud";
 const COOLDOWN_MS = 30_000;
+const FAILURE_BACKOFF_MS = 5_000;
 
 type RpcBody = {
 	code?: string;
@@ -51,6 +52,8 @@ let outbound: Outbound[] = [];
 let jwksUrl = "";
 let jwksHold: Promise<void> | null = null;
 let releaseJwksHold: (() => void) | null = null;
+/** 200 serves the key set. A number is that HTTP status. `"invalid"` is not a JWKS document. */
+let jwksMode: "ok" | "invalid" | number = "ok";
 type ClientLookup =
 	| { kind: "absent" }
 	| { kind: "json"; body: unknown }
@@ -168,6 +171,39 @@ function expectChallenge(wwwAuthenticate: string | null) {
 	);
 }
 
+function jwksFetchCount(url = jwksUrl) {
+	return outbound.filter(call => call.url === url).length;
+}
+
+async function refusedJwksUrl() {
+	const probe = Bun.serve({
+		port: 0,
+		hostname: "127.0.0.1",
+		fetch() {
+			return new Response("closed");
+		},
+	});
+	const url = `http://127.0.0.1:${probe.port}/oidc/jwks`;
+	probe.stop(true);
+	return url;
+}
+
+async function accessTokens(count: number, orgId: string) {
+	return Promise.all(
+		Array.from({ length: count }, (_, index) =>
+			signAccessToken({ claims: { org_id: orgId }, sub: `jwks-fail-${index}` }),
+		),
+	);
+}
+
+function expectAuthRejected(results: Array<Awaited<ReturnType<typeof postMcp>>>) {
+	for (const res of results) {
+		expect(res.status).toBe(401);
+		expect(res.json?.code).toBe("AGENT_AUTH_REJECTED");
+		expectChallenge(res.wwwAuthenticate);
+	}
+}
+
 function generatedValue() {
 	return randomBytes(24).toString("base64url");
 }
@@ -248,6 +284,10 @@ describe.serial("mcp atrium access token", () => {
 				hits.push({ authorization: req.headers.get("authorization") });
 				const hold = jwksHold;
 				if (hold) await hold;
+				if (jwksMode === "invalid") return new Response("{", { status: 200 });
+				if (typeof jwksMode === "number") {
+					return new Response("unavailable", { status: jwksMode });
+				}
 				return Response.json({ keys });
 			},
 		});
@@ -260,6 +300,7 @@ describe.serial("mcp atrium access token", () => {
 		keys = [rsaPublicJwk];
 		hits = [];
 		outbound = [];
+		jwksMode = "ok";
 		config.ATRIUM_ISSUER = ISSUER;
 		config.MCP_PUBLIC_BASE_URL = AUDIENCE;
 		config.MCP_RESOURCE_PATH = "/";
@@ -268,6 +309,7 @@ describe.serial("mcp atrium access token", () => {
 		setAtriumMcpAccessTokenForTests({
 			now: () => clock,
 			cooldownMs: COOLDOWN_MS,
+			failureBackoffMs: FAILURE_BACKOFF_MS,
 			jwksUrl,
 		});
 		resetAtriumRegisteredNameForTests();
@@ -327,7 +369,12 @@ describe.serial("mcp atrium access token", () => {
 		});
 		keys = [rsaPublicJwk, ecPublicJwk];
 		resetAtriumMcpAccessTokenForTests();
-		setAtriumMcpAccessTokenForTests({ now: () => clock, cooldownMs: COOLDOWN_MS, jwksUrl });
+		setAtriumMcpAccessTokenForTests({
+			now: () => clock,
+			cooldownMs: COOLDOWN_MS,
+			failureBackoffMs: FAILURE_BACKOFF_MS,
+			jwksUrl,
+		});
 		const esCall = await postMcp("/mcp", esToken, toolBody("check_access"));
 		expect(esCall.status).toBe(200);
 		expect(toolText(esCall.json)).toBe("authentication successful");
@@ -472,6 +519,264 @@ describe.serial("mcp atrium access token", () => {
 		expect(results.every(item => toolText(item.json) === "authentication successful")).toBe(true);
 		expect(hits.length).toBe(1);
 		for (const token of tokens) assertTokenNotForwarded(token);
+	});
+
+	test("a failed JWKS fetch is one request per backoff window and then recovers", async () => {
+		holdJwks();
+		jwksMode = 500;
+		const orgId = randomUUID();
+		const tokens = await accessTokens(8, orgId);
+		const pending = tokens.map(token => postMcp("/", token, initializeBody()));
+		try {
+			for (let attempt = 0; attempt < 50 && hits.length < 1; attempt += 1) {
+				await Bun.sleep(10);
+			}
+			expect(hits.length).toBe(1);
+			await Bun.sleep(40);
+			expect(hits.length).toBe(1);
+			expect(jwksFetchCount()).toBe(1);
+		} finally {
+			releaseJwks();
+		}
+		expectAuthRejected(await Promise.all(pending));
+		expect(jwksFetchCount()).toBe(1);
+
+		expectAuthRejected(
+			await Promise.all(tokens.map(token => postMcp("/mcp", token, initializeBody()))),
+		);
+		expect(hits.length).toBe(1);
+		expect(jwksFetchCount()).toBe(1);
+
+		clock += FAILURE_BACKOFF_MS - 1;
+		const stillBackingOff = await postMcp("/", tokens[0], initializeBody());
+		expect(stillBackingOff.status).toBe(401);
+		expect(stillBackingOff.json?.code).toBe("AGENT_AUTH_REJECTED");
+		expectChallenge(stillBackingOff.wwwAuthenticate);
+		expect(jwksFetchCount()).toBe(1);
+
+		clock += 1;
+		const retried = await postMcp("/", tokens[0], initializeBody());
+		expect(retried.status).toBe(401);
+		expect(retried.json?.code).toBe("AGENT_AUTH_REJECTED");
+		expect(jwksFetchCount()).toBe(2);
+
+		jwksMode = "ok";
+		clock += FAILURE_BACKOFF_MS;
+		const recovered = await postMcp("/", tokens[0], toolBody("check_access"));
+		expect(recovered.status).toBe(200);
+		expect(toolText(recovered.json)).toBe("authentication successful");
+		expect(jwksFetchCount()).toBe(3);
+		for (const token of tokens) assertTokenNotForwarded(token);
+	});
+
+	test("an invalid JWKS document is one fetch per backoff window", async () => {
+		holdJwks();
+		jwksMode = "invalid";
+		const orgId = randomUUID();
+		const tokens = await accessTokens(6, orgId);
+		const pending = tokens.map(token => postMcp("/", token, initializeBody()));
+		try {
+			for (let attempt = 0; attempt < 50 && hits.length < 1; attempt += 1) {
+				await Bun.sleep(10);
+			}
+			expect(hits.length).toBe(1);
+			await Bun.sleep(30);
+			expect(hits.length).toBe(1);
+		} finally {
+			releaseJwks();
+		}
+		expectAuthRejected(await Promise.all(pending));
+		expect(jwksFetchCount()).toBe(1);
+		expectAuthRejected(
+			await Promise.all(tokens.map(token => postMcp("/mcp", token, initializeBody()))),
+		);
+		expect(jwksFetchCount()).toBe(1);
+
+		jwksMode = "ok";
+		clock += FAILURE_BACKOFF_MS;
+		const recovered = await postMcp("/mcp", tokens[0], toolBody("check_access"));
+		expect(recovered.status).toBe(200);
+		expect(toolText(recovered.json)).toBe("authentication successful");
+		expect(jwksFetchCount()).toBe(2);
+	});
+
+	test("a refused JWKS connection is one fetch per backoff window and then recovers", async () => {
+		const refused = await refusedJwksUrl();
+		const port = Number(new URL(refused).port);
+		setAtriumMcpAccessTokenForTests({
+			now: () => clock,
+			cooldownMs: COOLDOWN_MS,
+			failureBackoffMs: FAILURE_BACKOFF_MS,
+			jwksUrl: refused,
+		});
+		const orgId = randomUUID();
+		const tokens = await accessTokens(8, orgId);
+		expectAuthRejected(
+			await Promise.all(tokens.map(token => postMcp("/", token, initializeBody()))),
+		);
+		expect(jwksFetchCount(refused)).toBe(1);
+
+		const revived = Bun.serve({
+			port,
+			hostname: "127.0.0.1",
+			fetch() {
+				return Response.json({ keys: [rsaPublicJwk] });
+			},
+		});
+		try {
+			expectAuthRejected(
+				await Promise.all(tokens.map(token => postMcp("/mcp", token, initializeBody()))),
+			);
+			expect(jwksFetchCount(refused)).toBe(1);
+
+			clock += FAILURE_BACKOFF_MS;
+			const recovered = await postMcp("/", tokens[0], toolBody("check_access"));
+			expect(recovered.status).toBe(200);
+			expect(toolText(recovered.json)).toBe("authentication successful");
+			expect(jwksFetchCount(refused)).toBe(2);
+			expectChallenge(
+				(await postMcp("/mcp", "opaque-agent-token-not-a-jwt", initializeBody())).wwwAuthenticate,
+			);
+			expect(jwksFetchCount(refused)).toBe(2);
+		} finally {
+			revived.stop(true);
+		}
+		for (const token of tokens) assertTokenNotForwarded(token);
+	});
+
+	test("a timed out JWKS fetch is one request per backoff window and then recovers", async () => {
+		holdJwks();
+		const orgId = randomUUID();
+		const tokens = await accessTokens(6, orgId);
+		const pending = tokens.map(token => postMcp("/", token, initializeBody()));
+		for (let attempt = 0; attempt < 50 && hits.length < 1; attempt += 1) {
+			await Bun.sleep(10);
+		}
+		expect(hits.length).toBe(1);
+		await Bun.sleep(40);
+		expect(hits.length).toBe(1);
+		expectAuthRejected(await Promise.all(pending));
+		expect(jwksFetchCount()).toBe(1);
+
+		expectAuthRejected(
+			await Promise.all(tokens.map(token => postMcp("/mcp", token, initializeBody()))),
+		);
+		expect(jwksFetchCount()).toBe(1);
+
+		releaseJwks();
+		const whileBackedOff = await postMcp("/", tokens[0], initializeBody());
+		expect(whileBackedOff.status).toBe(401);
+		expect(whileBackedOff.json?.code).toBe("AGENT_AUTH_REJECTED");
+		expectChallenge(whileBackedOff.wwwAuthenticate);
+		expect(jwksFetchCount()).toBe(1);
+
+		clock += FAILURE_BACKOFF_MS;
+		const recovered = await postMcp("/", tokens[0], toolBody("check_access"));
+		expect(recovered.status).toBe(200);
+		expect(toolText(recovered.json)).toBe("authentication successful");
+		expect(jwksFetchCount()).toBe(2);
+		for (const token of tokens) assertTokenNotForwarded(token);
+	});
+
+	test("a cached JWKS key still verifies while a failed refresh is backing off", async () => {
+		const orgId = randomUUID();
+		const current = await signAccessToken({
+			claims: { org_id: orgId },
+			kid: "kid-a",
+			sub: "cached-during-backoff",
+		});
+		expect((await postMcp("/", current, toolBody("check_access"))).status).toBe(200);
+		expect(jwksFetchCount()).toBe(1);
+
+		jwksMode = 500;
+		const missing = await signAccessToken({
+			privateKey: otherPrivate,
+			kid: "kid-refresh-down",
+			claims: { org_id: orgId },
+			sub: "refresh-down",
+		});
+		const rejected = await postMcp("/", missing, initializeBody());
+		expect(rejected.status).toBe(401);
+		expect(rejected.json?.code).toBe("AGENT_AUTH_REJECTED");
+		expectChallenge(rejected.wwwAuthenticate);
+		expect(jwksFetchCount()).toBe(2);
+
+		const again = await postMcp("/mcp", missing, initializeBody());
+		expect(again.status).toBe(401);
+		expect(jwksFetchCount()).toBe(2);
+
+		const still = await postMcp("/mcp", current, toolBody("check_access"));
+		expect(still.status).toBe(200);
+		expect(toolText(still.json)).toBe("authentication successful");
+		expect(jwksFetchCount()).toBe(2);
+		assertTokenNotForwarded(current);
+		assertTokenNotForwarded(missing);
+	});
+
+	test("mcp_agent_token does not fetch JWKS while Atrium is unreachable", async () => {
+		const refused = await refusedJwksUrl();
+		setAtriumMcpAccessTokenForTests({
+			now: () => clock,
+			cooldownMs: COOLDOWN_MS,
+			failureBackoffMs: FAILURE_BACKOFF_MS,
+			jwksUrl: refused,
+		});
+		const seed = await seedOrg();
+		const project = await seedApp(seed.org.id, { name: "Backoff agent project" });
+		const enabled = await testRequest("/api/mcp/agent-dcr", {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+		const registrar = Buffer.from(
+			`${config.ATRIUM_AGENT_DCR_CLIENT_ID}:${config.ATRIUM_AGENT_DCR_CLIENT_SECRET}`,
+		).toString("base64");
+		const registered = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: { Authorization: `Basic ${registrar}` },
+			body: { client_name: "Backoff agent", org_id: seed.org.id },
+		});
+		expect(registered.status).toBe(201);
+		const created = (await registered.json()) as {
+			id: string;
+			client_id: string;
+			client_secret: string;
+		};
+		const issued = await testRequest("/api/mcp/oauth/token", {
+			method: "POST",
+			body: {
+				grant_type: "client_credentials",
+				client_id: created.client_id,
+				client_secret: created.client_secret,
+			},
+		});
+		expect(issued.status).toBe(200);
+		const accessToken = ((await issued.json()) as { access_token: string }).access_token;
+		const approved = await testRequest(`/api/mcp/agent-access/${created.id}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect(approved.status).toBe(200);
+
+		const called = await postMcp("/", accessToken, toolBody("list_projects"));
+		expect(called.status).toBe(200);
+		expect((called.json?.result?.projects ?? []).map(item => item.name)).toContain(project.name);
+		expect(jwksFetchCount(refused)).toBe(0);
+
+		const atrium = await signAccessToken({ claims: { org_id: seed.org.id }, sub: "during-agent" });
+		const rejected = await postMcp("/mcp", atrium, initializeBody());
+		expect(rejected.status).toBe(401);
+		expect(rejected.json?.code).toBe("AGENT_AUTH_REJECTED");
+		expectChallenge(rejected.wwwAuthenticate);
+		expect(jwksFetchCount(refused)).toBe(1);
+
+		const again = await postMcp("/mcp", accessToken, toolBody("check_access"));
+		expect(again.status).toBe(200);
+		expect(toolText(again.json)).toBe("authentication successful");
+		expect(jwksFetchCount(refused)).toBe(1);
+		assertTokenNotForwarded(accessToken);
+		assertTokenNotForwarded(atrium);
 	});
 
 	test("AC-2 approved mcp_agent_token authenticates on POST / and POST /mcp", async () => {

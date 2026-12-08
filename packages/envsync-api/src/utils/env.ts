@@ -75,6 +75,8 @@ export const BaseEnvSchema = z.object({
 	// JWT claim that carries the one org bound to an Atrium MCP access token.
 	// The claim value is the EnvSync org id. Atrium org → tenant mapping is separate.
 	MCP_ATRIUM_ORG_CLAIM: z.string().default("org_id"),
+	// Milliseconds to remember a failed Atrium JWKS fetch before trying again.
+	MCP_JWKS_FAILURE_BACKOFF_MS: z.string().default("5000"),
 	// Required. Docker/deploy/.env.example must set oss or enterprise — no silent default.
 	ENVSYNC_EDITION: z.enum(["oss", "enterprise"]),
 	// Optional: when unset, EditionPolicyService maps OSS→selfhosted, enterprise→hosted.
@@ -225,6 +227,13 @@ export const env = composeEnvSchema(collectEnvSchemaExtensions()).superRefine((d
 			code: z.ZodIssueCode.custom,
 			path: ["MCP_ATRIUM_ORG_CLAIM"],
 			message: "MCP_ATRIUM_ORG_CLAIM must be one JWT claim name",
+		});
+	}
+	if (!/^\d{1,7}$/.test(data.MCP_JWKS_FAILURE_BACKOFF_MS)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_JWKS_FAILURE_BACKOFF_MS"],
+			message: "MCP_JWKS_FAILURE_BACKOFF_MS must be milliseconds from 0 to 9999999",
 		});
 	}
 	for (const issue of minikmsTlsIssues({
