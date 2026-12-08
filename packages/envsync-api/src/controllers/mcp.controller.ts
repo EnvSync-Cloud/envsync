@@ -142,6 +142,17 @@ export class McpController {
 		if (atrium?.ok && requestTargetsOtherOrg(agent.org_id, c.req.header("X-EnvSync-Org-Id"), body)) {
 			return jsonError(c, 403, "Token is bound to a different organization", "MCP_ORG_FORBIDDEN");
 		}
+		if (atrium?.ok && atrium.oauthClientId) {
+			try {
+				await AgentClientService.syncAtriumClientName({
+					orgId: agent.org_id,
+					atriumClientId: atrium.oauthClientId,
+					claimName: atrium.oauthClientName,
+				});
+			} catch {
+				// Registered-name lookup must not block authentication or tool calls.
+			}
+		}
 		if (atrium?.ok && body.method === "initialize") {
 			return c.json({
 				jsonrpc: "2.0",

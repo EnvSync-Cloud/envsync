@@ -1,3 +1,4 @@
+import { managementToken } from "@/helpers/atrium-management";
 import { config } from "@/utils/env";
 
 const internalBase = () => config.ATRIUM_INTERNAL_URL.replace(/\/$/, "");
@@ -48,8 +49,6 @@ interface AtriumUser {
 	has_password?: boolean;
 }
 
-let managementTokenCache: { accessToken: string; expiresAt: number } | null = null;
-
 function ensureNonEmptyName(value: string, fallback: string): string {
 	const trimmed = String(value ?? "").trim();
 	return trimmed.length > 0 ? trimmed.slice(0, 255) : fallback;
@@ -65,34 +64,6 @@ function mapUser(user: AtriumUser): DirectoryUserRecord {
 		enabled: user.disabled !== true,
 		hasPassword: user.has_password === true,
 	};
-}
-
-async function managementToken(): Promise<string> {
-	if (managementTokenCache && managementTokenCache.expiresAt > Date.now() + 30_000) {
-		return managementTokenCache.accessToken;
-	}
-
-	const body = new URLSearchParams({
-		grant_type: "client_credentials",
-		client_id: config.ATRIUM_MANAGEMENT_CLIENT_ID,
-		client_secret: config.ATRIUM_MANAGEMENT_CLIENT_SECRET,
-		scope: "management",
-	});
-	const res = await fetch(`${internalBase()}/oauth/token`, {
-		method: "POST",
-		headers: { "Content-Type": "application/x-www-form-urlencoded" },
-		body,
-		signal: AbortSignal.timeout(10_000),
-	});
-	if (!res.ok) {
-		throw new Error(`Atrium management token request failed: ${res.status} ${await res.text()}`);
-	}
-	const data = (await res.json()) as { access_token: string; expires_in: number };
-	managementTokenCache = {
-		accessToken: data.access_token,
-		expiresAt: Date.now() + data.expires_in * 1000,
-	};
-	return data.access_token;
 }
 
 async function managementFetch(path: string, options: RequestInit = {}) {

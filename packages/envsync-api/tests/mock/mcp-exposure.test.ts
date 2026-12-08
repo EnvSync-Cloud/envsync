@@ -319,7 +319,7 @@ describe("mcp exposure", () => {
 		expect(containsPipelineMetadata(checkedBody)).toBe(false);
 		expect(JSON.stringify(checkedBody).includes(agent.client_secret)).toBe(false);
 
-		for (const name of ["list_projects", "get_secret", "create_secret", "update_secret", "list_agent_access"]) {
+		for (const name of ["list_projects", "get_secret", "create_secret", "list_agent_access"]) {
 			const denied = await callTool(agent.accessToken, name, {
 				app_id: "missing",
 				env_type_id: "missing",
@@ -365,6 +365,16 @@ describe("mcp exposure", () => {
 		expect(queueBody.queue).toBe("agent_access");
 		expect(queueBody.items).toHaveLength(2);
 		expect(queueBody.items.every((item: { kind?: string }) => item.kind === "agent_access")).toBe(true);
+		expect(
+			queueBody.items.every(
+				(item: { source?: string; approval_status?: string; status?: string; client_id?: string; client_name?: string }) =>
+					item.source === "dcr" &&
+					item.approval_status === "pending" &&
+					item.status === "pending" &&
+					Boolean(item.client_id) &&
+					Boolean(item.client_name),
+			),
+		).toBe(true);
 		expect(containsPipelineMetadata(queueBody)).toBe(false);
 		expect(JSON.stringify(queueBody).includes("submitter")).toBe(false);
 

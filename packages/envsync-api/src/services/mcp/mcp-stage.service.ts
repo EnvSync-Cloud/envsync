@@ -13,7 +13,6 @@ export type StageInput = {
 	envTypeId: string;
 	key: string;
 	value: string;
-	operation?: "CREATE" | "UPDATE";
 	metadata?: Record<string, unknown>;
 	/** Runs after the target checks and before the insert. Used by Atrium sessions. */
 	resolveAuthor?: () => Promise<StageAuthor>;
@@ -75,7 +74,7 @@ export async function stageMcpChange(input: StageInput): Promise<StageResult> {
 			env_type_id: input.envTypeId,
 			key,
 			proposed_value: input.value,
-			operation: input.operation ?? "CREATE",
+			operation: "CREATE",
 			status: "pending",
 			applied_at: null,
 			created_at: now,

@@ -10,7 +10,6 @@ export const MCP_TOOL_NAMES = [
 	"list_secrets",
 	"get_secret",
 	"create_secret",
-	"update_secret",
 	"list_agent_access",
 ] as const;
 
@@ -54,11 +53,7 @@ async function authorForWrite(agent: AgentRecord): Promise<
 	};
 }
 
-async function stageSecretWrite(
-	agent: AgentRecord,
-	args: Record<string, unknown>,
-	operation: "CREATE" | "UPDATE",
-): Promise<ToolResponse> {
+async function stageSecretWrite(agent: AgentRecord, args: Record<string, unknown>): Promise<ToolResponse> {
 	const value = textArg(args, "value");
 	const staged = await stageMcpChange({
 		orgId: agent.org_id,
@@ -67,7 +62,6 @@ async function stageSecretWrite(
 		envTypeId: textArg(args, "env_type_id"),
 		key: textArg(args, "key"),
 		value,
-		operation,
 		resolveAuthor: agent.atrium ? () => authorForWrite(agent) : undefined,
 	});
 	if (!staged.ok) return { status: staged.status, body: { error: staged.error, code: staged.code } };
@@ -127,8 +121,7 @@ export async function callMcpTool(
 		return { status: 200, body: publishMcpResult(found.view, [found.stored]) };
 	}
 
-	if (name === "create_secret") return stageSecretWrite(agent, args, "CREATE");
-	if (name === "update_secret") return stageSecretWrite(agent, args, "UPDATE");
+	if (name === "create_secret") return stageSecretWrite(agent, args);
 
 	if (name === "list_agent_access") {
 		const items = await AgentClientService.list(agent.org_id);

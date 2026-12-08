@@ -75,17 +75,17 @@ const defaultHooks = (): Hooks => ({
 let hooks: Hooks = defaultHooks();
 let cache: Cache | null = null;
 let inflight: Promise<JSONWebKeySet> | null = null;
-/** Last JWKS fetch caused by an unknown kid. Limits a flood of bad kids. */
+/**
+ * When an unknown kid last started a JWKS fetch after a document was already cached.
+ * Repeated misses inside the cooldown do not start another fetch.
+ */
 let lastUnknownKidFetchAt: number | null = null;
-/** Last JWKS fetch of any kind. Limits retries while Atrium is unreachable. */
-let lastFetchAt: number | null = null;
 
 export function resetAtriumMcpAccessTokenForTests() {
 	hooks = defaultHooks();
 	cache = null;
 	inflight = null;
 	lastUnknownKidFetchAt = null;
-	lastFetchAt = null;
 }
 
 export function setAtriumMcpAccessTokenForTests(next: Partial<Hooks>) {
@@ -179,7 +179,6 @@ async function fetchJwks(url: string): Promise<JSONWebKeySet> {
 
 async function loadJwks(url: string): Promise<JSONWebKeySet> {
 	if (!inflight) {
-		lastFetchAt = hooks.now();
 		inflight = fetchJwks(url).finally(() => {
 			inflight = null;
 		});
@@ -246,18 +245,18 @@ export async function verifyAtriumMcpAccessToken(token: string): Promise<AtriumM
 		const url = atriumMcpJwksUrl();
 		let jwks: JSONWebKeySet;
 		if (!cache || cache.url !== url) {
-			if (lastFetchAt !== null && hooks.now() - lastFetchAt < hooks.cooldownMs)
-				return { ok: false };
 			jwks = await loadJwks(url);
 		} else {
 			jwks = cache.jwks;
 		}
 		if (kid && !hasKid(jwks, kid)) {
 			const now = hooks.now();
-			if (lastUnknownKidFetchAt !== null && now - lastUnknownKidFetchAt < hooks.cooldownMs) {
-				return { ok: false };
-			}
-			lastUnknownKidFetchAt = now;
+			const coolingDown =
+				lastUnknownKidFetchAt !== null && now - lastUnknownKidFetchAt < hooks.cooldownMs;
+			// Share a fetch that is already running. The cooldown starts only after
+			// a completed miss, so a cold cache and the first unknown kid still fetch.
+			if (coolingDown && !inflight) return { ok: false };
+			if (!coolingDown) lastUnknownKidFetchAt = now;
 			jwks = await loadJwks(url);
 			if (!hasKid(jwks, kid)) return { ok: false };
 		}

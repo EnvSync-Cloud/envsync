@@ -4,6 +4,7 @@ import { isUniqueViolation } from "@/helpers/postgres";
 import { DB } from "@/libs/db";
 import { AuditLogService } from "@/services/audit_log.service";
 import { atriumAgentDcrAllows } from "@/services/mcp/atrium-dcr";
+import { lookupAtriumRegisteredClientName } from "@/services/mcp/atrium-registered-client";
 import { randomSecret, sha256Hex, hashMatches } from "@/services/mcp/crypto";
 import { agentDcrRegistrationEnabled, OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
@@ -28,11 +29,46 @@ export type AgentRecord = {
 
 const CLIENT_NAME_LIMIT = 80;
 
+/**
+ * `source` on the agent access queue:
+ * - `atrium_oauth` — row linked to an Atrium OAuth client (`atrium_client_id` set)
+ * - `dcr` — created by agent dynamic client registration
+ * There is no separate manual registration path.
+ *
+ * `approval_status` stays `pending` | `approved` | `revoked` for every client.
+ * `status` is the same lifecycle with `approved` reported as `active`.
+ */
+export type AgentAccessSource = "atrium_oauth" | "dcr";
+
+export type AgentAccessListItem = {
+	id: string;
+	client_id: string;
+	client_name: string;
+	approval_status: "pending" | "approved" | "revoked";
+	kind: "agent_access";
+	status: "pending" | "active" | "revoked";
+	source: AgentAccessSource;
+};
+
+type AtriumAuthorRow = {
+	id: string;
+	client_name: string;
+	synced_client_name: string | null;
+	approval_status: string;
+};
+
+type AtriumNameChoice = { name: string; fromRegistered: boolean };
+
 function cleanName(value: unknown) {
 	if (typeof value !== "string") return null;
 	const name = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
 	if (!name || name.length > CLIENT_NAME_LIMIT) return null;
 	return name;
+}
+
+function approvalState(value: string): "pending" | "approved" | "revoked" {
+	if (value === "approved" || value === "revoked") return value;
+	return "pending";
 }
 
 function asRecord(row: {
@@ -196,21 +232,26 @@ export class AgentClientService {
 		return asRecord(row);
 	}
 
-	public static async list(orgId: string) {
+	public static async list(orgId: string): Promise<AgentAccessListItem[]> {
 		const db = await DB.getInstance();
 		const rows = await db
 			.selectFrom("mcp_agent_client")
-			.select(["id", "client_id", "client_name", "approval_status"])
+			.select(["id", "client_id", "client_name", "approval_status", "atrium_client_id"])
 			.where("org_id", "=", orgId)
 			.orderBy("client_name", "asc")
 			.execute();
-		return rows.map(row => ({
-			id: row.id,
-			client_id: row.client_id,
-			client_name: row.client_name,
-			approval_status: row.approval_status,
-			kind: "agent_access" as const,
-		}));
+		return rows.map(row => {
+			const approval_status = approvalState(row.approval_status);
+			return {
+				id: row.id,
+				client_id: row.client_id,
+				client_name: row.client_name,
+				approval_status,
+				kind: "agent_access" as const,
+				status: approval_status === "approved" ? "active" : approval_status,
+				source: row.atrium_client_id ? "atrium_oauth" : "dcr",
+			};
+		});
 	}
 
 	public static async approve(input: { id: string; orgId: string; roleId: string }) {
@@ -273,54 +314,142 @@ export class AgentClientService {
 	}
 
 	/**
+	 * Updates the stored display name when the row already exists.
+	 * Does not insert. Lookup failure leaves the stored name unchanged.
+	 */
+	public static async syncAtriumClientName(input: {
+		orgId: string;
+		atriumClientId: string;
+		claimName: string | null;
+	}) {
+		const current = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
+		if (!current) return;
+		const choice = await AgentClientService.chooseAtriumName(input.atriumClientId, input.claimName);
+		await AgentClientService.refreshStoredName(input.orgId, input.atriumClientId, current, choice);
+	}
+
+	/**
 	 * Links an Atrium OAuth client to one agent-client row in the bound org.
 	 * The row stays pending, matching DCR registration. No client secret is
 	 * returned, and the change request itself is not approved here.
 	 * A revoked row is not replaced.
+	 * Name order is the registered Atrium `client_name`, then the token claim,
+	 * then the OAuth client id. A later registered name replaces the stored
+	 * name unless `client_name` no longer matches `synced_client_name`.
 	 */
 	public static async resolveAtriumAuthor(input: {
 		orgId: string;
 		atriumClientId: string;
 		clientName: string | null;
 	}) {
+		const choice = await AgentClientService.chooseAtriumName(input.atriumClientId, input.clientName);
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const current = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
-			if (current) return AgentClientService.asAtriumAuthor(current);
-			const inserted = await AgentClientService.insertAtriumLinked(input);
+			if (current) {
+				const refreshed = await AgentClientService.refreshStoredName(
+					input.orgId,
+					input.atriumClientId,
+					current,
+					choice,
+				);
+				return AgentClientService.asAtriumAuthor(refreshed);
+			}
+			const inserted = await AgentClientService.insertAtriumLinked(input.orgId, input.atriumClientId, choice.name);
 			if (inserted) return AgentClientService.asAtriumAuthor(inserted);
 		}
 		const raced = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
 		if (!raced) throw new Error("Atrium agent client was not stored");
-		return AgentClientService.asAtriumAuthor(raced);
+		const refreshed = await AgentClientService.refreshStoredName(
+			input.orgId,
+			input.atriumClientId,
+			raced,
+			choice,
+		);
+		return AgentClientService.asAtriumAuthor(refreshed);
+	}
+
+	private static async chooseAtriumName(atriumClientId: string, claimName: string | null): Promise<AtriumNameChoice> {
+		try {
+			const lookedUp = await lookupAtriumRegisteredClientName(atriumClientId);
+			if (lookedUp.kind === "registered") {
+				const registered = cleanName(lookedUp.name);
+				if (registered) return { name: registered, fromRegistered: true };
+			}
+		} catch {
+			// Fall through. Auth and writes must not wait on a lookup defect.
+		}
+		return { name: authorName(claimName, atriumClientId), fromRegistered: false };
+	}
+
+	/**
+	 * A name an operator changed by hand is `client_name !== synced_client_name`.
+	 * Rows written before `synced_client_name` existed cannot be told apart, so a
+	 * registered name is applied and then tracked.
+	 * A failed lookup does not replace a name already stored.
+	 */
+	private static async refreshStoredName(
+		orgId: string,
+		atriumClientId: string,
+		row: AtriumAuthorRow,
+		choice: AtriumNameChoice,
+	): Promise<AtriumAuthorRow> {
+		const manual = row.synced_client_name != null && row.synced_client_name !== row.client_name;
+		if (manual) return row;
+		if (!choice.fromRegistered) {
+			if (row.synced_client_name != null) return row;
+			try {
+				const db = await DB.getInstance();
+				await db
+					.updateTable("mcp_agent_client")
+					.set({ synced_client_name: row.client_name, updated_at: new Date() })
+					.where("id", "=", row.id)
+					.where("org_id", "=", orgId)
+					.where("atrium_client_id", "=", atriumClientId)
+					.execute();
+			} catch {
+				return row;
+			}
+			return { ...row, synced_client_name: row.client_name };
+		}
+		if (row.client_name === choice.name && row.synced_client_name === choice.name) return row;
+		try {
+			const db = await DB.getInstance();
+			await db
+				.updateTable("mcp_agent_client")
+				.set({ client_name: choice.name, synced_client_name: choice.name, updated_at: new Date() })
+				.where("id", "=", row.id)
+				.where("org_id", "=", orgId)
+				.where("atrium_client_id", "=", atriumClientId)
+				.execute();
+		} catch {
+			return row;
+		}
+		return { ...row, client_name: choice.name, synced_client_name: choice.name };
 	}
 
 	private static async findAtriumLinked(orgId: string, atriumClientId: string) {
 		const db = await DB.getInstance();
 		return db
 			.selectFrom("mcp_agent_client")
-			.select(["id", "client_name", "approval_status"])
+			.select(["id", "client_name", "synced_client_name", "approval_status"])
 			.where("org_id", "=", orgId)
 			.where("atrium_client_id", "=", atriumClientId)
 			.executeTakeFirst();
 	}
 
-	private static async insertAtriumLinked(input: {
-		orgId: string;
-		atriumClientId: string;
-		clientName: string | null;
-	}) {
+	private static async insertAtriumLinked(orgId: string, atriumClientId: string, clientName: string) {
 		const db = await DB.getInstance();
 		const now = new Date();
 		const id = randomUUID();
-		const clientName = authorName(input.clientName, input.atriumClientId);
 		try {
 			await db
 				.insertInto("mcp_agent_client")
 				.values({
 					id,
-					org_id: input.orgId,
+					org_id: orgId,
 					client_id: `agent_${randomUUID().replaceAll("-", "")}`,
 					client_name: clientName,
+					synced_client_name: clientName,
 					// Unrecoverable. This row cannot sign in with client_credentials.
 					secret_hash: sha256Hex(randomSecret()),
 					approval_status: "pending",
@@ -328,10 +457,10 @@ export class AgentClientService {
 					revoked_at: null,
 					created_at: now,
 					updated_at: now,
-					atrium_client_id: input.atriumClientId,
+					atrium_client_id: atriumClientId,
 				})
 				.execute();
-			return { id, client_name: clientName, approval_status: "pending" };
+			return { id, client_name: clientName, synced_client_name: clientName, approval_status: "pending" };
 		} catch (error) {
 			if (!isUniqueViolation(error)) throw error;
 			return null;

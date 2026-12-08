@@ -555,6 +555,11 @@ export interface McpAgentClient extends BaseTable {
 	revoked_at: ColumnType<Date | null>;
 	/** Atrium OAuth client id (`client_id` or `azp`). Null for DCR agent clients. */
 	atrium_client_id: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	/**
+	 * Last display name written by Atrium name resolution.
+	 * When `client_name` differs, an operator renamed the row and resolution must not overwrite it.
+	 */
+	synced_client_name: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 }
 
 export interface McpAgentToken {
