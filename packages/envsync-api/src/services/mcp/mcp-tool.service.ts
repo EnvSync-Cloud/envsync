@@ -20,6 +20,64 @@ function textArg(args: Record<string, unknown>, key: string) {
 	return typeof value === "string" ? value : "";
 }
 
+function atriumSubMetadata(sub: string): Record<string, unknown> | undefined {
+	const value = sub.trim();
+	if (!value || value.length > 256 || /[\u0000-\u001f\u007f]/.test(value)) return undefined;
+	return { atrium_sub: value };
+}
+
+/** Agent tokens author as themselves. Atrium sessions author as the linked OAuth client. */
+async function authorForWrite(agent: AgentRecord): Promise<
+	| { ok: true; agentClientId: string; metadata?: Record<string, unknown> }
+	| { ok: false; status: 400 | 403; error: string; code: string }
+> {
+	if (!agent.atrium) return { ok: true, agentClientId: agent.id };
+	if (!agent.atrium.oauthClientId) {
+		return {
+			ok: false,
+			status: 400,
+			error: "Access token is missing a client_id or azp claim",
+			code: "MCP_AUTHOR_CLIENT_REQUIRED",
+		};
+	}
+	const resolved = await AgentClientService.resolveAtriumAuthor({
+		orgId: agent.org_id,
+		atriumClientId: agent.atrium.oauthClientId,
+		clientName: agent.atrium.oauthClientName,
+	});
+	if (!resolved.ok) return resolved;
+	return {
+		ok: true,
+		agentClientId: resolved.id,
+		metadata: atriumSubMetadata(agent.atrium.sub),
+	};
+}
+
+async function stageSecretWrite(agent: AgentRecord, args: Record<string, unknown>): Promise<ToolResponse> {
+	const value = textArg(args, "value");
+	const staged = await stageMcpChange({
+		orgId: agent.org_id,
+		agentClientId: agent.atrium ? "" : agent.id,
+		appId: textArg(args, "app_id"),
+		envTypeId: textArg(args, "env_type_id"),
+		key: textArg(args, "key"),
+		value,
+		resolveAuthor: agent.atrium ? () => authorForWrite(agent) : undefined,
+	});
+	if (!staged.ok) return { status: staged.status, body: { error: staged.error, code: staged.code } };
+	return {
+		status: 200,
+		body: publishMcpResult(
+			{
+				change_request_id: staged.id,
+				status: "pending",
+				reference: `change-request://${staged.id}`,
+			},
+			[value],
+		),
+	};
+}
+
 export async function callMcpTool(
 	agent: AgentRecord,
 	name: string,
@@ -63,29 +121,7 @@ export async function callMcpTool(
 		return { status: 200, body: publishMcpResult(found.view, [found.stored]) };
 	}
 
-	if (name === "create_secret") {
-		const value = textArg(args, "value");
-		const staged = await stageMcpChange({
-			orgId: agent.org_id,
-			agentClientId: agent.id,
-			appId: textArg(args, "app_id"),
-			envTypeId: textArg(args, "env_type_id"),
-			key: textArg(args, "key"),
-			value,
-		});
-		if (!staged.ok) return { status: staged.status, body: { error: staged.error, code: staged.code } };
-		return {
-			status: 200,
-			body: publishMcpResult(
-				{
-					change_request_id: staged.id,
-					status: "pending",
-					reference: `change-request://${staged.id}`,
-				},
-				[value],
-			),
-		};
-	}
+	if (name === "create_secret") return stageSecretWrite(agent, args);
 
 	if (name === "list_agent_access") {
 		const items = await AgentClientService.list(agent.org_id);

@@ -24,12 +24,27 @@ security:
   data_key: "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=" # gitleaks:allow
 
 registration:
-  dcr_enabled: false
+  dcr_enabled: true
   cimd_enabled: false
+  dcr_redirect_allowlist: []
+  dcr_rate_limit_max: 10
+  dcr_rate_limit_window_ms: 60000
 
 management:
   client_id: management
   client_secret: replace-me-management
+
+# scopes_supported. token_vault matches the MCP protected-resource metadata.
+# These names replace Atrium's built-in default list.
+oidc:
+  supported_scopes:
+    - openid
+    - profile
+    - email
+    - address
+    - phone
+    - offline_access
+    - token_vault
 
 smtp:
   enabled: true

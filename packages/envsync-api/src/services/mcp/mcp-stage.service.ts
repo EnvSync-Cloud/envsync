@@ -2,6 +2,10 @@ import { randomUUID } from "node:crypto";
 
 import { DB } from "@/libs/db";
 
+export type StageAuthor =
+	| { ok: true; agentClientId: string; metadata?: Record<string, unknown> }
+	| { ok: false; status: 400 | 403; error: string; code: string };
+
 export type StageInput = {
 	orgId: string;
 	agentClientId: string;
@@ -9,11 +13,14 @@ export type StageInput = {
 	envTypeId: string;
 	key: string;
 	value: string;
+	metadata?: Record<string, unknown>;
+	/** Runs after the target checks and before the insert. Used by Atrium sessions. */
+	resolveAuthor?: () => Promise<StageAuthor>;
 };
 
 export type StageResult =
 	| { ok: true; id: string }
-	| { ok: false; status: 400 | 404; error: string; code: string };
+	| { ok: false; status: 400 | 403 | 404; error: string; code: string };
 
 function cleanKey(value: string) {
 	const key = value.trim();
@@ -46,6 +53,15 @@ export async function stageMcpChange(input: StageInput): Promise<StageResult> {
 		return { ok: false, status: 404, error: "Environment was not found", code: "MCP_ENV_NOT_FOUND" };
 	}
 
+	let agentClientId = input.agentClientId;
+	let metadata = input.metadata;
+	if (input.resolveAuthor) {
+		const author = await input.resolveAuthor();
+		if (!author.ok) return author;
+		agentClientId = author.agentClientId;
+		metadata = author.metadata ?? metadata;
+	}
+
 	const id = randomUUID();
 	const now = new Date();
 	await db
@@ -53,7 +69,7 @@ export async function stageMcpChange(input: StageInput): Promise<StageResult> {
 		.values({
 			id,
 			org_id: input.orgId,
-			agent_client_id: input.agentClientId,
+			agent_client_id: agentClientId,
 			app_id: input.appId,
 			env_type_id: input.envTypeId,
 			key,
@@ -63,6 +79,7 @@ export async function stageMcpChange(input: StageInput): Promise<StageResult> {
 			applied_at: null,
 			created_at: now,
 			updated_at: now,
+			...(metadata ? { metadata } : {}),
 		})
 		.execute();
 

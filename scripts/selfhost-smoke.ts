@@ -140,7 +140,7 @@ function writeConfig() {
 		},
 		images: {
 			api: localApiImage,
-			atrium: "ghcr.io/bravo68web/atrium:0.2.0-rc.18",
+			atrium: "ghcr.io/bravo68web/atrium:0.2.0-rc.22",
 			web: localWebImage,
 			landing: localLandingImage,
 			clickstack: "clickhouse/clickstack-all-in-one:latest",

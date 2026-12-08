@@ -22,6 +22,13 @@ services:
       MINIKMS_TLS_CLIENT_CERT_FILE: /run/secrets/minikms-grpc-client-cert
       MINIKMS_TLS_CLIENT_KEY_FILE: /run/secrets/minikms-grpc-client-key
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-agent:4318
+      # Shared with envsync_mcp. Empty keeps the built-in defaults. Set values are added to them.
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      # Open registration. Unset defaults on. false turns it off. Both services read it.
+      MCP_DCR_ENABLED: ${MCP_DCR_ENABLED:-true}
+      MCP_DCR_REDIRECT_ALLOWLIST: ${MCP_DCR_REDIRECT_ALLOWLIST:-}
+      MCP_DCR_RATE_LIMIT_MAX: ${MCP_DCR_RATE_LIMIT_MAX:-10}
+      MCP_DCR_RATE_LIMIT_WINDOW_MS: ${MCP_DCR_RATE_LIMIT_WINDOW_MS:-60000}
     volumes:
       - ${MINIKMS_GRPC_CA_CERT_PATH:?Set MINIKMS_GRPC_CA_CERT_PATH to the miniKMS gRPC CA certificate}:/run/secrets/minikms-grpc-ca-cert:ro
       - ${MINIKMS_GRPC_CLIENT_CERT_PATH:?Set MINIKMS_GRPC_CLIENT_CERT_PATH to the miniKMS gRPC client certificate}:/run/secrets/minikms-grpc-client-cert:ro
@@ -61,6 +68,12 @@ services:
       MCP_PUBLIC_BASE_URL: ${MCP_PUBLIC_BASE_URL:-http://localhost:4001}
       MCP_RESOURCE_PATH: /
       MCP_TOKEN_VAULT_RESOURCE_PATH: /token_vault
+      # Same value as envsync_api. Empty keeps the built-in defaults. Set values are added to them.
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_DCR_ENABLED: ${MCP_DCR_ENABLED:-true}
+      MCP_DCR_REDIRECT_ALLOWLIST: ${MCP_DCR_REDIRECT_ALLOWLIST:-}
+      MCP_DCR_RATE_LIMIT_MAX: ${MCP_DCR_RATE_LIMIT_MAX:-10}
+      MCP_DCR_RATE_LIMIT_WINDOW_MS: ${MCP_DCR_RATE_LIMIT_WINDOW_MS:-60000}
       DATABASE_HOST: postgres
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://rustfs:9000
@@ -194,7 +207,7 @@ services:
     networks: [envsync_network]
 
   atrium:
-    image: ${ATRIUM_IMAGE:-ghcr.io/bravo68web/atrium:0.2.0-rc.18}
+    image: ${ATRIUM_IMAGE:-ghcr.io/bravo68web/atrium:0.2.0-rc.22}
     restart: unless-stopped
     ports:
       - "${ATRIUM_PORT:-8080}:8080"

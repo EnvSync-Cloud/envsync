@@ -16,6 +16,10 @@ export function tokenVaultProcessEnabled(env: NodeJS.ProcessEnv = process.env): 
 
 export const TOKEN_VAULT_OAUTH_SCOPE = "token_vault";
 
+/** Shown when an MCP token may call the server but was not granted Token Vault. */
+export const TOKEN_VAULT_SCOPE_DENIED_MESSAGE =
+	'Token Vault access was not granted. Log in again and tick "Token Vault access".';
+
 export type TokenVaultScopeGrant = {
 	/** null means the token carried no scope claim. An empty array is an explicit empty list. */
 	scopes: string[] | null;
@@ -27,6 +31,8 @@ export type TokenVaultScopeGrant = {
  * Off: a missing scope claim, and an explicit scope list without the consent marker, still reach the tools.
  * On: every session needs token_vault.
  * A token from the consent screen sets consentSelected even when token_vault was left unchecked, so those tools stay hidden while this flag is off.
+ * The main MCP server does not use this helper. It allows Token Vault tools only when the verified scope claim includes token_vault.
+ * Opaque mcp_agent_token values are not Atrium access tokens and do not gain Token Vault tools.
  */
 export function tokenVaultRequireScope(env: NodeJS.ProcessEnv = process.env): boolean {
 	const raw = env.TOKEN_VAULT_REQUIRE_SCOPE?.trim().toLowerCase() ?? "";

@@ -121,7 +121,7 @@ bun run clickstack:sync
 bun run dev
 ```
 
-Atrium is the pinned upstream image `ghcr.io/bravo68web/atrium:0.2.0-rc.18`. EnvSync does not publish an Atrium image. Dev and E2E mount `docker/atrium` for config and branding. Production sign-in is an email code.
+Atrium is the pinned upstream image `ghcr.io/bravo68web/atrium:0.2.0-rc.22`. EnvSync does not publish an Atrium image. Dev and E2E mount `docker/atrium` for config and branding. Production sign-in is an email code.
 
 For the sim test after local is up:
 ```

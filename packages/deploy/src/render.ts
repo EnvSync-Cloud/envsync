@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import {
+	MCP_DCR_ENABLED_DEFAULT,
+	MCP_DCR_RATE_LIMIT_MAX_DEFAULT,
+	MCP_DCR_RATE_LIMIT_WINDOW_MS_DEFAULT,
+	MCP_DCR_REDIRECT_ALLOWLIST_DEFAULT,
+	resolveMcpDcrRegistration,
+} from "./mcp-dcr";
 import { omitProtectedEnv, renderServiceSecretBlock, renderSwarmSecretsBlock, type ProtectedService } from "./protected-secrets";
+
+export { resolveMcpDcrRegistration };
 
 export interface DeployConfig {
 	edition?: "oss" | "enterprise";
@@ -222,7 +231,7 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 	return publicHttpsOriginVariants(config, host).map(origin => `${origin}${urlPath}`);
 }
 
-export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.18";
+export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.22";
 export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.16";
 
 /** Pinned Postgres patch tag. Shared by every Postgres service and CLI helper. */
@@ -460,6 +469,15 @@ export function buildRuntimeEnv(
 		API_URL: publicHttpsUrl(config, hosts.api),
 		// API-host aliases. The MCP process ignores this and always serves the root host.
 		MCP_API_ALIASES: "true",
+		// Added to the loopback and MCP Inspector defaults. Empty keeps those defaults.
+		// The API aliases and the MCP host both read this value.
+		MCP_ALLOWED_ORIGINS: "",
+		// Same values renderAtriumConfig writes under registration.*.
+		// Unset and this default are on. "false" turns discovery and Atrium off together.
+		MCP_DCR_ENABLED: MCP_DCR_ENABLED_DEFAULT,
+		MCP_DCR_REDIRECT_ALLOWLIST: MCP_DCR_REDIRECT_ALLOWLIST_DEFAULT,
+		MCP_DCR_RATE_LIMIT_MAX: MCP_DCR_RATE_LIMIT_MAX_DEFAULT,
+		MCP_DCR_RATE_LIMIT_WINDOW_MS: MCP_DCR_RATE_LIMIT_WINDOW_MS_DEFAULT,
 		SAML_SESSION_SECRET: generated.secrets.saml_session_secret,
 		MANAGEMENT_API_URL: oss ? "" : publicHttpsUrl(config, hosts.api, "/api/v1/manage"),
 		CLICKSTACK_OPERATOR_EMAIL: generated.clickstack.operator_email,
@@ -547,6 +565,21 @@ function yamlQuote(value: string) {
 	return JSON.stringify(value);
 }
 
+function renderRegistrationBlock(runtimeEnv: RuntimeEnv): string[] {
+	const settings = resolveMcpDcrRegistration(runtimeEnv);
+	const allowlist = settings.redirectAllowlist.length === 0
+		? ["  dcr_redirect_allowlist: []"]
+		: ["  dcr_redirect_allowlist:", ...settings.redirectAllowlist.map(entry => `    - ${yamlQuote(entry)}`)];
+	return [
+		"registration:",
+		`  dcr_enabled: ${settings.enabled ? "true" : "false"}`,
+		"  cimd_enabled: false",
+		...allowlist,
+		`  dcr_rate_limit_max: ${settings.rateLimitMax}`,
+		`  dcr_rate_limit_window_ms: ${settings.rateLimitWindowMs}`,
+	];
+}
+
 export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv) {
 	const password = encodeURIComponent(runtimeEnv.ATRIUM_DB_PASSWORD);
 	const dsn = `postgres://atrium:${password}@atrium_db:5432/atrium?sslmode=disable`;
@@ -576,15 +609,23 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  mfa:",
 		"    issuer: EnvSync",
 		"",
-		"registration:",
-		"  dcr_enabled: false",
-		"  cimd_enabled: false",
+		...renderRegistrationBlock(runtimeEnv),
 		"",
 		"management:",
 		`  client_id: ${yamlQuote(runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_ID)}`,
 		`  client_secret: ${yamlQuote(runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_SECRET)}`,
 		"",
 		"oidc:",
+		// Atrium publishes this list as scopes_supported. token_vault matches the MCP protected-resource metadata.
+		// The other names are Atrium's built-in defaults. Setting the key replaces that default list.
+		"  supported_scopes:",
+		"    - openid",
+		"    - profile",
+		"    - email",
+		"    - address",
+		"    - phone",
+		"    - offline_access",
+		"    - token_vault",
 		"  optional_scopes:",
 		"    - name: token_vault",
 		"      label: \"Provide agent access to Token Vault\"",
@@ -606,7 +647,8 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  type: memory",
 		"",
 		"org:",
-		"  enabled: false",
+		// MCP login records one org_id. Ship this with an Atrium image that includes the organization selector.
+		"  enabled: true",
 		"",
 		"branding:",
 		"  product_name: EnvSync",
@@ -1230,7 +1272,8 @@ export function renderStack(
 		...apiEnvironment,
 		OTEL_SERVICE_NAME: "envsync-mcp",
 		// This process is mcp.<domain>. Root is MCP. /token_vault is Token Vault.
-		// The API service keeps the /api/mcp aliases and does not set these.
+		// The API service keeps the /api/mcp aliases and does not set these discovery paths.
+		// MCP_ALLOWED_ORIGINS is on both services via the shared runtime env.
 		MCP_PUBLIC_BASE_URL: publicHttpsUrl(config, hosts.mcp),
 		MCP_RESOURCE_PATH: "/",
 		MCP_TOKEN_VAULT_RESOURCE_PATH: "/token_vault",

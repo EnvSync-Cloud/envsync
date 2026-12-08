@@ -8,6 +8,7 @@ import { DB } from "@/libs/db";
 import { AppError, orNotFound } from "@/libs/errors";
 import { runSaga } from "@/helpers/saga";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
+import { ensureAtriumMemberForTenant, recordAtriumMemberRemoval } from "@/services/atrium-org-link.service";
 import { AuthorizationService } from "@/services/authorization.service";
 import type { Database } from "@/types/db";
 
@@ -145,6 +146,7 @@ export class UserService {
 			},
 		]);
 
+		if (ctx.authServiceId) await ensureAtriumMemberForTenant(data.org_id, ctx.authServiceId);
 		return { id: ctx.userId };
 	};
 
@@ -207,6 +209,7 @@ export class UserService {
 			},
 		]);
 
+		await ensureAtriumMemberForTenant(data.org_id, data.auth_service_id);
 		return { id: ctx.userId };
 	};
 
@@ -282,6 +285,9 @@ export class UserService {
 		if (user.auth_service_id) keysToInvalidate.push(CacheKeys.userByIdp(user.auth_service_id));
 		await invalidateCache(...keysToInvalidate);
 		invalidateSessionToken(id, user.org_id);
+		if (data.role_id && user.auth_service_id) {
+			await ensureAtriumMemberForTenant(user.org_id, user.auth_service_id);
+		}
 	};
 
 	public static deleteUser = async (id: string) => {
@@ -320,6 +326,8 @@ export class UserService {
 				},
 			},
 		]);
+
+		if (user.auth_service_id) await recordAtriumMemberRemoval(user.org_id, user.auth_service_id);
 	};
 
 	public static hasOtherMembershipsForAuthService = async (auth_service_id: string, excluding_user_id: string) => {

@@ -1,6 +1,7 @@
 import { z, type ZodObject, type ZodRawShape } from "zod";
 
 import { minikmsTlsIssues } from "@/libs/kms/tls-policy";
+import { mcpDcrEnabledFromEnv, redirectAllowlistConfigIssue } from "@/services/mcp/dcr-policy";
 import { collectEnvSchemaExtensions } from "@/modules/load-modules";
 
 import { loadRootEnv } from "./load-root-env";
@@ -72,6 +73,27 @@ export const BaseEnvSchema = z.object({
 	MCP_API_ALIASES: z.string().default("true"),
 	// Listen port for the MCP process. Unset uses PORT.
 	MCP_PORT: z.string().optional(),
+	// JWT claim that carries the one Atrium org bound to an MCP access token.
+	// The claim value is the Atrium org id. atrium_org_link maps it to the EnvSync tenant.
+	MCP_ATRIUM_ORG_CLAIM: z.string().default("org_id"),
+	// Milliseconds to remember a failed Atrium JWKS fetch before trying again.
+	MCP_JWKS_FAILURE_BACKOFF_MS: z.string().default("5000"),
+	// Comma-separated browser origins added to the loopback and MCP Inspector defaults.
+	// Empty keeps those defaults. The MCP host and the API aliases read this value.
+	MCP_ALLOWED_ORIGINS: z.string().optional(),
+	// Open registration. Unset defaults on, matching Atrium registration.dcr_enabled.
+	// A present value is on only for the exact string "true".
+	// Discovery includes registration_endpoint only while it is on.
+	MCP_DCR_ENABLED: z
+		.string()
+		.optional()
+		.transform(value => mcpDcrEnabledFromEnv(value)),
+	// Comma-separated exact https callbacks. Loopback http(s) does not need an entry.
+	MCP_DCR_REDIRECT_ALLOWLIST: z.string().default(""),
+	// Registration attempts allowed per address in one window. Default 10.
+	MCP_DCR_RATE_LIMIT_MAX: z.string().default("10"),
+	// Window length in milliseconds. Default 60000.
+	MCP_DCR_RATE_LIMIT_WINDOW_MS: z.string().default("60000"),
 	// Required. Docker/deploy/.env.example must set oss or enterprise — no silent default.
 	ENVSYNC_EDITION: z.enum(["oss", "enterprise"]),
 	// Optional: when unset, EditionPolicyService maps OSS→selfhosted, enterprise→hosted.
@@ -211,6 +233,56 @@ export const env = composeEnvSchema(collectEnvSchemaExtensions()).superRefine((d
 			path: ["MCP_TOKEN_VAULT_RESOURCE_PATH"],
 			message: "MCP_TOKEN_VAULT_RESOURCE_PATH must be / or an absolute path",
 		});
+	}
+	if (
+		!/^[A-Za-z0-9_.:-]{1,64}$/.test(data.MCP_ATRIUM_ORG_CLAIM) ||
+		data.MCP_ATRIUM_ORG_CLAIM === "__proto__" ||
+		data.MCP_ATRIUM_ORG_CLAIM === "prototype" ||
+		data.MCP_ATRIUM_ORG_CLAIM === "constructor"
+	) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_ATRIUM_ORG_CLAIM"],
+			message: "MCP_ATRIUM_ORG_CLAIM must be one JWT claim name",
+		});
+	}
+	if (!/^\d{1,7}$/.test(data.MCP_JWKS_FAILURE_BACKOFF_MS)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_JWKS_FAILURE_BACKOFF_MS"],
+			message: "MCP_JWKS_FAILURE_BACKOFF_MS must be milliseconds from 0 to 9999999",
+		});
+	}
+	const allowlistIssue = redirectAllowlistConfigIssue(data.MCP_DCR_REDIRECT_ALLOWLIST);
+	if (allowlistIssue) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_DCR_REDIRECT_ALLOWLIST"],
+			message: allowlistIssue,
+		});
+	}
+	if (!/^(?:[1-9]\d{0,3}|10000)$/.test(data.MCP_DCR_RATE_LIMIT_MAX)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_DCR_RATE_LIMIT_MAX"],
+			message: "MCP_DCR_RATE_LIMIT_MAX must be a whole number from 1 to 10000",
+		});
+	}
+	if (!/^\d+$/.test(data.MCP_DCR_RATE_LIMIT_WINDOW_MS)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_DCR_RATE_LIMIT_WINDOW_MS"],
+			message: "MCP_DCR_RATE_LIMIT_WINDOW_MS must be milliseconds from 1000 to 86400000",
+		});
+	} else {
+		const windowMs = Number(data.MCP_DCR_RATE_LIMIT_WINDOW_MS);
+		if (windowMs < 1000 || windowMs > 86_400_000) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["MCP_DCR_RATE_LIMIT_WINDOW_MS"],
+				message: "MCP_DCR_RATE_LIMIT_WINDOW_MS must be milliseconds from 1000 to 86400000",
+			});
+		}
 	}
 	for (const issue of minikmsTlsIssues({
 		NODE_ENV: data.NODE_ENV,

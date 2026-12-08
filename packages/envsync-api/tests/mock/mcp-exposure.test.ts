@@ -365,6 +365,16 @@ describe("mcp exposure", () => {
 		expect(queueBody.queue).toBe("agent_access");
 		expect(queueBody.items).toHaveLength(2);
 		expect(queueBody.items.every((item: { kind?: string }) => item.kind === "agent_access")).toBe(true);
+		expect(
+			queueBody.items.every(
+				(item: { source?: string; approval_status?: string; status?: string; client_id?: string; client_name?: string }) =>
+					item.source === "dcr" &&
+					item.approval_status === "pending" &&
+					item.status === "pending" &&
+					Boolean(item.client_id) &&
+					Boolean(item.client_name),
+			),
+		).toBe(true);
 		expect(containsPipelineMetadata(queueBody)).toBe(false);
 		expect(JSON.stringify(queueBody).includes("submitter")).toBe(false);
 
@@ -523,10 +533,19 @@ describe("mcp exposure", () => {
 		const db = await getDB();
 		const pending = await db
 			.selectFrom("mcp_change_request")
-			.select(["status"])
+			.select(["status", "operation", "agent_client_id"])
 			.where("id", "=", changeId)
 			.executeTakeFirst();
 		expect(pending?.status).toBe("pending");
+		expect(pending?.operation).toBe("CREATE");
+		expect(pending?.agent_client_id).toBe(agent.id);
+		const author = await db
+			.selectFrom("mcp_agent_client")
+			.select(["atrium_client_id", "approval_status"])
+			.where("id", "=", agent.id)
+			.executeTakeFirst();
+		expect(author?.atrium_client_id).toBeNull();
+		expect(author?.approval_status).toBe("approved");
 
 		const developerApply = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
 			method: "POST",

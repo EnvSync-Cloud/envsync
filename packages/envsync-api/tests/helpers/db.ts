@@ -55,6 +55,8 @@ const TABLES_IN_ORDER = [
 	"install_state",
 	"saml_providers",
 	"org_feature_grant",
+	"atrium_org_member_link",
+	"atrium_org_link",
 	"orgs",
 ] as const;
 

@@ -2,7 +2,8 @@ import type { Context } from "hono";
 import { decodeJwt } from "jose";
 
 import { confirmationThumbprint, readUnverifiedClientId } from "@/helpers/dpop";
-import { ValidationError } from "@/libs/errors";
+import { ForbiddenError, ValidationError } from "@/libs/errors";
+import { tokenVaultScopeDenied } from "@/services/mcp/oauth-discovery";
 import { handleTokenVaultMcp } from "@/services/token-vault.mcp";
 import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
 
@@ -170,7 +171,14 @@ export class TokenVaultController {
 		if (!body || typeof body.method !== "string") {
 			throw new ValidationError("A method is required.", "VALIDATION_ERROR");
 		}
-		const result = await handleTokenVaultMcp(caller, body);
-		return c.json(result);
+		try {
+			const result = await handleTokenVaultMcp(caller, body);
+			return c.json(result);
+		} catch (err) {
+			if (err instanceof ForbiddenError && err.code === "TOKEN_VAULT_SCOPE_REQUIRED") {
+				return tokenVaultScopeDenied(c, "token_vault");
+			}
+			throw err;
+		}
 	};
 }
