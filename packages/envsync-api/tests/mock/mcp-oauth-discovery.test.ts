@@ -202,7 +202,11 @@ describe("mcp oauth discovery routes", () => {
 		}) as unknown as typeof fetch;
 
 		clearOAuthDiscoveryCache();
-		expect(await loadAuthorizationServerMetadata("oauth", cfg, fetchImpl)).toEqual(atrium);
+		const proxied = await loadAuthorizationServerMetadata("oauth", cfg, fetchImpl);
+		expect(proxied.issuer).toBe(atrium.issuer);
+		expect(proxied.from_atrium).toBe(true);
+		expect(proxied.authorization_endpoint).toBe(atrium.authorization_endpoint);
+		expect(proxied.registration_endpoint).toBeUndefined();
 		clearOAuthDiscoveryCache();
 		expect((await loadAuthorizationServerMetadata("oidc", cfg, fetchImpl)).issuer).toBe(
 			"https://issuer.example.test",

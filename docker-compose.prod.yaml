@@ -24,6 +24,11 @@ services:
       OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-agent:4318
       # Shared with envsync_mcp. Empty keeps the built-in defaults. Set values are added to them.
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      # Open registration stays off unless this is the string true. Both services read it.
+      MCP_DCR_ENABLED: ${MCP_DCR_ENABLED:-false}
+      MCP_DCR_REDIRECT_ALLOWLIST: ${MCP_DCR_REDIRECT_ALLOWLIST:-}
+      MCP_DCR_RATE_LIMIT_MAX: ${MCP_DCR_RATE_LIMIT_MAX:-10}
+      MCP_DCR_RATE_LIMIT_WINDOW_MS: ${MCP_DCR_RATE_LIMIT_WINDOW_MS:-60000}
     volumes:
       - ${MINIKMS_GRPC_CA_CERT_PATH:?Set MINIKMS_GRPC_CA_CERT_PATH to the miniKMS gRPC CA certificate}:/run/secrets/minikms-grpc-ca-cert:ro
       - ${MINIKMS_GRPC_CLIENT_CERT_PATH:?Set MINIKMS_GRPC_CLIENT_CERT_PATH to the miniKMS gRPC client certificate}:/run/secrets/minikms-grpc-client-cert:ro
@@ -65,6 +70,10 @@ services:
       MCP_TOKEN_VAULT_RESOURCE_PATH: /token_vault
       # Same value as envsync_api. Empty keeps the built-in defaults. Set values are added to them.
       MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_DCR_ENABLED: ${MCP_DCR_ENABLED:-false}
+      MCP_DCR_REDIRECT_ALLOWLIST: ${MCP_DCR_REDIRECT_ALLOWLIST:-}
+      MCP_DCR_RATE_LIMIT_MAX: ${MCP_DCR_RATE_LIMIT_MAX:-10}
+      MCP_DCR_RATE_LIMIT_WINDOW_MS: ${MCP_DCR_RATE_LIMIT_WINDOW_MS:-60000}
       DATABASE_HOST: postgres
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://rustfs:9000

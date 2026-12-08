@@ -33,6 +33,8 @@ There is **no** separate `manage-api.<root-domain>` service. Enterprise self-hos
 
 MCP can run as its own Swarm service (`envsync_mcp`) from that same API image (`bun run src/entrypoint.mcp.ts`). Traefik routes `mcp.<root-domain>` to it. The API service still serves `/api/mcp` and `/api/token_vault/mcp` unless `MCP_API_ALIASES=false`. Leaving the MCP service off does not remove those API paths. Both processes read `MCP_ALLOWED_ORIGINS`. Configured origins are added to the built-in loopback and MCP Inspector defaults.
 
+Both processes also read `MCP_DCR_ENABLED`. Open registration stays off unless the value is `true`. While it is off, authorization-server metadata omits `registration_endpoint`. `MCP_DCR_REDIRECT_ALLOWLIST` is a comma-separated list of exact https callbacks. Loopback `http://localhost`, `http://127.0.0.1`, and `http://[::1]` (and the https forms of those hosts) are allowed on any port without an entry. `MCP_DCR_RATE_LIMIT_MAX` and `MCP_DCR_RATE_LIMIT_WINDOW_MS` bound registration attempts per address. The defaults are 10 attempts per 60000 milliseconds.
+
 Self-host does **not** require a marketing landing host. Public signup is Hosted-only.
 
 Product analytics (PostHog) is optional. If `POSTHOG_KEY` / `VITE_POSTHOG_KEY` are set, the API and dashboard send **non-secret** product events (creates, invites, SSO, KMS attach — never env/secret values). Set `ENVSYNC_POSTHOG_DISABLED=true` to turn this off.

@@ -1,6 +1,7 @@
 import { z, type ZodObject, type ZodRawShape } from "zod";
 
 import { minikmsTlsIssues } from "@/libs/kms/tls-policy";
+import { redirectAllowlistConfigIssue } from "@/services/mcp/dcr-policy";
 import { collectEnvSchemaExtensions } from "@/modules/load-modules";
 
 import { loadRootEnv } from "./load-root-env";
@@ -80,6 +81,18 @@ export const BaseEnvSchema = z.object({
 	// Comma-separated browser origins added to the loopback and MCP Inspector defaults.
 	// Empty keeps those defaults. The MCP host and the API aliases read this value.
 	MCP_ALLOWED_ORIGINS: z.string().optional(),
+	// Open registration stays off unless this is the string "true".
+	// Discovery includes registration_endpoint only while it is on.
+	MCP_DCR_ENABLED: z
+		.string()
+		.optional()
+		.transform(value => value === "true"),
+	// Comma-separated exact https callbacks. Loopback http(s) does not need an entry.
+	MCP_DCR_REDIRECT_ALLOWLIST: z.string().default(""),
+	// Registration attempts allowed per address in one window. Default 10.
+	MCP_DCR_RATE_LIMIT_MAX: z.string().default("10"),
+	// Window length in milliseconds. Default 60000.
+	MCP_DCR_RATE_LIMIT_WINDOW_MS: z.string().default("60000"),
 	// Required. Docker/deploy/.env.example must set oss or enterprise — no silent default.
 	ENVSYNC_EDITION: z.enum(["oss", "enterprise"]),
 	// Optional: when unset, EditionPolicyService maps OSS→selfhosted, enterprise→hosted.
@@ -238,6 +251,37 @@ export const env = composeEnvSchema(collectEnvSchemaExtensions()).superRefine((d
 			path: ["MCP_JWKS_FAILURE_BACKOFF_MS"],
 			message: "MCP_JWKS_FAILURE_BACKOFF_MS must be milliseconds from 0 to 9999999",
 		});
+	}
+	const allowlistIssue = redirectAllowlistConfigIssue(data.MCP_DCR_REDIRECT_ALLOWLIST);
+	if (allowlistIssue) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_DCR_REDIRECT_ALLOWLIST"],
+			message: allowlistIssue,
+		});
+	}
+	if (!/^(?:[1-9]\d{0,3}|10000)$/.test(data.MCP_DCR_RATE_LIMIT_MAX)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_DCR_RATE_LIMIT_MAX"],
+			message: "MCP_DCR_RATE_LIMIT_MAX must be a whole number from 1 to 10000",
+		});
+	}
+	if (!/^\d+$/.test(data.MCP_DCR_RATE_LIMIT_WINDOW_MS)) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_DCR_RATE_LIMIT_WINDOW_MS"],
+			message: "MCP_DCR_RATE_LIMIT_WINDOW_MS must be milliseconds from 1000 to 86400000",
+		});
+	} else {
+		const windowMs = Number(data.MCP_DCR_RATE_LIMIT_WINDOW_MS);
+		if (windowMs < 1000 || windowMs > 86_400_000) {
+			ctx.addIssue({
+				code: z.ZodIssueCode.custom,
+				path: ["MCP_DCR_RATE_LIMIT_WINDOW_MS"],
+				message: "MCP_DCR_RATE_LIMIT_WINDOW_MS must be milliseconds from 1000 to 86400000",
+			});
+		}
 	}
 	for (const issue of minikmsTlsIssues({
 		NODE_ENV: data.NODE_ENV,

@@ -463,6 +463,11 @@ export function buildRuntimeEnv(
 		// Added to the loopback and MCP Inspector defaults. Empty keeps those defaults.
 		// The API aliases and the MCP host both read this value.
 		MCP_ALLOWED_ORIGINS: "",
+		// Open registration stays off. Step 4 is the switch that turns this on.
+		MCP_DCR_ENABLED: "false",
+		MCP_DCR_REDIRECT_ALLOWLIST: "",
+		MCP_DCR_RATE_LIMIT_MAX: "10",
+		MCP_DCR_RATE_LIMIT_WINDOW_MS: "60000",
 		SAML_SESSION_SECRET: generated.secrets.saml_session_secret,
 		MANAGEMENT_API_URL: oss ? "" : publicHttpsUrl(config, hosts.api, "/api/v1/manage"),
 		CLICKSTACK_OPERATOR_EMAIL: generated.clickstack.operator_email,

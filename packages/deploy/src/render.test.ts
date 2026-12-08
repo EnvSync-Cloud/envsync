@@ -213,6 +213,10 @@ describe("buildRuntimeEnv", () => {
 		expect(runtimeEnv.ENVSYNC_LICENSE_LEASE_TTL_SECONDS).toBe("300");
 		expect(runtimeEnv.ENVSYNC_STACK_NAME).toBe("envsync");
 		expect(runtimeEnv.ENVSYNC_PLAN).toBe("plus");
+		expect(runtimeEnv.MCP_DCR_ENABLED).toBe("false");
+		expect(runtimeEnv.MCP_DCR_REDIRECT_ALLOWLIST).toBe("");
+		expect(runtimeEnv.MCP_DCR_RATE_LIMIT_MAX).toBe("10");
+		expect(runtimeEnv.MCP_DCR_RATE_LIMIT_WINDOW_MS).toBe("60000");
 		expect(runtimeEnv.ENFORCE_BETA_DEVICE).toBe("false");
 		expect(runtimeEnv.ENVSYNC_LICENSE_BUNDLE_PATH).toBe("/etc/envsync/license/enterprise-license-bundle.json");
 		expect(runtimeEnv.ENVSYNC_LICENSE_CERT_PATH).toBe("/etc/envsync/license/enterprise-cert.pem");
@@ -323,6 +327,10 @@ describe("renderStack", () => {
 			stackFull.indexOf("  envsync_api_blue:"),
 		);
 		expect(mcpService).toContain('"MCP_ALLOWED_ORIGINS="');
+		expect(mcpService).toContain('"MCP_DCR_ENABLED=false"');
+		expect(mcpService).toContain('"MCP_DCR_REDIRECT_ALLOWLIST="');
+		expect(mcpService).toContain('"MCP_DCR_RATE_LIMIT_MAX=10"');
+		expect(mcpService).toContain('"MCP_DCR_RATE_LIMIT_WINDOW_MS=60000"');
 		const apiService = stackFull.slice(
 			stackFull.indexOf("  envsync_api_blue:"),
 			stackFull.indexOf("  envsync_api_green:"),
@@ -331,6 +339,10 @@ describe("renderStack", () => {
 		expect(apiService).not.toContain("MCP_RESOURCE_PATH=");
 		expect(apiService).not.toContain("MCP_TOKEN_VAULT_RESOURCE_PATH=");
 		expect(apiService).toContain('"MCP_ALLOWED_ORIGINS="');
+		expect(apiService).toContain('"MCP_DCR_ENABLED=false"');
+		const atriumYaml = renderAtriumConfig(configWithNetutils, runtimeEnv);
+		expect(atriumYaml).toContain("dcr_enabled: false");
+		expect(atriumYaml).not.toContain("dcr_enabled: true");
 		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");

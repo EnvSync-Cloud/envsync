@@ -1,6 +1,7 @@
 import type { MiddlewareHandler } from "hono";
 
 import infoLogs, { LogTypes } from "@/libs/logger";
+import { applyDcrDiscovery } from "@/services/mcp/dcr-policy";
 import { config } from "@/utils/env";
 
 /**
@@ -35,6 +36,8 @@ export type McpDiscoveryConfig = {
 	atriumInternalUrl: string;
 	mcpPath?: string;
 	tokenVaultPath?: string;
+	/** When true, metadata includes registration_endpoint. Omitted means off. */
+	dcrEnabled?: boolean;
 };
 
 export type McpResource = {
@@ -65,6 +68,7 @@ export function discoveryConfigFromEnv(): McpDiscoveryConfig {
 		atriumInternalUrl: config.ATRIUM_INTERNAL_URL,
 		mcpPath: config.MCP_RESOURCE_PATH,
 		tokenVaultPath: config.MCP_TOKEN_VAULT_RESOURCE_PATH,
+		dcrEnabled: config.MCP_DCR_ENABLED === true,
 	};
 }
 
@@ -210,8 +214,8 @@ export function atriumMetadataUrl(kind: DiscoveryKind, cfg: McpDiscoveryConfig):
 }
 
 /**
- * Fields EnvSync already calls on Atrium. Registration and other endpoints stay out
- * until a proxied Atrium document includes them.
+ * Fields EnvSync already calls on Atrium.
+ * registration_endpoint is added later, and only while DCR is enabled.
  */
 export function fallbackAuthorizationServerMetadata(issuer: string): Record<string, unknown> {
 	const base = normalizeIssuer(issuer);
@@ -302,13 +306,15 @@ export async function loadAuthorizationServerMetadata(
 	fetchImpl: typeof fetch = fetch,
 ): Promise<Record<string, unknown>> {
 	const issuer = normalizeIssuer(cfg.issuer);
-	const key = `${kind}|${cfg.atriumInternalUrl}|${issuer}`;
+	const dcrEnabled = cfg.dcrEnabled === true;
+	const key = `${kind}|${cfg.atriumInternalUrl}|${issuer}|dcr=${dcrEnabled ? "1" : "0"}`;
 	const now = Date.now();
 	if (metadataCache && metadataCache.key === key && metadataCache.expiresAt > now) {
 		return metadataCache.document;
 	}
 	const proxied = await fetchAtriumMetadata(kind, cfg, fetchImpl);
-	const document = proxied ?? fallbackAuthorizationServerMetadata(issuer);
+	const raw = proxied ?? fallbackAuthorizationServerMetadata(issuer);
+	const document = applyDcrDiscovery(raw, dcrEnabled, issuer);
 	metadataCache = { key, expiresAt: now + CACHE_TTL_MS, document };
 	return document;
 }
