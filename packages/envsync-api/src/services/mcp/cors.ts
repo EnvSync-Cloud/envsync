@@ -3,12 +3,15 @@ import type { MiddlewareHandler } from "hono";
 import { config } from "@/utils/env";
 
 /**
- * Browser Origin allowlist for the MCP process.
+ * Browser Origin allowlist for MCP.
+ *
+ * The MCP host checks every non-discovery request. The API process uses the
+ * same rules on `/api/mcp` and `/api/token_vault/mcp` only.
  *
  * A missing Origin is not a browser call, so it skips this check.
  * `*` is never accepted: MCP responses echo one allowed origin.
- * An empty MCP_ALLOWED_ORIGINS keeps the built-in loopback defaults.
- * A non-empty value replaces those defaults.
+ * MCP_ALLOWED_ORIGINS adds origins to the loopback and MCP Inspector defaults.
+ * An empty value keeps those defaults.
  */
 
 /** Current MCP Inspector default. HOST is 127.0.0.1 and CLIENT_PORT is 6274. */
@@ -42,18 +45,33 @@ const DISCOVERY_PREFIXES = [
 	"/.well-known/openid-configuration",
 ];
 const MCP_ENDPOINT_PATHS = new Set(["/", "/mcp", "/token_vault", "/token_vault/mcp"]);
+const API_MCP_ALIAS_PATHS = new Set(["/api/mcp", "/api/token_vault/mcp"]);
+
+export type McpCorsSurface = "host" | "api";
 
 type OriginRule =
 	| { kind: "exact"; origin: string }
 	| { kind: "loopback"; protocol: "http:" | "https:"; hostname: "localhost" | "127.0.0.1" | "::1" };
 
+export function normalizeMcpPath(path: string): string {
+	return path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
+}
+
+/** Built-in loopback and Inspector origins, plus any configured entries. `*` is ignored later. */
 export function mcpAllowedOriginEntries(allowlist?: string): readonly string[] {
-	if (allowlist === undefined || allowlist.trim() === "") return DEFAULT_MCP_ALLOWED_ORIGIN_ENTRIES;
-	const entries = allowlist
+	const configured = (allowlist ?? "")
 		.split(",")
 		.map(entry => entry.trim())
 		.filter(Boolean);
-	return entries.length > 0 ? entries : DEFAULT_MCP_ALLOWED_ORIGIN_ENTRIES;
+	if (configured.length === 0) return DEFAULT_MCP_ALLOWED_ORIGIN_ENTRIES;
+	const merged: string[] = [...DEFAULT_MCP_ALLOWED_ORIGIN_ENTRIES];
+	const seen = new Set<string>(merged);
+	for (const entry of configured) {
+		if (seen.has(entry)) continue;
+		seen.add(entry);
+		merged.push(entry);
+	}
+	return merged;
 }
 
 function parseOriginRule(entry: string): OriginRule | null {
@@ -72,7 +90,8 @@ function parseOriginRule(entry: string): OriginRule | null {
 	} catch {
 		return null;
 	}
-	if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password) return null;
+	if ((url.protocol !== "http:" && url.protocol !== "https:") || url.username || url.password)
+		return null;
 	if (url.search || url.hash || (url.pathname !== "/" && url.pathname !== "")) return null;
 	return { kind: "exact", origin: url.origin };
 }
@@ -113,8 +132,11 @@ export function isMcpDiscoveryPath(path: string): boolean {
 }
 
 export function isMcpEndpointPath(path: string): boolean {
-	const normalized = path.length > 1 && path.endsWith("/") ? path.slice(0, -1) : path;
-	return MCP_ENDPOINT_PATHS.has(normalized);
+	return MCP_ENDPOINT_PATHS.has(normalizeMcpPath(path));
+}
+
+export function isApiMcpAliasPath(path: string): boolean {
+	return API_MCP_ALIAS_PATHS.has(normalizeMcpPath(path));
 }
 
 function appendVaryOrigin(headers: Headers) {
@@ -127,23 +149,53 @@ function appendVaryOrigin(headers: Headers) {
 	if (!names.includes("origin")) headers.set("Vary", `${current}, Origin`);
 }
 
+function stripAccessControlHeaders(headers: Headers) {
+	const names: string[] = [];
+	headers.forEach((_value, key) => {
+		if (key.toLowerCase().startsWith("access-control-")) names.push(key);
+	});
+	for (const name of names) headers.delete(name);
+}
+
+function stripVaryToken(headers: Headers, token: string) {
+	const current = headers.get("Vary");
+	if (!current) return;
+	const parts = current
+		.split(",")
+		.map(part => part.trim())
+		.filter(part => part.length > 0 && part.toLowerCase() !== token.toLowerCase());
+	if (parts.length === 0) headers.delete("Vary");
+	else headers.set("Vary", parts.join(", "));
+}
+
 function applyMcpCors(headers: Headers, origin: string) {
 	headers.set("Access-Control-Allow-Origin", origin);
 	headers.set("Access-Control-Expose-Headers", MCP_CORS_EXPOSE_HEADERS);
 	headers.delete("Access-Control-Allow-Credentials");
+	headers.delete("Access-Control-Allow-Methods");
+	headers.delete("Access-Control-Allow-Headers");
+	headers.delete("Access-Control-Max-Age");
 	appendVaryOrigin(headers);
 }
 
+function applyDiscoveryCors(headers: Headers) {
+	stripAccessControlHeaders(headers);
+	stripVaryToken(headers, "origin");
+	headers.set("Access-Control-Allow-Origin", "*");
+}
+
 /**
- * Origin check and CORS for the MCP process only.
+ * Origin check and CORS for the MCP host and the API MCP aliases.
  * Discovery documents are public GET/OPTIONS responses with `Access-Control-Allow-Origin: *`.
  * MCP endpoints echo an allowlisted origin and never `*`.
+ * On the API surface, only `/api/mcp` and `/api/token_vault/mcp` are checked.
  */
-export function mcpOriginMiddleware(): MiddlewareHandler {
+export function mcpOriginMiddleware(surface: McpCorsSurface = "host"): MiddlewareHandler {
 	return async (c, next) => {
 		const path = c.req.path;
 		const method = c.req.method;
 		const origin = c.req.header("Origin");
+		const endpoint = surface === "api" ? isApiMcpAliasPath(path) : isMcpEndpointPath(path);
 
 		if (isMcpDiscoveryPath(path) && (method === "GET" || method === "OPTIONS")) {
 			if (method === "OPTIONS") {
@@ -154,13 +206,23 @@ export function mcpOriginMiddleware(): MiddlewareHandler {
 				});
 			}
 			await next();
-			c.res.headers.set("Access-Control-Allow-Origin", "*");
-			c.res.headers.delete("Access-Control-Allow-Credentials");
+			applyDiscoveryCors(c.res.headers);
+			return;
+		}
+
+		if (surface === "api" && !endpoint) {
+			await next();
 			return;
 		}
 
 		if (!origin) {
 			await next();
+			// The API app's global CORS middleware attaches credential headers.
+			// A request with no Origin is not a browser MCP call, so those headers stay off.
+			if (surface === "api") {
+				stripAccessControlHeaders(c.res.headers);
+				stripVaryToken(c.res.headers, "origin");
+			}
 			return;
 		}
 
@@ -168,7 +230,7 @@ export function mcpOriginMiddleware(): MiddlewareHandler {
 			return c.json({ error: "Origin is not allowed", code: "MCP_ORIGIN_FORBIDDEN" }, 403);
 		}
 
-		if (!isMcpEndpointPath(path)) {
+		if (!endpoint) {
 			await next();
 			return;
 		}

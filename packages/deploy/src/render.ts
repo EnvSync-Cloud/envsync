@@ -460,6 +460,9 @@ export function buildRuntimeEnv(
 		API_URL: publicHttpsUrl(config, hosts.api),
 		// API-host aliases. The MCP process ignores this and always serves the root host.
 		MCP_API_ALIASES: "true",
+		// Added to the loopback and MCP Inspector defaults. Empty keeps those defaults.
+		// The API aliases and the MCP host both read this value.
+		MCP_ALLOWED_ORIGINS: "",
 		SAML_SESSION_SECRET: generated.secrets.saml_session_secret,
 		MANAGEMENT_API_URL: oss ? "" : publicHttpsUrl(config, hosts.api, "/api/v1/manage"),
 		CLICKSTACK_OPERATOR_EMAIL: generated.clickstack.operator_email,
@@ -1230,12 +1233,11 @@ export function renderStack(
 		...apiEnvironment,
 		OTEL_SERVICE_NAME: "envsync-mcp",
 		// This process is mcp.<domain>. Root is MCP. /token_vault is Token Vault.
-		// The API service keeps the /api/mcp aliases and does not set these.
+		// The API service keeps the /api/mcp aliases and does not set these discovery paths.
+		// MCP_ALLOWED_ORIGINS is on both services via the shared runtime env.
 		MCP_PUBLIC_BASE_URL: publicHttpsUrl(config, hosts.mcp),
 		MCP_RESOURCE_PATH: "/",
 		MCP_TOKEN_VAULT_RESOURCE_PATH: "/token_vault",
-		// Key only. Empty keeps the MCP process loopback defaults.
-		MCP_ALLOWED_ORIGINS: runtimeEnv.MCP_ALLOWED_ORIGINS ?? "",
 	};
 	const mcpImage = deployment.slots[deployment.active_slot].api_image || config.images.api;
 	const protectedServices: ProtectedService[] = [];

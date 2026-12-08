@@ -77,7 +77,8 @@ export const BaseEnvSchema = z.object({
 	MCP_ATRIUM_ORG_CLAIM: z.string().default("org_id"),
 	// Milliseconds to remember a failed Atrium JWKS fetch before trying again.
 	MCP_JWKS_FAILURE_BACKOFF_MS: z.string().default("5000"),
-	// Comma-separated browser origins for the MCP process. Empty keeps loopback defaults.
+	// Comma-separated browser origins added to the loopback and MCP Inspector defaults.
+	// Empty keeps those defaults. The MCP host and the API aliases read this value.
 	MCP_ALLOWED_ORIGINS: z.string().optional(),
 	// Required. Docker/deploy/.env.example must set oss or enterprise — no silent default.
 	ENVSYNC_EDITION: z.enum(["oss", "enterprise"]),

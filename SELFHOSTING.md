@@ -31,7 +31,7 @@ Recommended public hosts:
 
 There is **no** separate `manage-api.<root-domain>` service. Enterprise self-host uses the enterprise API image (`envsync-api-enterprise`) with manage routes on the same API host.
 
-MCP can run as its own Swarm service (`envsync_mcp`) from that same API image (`bun run src/entrypoint.mcp.ts`). Traefik routes `mcp.<root-domain>` to it. The API service still serves `/api/mcp` and `/api/token_vault/mcp` unless `MCP_API_ALIASES=false`. Leaving the MCP service off does not remove those API paths.
+MCP can run as its own Swarm service (`envsync_mcp`) from that same API image (`bun run src/entrypoint.mcp.ts`). Traefik routes `mcp.<root-domain>` to it. The API service still serves `/api/mcp` and `/api/token_vault/mcp` unless `MCP_API_ALIASES=false`. Leaving the MCP service off does not remove those API paths. Both processes read `MCP_ALLOWED_ORIGINS`. Configured origins are added to the built-in loopback and MCP Inspector defaults.
 
 Self-host does **not** require a marketing landing host. Public signup is Hosted-only.
 

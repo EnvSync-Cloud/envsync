@@ -22,7 +22,7 @@ const csrf = csrfMiddleware();
 export async function createMcpApp() {
 	const app = new Hono();
 	registerApiErrorHandler(app);
-	app.use(mcpOriginMiddleware());
+	app.use(mcpOriginMiddleware("host"));
 	app.use(logger());
 	app.use(async (ctx, next) => {
 		if (ctx.req.path === "/health") {
