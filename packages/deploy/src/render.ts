@@ -637,7 +637,8 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  type: memory",
 		"",
 		"org:",
-		"  enabled: false",
+		// MCP login records one org_id. Ship this with an Atrium image that includes the organization selector.
+		"  enabled: true",
 		"",
 		"branding:",
 		"  product_name: EnvSync",

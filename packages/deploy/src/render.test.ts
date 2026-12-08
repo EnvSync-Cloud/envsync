@@ -449,6 +449,7 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).not.toContain("supported_scopes:");
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
+		expect(configYaml).toContain("org:\n  enabled: true");
 	});
 });
 

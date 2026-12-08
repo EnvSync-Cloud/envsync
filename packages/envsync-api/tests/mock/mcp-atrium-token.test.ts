@@ -9,6 +9,7 @@ import { AgentClientService } from "@/services/mcp/agent-client.service";
 import {
 	resetAtriumMcpAccessTokenForTests,
 	setAtriumMcpAccessTokenForTests,
+	verifyAtriumMcpAccessToken,
 } from "@/services/mcp/atrium-access-token";
 import {
 	ATRIUM_REGISTERED_NAME_TTL_MS,
@@ -2124,6 +2125,44 @@ describe.serial("mcp atrium access token", () => {
 			expect(called.status).toBe(200);
 			expect(toolText(called.json)).toBe("authentication successful");
 		}
+	});
+
+	test("a linked member token records one org and token_vault only when it was granted", async () => {
+		const seed = await seedOrg({ orgName: "Scope Member Org" });
+		const without = await signAccessToken({
+			claims: { org_id: seed.org.id, scope: "openid profile" },
+			sub: seed.masterUser.authServiceId,
+		});
+		const verifiedWithout = await verifyAtriumMcpAccessToken(without);
+		expect(verifiedWithout.ok).toBe(true);
+		if (!verifiedWithout.ok) return;
+		expect(verifiedWithout.orgId).toBe(seed.org.id);
+		expect(verifiedWithout.scopes).toEqual(["openid", "profile"]);
+		expect(verifiedWithout.scopes).not.toContain("token_vault");
+		const initialized = await postMcp("/", without, initializeBody());
+		expect(initialized.status).toBe(200);
+		expect(initialized.json?.result?.serverInfo?.name).toBe("envsync-mcp");
+
+		const granted = await signAccessToken({
+			claims: { org_id: seed.org.id, scope: "openid profile token_vault" },
+			sub: seed.masterUser.authServiceId,
+		});
+		const verifiedGranted = await verifyAtriumMcpAccessToken(granted);
+		expect(verifiedGranted.ok).toBe(true);
+		if (!verifiedGranted.ok) return;
+		expect(verifiedGranted.orgId).toBe(seed.org.id);
+		expect(verifiedGranted.scopes).toContain("token_vault");
+		expect(verifiedGranted.scopes).toEqual(["openid", "profile", "token_vault"]);
+
+		const missing = await signAccessToken({
+			claims: { org_id: seed.org.id },
+			sub: seed.masterUser.authServiceId,
+		});
+		const verifiedMissing = await verifyAtriumMcpAccessToken(missing);
+		expect(verifiedMissing.ok).toBe(true);
+		if (!verifiedMissing.ok) return;
+		expect(verifiedMissing.scopes).toEqual([]);
+		expect((await postMcp("/mcp", missing, initializeBody())).status).toBe(200);
 	});
 
 	test("an inactive member is rejected on initialize and tools/call", async () => {

@@ -77,6 +77,12 @@ export type AtriumMcpAccessToken =
 			oauthClientId: string | null;
 			/** `client_name` claim when the token carries one. Otherwise null. */
 			oauthClientName: string | null;
+			/**
+			 * Public scopes from the `scope` claim. Atrium sends one space-separated
+			 * string. A missing claim is an empty list and still verifies.
+			 * `token_vault` is present only when that optional consent was granted.
+			 */
+			scopes: string[];
 	  }
 	| { ok: false };
 
@@ -286,6 +292,22 @@ function readOAuthClientName(payload: JWTPayload): string | null {
 	return claimString((payload as Record<string, unknown>).client_name);
 }
 
+const SCOPE_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
+
+/** Space-separated public scopes. Non-strings and unknown shapes contribute nothing. */
+function readScopes(payload: JWTPayload): string[] {
+	const value = (payload as Record<string, unknown>).scope;
+	if (typeof value !== "string") return [];
+	const out: string[] = [];
+	const seen = new Set<string>();
+	for (const part of value.split(/[ \t]+/)) {
+		if (part === "scope_consent" || !SCOPE_NAME.test(part) || seen.has(part)) continue;
+		seen.add(part);
+		out.push(part);
+	}
+	return out;
+}
+
 export async function verifyAtriumMcpAccessToken(token: string): Promise<AtriumMcpAccessToken> {
 	try {
 		const header = decodeProtectedHeader(token);
@@ -330,6 +352,7 @@ export async function verifyAtriumMcpAccessToken(token: string): Promise<AtriumM
 			sub,
 			oauthClientId: readOAuthClientId(payload),
 			oauthClientName: readOAuthClientName(payload),
+			scopes: readScopes(payload),
 		};
 	} catch {
 		return { ok: false };
