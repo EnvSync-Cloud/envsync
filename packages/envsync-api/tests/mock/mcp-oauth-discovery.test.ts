@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import {
 	TOKEN_VAULT_MCP_SCOPE,
+	advertiseTokenVaultScope,
 	atriumMetadataUrl,
 	clearOAuthDiscoveryCache,
 	discoveryConfigFromEnv,
@@ -132,6 +133,7 @@ describe("mcp oauth discovery routes", () => {
 			authorization_servers: [issuer],
 			bearer_methods_supported: ["header"],
 			resource_name: "EnvSync MCP",
+			scopes_supported: [TOKEN_VAULT_MCP_SCOPE],
 		});
 
 		const suffixed = await testRequest("/.well-known/oauth-protected-resource/api/mcp");
@@ -193,6 +195,7 @@ describe("mcp oauth discovery routes", () => {
 			token_endpoint: "https://issuer.example.test/oauth/token",
 			jwks_uri: "https://issuer.example.test/oidc/jwks",
 			registration_endpoint: "https://issuer.example.test/oauth/register",
+			scopes_supported: ["openid", "profile", "email"],
 			from_atrium: true,
 		};
 		const fetchImpl = (async (input: RequestInfo | URL) => {
@@ -207,6 +210,7 @@ describe("mcp oauth discovery routes", () => {
 		expect(proxied.from_atrium).toBe(true);
 		expect(proxied.authorization_endpoint).toBe(atrium.authorization_endpoint);
 		expect(proxied.registration_endpoint).toBeUndefined();
+		expect(proxied.scopes_supported).toEqual(["openid", "profile", "email", TOKEN_VAULT_MCP_SCOPE]);
 		clearOAuthDiscoveryCache();
 		expect((await loadAuthorizationServerMetadata("oidc", cfg, fetchImpl)).issuer).toBe(
 			"https://issuer.example.test",
@@ -224,6 +228,7 @@ describe("mcp oauth discovery routes", () => {
 		expect(fallback.issuer).toBe("https://issuer.example.test");
 		expect(fallback.token_endpoint).toBe("https://issuer.example.test/oauth/token");
 		expect(fallback.registration_endpoint).toBeUndefined();
+		expect(fallback.scopes_supported).toEqual([TOKEN_VAULT_MCP_SCOPE]);
 
 		clearOAuthDiscoveryCache();
 		const mismatch = (async () =>
@@ -245,6 +250,7 @@ describe("mcp oauth discovery routes", () => {
 		const oauthBody = await oauth.json();
 		expect(oauthBody.issuer).toBe(configuredIssuer());
 		expect(oauthBody.token_endpoint).toBe(`${configuredIssuer()}/oauth/token`);
+		expect(oauthBody.scopes_supported).toContain(TOKEN_VAULT_MCP_SCOPE);
 
 		clearOAuthDiscoveryCache();
 		const oidc = await testRequest("/.well-known/openid-configuration");
@@ -286,6 +292,14 @@ describe("mcp oauth discovery routes", () => {
 		const metadata = await testRequest(new URL(vaultMetadata).pathname);
 		expect(metadata.status).toBe(200);
 		expect((await metadata.json()).scopes_supported).toEqual([TOKEN_VAULT_MCP_SCOPE]);
+
+		const mainMetadata = await testRequest(new URL(mcpMetadata).pathname);
+		expect(mainMetadata.status).toBe(200);
+		expect((await mainMetadata.json()).scopes_supported).toEqual([TOKEN_VAULT_MCP_SCOPE]);
+		expect(advertiseTokenVaultScope({ scopes_supported: ["openid", TOKEN_VAULT_MCP_SCOPE] }).scopes_supported).toEqual([
+			"openid",
+			TOKEN_VAULT_MCP_SCOPE,
+		]);
 	});
 
 	test("does not replace health or version routes", async () => {

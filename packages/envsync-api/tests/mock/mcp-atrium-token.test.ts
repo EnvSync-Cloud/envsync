@@ -6,6 +6,9 @@ import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 import { createMcpApp } from "@/app/mcp";
 import { resetAtriumManagementTokenForTests } from "@/helpers/atrium-management";
 import { AgentClientService } from "@/services/mcp/agent-client.service";
+import { MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
+import { OrgService } from "@/services/org.service";
+import { TOKEN_VAULT_TOOL_NAMES } from "@/services/token-vault.mcp";
 import {
 	resetAtriumMcpAccessTokenForTests,
 	setAtriumMcpAccessTokenForTests,
@@ -36,6 +39,7 @@ type RpcBody = {
 		projects?: Array<{ name?: string }>;
 		protocolVersion?: string;
 		serverInfo?: { name?: string; version?: string };
+		tools?: Array<string | { name?: string }>;
 	};
 };
 
@@ -355,7 +359,14 @@ async function postMcp(
 		status: response.status,
 		json,
 		wwwAuthenticate: response.headers.get("WWW-Authenticate"),
+		expose: response.headers.get("Access-Control-Expose-Headers"),
 	};
+}
+
+function toolNamesOf(body: RpcBody | null): string[] {
+	const tools = body?.result?.tools;
+	if (!Array.isArray(tools)) return [];
+	return tools.map(tool => (typeof tool === "string" ? tool : tool?.name ?? ""));
 }
 
 function initializeBody() {
@@ -2294,5 +2305,130 @@ describe.serial("mcp atrium access token", () => {
 		expect(rejected.json?.code).toBe("MCP_MEMBER_INACTIVE");
 		const still = await postMcp("/", accessToken, toolBody("check_access"));
 		expect(still.status).toBe(200);
+	});
+
+	test("AC-7 token_vault scope gates Token Vault tools on the main MCP server", async () => {
+		const seed = await seedOrg({ orgName: "Vault Scope Org" });
+		const previousVault = process.env.TOKEN_VAULT;
+		process.env.TOKEN_VAULT = "on";
+		try {
+			const org = await OrgService.getOrg(seed.org.id);
+			const metadata: Record<string, unknown> = { ...(org.metadata ?? {}) };
+			metadata.token_vault_enabled = true;
+			await OrgService.updateOrg(seed.org.id, { metadata });
+			const sub = seed.masterUser.authServiceId;
+			const without = await signAccessToken({
+				claims: { org_id: seed.org.id, scope: "openid profile" },
+				sub,
+			});
+			const withScope = await signAccessToken({
+				claims: { org_id: seed.org.id, scope: "openid profile token_vault" },
+				sub,
+			});
+
+			for (const path of ["/", "/mcp"] as const) {
+				const hidden = await postMcp(path, without, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+				expect(hidden.status).toBe(200);
+				const hiddenNames = toolNamesOf(hidden.json);
+				for (const name of MCP_TOOL_NAMES) expect(hiddenNames).toContain(name);
+				for (const name of TOKEN_VAULT_TOOL_NAMES) expect(hiddenNames).not.toContain(name);
+
+				const denied = await postMcp(path, without, toolBody("token_vault_list"), {
+					Origin: "http://127.0.0.1:6274",
+				});
+				expect(denied.status).toBe(403);
+				expect(denied.json?.code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
+				expect(denied.json?.error ?? "").toContain("Token Vault access");
+				const header = denied.wwwAuthenticate ?? "";
+				expect(header).toContain('error="insufficient_scope"');
+				expect(header).toContain('scope="token_vault"');
+				expect(header).toContain(
+					'resource_metadata="https://mcp.envsync.cloud/.well-known/oauth-protected-resource"',
+				);
+				expect(denied.expose ?? "").toContain("WWW-Authenticate");
+
+				const shown = await postMcp(path, withScope, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+				expect(shown.status).toBe(200);
+				const shownNames = toolNamesOf(shown.json);
+				for (const name of MCP_TOOL_NAMES) expect(shownNames).toContain(name);
+				for (const name of TOKEN_VAULT_TOOL_NAMES) expect(shownNames).toContain(name);
+
+				const called = await postMcp(path, withScope, toolBody("token_vault_list"));
+				if (called.status !== 200) {
+					throw new Error(`token vault call failed status=${called.status} code=${called.json?.code ?? ""}`);
+				}
+				const parsed = JSON.parse(toolText(called.json)) as { items?: unknown };
+				expect(Array.isArray(parsed.items)).toBe(true);
+
+				const main = await postMcp(path, withScope, toolBody("check_access"));
+				expect(main.status).toBe(200);
+				expect(toolText(main.json)).toBe("authentication successful");
+			}
+
+			const alias = await testRequest("/api/mcp", {
+				method: "POST",
+				token: without,
+				body: toolBody("token_vault_read"),
+			});
+			expect(alias.status).toBe(403);
+			expect((await alias.json()).code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
+			expect(alias.headers.get("WWW-Authenticate") ?? "").toContain('error="insufficient_scope"');
+			expect(alias.headers.get("WWW-Authenticate") ?? "").toContain('scope="token_vault"');
+		} finally {
+			if (previousVault === undefined) delete process.env.TOKEN_VAULT;
+			else process.env.TOKEN_VAULT = previousVault;
+		}
+	});
+
+	test("AC-2 agent token lists main tools and does not gain Token Vault tools", async () => {
+		const seed = await seedOrg({ orgName: "Agent Vault Aside" });
+		const enabled = await testRequest("/api/mcp/agent-dcr", {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+		const registrar = Buffer.from(
+			`${config.ATRIUM_AGENT_DCR_CLIENT_ID}:${config.ATRIUM_AGENT_DCR_CLIENT_SECRET}`,
+		).toString("base64");
+		const registered = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: { Authorization: `Basic ${registrar}` },
+			body: { client_name: "Vault aside agent", org_id: seed.org.id },
+		});
+		expect(registered.status).toBe(201);
+		const created = (await registered.json()) as { id: string; client_id: string; client_secret: string };
+		const issued = await testRequest("/api/mcp/oauth/token", {
+			method: "POST",
+			body: {
+				grant_type: "client_credentials",
+				client_id: created.client_id,
+				client_secret: created.client_secret,
+			},
+		});
+		expect(issued.status).toBe(200);
+		const accessToken = ((await issued.json()) as { access_token: string }).access_token;
+		const approved = await testRequest(`/api/mcp/agent-access/${created.id}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect(approved.status).toBe(200);
+
+		for (const path of ["/", "/mcp"] as const) {
+			const listed = await postMcp(path, accessToken, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+			expect(listed.status).toBe(200);
+			const names = toolNamesOf(listed.json);
+			expect(names).toContain("list_projects");
+			for (const name of TOKEN_VAULT_TOOL_NAMES) expect(names).not.toContain(name);
+
+			const called = await postMcp(path, accessToken, toolBody("list_projects"));
+			expect(called.status).toBe(200);
+
+			const denied = await postMcp(path, accessToken, toolBody("token_vault_list"));
+			expect(denied.status).toBe(403);
+			expect(denied.json?.code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
+			expect(denied.wwwAuthenticate ?? "").toContain('error="insufficient_scope"');
+			expect(denied.wwwAuthenticate ?? "").toContain('scope="token_vault"');
+		}
 	});
 });

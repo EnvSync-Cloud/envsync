@@ -446,7 +446,10 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("optional_scopes:");
 		expect(configYaml).toContain("name: token_vault");
 		expect(configYaml).toContain('label: "Provide agent access to Token Vault"');
-		expect(configYaml).not.toContain("supported_scopes:");
+		expect(configYaml).toContain("supported_scopes:");
+		expect(configYaml).toContain("    - openid");
+		expect(configYaml).toContain("    - offline_access");
+		expect(configYaml).toContain("    - token_vault");
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
 		expect(configYaml).toContain("org:\n  enabled: true");

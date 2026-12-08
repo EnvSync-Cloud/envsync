@@ -1,6 +1,7 @@
-import type { MiddlewareHandler } from "hono";
+import type { Context, MiddlewareHandler } from "hono";
 
 import infoLogs, { LogTypes } from "@/libs/logger";
+import { TOKEN_VAULT_SCOPE_DENIED_MESSAGE } from "@/services/token-vault.contract";
 import { applyDcrDiscovery } from "@/services/mcp/dcr-policy";
 import { config } from "@/utils/env";
 
@@ -44,7 +45,15 @@ export type McpResource = {
 	id: McpResourceId;
 	path: string;
 	name: string;
+	/** Advertised on the protected-resource document as scopes_supported. */
 	scopes: readonly string[];
+	/**
+	 * Scopes a client must present. The 401 challenge uses this list.
+	 * Omit it to reuse `scopes`. An empty list omits the scope parameter.
+	 * token_vault is optional on the main server, so that resource advertises
+	 * it without requiring it for ordinary MCP access.
+	 */
+	requiredScopes?: readonly string[];
 };
 
 type CacheEntry = {
@@ -120,7 +129,8 @@ export function mcpResources(cfg: McpDiscoveryConfig): McpResource[] {
 			id: "mcp",
 			path: normalizeResourcePath(cfg.mcpPath?.trim() || DEFAULT_MCP_PATH),
 			name: "EnvSync MCP",
-			scopes: [],
+			scopes: [TOKEN_VAULT_MCP_SCOPE],
+			requiredScopes: [],
 		},
 		{
 			id: "token_vault",
@@ -186,6 +196,56 @@ export function wwwAuthenticateChallenge(metadataUrl: string, scopes: readonly s
 		params.push(`scope=${quoteAuthParam(scopes.join(" "))}`);
 	}
 	return `Bearer ${params.join(", ")}`;
+}
+
+/** Scopes placed on a 401 challenge. Optional scopes stay in scopes_supported only. */
+export function challengeScopes(resource: McpResource): readonly string[] {
+	return resource.requiredScopes ?? resource.scopes;
+}
+
+/**
+ * Streamable HTTP is the only MCP transport this process serves.
+ * Insufficient Token Vault scope is HTTP 403 with an RFC 6750 challenge.
+ * There is no stdio transport, so this denial is not a JSON-RPC error.
+ * Browser responses still expose WWW-Authenticate through the MCP CORS middleware.
+ */
+export function insufficientTokenVaultScopeChallenge(metadataUrl: string): string {
+	return `Bearer error="insufficient_scope", scope=${quoteAuthParam(TOKEN_VAULT_MCP_SCOPE)}, resource_metadata=${quoteAuthParam(metadataUrl)}`;
+}
+
+export function tokenVaultScopeDenied(c: Context, resourceId: McpResourceId) {
+	let challenge = `Bearer error="insufficient_scope", scope=${quoteAuthParam(TOKEN_VAULT_MCP_SCOPE)}`;
+	try {
+		const cfg = discoveryConfigFromEnv();
+		const resource = resourceById(cfg, resourceId);
+		challenge = insufficientTokenVaultScopeChallenge(protectedResourceMetadataUrl(cfg, resource.path));
+	} catch {
+		// A discovery config problem still returns the scope error.
+	}
+	c.header("WWW-Authenticate", challenge);
+	return c.json(
+		{
+			error: TOKEN_VAULT_SCOPE_DENIED_MESSAGE,
+			code: "TOKEN_VAULT_SCOPE_REQUIRED",
+		},
+		403,
+	);
+}
+
+/**
+ * EnvSync serves the authorization-server document it fetched from Atrium,
+ * or the fallback when that fetch fails. token_vault is added when missing
+ * so this copy matches the protected-resource metadata. Atrium's own issuer
+ * document lists it when the rendered config includes the scope.
+ */
+export function advertiseTokenVaultScope(document: Record<string, unknown>): Record<string, unknown> {
+	const current = document.scopes_supported;
+	if (Array.isArray(current)) {
+		const names = current.filter((item): item is string => typeof item === "string");
+		if (names.includes(TOKEN_VAULT_MCP_SCOPE)) return document;
+		return { ...document, scopes_supported: [...current, TOKEN_VAULT_MCP_SCOPE] };
+	}
+	return { ...document, scopes_supported: [TOKEN_VAULT_MCP_SCOPE] };
 }
 
 /**
@@ -314,7 +374,7 @@ export async function loadAuthorizationServerMetadata(
 	}
 	const proxied = await fetchAtriumMetadata(kind, cfg, fetchImpl);
 	const raw = proxied ?? fallbackAuthorizationServerMetadata(issuer);
-	const document = applyDcrDiscovery(raw, dcrEnabled, issuer);
+	const document = advertiseTokenVaultScope(applyDcrDiscovery(raw, dcrEnabled, issuer));
 	metadataCache = { key, expiresAt: now + CACHE_TTL_MS, document };
 	return document;
 }
@@ -330,7 +390,10 @@ export function mcpUnauthorizedChallenge(id: McpResourceId): MiddlewareHandler {
 			const headers = new Headers(c.res.headers);
 			headers.set(
 				"WWW-Authenticate",
-				wwwAuthenticateChallenge(protectedResourceMetadataUrl(cfg, resource.path), resource.scopes),
+				wwwAuthenticateChallenge(
+					protectedResourceMetadataUrl(cfg, resource.path),
+					challengeScopes(resource),
+				),
 			);
 			c.res = new Response(c.res.body, {
 				status: c.res.status,

@@ -16,8 +16,8 @@ async function createTokenVaultMcpRouter() {
 
 /**
  * Mounts for the MCP root host process (not the `/api` alias surface).
- * Main MCP is at `/` and `/mcp`. Token Vault MCP is at `/token_vault` and
- * `/token_vault/mcp`, matching that pair.
+ * Main MCP is at `/` and `/mcp`, including Token Vault tools when the token
+ * scope allows them. `/token_vault` and `/token_vault/mcp` are legacy aliases.
  */
 export const mcpRootHostModules: ApiModule[] = [
 	{

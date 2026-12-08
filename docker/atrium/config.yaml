@@ -34,6 +34,18 @@ management:
   client_id: management
   client_secret: replace-me-management
 
+# scopes_supported. token_vault matches the MCP protected-resource metadata.
+# These names replace Atrium's built-in default list.
+oidc:
+  supported_scopes:
+    - openid
+    - profile
+    - email
+    - address
+    - phone
+    - offline_access
+    - token_vault
+
 smtp:
   enabled: true
   host: mailpit

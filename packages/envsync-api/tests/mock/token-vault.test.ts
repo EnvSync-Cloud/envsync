@@ -1199,7 +1199,13 @@ describe.serial("token vault", () => {
 		}
 
 		expect(await toolNames(consentedOff)).toEqual([]);
-		await expectError(await toolCall(consentedOff, "token_vault_list", {}), 403, "TOKEN_VAULT_SCOPE_REQUIRED");
+		const deniedList = await toolCall(consentedOff, "token_vault_list", {});
+		const deniedBody = await expectError(deniedList, 403, "TOKEN_VAULT_SCOPE_REQUIRED");
+		expect(deniedBody.error).toContain("Token Vault access");
+		const deniedHeader = deniedList.headers.get("WWW-Authenticate") ?? "";
+		expect(deniedHeader).toContain('error="insufficient_scope"');
+		expect(deniedHeader).toContain('scope="token_vault"');
+		expect(deniedHeader).toContain("resource_metadata=");
 		await expectError(await toolCall(consentedOff, "token_vault_read", { reference: "missing" }), 403, "TOKEN_VAULT_SCOPE_REQUIRED");
 
 		const started = await mcp(consentedOff, { jsonrpc: "2.0", id: "init", method: "initialize" });

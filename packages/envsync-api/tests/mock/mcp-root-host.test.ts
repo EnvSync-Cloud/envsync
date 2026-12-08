@@ -138,7 +138,9 @@ describe.serial("mcp root host", () => {
 			const app = await createMcpApp();
 			const root = await app.request("https://mcp.example.test/.well-known/oauth-protected-resource");
 			expect(root.status).toBe(200);
-			expect((await root.json()).resource).toBe("https://mcp.example.test");
+			const rootBody = await root.json();
+			expect(rootBody.resource).toBe("https://mcp.example.test");
+			expect(rootBody.scopes_supported).toEqual(["token_vault"]);
 
 			const vaultMeta = await app.request(
 				"https://mcp.example.test/.well-known/oauth-protected-resource/token_vault",

@@ -616,6 +616,16 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		`  client_secret: ${yamlQuote(runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_SECRET)}`,
 		"",
 		"oidc:",
+		// Atrium publishes this list as scopes_supported. token_vault matches the MCP protected-resource metadata.
+		// The other names are Atrium's built-in defaults. Setting the key replaces that default list.
+		"  supported_scopes:",
+		"    - openid",
+		"    - profile",
+		"    - email",
+		"    - address",
+		"    - phone",
+		"    - offline_access",
+		"    - token_vault",
 		"  optional_scopes:",
 		"    - name: token_vault",
 		"      label: \"Provide agent access to Token Vault\"",

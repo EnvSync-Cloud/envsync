@@ -9,11 +9,23 @@ import {
 	isCompactJwt,
 	requestTargetsOtherOrg,
 	verifyAtriumMcpAccessToken,
+	type AtriumMcpAccessToken,
 } from "@/services/mcp/atrium-access-token";
 import { atriumAgentDcrAllows, atriumAgentDcrClientView, readBasicCredentials, registrarMatches } from "@/services/mcp/atrium-dcr";
 import { applyMcpChange } from "@/services/mcp/mcp-apply.service";
 import { callMcpTool, MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
+import { tokenVaultScopeDenied } from "@/services/mcp/oauth-discovery";
 import { RoleService } from "@/services/role.service";
+import { TOKEN_VAULT_OAUTH_SCOPE } from "@/services/token-vault.contract";
+import {
+	handleTokenVaultMcp,
+	isTokenVaultToolName,
+	TOKEN_VAULT_TOOL_NAMES,
+	tokenVaultCallerForAtriumMember,
+} from "@/services/token-vault.mcp";
+import { TokenVaultService } from "@/services/token-vault.service";
+
+type VerifiedAtrium = Extract<AtriumMcpAccessToken, { ok: true }>;
 
 function jsonError(c: Context, status: 400 | 401 | 403 | 404 | 409, error: string, code: string) {
 	return c.json({ error, code }, status);
@@ -42,6 +54,50 @@ function requireRegistrar(c: Context) {
 		return jsonError(c, 401, "Agent registration authentication failed", "AGENT_DCR_AUTH_REJECTED");
 	}
 	return null;
+}
+
+/**
+ * One MCP server. Main tool names stay as they are. Token Vault names are
+ * appended only when the Atrium access token includes token_vault and the
+ * org gate is open. An opaque mcp_agent_token has no scope claim, so its
+ * list stays the main tools. A direct Token Vault tools/call without the
+ * scope is HTTP 403 on this streamable HTTP transport.
+ */
+async function toolNamesFor(orgId: string, scopes: readonly string[]): Promise<readonly string[]> {
+	if (!scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) return MCP_TOOL_NAMES;
+	const flags = await TokenVaultService.readFlags(orgId);
+	if (!flags.enabled) return MCP_TOOL_NAMES;
+	return [...MCP_TOOL_NAMES, ...TOKEN_VAULT_TOOL_NAMES];
+}
+
+async function callTokenVaultTool(
+	c: Context,
+	agent: AgentRecord,
+	atrium: VerifiedAtrium | null,
+	body: Record<string, unknown>,
+) {
+	if (agent.approval_status === "revoked") {
+		return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
+	}
+	if (agent.approval_status !== "approved") {
+		return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
+	}
+	if (!atrium || !atrium.scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) {
+		return tokenVaultScopeDenied(c, "mcp");
+	}
+	const caller = await tokenVaultCallerForAtriumMember({
+		orgId: agent.org_id,
+		directoryUserId: atrium.sub,
+		clientId: atrium.oauthClientId,
+		scopes: atrium.scopes,
+	});
+	if (!caller) {
+		return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
+	}
+	await TokenVaultService.assertPrincipal(caller);
+	await TokenVaultService.assertEnabled(caller.orgId);
+	const result = await handleTokenVaultMcp(caller, body);
+	return c.json(result);
 }
 
 function actor(c: Context) {
@@ -197,6 +253,9 @@ export class McpController {
 					? (body.params as Record<string, unknown>)
 					: {};
 			const name = typeof params.name === "string" ? params.name : "";
+			if (isTokenVaultToolName(name)) {
+				return callTokenVaultTool(c, agent, atrium?.ok ? atrium : null, body);
+			}
 			const args =
 				params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
 					? (params.arguments as Record<string, unknown>)
@@ -210,7 +269,8 @@ export class McpController {
 			return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
 		}
 		if (body.method === "tools/list") {
-			return c.json({ jsonrpc: "2.0", id, result: { tools: MCP_TOOL_NAMES } });
+			const tools = await toolNamesFor(agent.org_id, atrium?.ok ? atrium.scopes : []);
+			return c.json({ jsonrpc: "2.0", id, result: { tools } });
 		}
 		return jsonError(c, 404, "Unknown MCP method", "MCP_METHOD");
 	};
