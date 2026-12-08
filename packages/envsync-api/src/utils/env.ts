@@ -73,8 +73,8 @@ export const BaseEnvSchema = z.object({
 	MCP_API_ALIASES: z.string().default("true"),
 	// Listen port for the MCP process. Unset uses PORT.
 	MCP_PORT: z.string().optional(),
-	// JWT claim that carries the one org bound to an Atrium MCP access token.
-	// The claim value is the EnvSync org id. Atrium org → tenant mapping is separate.
+	// JWT claim that carries the one Atrium org bound to an MCP access token.
+	// The claim value is the Atrium org id. atrium_org_link maps it to the EnvSync tenant.
 	MCP_ATRIUM_ORG_CLAIM: z.string().default("org_id"),
 	// Milliseconds to remember a failed Atrium JWKS fetch before trying again.
 	MCP_JWKS_FAILURE_BACKOFF_MS: z.string().default("5000"),

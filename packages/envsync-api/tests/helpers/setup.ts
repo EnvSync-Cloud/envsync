@@ -300,6 +300,8 @@ if (!isE2E) {
 
 		const { cleanupDB } = await import("./db");
 		await cleanupDB();
+		const { setAtriumOrgSyncPausedForTests } = await import("@/services/atrium-org-link.service");
+		setAtriumOrgSyncPausedForTests(true);
 	})().catch(error => {
 		console.error(error instanceof Error ? error.message : String(error));
 		process.exit(1);

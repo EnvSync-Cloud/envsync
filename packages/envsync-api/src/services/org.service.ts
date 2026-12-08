@@ -6,6 +6,10 @@ import { deleteDirectoryUser } from "@/helpers/identity";
 import { runSaga } from "@/helpers/saga";
 import { DB } from "@/libs/db";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
+import {
+	ensureAtriumOrgForTenant,
+	retireAtriumOrgForTenant,
+} from "@/services/atrium-org-link.service";
 import { AuthorizationService } from "@/services/authorization.service";
 import { UserService } from "@/services/user.service";
 import { config } from "@/utils/env";
@@ -57,6 +61,7 @@ export class OrgService {
 			.returning("id")
 			.executeTakeFirstOrThrow();
 
+		await ensureAtriumOrgForTenant(id);
 		return id;
 	};
 
@@ -96,6 +101,9 @@ export class OrgService {
 			.executeTakeFirstOrThrow();
 
 		await invalidateCache(CacheKeys.org(id));
+		if (data.name !== undefined || data.slug !== undefined || data.logo_url !== undefined) {
+			await ensureAtriumOrgForTenant(id);
+		}
 	};
 
 	public static checkIfSlugExists = async (slug: string) => {
@@ -112,6 +120,7 @@ export class OrgService {
 	};
 
 	public static deleteOrg = async (id: string) => {
+		await retireAtriumOrgForTenant(id);
 		const db = await DB.getInstance();
 		const [users, teams, apps, envTypes, certs, gpgKeys, orphanedAuthServiceIds] = await Promise.all([
 			db.selectFrom("users").select(["id", "auth_service_id"]).where("org_id", "=", id).execute(),

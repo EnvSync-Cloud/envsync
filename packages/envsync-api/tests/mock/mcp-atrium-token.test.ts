@@ -67,6 +67,8 @@ let rsaPublicJwk: JWK;
 let ecPrivate: CryptoKey;
 let ecPublicJwk: JWK;
 let otherPrivate: CryptoKey;
+/** Existing fixtures use the claim as the tenant id. Production does not. */
+let autoBindClaims = true;
 
 const originalFetch = globalThis.fetch.bind(globalThis);
 
@@ -130,12 +132,78 @@ async function signAccessToken(input: {
 	return jwt.sign(key);
 }
 
+function claimFromAccessToken(token: string): string | null {
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
+		const value = payload[config.MCP_ATRIUM_ORG_CLAIM];
+		if (typeof value !== "string") return null;
+		const id = value.trim();
+		if (!/^[A-Za-z0-9_.:@-]{1,128}$/.test(id)) return null;
+		return id;
+	} catch {
+		return null;
+	}
+}
+
+/**
+ * Test-only identity link. Production resolves the claim through atrium_org_link
+ * and has no equality fallback. A row already stored for the claim is left as it is,
+ * including a pending row with no Atrium id.
+ */
+async function bindClaimIdentityForTests(token: string) {
+	if (!autoBindClaims) return;
+	const claim = claimFromAccessToken(token);
+	if (!claim) return;
+	const db = await getDB();
+	const byAtrium = await db
+		.selectFrom("atrium_org_link")
+		.select("org_id")
+		.where("atrium_org_id", "=", claim)
+		.executeTakeFirst();
+	if (byAtrium) return;
+	const byOrg = await db
+		.selectFrom("atrium_org_link")
+		.select("org_id")
+		.where("org_id", "=", claim)
+		.executeTakeFirst();
+	if (byOrg) return;
+	const now = new Date();
+	try {
+		await db
+			.insertInto("atrium_org_link")
+			.values({
+				org_id: claim,
+				atrium_org_id: claim,
+				status: "linked",
+				attempt_count: 0,
+				last_error: null,
+				last_attempt_at: null,
+				next_attempt_at: null,
+				pushed_name: null,
+				pushed_slug: null,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+	} catch (error) {
+		const row = await db
+			.selectFrom("atrium_org_link")
+			.select("org_id")
+			.where("org_id", "=", claim)
+			.executeTakeFirst();
+		if (!row) throw error;
+	}
+}
+
 async function postMcp(
 	path: "/" | "/mcp",
 	token: string,
 	body: Record<string, unknown>,
 	headers?: Record<string, string>,
 ) {
+	await bindClaimIdentityForTests(token);
 	const response = await app.request(`https://mcp.envsync.cloud${path}`, {
 		method: "POST",
 		headers: {
@@ -305,6 +373,7 @@ describe.serial("mcp atrium access token", () => {
 		config.MCP_PUBLIC_BASE_URL = AUDIENCE;
 		config.MCP_RESOURCE_PATH = "/";
 		config.MCP_ATRIUM_ORG_CLAIM = "org_id";
+		autoBindClaims = true;
 		resetAtriumMcpAccessTokenForTests();
 		setAtriumMcpAccessTokenForTests({
 			now: () => clock,
@@ -1806,5 +1875,101 @@ describe.serial("mcp atrium access token", () => {
 			kind: "agent_access",
 			source: "dcr",
 		});
+	});
+
+	test("an unlinked Atrium org is rejected and the claim is not the tenant id", async () => {
+		autoBindClaims = false;
+		const seed = await seedOrg({ orgName: "Unlinked Org" });
+		await seedApp(seed.org.id, { name: "Unlinked project" });
+		const token = await signAccessToken({ claims: { org_id: seed.org.id }, sub: "unlinked-user" });
+		for (const body of [initializeBody(), toolBody("check_access"), toolBody("list_projects")]) {
+			const rejected = await postMcp("/mcp", token, body);
+			expect(rejected.status).toBe(403);
+			expect(rejected.json?.code).toBe("MCP_ORG_UNLINKED");
+			expect(rejected.json?.error).toBe("This organization is not linked to a tenant");
+		}
+		const db = await getDB();
+		const row = await db
+			.selectFrom("atrium_org_link")
+			.select("org_id")
+			.where("org_id", "=", seed.org.id)
+			.executeTakeFirst();
+		expect(row).toBeUndefined();
+	});
+
+	test("a pending link is not upgraded to the tenant", async () => {
+		const claim = randomUUID();
+		const db = await getDB();
+		const now = new Date();
+		await db
+			.insertInto("atrium_org_link")
+			.values({
+				org_id: claim,
+				atrium_org_id: null,
+				status: "pending",
+				attempt_count: 0,
+				last_error: null,
+				last_attempt_at: null,
+				next_attempt_at: null,
+				pushed_name: null,
+				pushed_slug: null,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		const token = await signAccessToken({ claims: { org_id: claim }, sub: "pending-link" });
+		const rejected = await postMcp("/mcp", token, toolBody("check_access"));
+		expect(rejected.status).toBe(403);
+		expect(rejected.json?.code).toBe("MCP_ORG_UNLINKED");
+		const row = await db
+			.selectFrom("atrium_org_link")
+			.select(["status", "atrium_org_id"])
+			.where("org_id", "=", claim)
+			.executeTakeFirst();
+		expect(row?.status).toBe("pending");
+		expect(row?.atrium_org_id).toBeNull();
+	});
+
+	test("the token Atrium org id resolves to the linked EnvSync tenant", async () => {
+		const bound = await seedOrg({ orgName: "Linked Tenant" });
+		const other = await seedOrg({ orgName: "Unrelated Tenant" });
+		const project = await seedApp(bound.org.id, { name: "Linked project" });
+		await seedApp(other.org.id, { name: "Unrelated project" });
+		const atriumOrgId = `atr-${randomUUID()}`;
+		const db = await getDB();
+		const now = new Date();
+		await db
+			.insertInto("atrium_org_link")
+			.values({
+				org_id: bound.org.id,
+				atrium_org_id: atriumOrgId,
+				status: "linked",
+				attempt_count: 0,
+				last_error: null,
+				last_attempt_at: null,
+				next_attempt_at: null,
+				pushed_name: null,
+				pushed_slug: null,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		const token = await signAccessToken({ claims: { org_id: atriumOrgId }, sub: "linked-user" });
+		const listed = await postMcp("/mcp", token, toolBody("list_projects"));
+		expect(listed.status).toBe(200);
+		expect((listed.json?.result?.projects ?? []).map(item => item.name)).toEqual([project.name]);
+
+		const header = await postMcp("/mcp", token, toolBody("list_projects"), {
+			"X-EnvSync-Org-Id": other.org.id,
+		});
+		expect(header.status).toBe(403);
+		expect(header.json?.code).toBe("MCP_ORG_FORBIDDEN");
+		expect(header.json?.error).toBe("Token is bound to a different organization");
+
+		const same = await postMcp("/", token, toolBody("list_projects"), {
+			"X-EnvSync-Org-Id": bound.org.id,
+		});
+		expect(same.status).toBe(200);
+		expect((same.json?.result?.projects ?? []).map(item => item.name)).toEqual([project.name]);
 	});
 });

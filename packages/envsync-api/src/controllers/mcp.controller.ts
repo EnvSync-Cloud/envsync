@@ -1,5 +1,6 @@
 import type { Context } from "hono";
 
+import { resolveLinkedEnvSyncOrgId } from "@/services/atrium-org-link.service";
 import { AgentClientService, type AgentRecord } from "@/services/mcp/agent-client.service";
 import {
 	isCompactJwt,
@@ -118,20 +119,27 @@ export class McpController {
 		if (atrium && !atrium.ok) {
 			return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
 		}
-		const agent: AgentRecord | null = atrium?.ok
-			? {
-					id: `atrium:${atrium.sub}`,
-					org_id: atrium.orgId,
-					client_id: "atrium",
-					client_name: atrium.oauthClientName ?? "Atrium",
-					approval_status: "approved",
-					atrium: {
-						sub: atrium.sub,
-						oauthClientId: atrium.oauthClientId,
-						oauthClientName: atrium.oauthClientName,
-					},
-				}
-			: await AgentClientService.findByAccessToken(presented);
+		let agent: AgentRecord | null;
+		if (atrium?.ok) {
+			const linkedOrgId = await resolveLinkedEnvSyncOrgId(atrium.orgId);
+			if (!linkedOrgId) {
+				return jsonError(c, 403, "This organization is not linked to a tenant", "MCP_ORG_UNLINKED");
+			}
+			agent = {
+				id: `atrium:${atrium.sub}`,
+				org_id: linkedOrgId,
+				client_id: "atrium",
+				client_name: atrium.oauthClientName ?? "Atrium",
+				approval_status: "approved",
+				atrium: {
+					sub: atrium.sub,
+					oauthClientId: atrium.oauthClientId,
+					oauthClientName: atrium.oauthClientName,
+				},
+			};
+		} else {
+			agent = await AgentClientService.findByAccessToken(presented);
+		}
 		if (!agent) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
 
 		const body = await readObject(c);

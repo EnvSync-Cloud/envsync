@@ -606,6 +606,41 @@ export interface AtriumAuditEvent {
 	created_at: ColumnType<Date>;
 }
 
+export type AtriumOrgLinkStatus = "pending" | "linked" | "failed" | "delete_pending" | "deleted";
+
+/** EnvSync tenant to Atrium organization. One row each way. */
+export interface AtriumOrgLink {
+	org_id: ColumnType<string>;
+	atrium_org_id: ColumnType<string | null>;
+	status: ColumnType<AtriumOrgLinkStatus>;
+	attempt_count: ColumnType<number>;
+	last_error: ColumnType<string | null>;
+	last_attempt_at: ColumnType<Date | null>;
+	next_attempt_at: ColumnType<Date | null>;
+	pushed_name: ColumnType<string | null>;
+	pushed_slug: ColumnType<string | null>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export type AtriumOrgMemberAction = "add" | "remove";
+export type AtriumOrgMemberStatus = "pending" | "linked" | "failed" | "unsupported";
+
+/** Desired Atrium membership for one directory user in one tenant. */
+export interface AtriumOrgMemberLink {
+	org_id: ColumnType<string>;
+	auth_service_id: ColumnType<string>;
+	action: ColumnType<AtriumOrgMemberAction>;
+	status: ColumnType<AtriumOrgMemberStatus>;
+	role: ColumnType<"member" | "admin">;
+	attempt_count: ColumnType<number>;
+	last_error: ColumnType<string | null>;
+	last_attempt_at: ColumnType<Date | null>;
+	next_attempt_at: ColumnType<Date | null>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
 export interface BaseDatabase {
 	invite_org: InviteOrg;
 	invite_user: InviteUser;
@@ -660,6 +695,8 @@ export interface BaseDatabase {
 	mcp_secret: McpSecret;
 	mcp_change_request: McpChangeRequest;
 	atrium_audit_event: AtriumAuditEvent;
+	atrium_org_link: AtriumOrgLink;
+	atrium_org_member_link: AtriumOrgMemberLink;
 }
 
 /**

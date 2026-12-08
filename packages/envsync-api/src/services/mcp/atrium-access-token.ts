@@ -19,8 +19,9 @@ import { config } from "@/utils/env";
 /**
  * Local verification of an Atrium access token for the MCP resource.
  *
- * MCP_ATRIUM_ORG_CLAIM (default `org_id`) is read as the EnvSync org id.
- * Atrium org → tenant mapping is not applied in this step.
+ * MCP_ATRIUM_ORG_CLAIM (default `org_id`) is the Atrium organization id.
+ * The MCP controller maps that id to an EnvSync tenant through atrium_org_link.
+ * There is no equality fallback: a claim that is not a linked row is rejected.
  * The presented access token is not sent on the JWKS request.
  *
  * A failed JWKS fetch is remembered for MCP_JWKS_FAILURE_BACKOFF_MS

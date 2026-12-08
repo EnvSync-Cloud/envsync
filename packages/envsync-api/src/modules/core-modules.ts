@@ -175,5 +175,9 @@ export const coreApiModules: ApiModule[] = [
 		name: "mcp",
 		mountPath: "/mcp",
 		createRouter: async () => (await import("@/routes/mcp.route")).default,
+		registerBackgroundHandlers: async () => {
+			const { startAtriumOrgLinkWorker } = await import("@/services/atrium-org-link.worker");
+			startAtriumOrgLinkWorker();
+		},
 	},
 ];

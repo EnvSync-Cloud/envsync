@@ -110,3 +110,149 @@ export async function fetchAtriumManagementClient(
 		return { ok: false, missingConfig: false };
 	}
 }
+
+export type AtriumManagementCall = {
+	ok: boolean;
+	status: number | null;
+	/** Parsed JSON on a 2xx response. Never an error body. */
+	body: unknown;
+	/** Safe to store. No response body, email, or credential. */
+	detail: string;
+	missingConfig: boolean;
+};
+
+const ORG_PATH = /^\/api\/orgs(?:\/[A-Za-z0-9_.:@%-]+(?:\/members(?:\/[A-Za-z0-9_.:@%-]+)?)?)?$/;
+
+/**
+ * JSON call to the Atrium management API.
+ * `path` is an organization path under `/api/orgs`. Error bodies are reduced
+ * to a status and a short description. Callers must not log `body` from a
+ * member list: it can contain email addresses.
+ */
+export async function atriumManagementCall(
+	method: "GET" | "POST" | "PATCH" | "DELETE",
+	path: string,
+	body?: unknown,
+	timeoutMs = 2_000,
+): Promise<AtriumManagementCall> {
+	if (!ORG_PATH.test(path)) {
+		return {
+			ok: false,
+			status: null,
+			body: null,
+			detail: "Atrium path was rejected",
+			missingConfig: false,
+		};
+	}
+	if (!atriumManagementConfigured()) {
+		return {
+			ok: false,
+			status: null,
+			body: null,
+			detail: "Atrium management client is not configured",
+			missingConfig: true,
+		};
+	}
+	const signal = AbortSignal.timeout(timeoutMs);
+	let token: string;
+	try {
+		token = await managementToken(signal);
+	} catch {
+		return {
+			ok: false,
+			status: null,
+			body: null,
+			detail: "Atrium management token request failed",
+			missingConfig: false,
+		};
+	}
+	let response: Response;
+	try {
+		response = await fetch(`${internalBase()}${path}`, {
+			method,
+			redirect: "error",
+			cache: "no-store",
+			headers: {
+				Authorization: `Bearer ${token}`,
+				accept: "application/json",
+				...(body === undefined ? {} : { "content-type": "application/json" }),
+			},
+			body: body === undefined ? undefined : JSON.stringify(body),
+			signal,
+		});
+	} catch {
+		return {
+			ok: false,
+			status: null,
+			body: null,
+			detail: "Atrium management request failed",
+			missingConfig: false,
+		};
+	}
+	if (response.status >= 200 && response.status < 300) {
+		const text = await response.text();
+		if (text.length > 1_000_000) {
+			return {
+				ok: false,
+				status: response.status,
+				body: null,
+				detail: "Atrium response was too large",
+				missingConfig: false,
+			};
+		}
+		if (!text)
+			return { ok: true, status: response.status, body: null, detail: "", missingConfig: false };
+		try {
+			return {
+				ok: true,
+				status: response.status,
+				body: JSON.parse(text) as unknown,
+				detail: "",
+				missingConfig: false,
+			};
+		} catch {
+			return {
+				ok: false,
+				status: response.status,
+				body: null,
+				detail: "Atrium response was not JSON",
+				missingConfig: false,
+			};
+		}
+	}
+	const detail = await readAtriumErrorDetail(response);
+	return { ok: false, status: response.status, body: null, detail, missingConfig: false };
+}
+
+/** Keep a short error description. Drop emails and credential-shaped text. */
+export function sanitizeAtriumDetail(input: string): string {
+	const noEmail = input.replace(/[A-Z0-9._%+-]+@[A-Z0-9.-]+\.[A-Z]{2,}/gi, "[redacted]");
+	const noSecret = noEmail
+		.replace(/\b(bearer)\s+\S+/gi, "$1 [redacted]")
+		.replace(
+			/\b(client_secret|access_token|refresh_token|password|authorization|secret)\s*[:=]\s*\S+/gi,
+			"$1=[redacted]",
+		);
+	const collapsed = noSecret.replace(/\s+/g, " ").trim();
+	return collapsed.slice(0, 180);
+}
+
+async function readAtriumErrorDetail(response: Response): Promise<string> {
+	let text = "";
+	try {
+		text = await response.text();
+	} catch {
+		return `HTTP ${response.status}`;
+	}
+	if (!text || text.length > 4_096) return `HTTP ${response.status}`;
+	try {
+		const parsed = JSON.parse(text) as { error?: unknown; error_description?: unknown };
+		const code = typeof parsed.error === "string" ? parsed.error.slice(0, 64) : "";
+		const description =
+			typeof parsed.error_description === "string" ? parsed.error_description : "";
+		const joined = [code, description].filter(Boolean).join(": ");
+		return sanitizeAtriumDetail(joined || `HTTP ${response.status}`);
+	} catch {
+		return `HTTP ${response.status}`;
+	}
+}
