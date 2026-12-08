@@ -339,7 +339,7 @@ async function bindClaimIdentityForTests(token: string) {
 }
 
 async function postMcp(
-	path: "/" | "/mcp",
+	path: "/" | "/mcp" | "/token_vault" | "/token_vault/mcp",
 	token: string,
 	body: Record<string, unknown>,
 	headers?: Record<string, string>,
@@ -2429,6 +2429,184 @@ describe.serial("mcp atrium access token", () => {
 			expect(denied.json?.code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
 			expect(denied.wwwAuthenticate ?? "").toContain('error="insufficient_scope"');
 			expect(denied.wwwAuthenticate ?? "").toContain('scope="token_vault"');
+		}
+	});
+
+	test("Atrium token on the token vault alias requires token_vault", async () => {
+		const seed = await seedOrg({ orgName: "Alias Scope Org" });
+		const previousVault = process.env.TOKEN_VAULT;
+		process.env.TOKEN_VAULT = "on";
+		try {
+			const org = await OrgService.getOrg(seed.org.id);
+			const metadata: Record<string, unknown> = { ...(org.metadata ?? {}) };
+			metadata.token_vault_enabled = true;
+			await OrgService.updateOrg(seed.org.id, { metadata });
+			const sub = seed.masterUser.authServiceId;
+			const without = await signAccessToken({ claims: { org_id: seed.org.id }, sub });
+			const withScope = await signAccessToken({
+				claims: { org_id: seed.org.id, scope: "openid profile token_vault" },
+				sub,
+			});
+
+			for (const path of ["/token_vault", "/token_vault/mcp"] as const) {
+				for (const body of [
+					{ jsonrpc: "2.0", id: 1, method: "tools/list" },
+					toolBody("token_vault_list"),
+				]) {
+					const denied = await postMcp(path, without, body);
+					expect(denied.status).toBe(403);
+					expect(denied.json?.code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
+					const header = denied.wwwAuthenticate ?? "";
+					expect(header).toContain('error="insufficient_scope"');
+					expect(header).toContain('scope="token_vault"');
+					expect(header).toContain("resource_metadata=");
+				}
+
+				const shown = await postMcp(path, withScope, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+				expect(shown.status).toBe(200);
+				const names = toolNamesOf(shown.json);
+				for (const name of TOKEN_VAULT_TOOL_NAMES) expect(names).toContain(name);
+
+				const called = await postMcp(path, withScope, toolBody("token_vault_list"));
+				if (called.status !== 200) {
+					throw new Error(`alias token vault call failed status=${called.status} code=${called.json?.code ?? ""}`);
+				}
+				const parsed = JSON.parse(toolText(called.json)) as { items?: unknown };
+				expect(Array.isArray(parsed.items)).toBe(true);
+			}
+
+			await bindClaimIdentityForTests(without);
+			await bindClaimIdentityForTests(withScope);
+			const apiDenied = await testRequest("/api/token_vault/mcp", {
+				method: "POST",
+				token: without,
+				body: { jsonrpc: "2.0", id: 3, method: "tools/list" },
+			});
+			expect(apiDenied.status).toBe(403);
+			const apiDeniedBody = (await apiDenied.json()) as RpcBody;
+			expect(apiDeniedBody.code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
+			const apiHeader = apiDenied.headers.get("WWW-Authenticate") ?? "";
+			expect(apiHeader).toContain('error="insufficient_scope"');
+			expect(apiHeader).toContain('scope="token_vault"');
+			expect(apiHeader).toContain("resource_metadata=");
+
+			const apiCall = await testRequest("/api/token_vault/mcp", {
+				method: "POST",
+				token: withScope,
+				body: toolBody("token_vault_list"),
+			});
+			expect(apiCall.status).toBe(200);
+			const apiBody = (await apiCall.json()) as RpcBody;
+			const apiParsed = JSON.parse(apiBody.result?.content?.[0]?.text ?? "") as { items?: unknown };
+			expect(Array.isArray(apiParsed.items)).toBe(true);
+		} finally {
+			if (previousVault === undefined) delete process.env.TOKEN_VAULT;
+			else process.env.TOKEN_VAULT = previousVault;
+		}
+	});
+
+	test("agent token on the token vault alias stays on the existing auth path", async () => {
+		const seed = await seedOrg({ orgName: "Alias Agent Org" });
+		const enabled = await testRequest("/api/mcp/agent-dcr", {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+		const registrar = Buffer.from(
+			`${config.ATRIUM_AGENT_DCR_CLIENT_ID}:${config.ATRIUM_AGENT_DCR_CLIENT_SECRET}`,
+		).toString("base64");
+		const registered = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: { Authorization: `Basic ${registrar}` },
+			body: { client_name: "Alias agent", org_id: seed.org.id },
+		});
+		expect(registered.status).toBe(201);
+		const created = (await registered.json()) as { id: string; client_id: string; client_secret: string };
+		const issued = await testRequest("/api/mcp/oauth/token", {
+			method: "POST",
+			body: {
+				grant_type: "client_credentials",
+				client_id: created.client_id,
+				client_secret: created.client_secret,
+			},
+		});
+		expect(issued.status).toBe(200);
+		const accessToken = ((await issued.json()) as { access_token: string }).access_token;
+		const approved = await testRequest(`/api/mcp/agent-access/${created.id}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect(approved.status).toBe(200);
+
+		for (const path of ["/token_vault", "/token_vault/mcp"] as const) {
+			const listed = await postMcp(path, accessToken, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+			expect(listed.status).toBe(401);
+			expect(listed.json?.code).toBe("AUTH_INVALID");
+			expect(listed.wwwAuthenticate ?? "").not.toContain("insufficient_scope");
+
+			const called = await postMcp(path, accessToken, toolBody("token_vault_list"));
+			expect(called.status).toBe(401);
+			expect(called.json?.code).toBe("AUTH_INVALID");
+			expect(called.wwwAuthenticate ?? "").not.toContain("insufficient_scope");
+		}
+
+		const apiListed = await testRequest("/api/token_vault/mcp", {
+			method: "POST",
+			token: accessToken,
+			body: { jsonrpc: "2.0", id: 1, method: "tools/list" },
+		});
+		expect(apiListed.status).toBe(401);
+		expect(((await apiListed.json()) as RpcBody).code).toBe("AUTH_INVALID");
+		expect(apiListed.headers.get("WWW-Authenticate") ?? "").not.toContain("insufficient_scope");
+	});
+
+	test("Atrium token with token_vault hides alias tools when the org vault is off", async () => {
+		const seed = await seedOrg({ orgName: "Alias Vault Off" });
+		const previousVault = process.env.TOKEN_VAULT;
+		process.env.TOKEN_VAULT = "on";
+		try {
+			const sub = seed.masterUser.authServiceId;
+			const token = await signAccessToken({
+				claims: { org_id: seed.org.id, scope: "openid token_vault" },
+				sub,
+			});
+			for (const path of ["/token_vault", "/token_vault/mcp"] as const) {
+				const listed = await postMcp(path, token, { jsonrpc: "2.0", id: 1, method: "tools/list" });
+				expect(listed.status).toBe(200);
+				expect(toolNamesOf(listed.json)).toEqual([]);
+				expect(listed.wwwAuthenticate ?? "").not.toContain("insufficient_scope");
+
+				const called = await postMcp(path, token, toolBody("token_vault_list"));
+				expect(called.status).toBe(403);
+				expect(called.json?.code).toBe("TOKEN_VAULT_DISABLED");
+				expect(called.json?.error).toBe("Token vault is disabled.");
+				expect(called.wwwAuthenticate ?? "").not.toContain("insufficient_scope");
+			}
+
+			await bindClaimIdentityForTests(token);
+			const apiListed = await testRequest("/api/token_vault/mcp", {
+				method: "POST",
+				token,
+				body: { jsonrpc: "2.0", id: 2, method: "tools/list" },
+			});
+			expect(apiListed.status).toBe(200);
+			const apiListedBody = (await apiListed.json()) as RpcBody;
+			expect(toolNamesOf(apiListedBody)).toEqual([]);
+			expect(apiListed.headers.get("WWW-Authenticate") ?? "").not.toContain("insufficient_scope");
+
+			const apiCalled = await testRequest("/api/token_vault/mcp", {
+				method: "POST",
+				token,
+				body: toolBody("token_vault_read"),
+			});
+			expect(apiCalled.status).toBe(403);
+			const apiCalledBody = (await apiCalled.json()) as RpcBody;
+			expect(apiCalledBody.code).toBe("TOKEN_VAULT_DISABLED");
+			expect(apiCalled.headers.get("WWW-Authenticate") ?? "").not.toContain("insufficient_scope");
+		} finally {
+			if (previousVault === undefined) delete process.env.TOKEN_VAULT;
+			else process.env.TOKEN_VAULT = previousVault;
 		}
 	});
 });

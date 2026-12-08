@@ -114,7 +114,8 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 		});
 	}
 
-	// Legacy alias only. Session tokens with no scope claim still reach the tools.
+	// Session tokens on the legacy alias. A missing scope claim still reaches the tools.
+	// An Atrium access token is handled before this predicate and needs token_vault.
 	// A consent token that left token_vault unticked does not. The main MCP server
 	// requires the scope on the verified access token and does not call this predicate.
 	if (method === "tools/list" || method === "tools/call") {

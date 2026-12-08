@@ -6,6 +6,7 @@ import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
+import { atriumTokenVaultAlias } from "@/services/mcp/token-vault-alias";
 
 const app = new Hono();
 
@@ -16,6 +17,7 @@ app.use("/mcp", async (ctx, next) => {
 	}
 	await next();
 });
+app.use("/mcp", atriumTokenVaultAlias);
 app.use("/mcp", mcpUnauthorizedChallenge("token_vault"));
 app.use(authMiddleware());
 app.use(cliMiddleware());
