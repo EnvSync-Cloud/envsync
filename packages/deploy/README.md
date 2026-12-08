@@ -32,7 +32,7 @@ this engine with enterprise edition forced. Open-core direction: **EE → OSS**,
 
 Enterprise stacks run a **single API service** with manage routes at `/api/v1/manage/...` on the API host (no separate management-api container). Frontend `managementApiUrl` points at `{apiBaseUrl}/api/v1/manage`.
 
-The full stack also runs `envsync_mcp` from the same API image (`bun run src/entrypoint.mcp.ts`). Traefik sends `mcp.<root-domain>` to that service. Main MCP is `/` and `/mcp`. Token Vault MCP is `/token_vault` and `/token_vault/mcp`. `/api/mcp` and `/api/token_vault/mcp` stay on the API service while `MCP_API_ALIASES` is true (the default).
+The full stack also runs `envsync_mcp` from the same API image (`bun run src/entrypoint.mcp.ts`). Traefik sends `mcp.<root-domain>` to that service. Main MCP is `/` and `/mcp`. Token Vault MCP is `/token_vault` and `/token_vault/mcp`. `/api/mcp` and `/api/token_vault/mcp` stay on the API service while `MCP_API_ALIASES` is true (the default). The MCP service environment includes `MCP_ALLOWED_ORIGINS` (comma-separated). An empty value keeps the built-in loopback defaults.
 
 ## Backup and key custody
 

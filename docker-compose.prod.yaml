@@ -61,6 +61,7 @@ services:
       MCP_PUBLIC_BASE_URL: ${MCP_PUBLIC_BASE_URL:-http://localhost:4001}
       MCP_RESOURCE_PATH: /
       MCP_TOKEN_VAULT_RESOURCE_PATH: /token_vault
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
       DATABASE_HOST: postgres
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://rustfs:9000

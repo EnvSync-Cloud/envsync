@@ -318,6 +318,11 @@ describe("renderStack", () => {
 		expect(stackFull).toContain("MCP_PUBLIC_BASE_URL=https://mcp.enterprise.example.com");
 		expect(stackFull).toContain("MCP_RESOURCE_PATH=/");
 		expect(stackFull).toContain("MCP_TOKEN_VAULT_RESOURCE_PATH=/token_vault");
+		const mcpService = stackFull.slice(
+			stackFull.indexOf("  envsync_mcp:"),
+			stackFull.indexOf("  envsync_api_blue:"),
+		);
+		expect(mcpService).toContain('"MCP_ALLOWED_ORIGINS="');
 		const apiService = stackFull.slice(
 			stackFull.indexOf("  envsync_api_blue:"),
 			stackFull.indexOf("  envsync_api_green:"),
@@ -325,6 +330,7 @@ describe("renderStack", () => {
 		expect(apiService).not.toContain("MCP_PUBLIC_BASE_URL=");
 		expect(apiService).not.toContain("MCP_RESOURCE_PATH=");
 		expect(apiService).not.toContain("MCP_TOKEN_VAULT_RESOURCE_PATH=");
+		expect(apiService).not.toContain("MCP_ALLOWED_ORIGINS=");
 		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");

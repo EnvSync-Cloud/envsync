@@ -1234,6 +1234,8 @@ export function renderStack(
 		MCP_PUBLIC_BASE_URL: publicHttpsUrl(config, hosts.mcp),
 		MCP_RESOURCE_PATH: "/",
 		MCP_TOKEN_VAULT_RESOURCE_PATH: "/token_vault",
+		// Key only. Empty keeps the MCP process loopback defaults.
+		MCP_ALLOWED_ORIGINS: runtimeEnv.MCP_ALLOWED_ORIGINS ?? "",
 	};
 	const mcpImage = deployment.slots[deployment.active_slot].api_image || config.images.api;
 	const protectedServices: ProtectedService[] = [];

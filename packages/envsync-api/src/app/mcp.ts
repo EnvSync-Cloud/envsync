@@ -8,6 +8,7 @@ import { csrfMiddleware } from "@/middlewares/csrf.middleware";
 import { enterpriseLicenseLockMiddleware } from "@/middlewares/license-lock.middleware";
 import { mcpRootHostModules } from "@/modules/core-modules";
 import oauthDiscoveryRoutes from "@/routes/oauth-discovery.route";
+import { mcpOriginMiddleware } from "@/services/mcp/cors";
 
 import { registerApiErrorHandler } from "./error-handler";
 
@@ -21,6 +22,7 @@ const csrf = csrfMiddleware();
 export async function createMcpApp() {
 	const app = new Hono();
 	registerApiErrorHandler(app);
+	app.use(mcpOriginMiddleware());
 	app.use(logger());
 	app.use(async (ctx, next) => {
 		if (ctx.req.path === "/health") {
