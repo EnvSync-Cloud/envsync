@@ -213,6 +213,54 @@ bun run selfhost:smoke:oss
 - [packages/deploy-cli](./packages/deploy-cli) — enterprise sources published as `@envsync-cloud/deploy-enterprise`
 - [docker/atrium](./docker/atrium) — Atrium config, clients, and branding
 
+## Atrium tenant backfill
+
+EnvSync is the source of truth for tenants and memberships. Sync runs from EnvSync to Atrium. The backfill links each existing tenant, then each active member who already has a directory user id (`users.auth_service_id`). It does not create directory users. A member with no directory id is counted as a skip. People get that id when EnvSync creates their account. Run the backfill from `packages/envsync-api`, with the API process environment already loaded. Do not put secrets on the command line.
+
+The default is a dry-run. It prints counts and hashed ids. It does not write the EnvSync database and it does not create or update Atrium organizations or memberships. It may `POST /oauth/token` so those reads can authenticate.
+
+```bash
+cd packages/envsync-api
+bun run atrium:backfill
+bun run atrium:backfill -- --org <tenant-id>
+bun run atrium:backfill -- --batch-size 25 --delay-ms 200
+```
+
+On a production host, read the dry-run counts before any write. `--apply` creates and updates Atrium organizations and memberships and writes the EnvSync link rows. Run `--apply` on production only after Jyotirmoy approves that write.
+
+```bash
+bun run atrium:backfill -- --apply
+bun run atrium:backfill -- --org <tenant-id> --apply
+```
+
+The summary line looks like this. `creates` is new Atrium organizations plus member adds. `updates` is slug links plus profile repairs. A second run after a clean apply reports `creates=0` and `updates=0`.
+
+```text
+atrium-org-backfill mode=dry-run batch_size=25 delay_ms=200 org=all after_org=none
+org id=0123456789ab action=create_atrium_org
+member org=0123456789ab user=abcdefabcdef action=add
+summary creates=2 updates=0 skips=1 create_atrium_org=1 link_by_slug=0 already_linked=0 update_profile=0 member_add=1 member_already_linked=0 member_skipped_no_atrium_user=1 member_skipped_inactive=0 org_skipped=0 member_skipped_org=0 conflicts=0 failures=0 pages=1 orgs=1
+```
+
+Ids in the log are the first 12 hex characters of SHA-256. The log does not include email addresses, tokens, or secrets.
+
+Flags: `--batch-size` (default 25), `--delay-ms` (default 200, the gap between Atrium management HTTP calls), `--rps` (requests per second; when both are set, the slower rate wins), `--org`, `--after-org`. `--delay-ms 0` turns the gap off.
+
+Exit 0 when the summary has no conflicts and no failures. Exit 1 when a failure remains. Exit 2 when a conflict remains (this is checked first). A conflict means the Atrium organization is already linked to another tenant. The other tenant is left as it is.
+
+Resume by re-running the same command. Work that is already linked is skipped, including after a crash or a failed tenant. Failed tenants are retried. There is no checkpoint file. `--after-org <tenant-id>` starts the scan after that id in ascending id order. It does not retry tenants that sort earlier, so a full re-run is the way to finish a failed tenant.
+
+Confirm idempotence with a second apply. The second summary has `creates=0` and `updates=0`, and the process exits 0.
+
+```bash
+bun run atrium:backfill -- --apply
+bun run atrium:backfill -- --apply
+```
+
+Rollback of the EnvSync side is deleting that tenant's rows in `atrium_org_link` and `atrium_org_member_link`, or running migration `042` down. MCP then treats the Atrium organization as unlinked. Atrium has no organization delete route and no member removal route, so an organization or membership created by the backfill stays in Atrium until those routes exist. Deleting the EnvSync rows does not delete the Atrium organization.
+
+An Atrium access token for MCP has to belong to an active EnvSync member of the linked tenant. Deactivating or removing the member returns 403 on the next request even when Atrium still lists them. `MCP_MEMBER_INACTIVE` means the membership exists and is turned off. `MCP_NOT_A_MEMBER` means there is no membership row. Agent tokens are not checked this way.
+
 ## Enterprise license (self-host)
 
 Enterprise self-host requires a valid license install (entitlement JWT and/or certificate bundle under the paths configured by deploy). Verify with the enterprise deploy CLI and license controls in the dashboard (`/organisation/license`). Hosted SaaS uses platform billing instead of customer-side license files.

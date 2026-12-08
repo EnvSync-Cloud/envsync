@@ -22,7 +22,8 @@ import type { Selectable } from "kysely";
  * route. Those actions are recorded and retried. A missing route stays in
  * `last_error` and does not roll back the EnvSync change.
  *
- * `ensureAtriumOrgForTenant` is the idempotent entry point for a later backfill.
+ * `ensureAtriumOrgForTenant` is the idempotent entry point for the backfill.
+ * `planAtriumTenantBackfill` is the read-only preview of that same decision.
  */
 
 const BACKOFF_BASE_MS = 5_000;
@@ -125,6 +126,33 @@ export async function resolveLinkedEnvSyncOrgId(atriumOrgId: string): Promise<st
 		.where("status", "=", "linked")
 		.executeTakeFirst();
 	return row?.org_id ?? null;
+}
+
+/**
+ * EnvSync membership of the Atrium token subject in the linked tenant.
+ * The subject is the directory user id stored as `users.auth_service_id`.
+ *
+ * This reads the database on every call. It does not use the user cache:
+ * that cache is held for five minutes, and a removed or deactivated member
+ * must lose MCP access on the next request.
+ */
+export async function resolveAtriumMcpMembership(
+	orgId: string,
+	authServiceId: string,
+): Promise<"active" | "inactive" | "absent"> {
+	const org = directoryUserId(orgId);
+	const id = directoryUserId(authServiceId);
+	if (!org || !id) return "absent";
+	const db = await DB.getInstance();
+	const rows = await db
+		.selectFrom("users")
+		.select(["is_active"])
+		.where("org_id", "=", org)
+		.where("auth_service_id", "=", id)
+		.execute();
+	if (rows.length === 0) return "absent";
+	if (rows.some(row => row.is_active === true)) return "active";
+	return "inactive";
 }
 
 /**
@@ -829,4 +857,217 @@ function backoffMs(attemptCount: number): number {
 function errorDetail(error: unknown): string {
 	const message = error instanceof Error ? error.message : "Atrium organization sync failed";
 	return sanitizeAtriumDetail(message);
+}
+
+export type AtriumBackfillOrgAction =
+	| "create_atrium_org"
+	| "link_by_slug"
+	| "already_linked"
+	| "update_profile"
+	| "skip"
+	| "conflict"
+	| "failure";
+
+export type AtriumBackfillMemberAction = "add" | "already_linked" | "sync_local";
+
+export type AtriumTenantBackfillPlan = {
+	orgId: string;
+	action: AtriumBackfillOrgAction;
+	/** Fixed or sanitized text. Safe to log. */
+	detail: string;
+	activeAuthServiceIds: string[];
+	memberSkips: { noAtriumUser: number; inactive: number; orgBlocked: number };
+	members: Array<{ authServiceId: string; action: AtriumBackfillMemberAction }>;
+	/** Set when the member list could not be read. Members are not planned. */
+	memberFailure: string | null;
+};
+
+/**
+ * Read-only preview of `ensureAtriumOrgForTenant` and `ensureAtriumMemberForTenant`.
+ * Selects from EnvSync and GETs Atrium. It does not insert link rows and does not
+ * POST, PATCH, or DELETE an organization or a membership.
+ */
+export async function planAtriumTenantBackfill(orgId: string): Promise<AtriumTenantBackfillPlan> {
+	const people = await loadBackfillPeople(orgId);
+	const org = await loadOrg(orgId);
+	if (!org) {
+		return blockedPlan(orgId, "skip", "tenant was not found", people);
+	}
+	const row = await loadLink(orgId);
+	if (row && (row.status === "delete_pending" || row.status === "deleted")) {
+		return blockedPlan(orgId, "skip", "tenant link is retiring", people);
+	}
+	if (!atriumManagementConfigured()) {
+		return blockedPlan(orgId, "failure", "Atrium management client is not configured", people);
+	}
+
+	let atrium: AtriumOrg | null = null;
+	if (row?.atrium_org_id) {
+		const found = await readAtriumOrg(row.atrium_org_id);
+		if (found.kind === "error") return blockedPlan(orgId, "failure", found.detail, people);
+		if (found.kind === "found") atrium = found.org;
+	}
+	if (!atrium) {
+		const bySlug = await readAtriumOrg(atriumSlugForEnvSyncOrg(orgId));
+		if (bySlug.kind === "error") return blockedPlan(orgId, "failure", bySlug.detail, people);
+		if (bySlug.kind === "found") atrium = bySlug.org;
+	}
+	if (atrium) {
+		const owner = await atriumOrgOwner(atrium.id);
+		if (owner && owner !== orgId) {
+			return blockedPlan(
+				orgId,
+				"conflict",
+				"Atrium organization is already linked to another tenant",
+				people,
+			);
+		}
+	}
+
+	const action = decideBackfillOrgAction(row, atrium, org);
+	if (action === "create_atrium_org") {
+		return {
+			orgId,
+			action,
+			detail: "",
+			activeAuthServiceIds: people.activeIds,
+			memberSkips: { noAtriumUser: people.noAtriumUser, inactive: people.inactive, orgBlocked: 0 },
+			members: people.activeIds.map(authServiceId => ({ authServiceId, action: "add" as const })),
+			memberFailure: null,
+		};
+	}
+	if (!atrium) return blockedPlan(orgId, "failure", "Atrium organization was not found", people);
+
+	const listed = await atriumManagementCall("GET", `${orgPath(atrium.id)}/members`);
+	if (!listed.ok) {
+		return {
+			orgId,
+			action,
+			detail: "",
+			activeAuthServiceIds: people.activeIds,
+			memberSkips: { noAtriumUser: people.noAtriumUser, inactive: people.inactive, orgBlocked: 0 },
+			members: [],
+			memberFailure: listed.detail || "Atrium member list failed",
+		};
+	}
+	const local = await loadMemberLinkStates(orgId);
+	return {
+		orgId,
+		action,
+		detail: "",
+		activeAuthServiceIds: people.activeIds,
+		memberSkips: { noAtriumUser: people.noAtriumUser, inactive: people.inactive, orgBlocked: 0 },
+		members: people.activeIds.map(authServiceId => ({
+			authServiceId,
+			action: classifyBackfillMember(authServiceId, listed.body, local),
+		})),
+		memberFailure: null,
+	};
+}
+
+function blockedPlan(
+	orgId: string,
+	action: "skip" | "conflict" | "failure",
+	detail: string,
+	people: BackfillPeople,
+): AtriumTenantBackfillPlan {
+	return {
+		orgId,
+		action,
+		detail,
+		activeAuthServiceIds: people.activeIds,
+		memberSkips: {
+			noAtriumUser: people.noAtriumUser,
+			inactive: people.inactive,
+			orgBlocked: people.activeIds.length,
+		},
+		members: [],
+		memberFailure: null,
+	};
+}
+
+function decideBackfillOrgAction(
+	row: LinkRow | null,
+	atrium: AtriumOrg | null,
+	org: OrgProfile,
+): AtriumBackfillOrgAction {
+	if (!atrium) return "create_atrium_org";
+	if (row && linkIsClean(row, atrium.id) && atriumProfileMatches(org, atrium)) return "already_linked";
+	if (!row?.atrium_org_id || row.atrium_org_id !== atrium.id) return "link_by_slug";
+	return "update_profile";
+}
+
+function linkIsClean(row: LinkRow, atriumOrgId: string): boolean {
+	return (
+		row.status === "linked" &&
+		row.atrium_org_id === atriumOrgId &&
+		!row.last_error &&
+		row.next_attempt_at == null
+	);
+}
+
+function atriumProfileMatches(org: OrgProfile, atrium: AtriumOrg): boolean {
+	return atriumName(org.name) === atrium.name && displaySlug(org.slug, atrium.slug) === atrium.slug;
+}
+
+type BackfillPeople = { noAtriumUser: number; inactive: number; activeIds: string[] };
+
+async function loadBackfillPeople(orgId: string): Promise<BackfillPeople> {
+	const db = await DB.getInstance();
+	const rows = await db
+		.selectFrom("users")
+		.select(["auth_service_id", "is_active"])
+		.where("org_id", "=", orgId)
+		.execute();
+	const active = new Map<string, boolean>();
+	let noAtriumUser = 0;
+	for (const row of rows) {
+		const stored = row.auth_service_id ?? "";
+		const id = stored ? directoryUserId(stored) : null;
+		if (!id || id !== stored) {
+			noAtriumUser += 1;
+			continue;
+		}
+		if (row.is_active === true) active.set(id, true);
+		else if (!active.has(id)) active.set(id, false);
+	}
+	const activeIds: string[] = [];
+	let inactive = 0;
+	for (const [id, isActive] of active) {
+		if (isActive) activeIds.push(id);
+		else inactive += 1;
+	}
+	activeIds.sort();
+	return { noAtriumUser, inactive, activeIds };
+}
+
+async function atriumOrgOwner(atriumOrgId: string): Promise<string | null> {
+	const db = await DB.getInstance();
+	const row = await db
+		.selectFrom("atrium_org_link")
+		.select(["org_id"])
+		.where("atrium_org_id", "=", atriumOrgId)
+		.executeTakeFirst();
+	return row?.org_id ?? null;
+}
+
+async function loadMemberLinkStates(orgId: string) {
+	const db = await DB.getInstance();
+	const rows = await db
+		.selectFrom("atrium_org_member_link")
+		.select(["auth_service_id", "status", "action"])
+		.where("org_id", "=", orgId)
+		.execute();
+	return new Map(rows.map(row => [row.auth_service_id, row]));
+}
+
+function classifyBackfillMember(
+	authServiceId: string,
+	body: unknown,
+	local: Map<string, { status: string; action: string }>,
+): AtriumBackfillMemberAction {
+	const row = local.get(authServiceId);
+	if (!memberPresent(body, authServiceId)) return "add";
+	if (row?.status === "linked" && row.action === "add") return "already_linked";
+	return "sync_local";
 }

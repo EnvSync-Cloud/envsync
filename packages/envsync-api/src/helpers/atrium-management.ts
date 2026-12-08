@@ -13,9 +13,40 @@ import { config } from "@/utils/env";
 const internalBase = () => config.ATRIUM_INTERNAL_URL.replace(/\/$/, "");
 
 let managementTokenCache: { accessToken: string; expiresAt: number } | null = null;
+/** Pause between management HTTP calls. The API process leaves this at 0. */
+let minIntervalMs = 0;
+let nextAllowedAt = 0;
 
 export function resetAtriumManagementTokenForTests() {
 	managementTokenCache = null;
+	setAtriumManagementMinInterval(0);
+}
+
+/**
+ * Process-local gap between Atrium management HTTP calls.
+ * `0` disables it. The backfill script sets this from `--delay-ms` / `--rps`.
+ * The API process does not set it, so request handling is not paced.
+ */
+export function setAtriumManagementMinInterval(ms: number) {
+	if (!Number.isFinite(ms) || ms <= 0) {
+		minIntervalMs = 0;
+		nextAllowedAt = 0;
+		return;
+	}
+	minIntervalMs = Math.min(Math.floor(ms), 60_000);
+}
+
+async function paceAtriumManagementRequest() {
+	if (minIntervalMs <= 0) return;
+	const now = Date.now();
+	const start = Math.max(now, nextAllowedAt);
+	nextAllowedAt = start + minIntervalMs;
+	const wait = start - now;
+	if (wait > 0) {
+		await new Promise<void>(resolve => {
+			setTimeout(resolve, wait);
+		});
+	}
 }
 
 /** True when management calls can be made without a hardcoded URL or secret. */
@@ -46,6 +77,7 @@ export async function managementToken(signal?: AbortSignal): Promise<string> {
 		client_secret: config.ATRIUM_MANAGEMENT_CLIENT_SECRET,
 		scope: "management",
 	});
+	await paceAtriumManagementRequest();
 	const res = await fetch(`${internalBase()}/oauth/token`, {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
@@ -81,6 +113,7 @@ export async function fetchAtriumManagementClient(
 	const signal = AbortSignal.timeout(timeoutMs);
 	try {
 		const token = await managementToken(signal);
+		await paceAtriumManagementRequest();
 		const res = await fetch(`${internalBase()}/api/clients/${encodeURIComponent(id)}`, {
 			method: "GET",
 			redirect: "error",
@@ -168,6 +201,7 @@ export async function atriumManagementCall(
 	}
 	let response: Response;
 	try {
+		await paceAtriumManagementRequest();
 		response = await fetch(`${internalBase()}${path}`, {
 			method,
 			redirect: "error",

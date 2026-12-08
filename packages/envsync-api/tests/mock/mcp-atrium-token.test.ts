@@ -17,6 +17,8 @@ import {
 } from "@/services/mcp/atrium-registered-client";
 import { config } from "@/utils/env";
 
+import { isUniqueViolation } from "@/helpers/postgres";
+
 import { getDB, seedApp, seedEnvType, seedOrg } from "../helpers/db";
 import { testRequest } from "../helpers/request";
 
@@ -69,6 +71,8 @@ let ecPublicJwk: JWK;
 let otherPrivate: CryptoKey;
 /** Existing fixtures use the claim as the tenant id. Production does not. */
 let autoBindClaims = true;
+/** Insert a fixture membership for the token subject when the claim is linked. */
+let autoBindMembers = true;
 
 const originalFetch = globalThis.fetch.bind(globalThis);
 
@@ -147,10 +151,127 @@ function claimFromAccessToken(token: string): string | null {
 	}
 }
 
+function subjectFromAccessToken(token: string): string | null {
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
+		if (typeof payload.sub !== "string") return null;
+		const id = payload.sub.trim();
+		if (!/^[A-Za-z0-9_.:@-]{1,128}$/.test(id)) return null;
+		return id;
+	} catch {
+		return null;
+	}
+}
+
+async function ensureFixtureMember(orgId: string, authServiceId: string) {
+	const db = await getDB();
+	const existing = await db
+		.selectFrom("users")
+		.select(["id"])
+		.where("org_id", "=", orgId)
+		.where("auth_service_id", "=", authServiceId)
+		.executeTakeFirst();
+	if (existing) return;
+
+	const roleId = await ensureFixtureRole(orgId);
+	const userId = randomUUID();
+	const now = new Date();
+	try {
+		await db
+			.insertInto("users")
+			.values({
+				id: userId,
+				email: `mcp-${userId.slice(0, 12)}`,
+				org_id: orgId,
+				role_id: roleId,
+				auth_service_id: authServiceId,
+				full_name: "MCP fixture",
+				is_active: true,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+	} catch (error) {
+		if (!isUniqueViolation(error)) throw error;
+	}
+}
+
+async function ensureFixtureRole(orgId: string): Promise<string> {
+	const db = await getDB();
+	const existingRole = await db
+		.selectFrom("org_role")
+		.select(["id"])
+		.where("org_id", "=", orgId)
+		.executeTakeFirst();
+	if (existingRole) return existingRole.id;
+
+	const org = await db.selectFrom("orgs").select(["id"]).where("id", "=", orgId).executeTakeFirst();
+	if (!org) {
+		const now = new Date();
+		try {
+			await db
+				.insertInto("orgs")
+				.values({
+					id: orgId,
+					name: "MCP fixture",
+					slug: `mcp${orgId.replace(/[^a-z0-9]/gi, "").slice(0, 24)}`,
+					metadata: {},
+					created_at: now,
+					updated_at: now,
+				})
+				.execute();
+		} catch (error) {
+			if (!isUniqueViolation(error)) throw error;
+		}
+	}
+
+	const roleId = randomUUID();
+	const now = new Date();
+	try {
+		await db
+			.insertInto("org_role")
+			.values({
+				id: roleId,
+				org_id: orgId,
+				name: "MCP fixture",
+				can_edit: false,
+				can_view: true,
+				have_api_access: false,
+				have_billing_options: false,
+				have_webhook_access: false,
+				have_gpg_access: false,
+				have_cert_access: false,
+				have_audit_access: false,
+				can_manage_agent_dcr: false,
+				is_admin: false,
+				is_master: false,
+				toggle_token_vault: false,
+				configure_token_vault: false,
+				color: "#3357FF",
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+	} catch (error) {
+		if (!isUniqueViolation(error)) throw error;
+	}
+	const role = await db
+		.selectFrom("org_role")
+		.select(["id"])
+		.where("org_id", "=", orgId)
+		.executeTakeFirst();
+	if (!role) throw new Error("fixture role missing");
+	return role.id;
+}
+
 /**
  * Test-only identity link. Production resolves the claim through atrium_org_link
  * and has no equality fallback. A row already stored for the claim is left as it is,
  * including a pending row with no Atrium id.
+ * When the row is linked, an active fixture membership is inserted for the token
+ * subject if that subject has no row yet. An existing row is not reactivated.
  */
 async function bindClaimIdentityForTests(token: string) {
 	if (!autoBindClaims) return;
@@ -159,16 +280,28 @@ async function bindClaimIdentityForTests(token: string) {
 	const db = await getDB();
 	const byAtrium = await db
 		.selectFrom("atrium_org_link")
-		.select("org_id")
+		.select(["org_id", "status"])
 		.where("atrium_org_id", "=", claim)
 		.executeTakeFirst();
-	if (byAtrium) return;
+	if (byAtrium) {
+		if (autoBindMembers && byAtrium.status === "linked") {
+			const sub = subjectFromAccessToken(token);
+			if (sub) await ensureFixtureMember(byAtrium.org_id, sub);
+		}
+		return;
+	}
 	const byOrg = await db
 		.selectFrom("atrium_org_link")
-		.select("org_id")
+		.select(["org_id", "status", "atrium_org_id"])
 		.where("org_id", "=", claim)
 		.executeTakeFirst();
-	if (byOrg) return;
+	if (byOrg) {
+		if (autoBindMembers && byOrg.status === "linked" && byOrg.atrium_org_id) {
+			const sub = subjectFromAccessToken(token);
+			if (sub) await ensureFixtureMember(byOrg.org_id, sub);
+		}
+		return;
+	}
 	const now = new Date();
 	try {
 		await db
@@ -195,6 +328,9 @@ async function bindClaimIdentityForTests(token: string) {
 			.executeTakeFirst();
 		if (!row) throw error;
 	}
+	if (!autoBindMembers) return;
+	const sub = subjectFromAccessToken(token);
+	if (sub) await ensureFixtureMember(claim, sub);
 }
 
 async function postMcp(
@@ -374,6 +510,7 @@ describe.serial("mcp atrium access token", () => {
 		config.MCP_RESOURCE_PATH = "/";
 		config.MCP_ATRIUM_ORG_CLAIM = "org_id";
 		autoBindClaims = true;
+		autoBindMembers = true;
 		resetAtriumMcpAccessTokenForTests();
 		setAtriumMcpAccessTokenForTests({
 			now: () => clock,
@@ -1971,5 +2108,152 @@ describe.serial("mcp atrium access token", () => {
 		});
 		expect(same.status).toBe(200);
 		expect((same.json?.result?.projects ?? []).map(item => item.name)).toEqual([project.name]);
+	});
+
+	test("an active member can initialize and call tools", async () => {
+		const seed = await seedOrg({ orgName: "Active Member Org" });
+		const token = await signAccessToken({
+			claims: { org_id: seed.org.id },
+			sub: seed.masterUser.authServiceId,
+		});
+		for (const path of ["/", "/mcp"] as const) {
+			const initialized = await postMcp(path, token, initializeBody());
+			expect(initialized.status).toBe(200);
+			expect(initialized.json?.result?.serverInfo?.name).toBe("envsync-mcp");
+			const called = await postMcp(path, token, toolBody("check_access"));
+			expect(called.status).toBe(200);
+			expect(toolText(called.json)).toBe("authentication successful");
+		}
+	});
+
+	test("an inactive member is rejected on initialize and tools/call", async () => {
+		const seed = await seedOrg({ orgName: "Inactive Member Org" });
+		const db = await getDB();
+		await db
+			.updateTable("users")
+			.set({ is_active: false, updated_at: new Date() })
+			.where("id", "=", seed.masterUser.id)
+			.execute();
+		const token = await signAccessToken({
+			claims: { org_id: seed.org.id },
+			sub: seed.masterUser.authServiceId,
+		});
+		for (const path of ["/", "/mcp"] as const) {
+			for (const body of [initializeBody(), toolBody("check_access")]) {
+				const rejected = await postMcp(path, token, body);
+				expect(rejected.status).toBe(403);
+				expect(rejected.json?.code).toBe("MCP_MEMBER_INACTIVE");
+				expect(rejected.json?.error).toBe("Your access to this organization is turned off");
+			}
+		}
+	});
+
+	test("a non-member and a removed member are rejected", async () => {
+		const seed = await seedOrg({ orgName: "Removed Member Org" });
+		autoBindMembers = false;
+		const stranger = await signAccessToken({
+			claims: { org_id: seed.org.id },
+			sub: "not-a-member",
+		});
+		for (const body of [initializeBody(), toolBody("list_projects")]) {
+			const rejected = await postMcp("/mcp", stranger, body);
+			expect(rejected.status).toBe(403);
+			expect(rejected.json?.code).toBe("MCP_NOT_A_MEMBER");
+			expect(rejected.json?.error).toBe("You are not a member of this organization");
+		}
+
+		autoBindMembers = true;
+		const removedSub = "removed-member";
+		const removedToken = await signAccessToken({
+			claims: { org_id: seed.org.id },
+			sub: removedSub,
+		});
+		expect((await postMcp("/", removedToken, initializeBody())).status).toBe(200);
+		const db = await getDB();
+		await db
+			.deleteFrom("users")
+			.where("org_id", "=", seed.org.id)
+			.where("auth_service_id", "=", removedSub)
+			.execute();
+		autoBindMembers = false;
+		for (const path of ["/", "/mcp"] as const) {
+			const rejected = await postMcp(path, removedToken, toolBody("check_access"));
+			expect(rejected.status).toBe(403);
+			expect(rejected.json?.code).toBe("MCP_NOT_A_MEMBER");
+			const initialized = await postMcp(path, removedToken, initializeBody());
+			expect(initialized.status).toBe(403);
+			expect(initialized.json?.code).toBe("MCP_NOT_A_MEMBER");
+		}
+	});
+
+	test("a mismatched org is still forbidden for an active member", async () => {
+		const bound = await seedOrg({ orgName: "Member Bound" });
+		const other = await seedOrg({ orgName: "Member Other" });
+		const token = await signAccessToken({
+			claims: { org_id: bound.org.id },
+			sub: bound.masterUser.authServiceId,
+		});
+		const header = await postMcp("/", token, toolBody("list_projects"), {
+			"X-EnvSync-Org-Id": other.org.id,
+		});
+		expect(header.status).toBe(403);
+		expect(header.json?.code).toBe("MCP_ORG_FORBIDDEN");
+		const args = await postMcp("/mcp", token, toolBody("check_access", { org_id: other.org.id }));
+		expect(args.status).toBe(403);
+		expect(args.json?.code).toBe("MCP_ORG_FORBIDDEN");
+	});
+
+	test("an approved agent token is unchanged when a member is inactive", async () => {
+		const seed = await seedOrg({ orgName: "Agent Aside Org" });
+		const enabled = await testRequest("/api/mcp/agent-dcr", {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+		const registrar = Buffer.from(
+			`${config.ATRIUM_AGENT_DCR_CLIENT_ID}:${config.ATRIUM_AGENT_DCR_CLIENT_SECRET}`,
+		).toString("base64");
+		const registered = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: { Authorization: `Basic ${registrar}` },
+			body: { client_name: "Membership agent", org_id: seed.org.id },
+		});
+		expect(registered.status).toBe(201);
+		const created = (await registered.json()) as { id: string; client_id: string; client_secret: string };
+		const issued = await testRequest("/api/mcp/oauth/token", {
+			method: "POST",
+			body: {
+				grant_type: "client_credentials",
+				client_id: created.client_id,
+				client_secret: created.client_secret,
+			},
+		});
+		expect(issued.status).toBe(200);
+		const accessToken = ((await issued.json()) as { access_token: string }).access_token;
+		const approved = await testRequest(`/api/mcp/agent-access/${created.id}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect(approved.status).toBe(200);
+		const db = await getDB();
+		await db
+			.updateTable("users")
+			.set({ is_active: false, updated_at: new Date() })
+			.where("id", "=", seed.masterUser.id)
+			.execute();
+		const called = await postMcp("/mcp", accessToken, toolBody("check_access"));
+		expect(called.status).toBe(200);
+		expect(toolText(called.json)).toBe("authentication successful");
+
+		const atrium = await signAccessToken({
+			claims: { org_id: seed.org.id },
+			sub: seed.masterUser.authServiceId,
+		});
+		const rejected = await postMcp("/", atrium, initializeBody());
+		expect(rejected.status).toBe(403);
+		expect(rejected.json?.code).toBe("MCP_MEMBER_INACTIVE");
+		const still = await postMcp("/", accessToken, toolBody("check_access"));
+		expect(still.status).toBe(200);
 	});
 });

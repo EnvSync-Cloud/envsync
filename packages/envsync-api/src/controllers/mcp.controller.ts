@@ -1,6 +1,9 @@
 import type { Context } from "hono";
 
-import { resolveLinkedEnvSyncOrgId } from "@/services/atrium-org-link.service";
+import {
+	resolveAtriumMcpMembership,
+	resolveLinkedEnvSyncOrgId,
+} from "@/services/atrium-org-link.service";
 import { AgentClientService, type AgentRecord } from "@/services/mcp/agent-client.service";
 import {
 	isCompactJwt,
@@ -124,6 +127,18 @@ export class McpController {
 			const linkedOrgId = await resolveLinkedEnvSyncOrgId(atrium.orgId);
 			if (!linkedOrgId) {
 				return jsonError(c, 403, "This organization is not linked to a tenant", "MCP_ORG_UNLINKED");
+			}
+			const membership = await resolveAtriumMcpMembership(linkedOrgId, atrium.sub);
+			if (membership === "inactive") {
+				return jsonError(
+					c,
+					403,
+					"Your access to this organization is turned off",
+					"MCP_MEMBER_INACTIVE",
+				);
+			}
+			if (membership !== "active") {
+				return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
 			}
 			agent = {
 				id: `atrium:${atrium.sub}`,
