@@ -72,6 +72,9 @@ export const BaseEnvSchema = z.object({
 	MCP_API_ALIASES: z.string().default("true"),
 	// Listen port for the MCP process. Unset uses PORT.
 	MCP_PORT: z.string().optional(),
+	// JWT claim that carries the one org bound to an Atrium MCP access token.
+	// The claim value is the EnvSync org id. Atrium org → tenant mapping is separate.
+	MCP_ATRIUM_ORG_CLAIM: z.string().default("org_id"),
 	// Required. Docker/deploy/.env.example must set oss or enterprise — no silent default.
 	ENVSYNC_EDITION: z.enum(["oss", "enterprise"]),
 	// Optional: when unset, EditionPolicyService maps OSS→selfhosted, enterprise→hosted.
@@ -210,6 +213,18 @@ export const env = composeEnvSchema(collectEnvSchemaExtensions()).superRefine((d
 			code: z.ZodIssueCode.custom,
 			path: ["MCP_TOKEN_VAULT_RESOURCE_PATH"],
 			message: "MCP_TOKEN_VAULT_RESOURCE_PATH must be / or an absolute path",
+		});
+	}
+	if (
+		!/^[A-Za-z0-9_.:-]{1,64}$/.test(data.MCP_ATRIUM_ORG_CLAIM) ||
+		data.MCP_ATRIUM_ORG_CLAIM === "__proto__" ||
+		data.MCP_ATRIUM_ORG_CLAIM === "prototype" ||
+		data.MCP_ATRIUM_ORG_CLAIM === "constructor"
+	) {
+		ctx.addIssue({
+			code: z.ZodIssueCode.custom,
+			path: ["MCP_ATRIUM_ORG_CLAIM"],
+			message: "MCP_ATRIUM_ORG_CLAIM must be one JWT claim name",
 		});
 	}
 	for (const issue of minikmsTlsIssues({

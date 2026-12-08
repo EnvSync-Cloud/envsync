@@ -1,6 +1,11 @@
 import type { Context } from "hono";
 
-import { AgentClientService } from "@/services/mcp/agent-client.service";
+import { AgentClientService, type AgentRecord } from "@/services/mcp/agent-client.service";
+import {
+	isCompactJwt,
+	requestTargetsOtherOrg,
+	verifyAtriumMcpAccessToken,
+} from "@/services/mcp/atrium-access-token";
 import { atriumAgentDcrAllows, atriumAgentDcrClientView, readBasicCredentials, registrarMatches } from "@/services/mcp/atrium-dcr";
 import { applyMcpChange } from "@/services/mcp/mcp-apply.service";
 import { callMcpTool, MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
@@ -108,7 +113,20 @@ export class McpController {
 		const authorization = c.req.header("Authorization") ?? "";
 		const match = /^Bearer\s+(\S+)/i.exec(authorization);
 		if (!match) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
-		const agent = await AgentClientService.findByAccessToken(match[1]);
+		const presented = match[1];
+		const atrium = isCompactJwt(presented) ? await verifyAtriumMcpAccessToken(presented) : null;
+		if (atrium && !atrium.ok) {
+			return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		}
+		const agent: AgentRecord | null = atrium?.ok
+			? {
+					id: `atrium:${atrium.sub}`,
+					org_id: atrium.orgId,
+					client_id: "atrium",
+					client_name: "Atrium",
+					approval_status: "approved",
+				}
+			: await AgentClientService.findByAccessToken(presented);
 		if (!agent) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
 
 		const body = await readObject(c);
@@ -116,6 +134,20 @@ export class McpController {
 			return jsonError(c, 400, "MCP request is invalid", "MCP_INVALID");
 		}
 		const id = "id" in body ? body.id : null;
+		if (atrium?.ok && requestTargetsOtherOrg(agent.org_id, c.req.header("X-EnvSync-Org-Id"), body)) {
+			return jsonError(c, 403, "Token is bound to a different organization", "MCP_ORG_FORBIDDEN");
+		}
+		if (atrium?.ok && body.method === "initialize") {
+			return c.json({
+				jsonrpc: "2.0",
+				id,
+				result: {
+					protocolVersion: "2024-11-05",
+					capabilities: { tools: {} },
+					serverInfo: { name: "envsync-mcp", version: "1" },
+				},
+			});
+		}
 		if (agent.approval_status === "revoked") {
 			return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
 		}
