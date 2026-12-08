@@ -1,7 +1,7 @@
 import { z, type ZodObject, type ZodRawShape } from "zod";
 
 import { minikmsTlsIssues } from "@/libs/kms/tls-policy";
-import { redirectAllowlistConfigIssue } from "@/services/mcp/dcr-policy";
+import { mcpDcrEnabledFromEnv, redirectAllowlistConfigIssue } from "@/services/mcp/dcr-policy";
 import { collectEnvSchemaExtensions } from "@/modules/load-modules";
 
 import { loadRootEnv } from "./load-root-env";
@@ -81,12 +81,13 @@ export const BaseEnvSchema = z.object({
 	// Comma-separated browser origins added to the loopback and MCP Inspector defaults.
 	// Empty keeps those defaults. The MCP host and the API aliases read this value.
 	MCP_ALLOWED_ORIGINS: z.string().optional(),
-	// Open registration stays off unless this is the string "true".
+	// Open registration. Unset defaults on, matching Atrium registration.dcr_enabled.
+	// A present value is on only for the exact string "true".
 	// Discovery includes registration_endpoint only while it is on.
 	MCP_DCR_ENABLED: z
 		.string()
 		.optional()
-		.transform(value => value === "true"),
+		.transform(value => mcpDcrEnabledFromEnv(value)),
 	// Comma-separated exact https callbacks. Loopback http(s) does not need an entry.
 	MCP_DCR_REDIRECT_ALLOWLIST: z.string().default(""),
 	// Registration attempts allowed per address in one window. Default 10.

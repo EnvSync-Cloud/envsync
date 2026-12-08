@@ -359,17 +359,7 @@ describe("discovery registration_endpoint", () => {
 });
 
 describe("DCR config defaults", () => {
-	test("stays off unless MCP_DCR_ENABLED is the string true", () => {
-		expect(config.MCP_DCR_ENABLED).toBe(false);
-		const fromConfig = dcrPolicyForConfig({
-			MCP_DCR_ENABLED: config.MCP_DCR_ENABLED,
-			MCP_DCR_REDIRECT_ALLOWLIST: config.MCP_DCR_REDIRECT_ALLOWLIST,
-			MCP_DCR_RATE_LIMIT_MAX: config.MCP_DCR_RATE_LIMIT_MAX,
-			MCP_DCR_RATE_LIMIT_WINDOW_MS: config.MCP_DCR_RATE_LIMIT_WINDOW_MS,
-		});
-		expect(fromConfig.enabled).toBe(false);
-		expect(fromConfig.rateLimitMax).toBe(10);
-		expect(fromConfig.rateLimitWindowMs).toBe(60_000);
+	test("defaults on, and a set value is on only for the string true", () => {
 		const disabled = rejection(review(registration(), { enabled: false }));
 		expect(disabled.error).toBe("registration_disabled");
 
@@ -377,15 +367,33 @@ describe("DCR config defaults", () => {
 		delete source.MCP_DCR_ENABLED;
 		const unset = env.safeParse(source);
 		expect(unset.success).toBe(true);
-		if (unset.success) expect(unset.data.MCP_DCR_ENABLED).toBe(false);
+		if (unset.success) {
+			expect(unset.data.MCP_DCR_ENABLED).toBe(true);
+			expect(
+				dcrPolicyForConfig({
+					MCP_DCR_ENABLED: unset.data.MCP_DCR_ENABLED,
+					MCP_DCR_REDIRECT_ALLOWLIST: unset.data.MCP_DCR_REDIRECT_ALLOWLIST,
+					MCP_DCR_RATE_LIMIT_MAX: unset.data.MCP_DCR_RATE_LIMIT_MAX,
+					MCP_DCR_RATE_LIMIT_WINDOW_MS: unset.data.MCP_DCR_RATE_LIMIT_WINDOW_MS,
+				}),
+			).toMatchObject({ enabled: true, rateLimitMax: 10, rateLimitWindowMs: 60_000 });
+		}
 
 		const exact = env.safeParse({ ...process.env, MCP_DCR_ENABLED: "true" });
 		expect(exact.success).toBe(true);
 		if (exact.success) expect(exact.data.MCP_DCR_ENABLED).toBe(true);
 
+		const off = env.safeParse({ ...process.env, MCP_DCR_ENABLED: "false" });
+		expect(off.success).toBe(true);
+		if (off.success) expect(off.data.MCP_DCR_ENABLED).toBe(false);
+
 		const other = env.safeParse({ ...process.env, MCP_DCR_ENABLED: "TRUE" });
 		expect(other.success).toBe(true);
 		if (other.success) expect(other.data.MCP_DCR_ENABLED).toBe(false);
+
+		const empty = env.safeParse({ ...process.env, MCP_DCR_ENABLED: "" });
+		expect(empty.success).toBe(true);
+		if (empty.success) expect(empty.data.MCP_DCR_ENABLED).toBe(false);
 	});
 
 	test("checks the allow-list and rate-limit settings at startup", () => {

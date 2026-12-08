@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 
+import { mcpDcrEnabledFromEnv } from "../../envsync-api/src/services/mcp/dcr-policy";
 import {
 	buildApiServiceEnvironment,
 	buildRuntimeEnv,
@@ -213,7 +214,7 @@ describe("buildRuntimeEnv", () => {
 		expect(runtimeEnv.ENVSYNC_LICENSE_LEASE_TTL_SECONDS).toBe("300");
 		expect(runtimeEnv.ENVSYNC_STACK_NAME).toBe("envsync");
 		expect(runtimeEnv.ENVSYNC_PLAN).toBe("plus");
-		expect(runtimeEnv.MCP_DCR_ENABLED).toBe("false");
+		expect(runtimeEnv.MCP_DCR_ENABLED).toBe("true");
 		expect(runtimeEnv.MCP_DCR_REDIRECT_ALLOWLIST).toBe("");
 		expect(runtimeEnv.MCP_DCR_RATE_LIMIT_MAX).toBe("10");
 		expect(runtimeEnv.MCP_DCR_RATE_LIMIT_WINDOW_MS).toBe("60000");
@@ -327,7 +328,7 @@ describe("renderStack", () => {
 			stackFull.indexOf("  envsync_api_blue:"),
 		);
 		expect(mcpService).toContain('"MCP_ALLOWED_ORIGINS="');
-		expect(mcpService).toContain('"MCP_DCR_ENABLED=false"');
+		expect(mcpService).toContain('"MCP_DCR_ENABLED=true"');
 		expect(mcpService).toContain('"MCP_DCR_REDIRECT_ALLOWLIST="');
 		expect(mcpService).toContain('"MCP_DCR_RATE_LIMIT_MAX=10"');
 		expect(mcpService).toContain('"MCP_DCR_RATE_LIMIT_WINDOW_MS=60000"');
@@ -339,10 +340,12 @@ describe("renderStack", () => {
 		expect(apiService).not.toContain("MCP_RESOURCE_PATH=");
 		expect(apiService).not.toContain("MCP_TOKEN_VAULT_RESOURCE_PATH=");
 		expect(apiService).toContain('"MCP_ALLOWED_ORIGINS="');
-		expect(apiService).toContain('"MCP_DCR_ENABLED=false"');
+		expect(apiService).toContain('"MCP_DCR_ENABLED=true"');
 		const atriumYaml = renderAtriumConfig(configWithNetutils, runtimeEnv);
-		expect(atriumYaml).toContain("dcr_enabled: false");
-		expect(atriumYaml).not.toContain("dcr_enabled: true");
+		expect(atriumYaml).toContain("dcr_enabled: true");
+		expect(atriumYaml).toContain("dcr_redirect_allowlist: []");
+		expect(atriumYaml).toContain("dcr_rate_limit_max: 10");
+		expect(atriumYaml).toContain("dcr_rate_limit_window_ms: 60000");
 		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");
@@ -600,6 +603,92 @@ describe("Atrium social provider configuration", () => {
 			{ id: "github", type: "github", name: "GitHub", enabled, client_id: id, client_secret: secret },
 			{ id: "gitlab", type: "gitlab", name: "GitLab", enabled: false, client_id: "", client_secret: "" },
 		]);
+	});
+});
+
+describe("registration.dcr settings", () => {
+	function registrationOf(runtimeEnv: Record<string, string>) {
+		return (parse(renderAtriumConfig(config, runtimeEnv)) as {
+			registration: {
+				dcr_enabled: boolean;
+				cimd_enabled: boolean;
+				dcr_redirect_allowlist: string[];
+				dcr_rate_limit_max: number;
+				dcr_rate_limit_window_ms: number;
+			};
+		}).registration;
+	}
+
+	test("defaults dcr_enabled true and passes the Atrium defaults", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		expect(registrationOf(runtimeEnv)).toEqual({
+			dcr_enabled: true,
+			cimd_enabled: false,
+			dcr_redirect_allowlist: [],
+			dcr_rate_limit_max: 10,
+			dcr_rate_limit_window_ms: 60000,
+		});
+		expect(registrationOf(runtimeEnv).dcr_enabled).toBe(mcpDcrEnabledFromEnv(runtimeEnv.MCP_DCR_ENABLED));
+	});
+
+	test("passes allow-list and rate-limit overrides through", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			MCP_DCR_ENABLED: "true",
+			MCP_DCR_REDIRECT_ALLOWLIST: "https://APP.Example:443/cb, https://localhost:6274/callback, http://[::1]:6274/callback",
+			MCP_DCR_RATE_LIMIT_MAX: "10000",
+			MCP_DCR_RATE_LIMIT_WINDOW_MS: "86400000",
+		};
+		const registration = registrationOf(runtimeEnv);
+		expect(registration.dcr_enabled).toBe(true);
+		expect(registration.dcr_enabled).toBe(mcpDcrEnabledFromEnv(runtimeEnv.MCP_DCR_ENABLED));
+		expect(registration.dcr_redirect_allowlist).toEqual([
+			"https://app.example/cb",
+			"https://localhost:6274/callback",
+			"http://[::1]:6274/callback",
+		]);
+		expect(registration.dcr_rate_limit_max).toBe(10000);
+		expect(registration.dcr_rate_limit_window_ms).toBe(86400000);
+		expect(registration.cimd_enabled).toBe(false);
+	});
+
+	test("keeps the discovery flag and rendered dcr_enabled in agreement", () => {
+		const template = buildRuntimeEnv(config, generated);
+		const cases: Array<string | undefined> = [undefined, "true", "false", "TRUE", ""];
+		for (const value of cases) {
+			const runtimeEnv = { ...template };
+			if (value === undefined) delete runtimeEnv.MCP_DCR_ENABLED;
+			else runtimeEnv.MCP_DCR_ENABLED = value;
+			expect(registrationOf(runtimeEnv).dcr_enabled).toBe(mcpDcrEnabledFromEnv(value));
+		}
+		const mergedOff = mergeRuntimeEnvLocalFirst(template, { MCP_DCR_ENABLED: "false" }).env;
+		expect(mergedOff.MCP_DCR_ENABLED).toBe("false");
+		expect(registrationOf(mergedOff).dcr_enabled).toBe(false);
+		expect(registrationOf(mergedOff).dcr_enabled).toBe(mcpDcrEnabledFromEnv(mergedOff.MCP_DCR_ENABLED));
+	});
+
+	test("rejects invalid allow-list entries and rate limits", () => {
+		const base = buildRuntimeEnv(config, generated);
+		const reject = (overrides: Record<string, string>, pattern: RegExp) => {
+			expect(() => renderAtriumConfig(config, { ...base, ...overrides })).toThrow(pattern);
+		};
+		reject({ MCP_DCR_REDIRECT_ALLOWLIST: "javascript:alert(1)" }, /MCP_DCR_REDIRECT_ALLOWLIST/);
+		reject({ MCP_DCR_REDIRECT_ALLOWLIST: "http://public.example/cb" }, /https callbacks/);
+		reject({ MCP_DCR_REDIRECT_ALLOWLIST: "https://app.example/cb#frag" }, /MCP_DCR_REDIRECT_ALLOWLIST/);
+		reject({ MCP_DCR_REDIRECT_ALLOWLIST: "https://app.example/*" }, /MCP_DCR_REDIRECT_ALLOWLIST/);
+		reject(
+			{ MCP_DCR_REDIRECT_ALLOWLIST: `https://app.example/${"a".repeat(8000)}` },
+			/too long/,
+		);
+		reject({ MCP_DCR_RATE_LIMIT_MAX: "0" }, /1 to 10000/);
+		reject({ MCP_DCR_RATE_LIMIT_MAX: "10001" }, /1 to 10000/);
+		reject({ MCP_DCR_RATE_LIMIT_MAX: "10.5" }, /1 to 10000/);
+		reject({ MCP_DCR_RATE_LIMIT_WINDOW_MS: "999" }, /1000 to 86400000/);
+		reject({ MCP_DCR_RATE_LIMIT_WINDOW_MS: "86400001" }, /1000 to 86400000/);
+		reject({ MCP_DCR_RATE_LIMIT_WINDOW_MS: "60s" }, /1000 to 86400000/);
+		const low = { ...base, MCP_DCR_RATE_LIMIT_MAX: "1", MCP_DCR_RATE_LIMIT_WINDOW_MS: "1000" };
+		expect(registrationOf(low).dcr_rate_limit_max).toBe(1);
+		expect(registrationOf(low).dcr_rate_limit_window_ms).toBe(1000);
 	});
 });
 

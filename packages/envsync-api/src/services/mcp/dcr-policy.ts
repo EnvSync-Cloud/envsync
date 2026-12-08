@@ -3,8 +3,9 @@
  *
  * Atrium serves POST /oauth/register. This module is the policy the MCP
  * service can apply to a registration body, plus the discovery rule for
- * registration_endpoint. MCP_DCR_ENABLED defaults off. Only the string "true"
- * turns it on.
+ * registration_endpoint. MCP_DCR_ENABLED defaults on when the variable is
+ * unset, matching Atrium registration.dcr_enabled. A present value is on only
+ * for the exact string "true". The deploy renderer uses the same rule.
  *
  * A redirect is accepted when it is http or https on localhost, 127.0.0.1, or
  * [::1], any port, or when it is an exact https callback on
@@ -14,6 +15,16 @@
 
 export const DCR_RATE_LIMIT_MAX_DEFAULT = 10;
 export const DCR_RATE_LIMIT_WINDOW_MS_DEFAULT = 60_000;
+
+/**
+ * Discovery flag for MCP_DCR_ENABLED.
+ * Unset is on, so an omitted value matches Atrium's default dcr_enabled true.
+ * A present value is on only when it is exactly "true". "false" and "TRUE" are off.
+ */
+export function mcpDcrEnabledFromEnv(value: string | undefined): boolean {
+	if (value === undefined) return true;
+	return value === "true";
+}
 
 const REDIRECT_URI_MAX_LENGTH = 2048;
 const ALLOWLIST_MAX_LENGTH = 8_000;

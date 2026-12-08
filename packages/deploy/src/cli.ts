@@ -2225,6 +2225,8 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 	if (added.length > 0) {
 		logInfo(`Preserving ${added.length} extra key(s) from ${DEPLOY_ENV}`);
 	}
+	// Reject a bad MCP_DCR_* value before the env file and atrium config are written.
+	renderHelpers.resolveMcpDcrRegistration(runtimeEnv);
 	logStep("Rendering deploy artifacts");
 	if (!currentOptions.dryRun) {
 		orgSetup.ensureSetupTokenFile(SETUP_TOKEN_FILE, setupToken);

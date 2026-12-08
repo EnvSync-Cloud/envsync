@@ -1,6 +1,15 @@
 import { createHash } from "node:crypto";
 import fs from "node:fs";
+import {
+	MCP_DCR_ENABLED_DEFAULT,
+	MCP_DCR_RATE_LIMIT_MAX_DEFAULT,
+	MCP_DCR_RATE_LIMIT_WINDOW_MS_DEFAULT,
+	MCP_DCR_REDIRECT_ALLOWLIST_DEFAULT,
+	resolveMcpDcrRegistration,
+} from "./mcp-dcr";
 import { omitProtectedEnv, renderServiceSecretBlock, renderSwarmSecretsBlock, type ProtectedService } from "./protected-secrets";
+
+export { resolveMcpDcrRegistration };
 
 export interface DeployConfig {
 	edition?: "oss" | "enterprise";
@@ -463,11 +472,12 @@ export function buildRuntimeEnv(
 		// Added to the loopback and MCP Inspector defaults. Empty keeps those defaults.
 		// The API aliases and the MCP host both read this value.
 		MCP_ALLOWED_ORIGINS: "",
-		// Open registration stays off. Step 4 is the switch that turns this on.
-		MCP_DCR_ENABLED: "false",
-		MCP_DCR_REDIRECT_ALLOWLIST: "",
-		MCP_DCR_RATE_LIMIT_MAX: "10",
-		MCP_DCR_RATE_LIMIT_WINDOW_MS: "60000",
+		// Same values renderAtriumConfig writes under registration.*.
+		// Unset and this default are on. "false" turns discovery and Atrium off together.
+		MCP_DCR_ENABLED: MCP_DCR_ENABLED_DEFAULT,
+		MCP_DCR_REDIRECT_ALLOWLIST: MCP_DCR_REDIRECT_ALLOWLIST_DEFAULT,
+		MCP_DCR_RATE_LIMIT_MAX: MCP_DCR_RATE_LIMIT_MAX_DEFAULT,
+		MCP_DCR_RATE_LIMIT_WINDOW_MS: MCP_DCR_RATE_LIMIT_WINDOW_MS_DEFAULT,
 		SAML_SESSION_SECRET: generated.secrets.saml_session_secret,
 		MANAGEMENT_API_URL: oss ? "" : publicHttpsUrl(config, hosts.api, "/api/v1/manage"),
 		CLICKSTACK_OPERATOR_EMAIL: generated.clickstack.operator_email,
@@ -555,6 +565,21 @@ function yamlQuote(value: string) {
 	return JSON.stringify(value);
 }
 
+function renderRegistrationBlock(runtimeEnv: RuntimeEnv): string[] {
+	const settings = resolveMcpDcrRegistration(runtimeEnv);
+	const allowlist = settings.redirectAllowlist.length === 0
+		? ["  dcr_redirect_allowlist: []"]
+		: ["  dcr_redirect_allowlist:", ...settings.redirectAllowlist.map(entry => `    - ${yamlQuote(entry)}`)];
+	return [
+		"registration:",
+		`  dcr_enabled: ${settings.enabled ? "true" : "false"}`,
+		"  cimd_enabled: false",
+		...allowlist,
+		`  dcr_rate_limit_max: ${settings.rateLimitMax}`,
+		`  dcr_rate_limit_window_ms: ${settings.rateLimitWindowMs}`,
+	];
+}
+
 export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv) {
 	const password = encodeURIComponent(runtimeEnv.ATRIUM_DB_PASSWORD);
 	const dsn = `postgres://atrium:${password}@atrium_db:5432/atrium?sslmode=disable`;
@@ -584,9 +609,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  mfa:",
 		"    issuer: EnvSync",
 		"",
-		"registration:",
-		"  dcr_enabled: false",
-		"  cimd_enabled: false",
+		...renderRegistrationBlock(runtimeEnv),
 		"",
 		"management:",
 		`  client_id: ${yamlQuote(runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_ID)}`,
