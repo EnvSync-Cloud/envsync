@@ -123,8 +123,13 @@ export class McpController {
 					id: `atrium:${atrium.sub}`,
 					org_id: atrium.orgId,
 					client_id: "atrium",
-					client_name: "Atrium",
+					client_name: atrium.oauthClientName ?? "Atrium",
 					approval_status: "approved",
+					atrium: {
+						sub: atrium.sub,
+						oauthClientId: atrium.oauthClientId,
+						oauthClientName: atrium.oauthClientName,
+					},
 				}
 			: await AgentClientService.findByAccessToken(presented);
 		if (!agent) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");

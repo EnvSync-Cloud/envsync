@@ -319,7 +319,7 @@ describe("mcp exposure", () => {
 		expect(containsPipelineMetadata(checkedBody)).toBe(false);
 		expect(JSON.stringify(checkedBody).includes(agent.client_secret)).toBe(false);
 
-		for (const name of ["list_projects", "get_secret", "create_secret", "list_agent_access"]) {
+		for (const name of ["list_projects", "get_secret", "create_secret", "update_secret", "list_agent_access"]) {
 			const denied = await callTool(agent.accessToken, name, {
 				app_id: "missing",
 				env_type_id: "missing",
@@ -523,10 +523,19 @@ describe("mcp exposure", () => {
 		const db = await getDB();
 		const pending = await db
 			.selectFrom("mcp_change_request")
-			.select(["status"])
+			.select(["status", "operation", "agent_client_id"])
 			.where("id", "=", changeId)
 			.executeTakeFirst();
 		expect(pending?.status).toBe("pending");
+		expect(pending?.operation).toBe("CREATE");
+		expect(pending?.agent_client_id).toBe(agent.id);
+		const author = await db
+			.selectFrom("mcp_agent_client")
+			.select(["atrium_client_id", "approval_status"])
+			.where("id", "=", agent.id)
+			.executeTakeFirst();
+		expect(author?.atrium_client_id).toBeNull();
+		expect(author?.approval_status).toBe("approved");
 
 		const developerApply = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
 			method: "POST",

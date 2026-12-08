@@ -54,7 +54,17 @@ type Hooks = {
 	jwksUrl: string | null;
 };
 
-export type AtriumMcpAccessToken = { ok: true; orgId: string; sub: string } | { ok: false };
+export type AtriumMcpAccessToken =
+	| {
+			ok: true;
+			orgId: string;
+			sub: string;
+			/** OAuth client id from `client_id`, or `azp` when `client_id` is absent. */
+			oauthClientId: string | null;
+			/** `client_name` claim when the token carries one. Otherwise null. */
+			oauthClientName: string | null;
+	  }
+	| { ok: false };
 
 const defaultHooks = (): Hooks => ({
 	now: () => Date.now(),
@@ -196,9 +206,41 @@ function allowedHeaderAlg(alg: unknown): alg is AllowedAlg {
 	return typeof alg === "string" && ALLOWED_ALG_SET.has(alg);
 }
 
+/** RFC 9068 access-token types. Comparison is case-insensitive. */
+function allowedAccessTokenTyp(typ: unknown): boolean {
+	if (typeof typ !== "string") return false;
+	const value = typ.trim().toLowerCase();
+	return value === "at+jwt" || value === "application/at+jwt";
+}
+
+function claimString(value: unknown): string | null {
+	if (typeof value !== "string") return null;
+	const trimmed = value.trim();
+	if (!trimmed || trimmed.length > 256 || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
+	return trimmed;
+}
+
+/** Prefer `client_id`. Use `azp` only when `client_id` is absent or blank. */
+function readOAuthClientId(payload: JWTPayload): string | null {
+	const record = payload as Record<string, unknown>;
+	if (
+		"client_id" in record &&
+		typeof record.client_id === "string" &&
+		record.client_id.trim() !== ""
+	) {
+		return claimString(record.client_id);
+	}
+	return claimString(record.azp);
+}
+
+function readOAuthClientName(payload: JWTPayload): string | null {
+	return claimString((payload as Record<string, unknown>).client_name);
+}
+
 export async function verifyAtriumMcpAccessToken(token: string): Promise<AtriumMcpAccessToken> {
 	try {
 		const header = decodeProtectedHeader(token);
+		if (!allowedAccessTokenTyp(header.typ)) return { ok: false };
 		if (!allowedHeaderAlg(header.alg)) return { ok: false };
 		const kid = typeof header.kid === "string" ? header.kid : "";
 		const url = atriumMcpJwksUrl();
@@ -231,7 +273,13 @@ export async function verifyAtriumMcpAccessToken(token: string): Promise<AtriumM
 		const orgId = readSingleOrg(payload);
 		const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
 		if (!orgId || !sub) return { ok: false };
-		return { ok: true, orgId, sub };
+		return {
+			ok: true,
+			orgId,
+			sub,
+			oauthClientId: readOAuthClientId(payload),
+			oauthClientName: readOAuthClientName(payload),
+		};
 	} catch {
 		return { ok: false };
 	}

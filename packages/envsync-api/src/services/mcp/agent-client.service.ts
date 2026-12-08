@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 
+import { isUniqueViolation } from "@/helpers/postgres";
 import { DB } from "@/libs/db";
 import { AuditLogService } from "@/services/audit_log.service";
 import { atriumAgentDcrAllows } from "@/services/mcp/atrium-dcr";
@@ -14,6 +15,15 @@ export type AgentRecord = {
 	client_id: string;
 	client_name: string;
 	approval_status: "pending" | "approved" | "revoked";
+	/**
+	 * Set only for an Atrium access-token session. Tool authorization stays on
+	 * that token. `oauthClientId` is the CR author's idempotency key, not `id`.
+	 */
+	atrium?: {
+		sub: string;
+		oauthClientId: string | null;
+		oauthClientName: string | null;
+	};
 };
 
 const CLIENT_NAME_LIMIT = 80;
@@ -261,4 +271,93 @@ export class AgentClientService {
 			.execute();
 		return { ok: true as const, id: current.id, approval_status: "revoked" as const, kind: "agent_access" as const };
 	}
+
+	/**
+	 * Links an Atrium OAuth client to one agent-client row in the bound org.
+	 * The row stays pending, matching DCR registration. No client secret is
+	 * returned, and the change request itself is not approved here.
+	 * A revoked row is not replaced.
+	 */
+	public static async resolveAtriumAuthor(input: {
+		orgId: string;
+		atriumClientId: string;
+		clientName: string | null;
+	}) {
+		for (let attempt = 0; attempt < 2; attempt += 1) {
+			const current = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
+			if (current) return AgentClientService.asAtriumAuthor(current);
+			const inserted = await AgentClientService.insertAtriumLinked(input);
+			if (inserted) return AgentClientService.asAtriumAuthor(inserted);
+		}
+		const raced = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
+		if (!raced) throw new Error("Atrium agent client was not stored");
+		return AgentClientService.asAtriumAuthor(raced);
+	}
+
+	private static async findAtriumLinked(orgId: string, atriumClientId: string) {
+		const db = await DB.getInstance();
+		return db
+			.selectFrom("mcp_agent_client")
+			.select(["id", "client_name", "approval_status"])
+			.where("org_id", "=", orgId)
+			.where("atrium_client_id", "=", atriumClientId)
+			.executeTakeFirst();
+	}
+
+	private static async insertAtriumLinked(input: {
+		orgId: string;
+		atriumClientId: string;
+		clientName: string | null;
+	}) {
+		const db = await DB.getInstance();
+		const now = new Date();
+		const id = randomUUID();
+		const clientName = authorName(input.clientName, input.atriumClientId);
+		try {
+			await db
+				.insertInto("mcp_agent_client")
+				.values({
+					id,
+					org_id: input.orgId,
+					client_id: `agent_${randomUUID().replaceAll("-", "")}`,
+					client_name: clientName,
+					// Unrecoverable. This row cannot sign in with client_credentials.
+					secret_hash: sha256Hex(randomSecret()),
+					approval_status: "pending",
+					approved_at: null,
+					revoked_at: null,
+					created_at: now,
+					updated_at: now,
+					atrium_client_id: input.atriumClientId,
+				})
+				.execute();
+			return { id, client_name: clientName, approval_status: "pending" };
+		} catch (error) {
+			if (!isUniqueViolation(error)) throw error;
+			return null;
+		}
+	}
+
+	private static asAtriumAuthor(row: { id: string; client_name: string; approval_status: string }) {
+		if (row.approval_status === "revoked") {
+			return {
+				ok: false as const,
+				status: 403 as const,
+				error: "Agent access was revoked",
+				code: "AGENT_REVOKED" as const,
+			};
+		}
+		const approval_status = row.approval_status === "approved" ? ("approved" as const) : ("pending" as const);
+		return { ok: true as const, id: row.id, client_name: row.client_name, approval_status };
+	}
+}
+
+function authorName(clientName: string | null, atriumClientId: string) {
+	const named = cleanName(clientName);
+	if (named) return named;
+	return (
+		cleanName(atriumClientId) ??
+		cleanName(atriumClientId.slice(0, CLIENT_NAME_LIMIT)) ??
+		atriumClientId.slice(0, CLIENT_NAME_LIMIT)
+	);
 }

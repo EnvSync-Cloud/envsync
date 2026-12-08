@@ -553,6 +553,8 @@ export interface McpAgentClient extends BaseTable {
 	approval_status: ColumnType<"pending" | "approved" | "revoked">;
 	approved_at: ColumnType<Date | null>;
 	revoked_at: ColumnType<Date | null>;
+	/** Atrium OAuth client id (`client_id` or `azp`). Null for DCR agent clients. */
+	atrium_client_id: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 }
 
 export interface McpAgentToken {
@@ -581,6 +583,11 @@ export interface McpChangeRequest extends BaseTable {
 	operation: ColumnType<"CREATE" | "UPDATE">;
 	status: ColumnType<"pending" | "approved">;
 	applied_at: ColumnType<Date | null>;
+	metadata: ColumnType<
+		Record<string, unknown>,
+		Record<string, unknown> | undefined,
+		Record<string, unknown> | undefined
+	>;
 }
 
 export interface AtriumAuditEvent {
