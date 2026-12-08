@@ -6,6 +6,8 @@ import {
 	ensureAtriumMemberForTenant,
 	ensureAtriumOrgForTenant,
 	planAtriumTenantBackfill,
+	recordAtriumMemberRemoval,
+	STORED_ATRIUM_ORG_MISSING,
 	type AtriumBackfillOrgAction,
 	type AtriumTenantBackfillPlan,
 } from "@/services/atrium-org-link.service";
@@ -19,7 +21,9 @@ import {
  *
  * Default mode is dry-run: database reads and Atrium GETs only, plus the
  * management token request those reads need. `--apply` calls
- * `ensureAtriumOrgForTenant` and `ensureAtriumMemberForTenant`.
+ * `ensureAtriumOrgForTenant` and `ensureAtriumMemberForTenant`, and records
+ * member removals. A stored Atrium id that is no longer found is a conflict.
+ * The slug is not used to adopt or create a replacement.
  *
  * Resume by re-running. Linked tenants and linked members are skipped, so a
  * second run does not create or update them again.
@@ -48,6 +52,8 @@ export type AtriumBackfillSummary = {
 	already_linked: number;
 	update_profile: number;
 	member_add: number;
+	member_remove: number;
+	member_role_update: number;
 	member_already_linked: number;
 	member_skipped_no_atrium_user: number;
 	member_skipped_inactive: number;
@@ -70,7 +76,7 @@ type OrgOutcome = "create" | "link" | "update" | "already" | "skip" | "conflict"
 const HELP = [
 	"Usage: bun run atrium:backfill [--apply] [--batch-size N] [--delay-ms N] [--rps N] [--org ID] [--after-org ID]",
 	"",
-	"Default is dry-run. It prints planned counts and does not write EnvSync or change Atrium organizations.",
+	"Default is dry-run. It prints planned counts and does not write EnvSync or change Atrium organizations or memberships.",
 	"The management token request is the only POST, and only so the reads can authenticate.",
 	"--apply performs the writes. On production, dry-run first. --apply needs the owner's approval.",
 	`--batch-size   default ${DEFAULT_BATCH_SIZE}, maximum ${MAX_BATCH_SIZE}`,
@@ -186,6 +192,8 @@ function emptySummary(): AtriumBackfillSummary {
 		already_linked: 0,
 		update_profile: 0,
 		member_add: 0,
+		member_remove: 0,
+		member_role_update: 0,
 		member_already_linked: 0,
 		member_skipped_no_atrium_user: 0,
 		member_skipped_inactive: 0,
@@ -201,7 +209,11 @@ function emptySummary(): AtriumBackfillSummary {
 
 function rollup(summary: AtriumBackfillSummary) {
 	summary.creates = summary.create_atrium_org + summary.member_add;
-	summary.updates = summary.link_by_slug + summary.update_profile;
+	summary.updates =
+		summary.link_by_slug +
+		summary.update_profile +
+		summary.member_role_update +
+		summary.member_remove;
 	summary.skips =
 		summary.already_linked +
 		summary.member_already_linked +
@@ -221,6 +233,8 @@ function summaryLine(summary: AtriumBackfillSummary): string {
 		"already_linked",
 		"update_profile",
 		"member_add",
+		"member_remove",
+		"member_role_update",
 		"member_already_linked",
 		"member_skipped_no_atrium_user",
 		"member_skipped_inactive",
@@ -303,7 +317,12 @@ async function applyOrg(plan: AtriumTenantBackfillPlan): Promise<{ outcome: OrgO
 	const result = await ensureAtriumOrgForTenant(plan.orgId);
 	const row = await readOrgLink(plan.orgId);
 	const error = row?.last_error ?? "";
-	if (error.includes("already linked to another tenant")) return { outcome: "conflict", detail: error };
+	if (
+		error.includes("already linked to another tenant") ||
+		error === STORED_ATRIUM_ORG_MISSING
+	) {
+		return { outcome: "conflict", detail: error };
+	}
 	if (result.status === "linked" && !error) {
 		if (plan.action === "create_atrium_org") return { outcome: "create", detail: "" };
 		if (plan.action === "link_by_slug") return { outcome: "link", detail: "" };
@@ -401,6 +420,12 @@ async function handleOrg(
 			if (member.action === "add") {
 				summary.member_add += 1;
 				lines.push(memberLine(orgId, member.authServiceId, "add"));
+			} else if (member.action === "remove") {
+				summary.member_remove += 1;
+				lines.push(memberLine(orgId, member.authServiceId, "remove"));
+			} else if (member.action === "role_update") {
+				summary.member_role_update += 1;
+				lines.push(memberLine(orgId, member.authServiceId, "role_update"));
 			} else {
 				summary.member_already_linked += 1;
 				lines.push(memberLine(orgId, member.authServiceId, "already_linked"));
@@ -432,6 +457,9 @@ async function handleOrg(
 			if (!planned || planned.action === "add") {
 				summary.member_add += 1;
 				lines.push(memberLine(orgId, authServiceId, "add"));
+			} else if (planned.action === "role_update") {
+				summary.member_role_update += 1;
+				lines.push(memberLine(orgId, authServiceId, "role_update"));
 			} else {
 				summary.member_already_linked += 1;
 				lines.push(memberLine(orgId, authServiceId, "already_linked"));
@@ -440,5 +468,18 @@ async function handleOrg(
 		}
 		summary.failures += 1;
 		lines.push(memberLine(orgId, authServiceId, "failure"));
+	}
+
+	for (const member of plan.members) {
+		if (member.action !== "remove") continue;
+		await recordAtriumMemberRemoval(orgId, member.authServiceId);
+		const row = await readMemberLink(orgId, member.authServiceId);
+		if (row?.status === "linked" && row.action === "remove") {
+			summary.member_remove += 1;
+			lines.push(memberLine(orgId, member.authServiceId, "remove"));
+			continue;
+		}
+		summary.failures += 1;
+		lines.push(memberLine(orgId, member.authServiceId, "failure"));
 	}
 }

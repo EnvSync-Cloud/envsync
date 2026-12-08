@@ -6,12 +6,15 @@ import {
 	atriumSlugForEnvSyncOrg,
 	ensureAtriumMemberForTenant,
 	ensureAtriumOrgForTenant,
+	LEGACY_ATRIUM_MEMBER_REMOVE_ERROR,
+	LEGACY_ATRIUM_ORG_DELETE_ERROR,
 	listSelectableAtriumOrgs,
 	recordAtriumMemberRemoval,
 	resolveLinkedEnvSyncOrgId,
 	retireAtriumOrgForTenant,
 	retryAtriumOrgLinks,
 	setAtriumOrgSyncPausedForTests,
+	STORED_ATRIUM_ORG_MISSING,
 } from "@/services/atrium-org-link.service";
 import { OrgService } from "@/services/org.service";
 import { UserService } from "@/services/user.service";
@@ -30,11 +33,16 @@ const membersByOrg = new Map<string, StoredMember[]>();
 const orgPosts: Array<{ name?: string; slug?: string }> = [];
 const orgPatches: Array<{ name?: string; slug?: string }> = [];
 const memberPosts: Array<{ user_id?: string; role?: string }> = [];
+const memberPatches: Array<{ user_id?: string; role?: string }> = [];
+const orgDeletePaths: string[] = [];
+const memberDeletePaths: string[] = [];
 
 let failOrgPostsRemaining = 0;
 let orgPostDescription = "";
 let orgPostStatus = 500;
 let failPatchesRemaining = 0;
+let failDeleteOrgRemaining = 0;
+const failDeleteMemberIds = new Set<string>();
 let deleteOrgStatus = 404;
 let deleteMemberStatus = 404;
 let tokenStatus = 200;
@@ -50,10 +58,15 @@ function resetAtrium() {
 	orgPosts.length = 0;
 	orgPatches.length = 0;
 	memberPosts.length = 0;
+	memberPatches.length = 0;
+	orgDeletePaths.length = 0;
+	memberDeletePaths.length = 0;
 	failOrgPostsRemaining = 0;
 	orgPostDescription = "";
 	orgPostStatus = 500;
 	failPatchesRemaining = 0;
+	failDeleteOrgRemaining = 0;
+	failDeleteMemberIds.clear();
 	deleteOrgStatus = 404;
 	deleteMemberStatus = 404;
 	tokenStatus = 200;
@@ -186,6 +199,14 @@ function atriumResponse(url: string, init?: RequestInit): Response {
 		return Response.json(org);
 	}
 	if (parts.length === 3 && method === "DELETE") {
+		orgDeletePaths.push(parts[2] ?? "");
+		if (failDeleteOrgRemaining > 0) {
+			failDeleteOrgRemaining -= 1;
+			return Response.json(
+				{ error: "server_error", error_description: "delete failed" },
+				{ status: 500 },
+			);
+		}
 		if (!org) return Response.json({ error: "not_found" }, { status: 404 });
 		if (deleteOrgStatus >= 200 && deleteOrgStatus < 300) {
 			orgsById.delete(org.id);
@@ -214,8 +235,36 @@ function atriumResponse(url: string, init?: RequestInit): Response {
 		membersByOrg.set(org.id, listed);
 		return Response.json(member, { status: 201 });
 	}
+	if (parts[3] === "members" && parts.length === 5 && method === "PATCH") {
+		if (!org) return Response.json({ error: "not_found" }, { status: 404 });
+		const body = jsonBody(init);
+		const role = typeof body.role === "string" ? body.role : "";
+		const listed = membersByOrg.get(org.id) ?? [];
+		const member = listed.find(item => item.user_id === parts[4]);
+		if (!member) return Response.json({ error: "not_found" }, { status: 404 });
+		member.role = role;
+		memberPatches.push({ user_id: parts[4], role });
+		return Response.json({ org_id: org.id, user_id: parts[4], role });
+	}
 	if (parts[3] === "members" && parts.length === 5 && method === "DELETE") {
 		deleteMemberCount += 1;
+		memberDeletePaths.push(parts[4] ?? "");
+		if (failDeleteMemberIds.has(parts[4] ?? "")) {
+			failDeleteMemberIds.delete(parts[4] ?? "");
+			return Response.json(
+				{ error: "server_error", error_description: "member delete failed" },
+				{ status: 500 },
+			);
+		}
+		if (!org) return Response.json({ error: "not_found" }, { status: 404 });
+		if (deleteMemberStatus >= 200 && deleteMemberStatus < 300) {
+			const listed = membersByOrg.get(org.id) ?? [];
+			membersByOrg.set(
+				org.id,
+				listed.filter(member => member.user_id !== parts[4]),
+			);
+			return new Response(null, { status: deleteMemberStatus });
+		}
 		return Response.json({ error: "not_found" }, { status: deleteMemberStatus });
 	}
 	return Response.json({ error: "not_found" }, { status: 404 });
@@ -408,39 +457,51 @@ describe.serial("atrium org link", () => {
 		expect((await linkRow(id))?.last_error).toBeNull();
 	});
 
-	test("delete stays pending when Atrium has no delete route, then completes", async () => {
-		const id = await OrgService.createOrg({ name: "Going Away", slug: `gone-${tag()}` });
-		const linked = await linkRow(id);
-		expect(linked?.atrium_org_id).toBeTruthy();
-		await OrgService.deleteOrg(id);
-		const db = await getDB();
-		expect(
-			await db.selectFrom("orgs").select("id").where("id", "=", id).executeTakeFirst(),
-		).toBeUndefined();
-		const pending = await linkRow(id);
-		expect(pending?.status).toBe("delete_pending");
-		expect(pending?.last_error).toBe("Atrium management API has no organization deletion route");
-		expect(pending?.atrium_org_id).toBe(linked?.atrium_org_id);
-		expect(await resolveLinkedEnvSyncOrgId(linked?.atrium_org_id ?? "")).toBeNull();
-
+	test("delete uses the stored Atrium id for 204 and 404", async () => {
+		const gone = await OrgService.createOrg({ name: "Going Away", slug: `gone-${tag()}` });
+		const linked = await linkRow(gone);
+		const atriumId = linked?.atrium_org_id ?? "";
+		expect(atriumId).not.toBe("");
+		const kept = { id: `atr${tag()}`, name: "Kept", slug: orgsById.get(atriumId)?.slug ?? "kept" };
+		slugToId.set(kept.slug, kept.id);
+		orgsById.set(kept.id, kept);
 		deleteOrgStatus = 204;
-		const removed = await retireAtriumOrgForTenant(id);
-		const linkedId = linked?.atrium_org_id ?? null;
+		await OrgService.deleteOrg(gone);
+		const db = await getDB();
+		expect(await db.selectFrom("orgs").select("id").where("id", "=", gone).executeTakeFirst()).toBeUndefined();
+		expect(orgDeletePaths).toEqual([atriumId]);
+		expect((await linkRow(gone))?.status).toBe("deleted");
+		expect((await linkRow(gone))?.atrium_org_id).toBe(atriumId);
+		expect((await linkRow(gone))?.last_error).toBeNull();
+		expect(orgsById.has(atriumId)).toBe(false);
+		expect(orgsById.has(kept.id)).toBe(true);
+		expect(await resolveLinkedEnvSyncOrgId(atriumId)).toBeNull();
+
+		const missing = await OrgService.createOrg({ name: "Already Gone", slug: `miss-${tag()}` });
+		const missingLink = await linkRow(missing);
+		const missingId = missingLink?.atrium_org_id ?? "";
+		orgsById.delete(missingId);
+		deleteOrgStatus = 404;
+		const removed = await retireAtriumOrgForTenant(missing);
 		expect(removed.status).toBe("deleted");
-		expect(removed.atriumOrgId).toBe(linkedId);
-		expect(orgsById.has(linkedId ?? "")).toBe(false);
+		expect(removed.atriumOrgId).toBe(missingId);
+		expect(orgDeletePaths.at(-1)).toBe(missingId);
+		expect((await linkRow(missing))?.last_error).toBeNull();
 	});
 
 	test("a tenant row removed outside deleteOrg still retires the link", async () => {
 		const id = await OrgService.createOrg({ name: "Compensated", slug: `comp-${tag()}` });
+		const atriumId = (await linkRow(id))?.atrium_org_id ?? "";
 		const db = await getDB();
 		await db.deleteFrom("orgs").where("id", "=", id).execute();
+		deleteOrgStatus = 404;
 		const retired = await ensureAtriumOrgForTenant(id);
-		expect(retired.status).toBe("delete_pending");
-		expect(retired.atriumOrgId).toBeTruthy();
+		expect(retired.status).toBe("deleted");
+		expect(retired.atriumOrgId).toBe(atriumId);
+		expect(orgDeletePaths).toEqual([atriumId]);
 	});
 
-	test("member add is idempotent and remove is recorded when Atrium has no route", async () => {
+	test("member add is idempotent, a role change is patched, and removal finishes", async () => {
 		const seed = await seedOrg({ orgName: "Member Org", orgSlug: `members-${tag()}` });
 		const authId = `member-${tag()}`;
 		const created = await UserService.createMembershipForExistingIdentity({
@@ -461,6 +522,7 @@ describe.serial("atrium org link", () => {
 
 		await ensureAtriumMemberForTenant(seed.org.id, authId);
 		expect(postMemberCount).toBe(1);
+		expect(memberPatches).toEqual([]);
 
 		const db = await getDB();
 		await db
@@ -470,25 +532,27 @@ describe.serial("atrium org link", () => {
 			.execute();
 		await ensureAtriumMemberForTenant(seed.org.id, authId);
 		expect(postMemberCount).toBe(1);
+		expect(memberPatches).toEqual([{ user_id: authId, role: "admin" }]);
 		expect((await memberRow(seed.org.id, authId))?.role).toBe("admin");
 		expect(membersByOrg.get((await linkRow(seed.org.id))?.atrium_org_id ?? "")?.[0]?.role).toBe(
-			"member",
+			"admin",
 		);
 
 		await ensureAtriumMemberForTenant(seed.org.id, seed.masterUser.authServiceId);
 		expect((await memberRow(seed.org.id, seed.masterUser.authServiceId))?.role).toBe("admin");
 		expect(memberPosts.at(-1)?.role).toBe("admin");
 
+		deleteMemberStatus = 204;
 		await UserService.deleteUser(created.id);
 		const removed = await memberRow(seed.org.id, authId);
 		expect(removed?.action).toBe("remove");
-		expect(removed?.status).toBe("unsupported");
-		expect(removed?.last_error).toBe("Atrium management API has no member removal route");
+		expect(removed?.status).toBe("linked");
+		expect(removed?.last_error).toBeNull();
 		expect(removed?.next_attempt_at).toBeNull();
-		expect(deleteMemberCount).toBe(1);
-		await retryAtriumOrgLinks(new Date(Date.now() + 60 * 60 * 1000));
-		expect((await memberRow(seed.org.id, authId))?.status).toBe("unsupported");
-		expect(deleteMemberCount).toBe(1);
+		expect(memberDeletePaths).toEqual([authId]);
+		const listed = membersByOrg.get((await linkRow(seed.org.id))?.atrium_org_id ?? "") ?? [];
+		expect(listed.some(member => member.user_id === authId)).toBe(false);
+		expect(listed.some(member => member.user_id === seed.masterUser.authServiceId)).toBe(true);
 	});
 
 	test("member add waits until the Atrium org exists", async () => {
@@ -638,6 +702,235 @@ describe.serial("atrium org link", () => {
 			.execute();
 		expect(await resolveLinkedEnvSyncOrgId(atriumId)).toBe(orgId);
 		expect(await resolveLinkedEnvSyncOrgId(`atr${tag()}`)).toBeNull();
+	});
+
+	test("a member delete 404 is already removed", async () => {
+		const seed = await seedOrg({ orgSlug: `gone-member-${tag()}` });
+		const authId = `gone-${tag()}`;
+		const created = await UserService.createMembershipForExistingIdentity({
+			email: `gone-${tag()}@example.invalid`,
+			full_name: "Gone User",
+			auth_service_id: authId,
+			org_id: seed.org.id,
+			role_id: seed.roles.viewer.id,
+		});
+		deleteMemberStatus = 404;
+		await UserService.deleteUser(created.id);
+		const removed = await memberRow(seed.org.id, authId);
+		expect(removed?.status).toBe("linked");
+		expect(removed?.action).toBe("remove");
+		expect(removed?.last_error).toBeNull();
+		expect(removed?.next_attempt_at).toBeNull();
+		expect(memberDeletePaths).toContain(authId);
+	});
+
+	test("deactivation removes the member and reactivation adds them", async () => {
+		const seed = await seedOrg({ orgSlug: `active-${tag()}` });
+		const authId = `active-${tag()}`;
+		const created = await UserService.createMembershipForExistingIdentity({
+			email: `active-${tag()}@example.invalid`,
+			full_name: "Active User",
+			auth_service_id: authId,
+			org_id: seed.org.id,
+			role_id: seed.roles.viewer.id,
+		});
+		const atriumId = (await linkRow(seed.org.id))?.atrium_org_id ?? "";
+		expect(membersByOrg.get(atriumId)?.some(member => member.user_id === authId)).toBe(true);
+		const db = await getDB();
+		await db.updateTable("users").set({ is_active: false }).where("id", "=", created.id).execute();
+		deleteMemberStatus = 204;
+		const posts = postMemberCount;
+		await ensureAtriumMemberForTenant(seed.org.id, authId);
+		expect(memberDeletePaths).toContain(authId);
+		expect((await memberRow(seed.org.id, authId))?.action).toBe("remove");
+		expect((await memberRow(seed.org.id, authId))?.status).toBe("linked");
+		expect(membersByOrg.get(atriumId)?.some(member => member.user_id === authId)).toBe(false);
+
+		await db.updateTable("users").set({ is_active: true }).where("id", "=", created.id).execute();
+		await ensureAtriumMemberForTenant(seed.org.id, authId);
+		expect(postMemberCount).toBe(posts + 1);
+		expect((await memberRow(seed.org.id, authId))?.action).toBe("add");
+		expect((await memberRow(seed.org.id, authId))?.status).toBe("linked");
+		expect(membersByOrg.get(atriumId)?.some(member => member.user_id === authId)).toBe(true);
+	});
+
+	test("a failed member removal is retried by the worker", async () => {
+		const seed = await seedOrg({ orgSlug: `retry-member-${tag()}` });
+		const authId = `retry-${tag()}`;
+		const created = await UserService.createMembershipForExistingIdentity({
+			email: `retry-${tag()}@example.invalid`,
+			full_name: "Retry User",
+			auth_service_id: authId,
+			org_id: seed.org.id,
+			role_id: seed.roles.developer.id,
+		});
+		deleteMemberStatus = 204;
+		failDeleteMemberIds.add(authId);
+		await UserService.deleteUser(created.id);
+		const failed = await memberRow(seed.org.id, authId);
+		expect(failed?.status).toBe("failed");
+		expect(failed?.action).toBe("remove");
+		expect(failed?.next_attempt_at).toBeTruthy();
+		expect(failed?.last_error ?? "").not.toContain("@");
+		expect(failed?.attempt_count).toBeGreaterThan(0);
+		const attempts = failed?.attempt_count ?? 0;
+		await retryAtriumOrgLinks(new Date());
+		expect((await memberRow(seed.org.id, authId))?.attempt_count).toBe(attempts);
+
+		const later = new Date((failed?.next_attempt_at?.getTime() ?? 0) + 1000);
+		await retryAtriumOrgLinks(later);
+		const done = await memberRow(seed.org.id, authId);
+		expect(done?.status).toBe("linked");
+		expect(done?.action).toBe("remove");
+		expect(done?.last_error).toBeNull();
+		expect(done?.next_attempt_at).toBeNull();
+	});
+
+	test("a 404 for a stored Atrium id is a conflict and does not adopt the slug", async () => {
+		const id = await OrgService.createOrg({ name: "Stored", slug: `stored-${tag()}` });
+		const row = await linkRow(id);
+		const atriumId = row?.atrium_org_id ?? "";
+		expect(atriumId).not.toBe("");
+		const previous = orgsById.get(atriumId);
+		orgsById.delete(atriumId);
+		if (previous) slugToId.delete(previous.slug);
+		const stable = atriumSlugForEnvSyncOrg(id);
+		const otherId = `atr${tag()}`;
+		rememberOrg({ id: otherId, name: "Other Slug Org", slug: stable });
+		const posts = postOrgCount;
+		const patches = orgPatches.length;
+
+		const result = await ensureAtriumOrgForTenant(id);
+		expect(result.status).toBe("failed");
+		expect(result.atriumOrgId).toBe(atriumId);
+		const saved = await linkRow(id);
+		expect(saved?.status).toBe("failed");
+		expect(saved?.atrium_org_id).toBe(atriumId);
+		expect(saved?.last_error).toBe(STORED_ATRIUM_ORG_MISSING);
+		expect(saved?.next_attempt_at).toBeNull();
+		expect(postOrgCount).toBe(posts);
+		expect(orgPatches.length).toBe(patches);
+		expect(orgsById.get(otherId)?.name).toBe("Other Slug Org");
+		expect(await resolveLinkedEnvSyncOrgId(atriumId)).toBeNull();
+
+		await retryAtriumOrgLinks(new Date(0));
+		expect((await linkRow(id))?.atrium_org_id).toBe(atriumId);
+		expect((await linkRow(id))?.status).toBe("failed");
+		expect(orgsById.get(otherId)?.name).toBe("Other Slug Org");
+	});
+
+	test("legacy delete and member rows are picked up by the worker", async () => {
+		const id = await OrgService.createOrg({ name: "Legacy Org", slug: `legacy-${tag()}` });
+		const linked = await linkRow(id);
+		const atriumId = linked?.atrium_org_id ?? "";
+		const db = await getDB();
+		const later = new Date(Date.now() + 24 * 60 * 60 * 1000);
+		await db
+			.updateTable("atrium_org_link")
+			.set({
+				status: "delete_pending",
+				last_error: LEGACY_ATRIUM_ORG_DELETE_ERROR,
+				next_attempt_at: later,
+				updated_at: new Date(0),
+			})
+			.where("org_id", "=", id)
+			.execute();
+		const memberOrg = await OrgService.createOrg({ name: "Legacy Member", slug: `legacy-member-${tag()}` });
+		const memberAtriumId = (await linkRow(memberOrg))?.atrium_org_id ?? "";
+		expect(memberAtriumId).not.toBe("");
+		const authId = `legacy-${tag()}`;
+		const sameOrgMember = `legacy-same-${tag()}`;
+		const earlyId = `early-${tag()}`;
+		const now = new Date();
+		await db
+			.insertInto("atrium_org_member_link")
+			.values([
+				{
+					org_id: memberOrg,
+					auth_service_id: authId,
+					action: "remove",
+					status: "unsupported",
+					role: "member",
+					attempt_count: 1,
+					last_error: LEGACY_ATRIUM_MEMBER_REMOVE_ERROR,
+					last_attempt_at: now,
+					next_attempt_at: later,
+					created_at: now,
+					updated_at: new Date(0),
+				},
+				{
+					org_id: id,
+					auth_service_id: sameOrgMember,
+					action: "remove",
+					status: "unsupported",
+					role: "member",
+					attempt_count: 1,
+					last_error: LEGACY_ATRIUM_MEMBER_REMOVE_ERROR,
+					last_attempt_at: now,
+					next_attempt_at: later,
+					created_at: now,
+					updated_at: new Date(0),
+				},
+			])
+			.execute();
+		await db
+			.insertInto("atrium_org_member_link")
+			.values({
+				org_id: memberOrg,
+				auth_service_id: earlyId,
+				action: "remove",
+				status: "unsupported",
+				role: "member",
+				attempt_count: 0,
+				last_error: "member removal was recorded before an Atrium organization was linked",
+				last_attempt_at: now,
+				next_attempt_at: null,
+				created_at: now,
+				updated_at: new Date(0),
+			})
+			.execute();
+		deleteOrgStatus = 204;
+		deleteMemberStatus = 204;
+		await retryAtriumOrgLinks(new Date());
+		expect(orgDeletePaths).toContain(atriumId);
+		expect((await linkRow(id))?.status).toBe("deleted");
+		expect((await linkRow(id))?.atrium_org_id).toBe(atriumId);
+		expect(memberDeletePaths).toContain(authId);
+		expect(memberDeletePaths).toContain(sameOrgMember);
+		expect(memberDeletePaths).not.toContain(earlyId);
+		const member = await memberRow(memberOrg, authId);
+		expect(member?.status).toBe("linked");
+		expect(member?.action).toBe("remove");
+		expect(member?.last_error).toBeNull();
+		const sameOrg = await memberRow(id, sameOrgMember);
+		expect(sameOrg?.status).toBe("linked");
+		expect(sameOrg?.action).toBe("remove");
+		expect(sameOrg?.last_error).toBeNull();
+		expect((await memberRow(memberOrg, earlyId))?.status).toBe("unsupported");
+
+		const goneId = `gone-${tag()}`;
+		await db
+			.insertInto("atrium_org_member_link")
+			.values({
+				org_id: id,
+				auth_service_id: goneId,
+				action: "remove",
+				status: "unsupported",
+				role: "member",
+				attempt_count: 1,
+				last_error: LEGACY_ATRIUM_MEMBER_REMOVE_ERROR,
+				last_attempt_at: now,
+				next_attempt_at: later,
+				created_at: now,
+				updated_at: new Date(0),
+			})
+			.execute();
+		await retryAtriumOrgLinks(new Date());
+		expect(memberDeletePaths).not.toContain(goneId);
+		const gone = await memberRow(id, goneId);
+		expect(gone?.status).toBe("linked");
+		expect(gone?.action).toBe("remove");
+		expect(gone?.last_error).toBeNull();
 	});
 
 	test("a paused sync does not write a link or call Atrium", async () => {

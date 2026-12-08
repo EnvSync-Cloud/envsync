@@ -6,7 +6,12 @@ let passRunning = false;
 
 const WORKER_INTERVAL_MS = 30_000;
 
-/** Retries pending and failed EnvSync → Atrium org and membership links. */
+/**
+ * Retries pending and failed EnvSync → Atrium org and membership links.
+ * Also retries `delete_pending` rows and member rows left `unsupported`
+ * because an older process had no removal route. Member rows run before
+ * organization deletes in the same pass.
+ */
 export function startAtriumOrgLinkWorker() {
 	if (workerTimer) return;
 	workerTimer = setInterval(() => {

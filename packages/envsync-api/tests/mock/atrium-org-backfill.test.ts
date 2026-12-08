@@ -2,7 +2,7 @@ import { beforeEach, afterEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 
 import { resetAtriumManagementTokenForTests } from "@/helpers/atrium-management";
-import { atriumSlugForEnvSyncOrg } from "@/services/atrium-org-link.service";
+import { atriumSlugForEnvSyncOrg, STORED_ATRIUM_ORG_MISSING } from "@/services/atrium-org-link.service";
 import {
 	parseAtriumBackfillArgs,
 	runAtriumOrgBackfill,
@@ -24,6 +24,7 @@ const slugToId = new Map<string, string>();
 const membersByOrg = new Map<string, StoredMember[]>();
 const callTimes: number[] = [];
 const mutations: string[] = [];
+const reads: string[] = [];
 
 let failOrgPostsRemaining = 0;
 let failMemberPostsRemaining = 0;
@@ -37,6 +38,7 @@ function resetAtrium() {
 	membersByOrg.clear();
 	callTimes.length = 0;
 	mutations.length = 0;
+	reads.length = 0;
 	failOrgPostsRemaining = 0;
 	failMemberPostsRemaining = 0;
 	postOrgCount = 0;
@@ -84,7 +86,10 @@ function findOrg(idOrSlug: string): StoredOrg | null {
 
 function noteCall(method: string, path: string) {
 	callTimes.push(Date.now());
-	if (method === "GET") return;
+	if (method === "GET") {
+		reads.push(path);
+		return;
+	}
 	if (method === "POST" && path === "/oauth/token") return;
 	mutations.push(`${method} ${path}`);
 }
@@ -138,7 +143,11 @@ function atriumResponse(url: string, init?: RequestInit): Response {
 		return Response.json(org);
 	}
 	if (parts.length === 3 && method === "DELETE") {
-		return Response.json({ error: "not_found" }, { status: 404 });
+		if (!org) return Response.json({ error: "not_found" }, { status: 404 });
+		orgsById.delete(org.id);
+		slugToId.delete(org.slug);
+		membersByOrg.delete(org.id);
+		return new Response(null, { status: 204 });
 	}
 	if (parts[3] === "members" && parts.length === 4 && method === "GET") {
 		if (!org) return Response.json({ error: "not_found" }, { status: 404 });
@@ -164,8 +173,25 @@ function atriumResponse(url: string, init?: RequestInit): Response {
 		membersByOrg.set(org.id, listed);
 		return Response.json(member, { status: 201 });
 	}
+	if (parts[3] === "members" && parts.length === 5 && method === "PATCH") {
+		if (!org) return Response.json({ error: "not_found" }, { status: 404 });
+		const body = jsonBody(init);
+		const role = body.role === "admin" || body.role === "member" ? body.role : "";
+		const listed = membersByOrg.get(org.id) ?? [];
+		const member = listed.find(item => item.user_id === parts[4]);
+		if (!member) return Response.json({ error: "not_found" }, { status: 404 });
+		member.role = role;
+		patchCount += 1;
+		return Response.json({ org_id: org.id, user_id: member.user_id, role });
+	}
 	if (parts[3] === "members" && parts.length === 5 && method === "DELETE") {
-		return Response.json({ error: "not_found" }, { status: 404 });
+		if (!org) return Response.json({ error: "not_found" }, { status: 404 });
+		const listed = membersByOrg.get(org.id) ?? [];
+		membersByOrg.set(
+			org.id,
+			listed.filter(member => member.user_id !== parts[4]),
+		);
+		return new Response(null, { status: 204 });
 	}
 	return Response.json({ error: "not_found" }, { status: 404 });
 }
@@ -615,5 +641,148 @@ describe.serial("atrium org backfill", () => {
 			.where("org_id", "=", seed.org.id)
 			.executeTakeFirst();
 		expect(row?.status).toBe("delete_pending");
+	});
+
+	test("a role change is counted and a second apply does not patch again", async () => {
+		const seed = await seedOrg({ orgName: `Role ${tag()}`, orgSlug: `role-${tag()}` });
+		const developer = await seedUser(seed.org.id, seed.roles.developer.id);
+		const first = await run([seed.org.id], { apply: true });
+		expect(first.exitCode).toBe(0);
+		const db = await getDB();
+		await db
+			.updateTable("users")
+			.set({ role_id: seed.roles.master.id })
+			.where("id", "=", developer.id)
+			.execute();
+		const patches = patchCount;
+		const mutationMark = mutations.length;
+		const preview = await run([seed.org.id]);
+		expect(preview.exitCode).toBe(0);
+		expect(summaryOf(preview.lines).member_role_update).toBe(1);
+		expect(summaryOf(preview.lines).updates).toBe(1);
+		expect(summaryOf(preview.lines).member_add).toBe(0);
+		expect(patchCount).toBe(patches);
+		expect(mutations.slice(mutationMark)).toEqual([]);
+
+		const applied = await run([seed.org.id], { apply: true });
+		expect(applied.exitCode).toBe(0);
+		expect(summaryOf(applied.lines).member_role_update).toBe(1);
+		expect(summaryOf(applied.lines).updates).toBe(1);
+		expect(patchCount).toBe(patches + 1);
+		const atriumId =
+			(
+				await db
+					.selectFrom("atrium_org_link")
+					.select("atrium_org_id")
+					.where("org_id", "=", seed.org.id)
+					.executeTakeFirst()
+			)?.atrium_org_id ?? "";
+		expect(membersByOrg.get(atriumId)?.find(member => member.user_id === developer.authServiceId)?.role).toBe(
+			"admin",
+		);
+
+		const quietPatches = patchCount;
+		const quiet = await run([seed.org.id], { apply: true });
+		expect(summaryOf(quiet.lines).member_role_update).toBe(0);
+		expect(summaryOf(quiet.lines).updates).toBe(0);
+		expect(summaryOf(quiet.lines).creates).toBe(0);
+		expect(patchCount).toBe(quietPatches);
+	});
+
+	test("an inactive member listed in Atrium is removed and the next apply is quiet", async () => {
+		const seed = await seedOrg({ orgName: `Inactive ${tag()}`, orgSlug: `inactive-${tag()}` });
+		const developer = await seedUser(seed.org.id, seed.roles.developer.id);
+		const first = await run([seed.org.id], { apply: true });
+		expect(first.exitCode).toBe(0);
+		const db = await getDB();
+		await db.updateTable("users").set({ is_active: false }).where("id", "=", developer.id).execute();
+		const mutationMark = mutations.length;
+		const preview = await run([seed.org.id]);
+		expect(preview.exitCode).toBe(0);
+		expect(summaryOf(preview.lines).member_remove).toBe(1);
+		expect(summaryOf(preview.lines).member_skipped_inactive).toBe(0);
+		expect(summaryOf(preview.lines).updates).toBe(1);
+		expect(mutations.slice(mutationMark).filter(item => item.startsWith("DELETE"))).toEqual([]);
+
+		const applied = await run([seed.org.id], { apply: true });
+		expect(applied.exitCode).toBe(0);
+		expect(summaryOf(applied.lines).member_remove).toBe(1);
+		const atriumId =
+			(
+				await db
+					.selectFrom("atrium_org_link")
+					.select("atrium_org_id")
+					.where("org_id", "=", seed.org.id)
+					.executeTakeFirst()
+			)?.atrium_org_id ?? "";
+		expect(membersByOrg.get(atriumId)?.some(member => member.user_id === developer.authServiceId)).toBe(false);
+		const removed = await db
+			.selectFrom("atrium_org_member_link")
+			.select(["status", "action"])
+			.where("org_id", "=", seed.org.id)
+			.where("auth_service_id", "=", developer.authServiceId)
+			.executeTakeFirst();
+		expect(removed?.status).toBe("linked");
+		expect(removed?.action).toBe("remove");
+
+		const quiet = await run([seed.org.id], { apply: true });
+		expect(summaryOf(quiet.lines).member_remove).toBe(0);
+		expect(summaryOf(quiet.lines).updates).toBe(0);
+		expect(summaryOf(quiet.lines).creates).toBe(0);
+		expect(summaryOf(quiet.lines).member_skipped_inactive).toBe(1);
+	});
+
+	test("a missing stored Atrium id is a conflict and does not adopt the slug", async () => {
+		const seed = await seedOrg({ orgName: `Missing ${tag()}`, orgSlug: `missing-${tag()}` });
+		const missingId = `atr${tag()}`;
+		const otherId = `atr${tag()}`;
+		const stable = atriumSlugForEnvSyncOrg(seed.org.id);
+		rememberOrg({ id: otherId, name: "Slug Owner", slug: stable });
+		const db = await getDB();
+		const now = new Date();
+		await db
+			.insertInto("atrium_org_link")
+			.values({
+				org_id: seed.org.id,
+				atrium_org_id: missingId,
+				status: "linked",
+				attempt_count: 0,
+				last_error: null,
+				last_attempt_at: null,
+				next_attempt_at: null,
+				pushed_name: null,
+				pushed_slug: null,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		const before = await scopedSnapshot([seed.org.id]);
+		const posts = postOrgCount;
+		const mutationMark = mutations.length;
+		reads.length = 0;
+		const preview = await run([seed.org.id]);
+		expect(preview.exitCode).toBe(2);
+		expect(summaryOf(preview.lines).conflicts).toBe(1);
+		expect(summaryOf(preview.lines).creates).toBe(0);
+		expect(summaryOf(preview.lines).failures).toBe(0);
+		expect(await scopedSnapshot([seed.org.id])).toBe(before);
+		expect(postOrgCount).toBe(posts);
+		expect(mutations.slice(mutationMark)).toEqual([]);
+		expect(reads.some(path => path === `/api/orgs/${missingId}`)).toBe(true);
+		expect(reads.some(path => path === `/api/orgs/${stable}`)).toBe(false);
+
+		const applied = await run([seed.org.id], { apply: true });
+		expect(applied.exitCode).toBe(2);
+		expect(summaryOf(applied.lines).conflicts).toBe(1);
+		expect(postOrgCount).toBe(posts);
+		expect(orgsById.get(otherId)?.name).toBe("Slug Owner");
+		const row = await db
+			.selectFrom("atrium_org_link")
+			.select(["status", "last_error", "atrium_org_id"])
+			.where("org_id", "=", seed.org.id)
+			.executeTakeFirst();
+		expect(row?.status).toBe("failed");
+		expect(row?.atrium_org_id).toBe(missingId);
+		expect(row?.last_error).toBe(STORED_ATRIUM_ORG_MISSING);
 	});
 });

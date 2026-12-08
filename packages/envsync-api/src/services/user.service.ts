@@ -285,6 +285,9 @@ export class UserService {
 		if (user.auth_service_id) keysToInvalidate.push(CacheKeys.userByIdp(user.auth_service_id));
 		await invalidateCache(...keysToInvalidate);
 		invalidateSessionToken(id, user.org_id);
+		if (data.role_id && user.auth_service_id) {
+			await ensureAtriumMemberForTenant(user.org_id, user.auth_service_id);
+		}
 	};
 
 	public static deleteUser = async (id: string) => {

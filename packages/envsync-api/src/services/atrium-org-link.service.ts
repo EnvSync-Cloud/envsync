@@ -14,17 +14,34 @@ import type { Selectable } from "kysely";
  *
  * Atrium's organization API accepts name, slug, and logo. It has no metadata
  * field, so the stable external reference is a slug derived from the EnvSync
- * org id. Lookup uses the saved Atrium id first, then that slug, and creates
- * only when both are missing.
+ * org id. That slug is used only when no Atrium id is stored. A stored id
+ * that is not found is a conflict and is not replaced.
  *
- * `POST /api/orgs`, `PATCH /api/orgs/{id}`, and `POST /api/orgs/{id}/members`
- * are supported. There is no organization delete route and no member removal
- * route. Those actions are recorded and retried. A missing route stays in
- * `last_error` and does not roll back the EnvSync change.
+ * Organization delete, member removal, and member role updates call Atrium's
+ * management routes. A failure is stored and retried. It does not roll back
+ * the EnvSync change.
+ *
+ * Lookup uses a saved Atrium id first. A 404 for that id is a conflict: the
+ * slug is not used to adopt or create another organization. Slug lookup and
+ * create run only when no Atrium id is stored.
  *
  * `ensureAtriumOrgForTenant` is the idempotent entry point for the backfill.
  * `planAtriumTenantBackfill` is the read-only preview of that same decision.
  */
+
+/** Rows written before organization delete existed. The worker still selects these. */
+export const LEGACY_ATRIUM_ORG_DELETE_ERROR =
+	"Atrium management API has no organization deletion route";
+
+/** Rows written before member removal existed. The worker still selects these. */
+export const LEGACY_ATRIUM_MEMBER_REMOVE_ERROR =
+	"Atrium management API has no member removal route";
+
+/**
+ * GET of a stored Atrium id returned 404. The id is kept. Slug adopt and
+ * create are not attempted. The worker does not retry this row.
+ */
+export const STORED_ATRIUM_ORG_MISSING = "Stored Atrium organization was not found";
 
 const BACKOFF_BASE_MS = 5_000;
 const BACKOFF_CAP_MS = 15 * 60 * 1000;
@@ -93,10 +110,12 @@ export async function ensureAtriumMemberForTenant(
 	if (syncPaused) return;
 	const userId = directoryUserId(authServiceId);
 	if (!userId) return;
+	let action: "add" | "remove" = "add";
 	try {
-		await syncMember(orgId, userId, "add");
+		if ((await membershipState(orgId, userId)) === "inactive") action = "remove";
+		await syncMember(orgId, userId, action);
 	} catch (error) {
-		await rememberMemberFailure(orgId, userId, "add", error);
+		await rememberMemberFailure(orgId, userId, action, error);
 	}
 }
 
@@ -204,6 +223,31 @@ export async function retryAtriumOrgLinks(
 ): Promise<{ orgs: number; members: number }> {
 	if (syncPaused) return { orgs: 0, members: 0 };
 	const db = await DB.getInstance();
+	// Members run first. An organization delete in the same pass would otherwise
+	// mark the link deleted before the member route is called.
+	const members = await db
+		.selectFrom("atrium_org_member_link")
+		.select(["org_id", "auth_service_id", "action"])
+		.where(eb =>
+			eb.or([
+				eb.and([
+					eb("status", "in", ["pending", "failed"]),
+					eb.or([eb("next_attempt_at", "is", null), eb("next_attempt_at", "<=", now)]),
+				]),
+				eb.and([
+					eb("status", "=", "unsupported"),
+					eb("action", "=", "remove"),
+					eb("last_error", "=", LEGACY_ATRIUM_MEMBER_REMOVE_ERROR),
+				]),
+			]),
+		)
+		.orderBy("updated_at", "asc")
+		.limit(RETRY_BATCH)
+		.execute();
+	for (const row of members) {
+		if (row.action === "remove") await recordAtriumMemberRemoval(row.org_id, row.auth_service_id);
+		else await ensureAtriumMemberForTenant(row.org_id, row.auth_service_id);
+	}
 	const orgs = await db
 		.selectFrom("atrium_org_link")
 		.select(["org_id", "status"])
@@ -212,6 +256,14 @@ export async function retryAtriumOrgLinks(
 				eb.and([
 					eb("status", "in", ["pending", "failed", "delete_pending"]),
 					eb.or([eb("next_attempt_at", "is", null), eb("next_attempt_at", "<=", now)]),
+					eb.or([
+						eb("last_error", "is", null),
+						eb("last_error", "!=", STORED_ATRIUM_ORG_MISSING),
+					]),
+				]),
+				eb.and([
+					eb("status", "=", "delete_pending"),
+					eb("last_error", "=", LEGACY_ATRIUM_ORG_DELETE_ERROR),
 				]),
 				eb.and([
 					eb("status", "=", "linked"),
@@ -226,18 +278,6 @@ export async function retryAtriumOrgLinks(
 	for (const row of orgs) {
 		if (row.status === "delete_pending") await retireAtriumOrgForTenant(row.org_id);
 		else await ensureAtriumOrgForTenant(row.org_id);
-	}
-	const members = await db
-		.selectFrom("atrium_org_member_link")
-		.select(["org_id", "auth_service_id", "action"])
-		.where("status", "in", ["pending", "failed"])
-		.where(eb => eb.or([eb("next_attempt_at", "is", null), eb("next_attempt_at", "<=", now)]))
-		.orderBy("updated_at", "asc")
-		.limit(RETRY_BATCH)
-		.execute();
-	for (const row of members) {
-		if (row.action === "remove") await recordAtriumMemberRemoval(row.org_id, row.auth_service_id);
-		else await ensureAtriumMemberForTenant(row.org_id, row.auth_service_id);
 	}
 	return { orgs: orgs.length, members: members.length };
 }
@@ -256,18 +296,28 @@ async function ensureOrg(orgId: string): Promise<EnsureAtriumOrgResult> {
 		});
 		return readOrgResult(orgId);
 	}
-	const found = row.atrium_org_id
-		? await readAtriumOrg(row.atrium_org_id)
-		: { kind: "missing" as const };
-	if (found.kind === "error") {
-		await markOrg(orgId, {
-			status: row.atrium_org_id ? "linked" : "failed",
-			lastError: found.detail,
-			failed: true,
-		});
-		return readOrgResult(orgId);
+	let atrium: AtriumOrg | null = null;
+	if (row.atrium_org_id) {
+		const found = await readAtriumOrg(row.atrium_org_id);
+		if (found.kind === "error") {
+			await markOrg(orgId, {
+				status: "linked",
+				lastError: found.detail,
+				failed: true,
+			});
+			return readOrgResult(orgId);
+		}
+		if (found.kind === "missing") {
+			await markOrg(orgId, {
+				status: "failed",
+				lastError: STORED_ATRIUM_ORG_MISSING,
+				failed: false,
+				clearNext: true,
+			});
+			return readOrgResult(orgId);
+		}
+		atrium = found.org;
 	}
-	let atrium: AtriumOrg | null = found.kind === "found" ? found.org : null;
 	if (!atrium) {
 		const stable = atriumSlugForEnvSyncOrg(orgId);
 		const bySlug = await readAtriumOrg(stable);
@@ -330,26 +380,16 @@ async function retireOrg(orgId: string): Promise<EnsureAtriumOrgResult> {
 		});
 		return readOrgResult(orgId);
 	}
-	const current = await readAtriumOrg(row.atrium_org_id);
-	if (current.kind === "missing") {
-		await markOrg(orgId, { status: "deleted", lastError: null, failed: false, clearNext: true });
-		return readOrgResult(orgId);
-	}
-	if (current.kind === "error") {
-		await markOrg(orgId, { status: "delete_pending", lastError: current.detail, failed: true });
-		return readOrgResult(orgId);
-	}
 	const removed = await atriumManagementCall("DELETE", orgPath(row.atrium_org_id));
-	if (removed.ok) {
+	// 204 deletes the organization. 404 means that id is already gone.
+	// Both finish the link. The slug is never sent: a freed slug can belong to a new organization.
+	if (removed.ok || removed.status === 404) {
 		await markOrg(orgId, { status: "deleted", lastError: null, failed: false, clearNext: true });
 		return readOrgResult(orgId);
 	}
-	const missingRoute = removed.status === 404 || removed.status === 405;
 	await markOrg(orgId, {
 		status: "delete_pending",
-		lastError: missingRoute
-			? "Atrium management API has no organization deletion route"
-			: removed.detail,
+		lastError: removed.detail,
 		failed: true,
 	});
 	return readOrgResult(orgId);
@@ -384,16 +424,45 @@ async function syncMember(
 			return;
 		}
 		const listed = await atriumManagementCall("GET", `${orgPath(org.atriumOrgId)}/members`);
-		if (listed.ok && memberPresent(listed.body, authServiceId)) {
-			await markMember(orgId, authServiceId, {
-				status: "linked",
-				action: "add",
-				role,
-				lastError: null,
-				failed: false,
-				clearNext: true,
-			});
-			return;
+		if (listed.ok) {
+			const current = listedMember(listed.body, authServiceId);
+			if (current.present && current.role === role) {
+				await markMember(orgId, authServiceId, {
+					status: "linked",
+					action: "add",
+					role,
+					lastError: null,
+					failed: false,
+					clearNext: true,
+				});
+				return;
+			}
+			if (current.present) {
+				const patched = await atriumManagementCall(
+					"PATCH",
+					`${orgPath(org.atriumOrgId)}/members/${encodeURIComponent(authServiceId)}`,
+					{ role },
+				);
+				if (patched.ok) {
+					await markMember(orgId, authServiceId, {
+						status: "linked",
+						action: "add",
+						role,
+						lastError: null,
+						failed: false,
+						clearNext: true,
+					});
+					return;
+				}
+				await markMember(orgId, authServiceId, {
+					status: "failed",
+					action: "add",
+					role,
+					lastError: patched.detail,
+					failed: true,
+				});
+				return;
+			}
 		}
 		const added = await atriumManagementCall("POST", `${orgPath(org.atriumOrgId)}/members`, {
 			user_id: authServiceId,
@@ -411,16 +480,37 @@ async function syncMember(
 			return;
 		}
 		const again = await atriumManagementCall("GET", `${orgPath(org.atriumOrgId)}/members`);
-		if (again.ok && memberPresent(again.body, authServiceId)) {
-			await markMember(orgId, authServiceId, {
-				status: "linked",
-				action: "add",
-				role,
-				lastError: null,
-				failed: false,
-				clearNext: true,
-			});
-			return;
+		if (again.ok) {
+			const current = listedMember(again.body, authServiceId);
+			if (current.present && current.role === role) {
+				await markMember(orgId, authServiceId, {
+					status: "linked",
+					action: "add",
+					role,
+					lastError: null,
+					failed: false,
+					clearNext: true,
+				});
+				return;
+			}
+			if (current.present) {
+				const patched = await atriumManagementCall(
+					"PATCH",
+					`${orgPath(org.atriumOrgId)}/members/${encodeURIComponent(authServiceId)}`,
+					{ role },
+				);
+				if (patched.ok) {
+					await markMember(orgId, authServiceId, {
+						status: "linked",
+						action: "add",
+						role,
+						lastError: null,
+						failed: false,
+						clearNext: true,
+					});
+					return;
+				}
+			}
 		}
 		await markMember(orgId, authServiceId, {
 			status: "failed",
@@ -434,7 +524,7 @@ async function syncMember(
 
 	await ensureMemberRow(orgId, authServiceId, "remove", "member");
 	const link = await loadLink(orgId);
-	if (!link?.atrium_org_id || link.status === "deleted") {
+	if (!link?.atrium_org_id) {
 		await markMember(orgId, authServiceId, {
 			status: "unsupported",
 			action: "remove",
@@ -444,11 +534,8 @@ async function syncMember(
 		});
 		return;
 	}
-	const removed = await atriumManagementCall(
-		"DELETE",
-		`${orgPath(link.atrium_org_id)}/members/${encodeURIComponent(authServiceId)}`,
-	);
-	if (removed.ok) {
+	if (link.status === "deleted") {
+		// The organization delete already finished. Membership went with that id.
 		await markMember(orgId, authServiceId, {
 			status: "linked",
 			action: "remove",
@@ -458,11 +545,18 @@ async function syncMember(
 		});
 		return;
 	}
-	if (removed.status === 404 || removed.status === 405) {
+	const removed = await atriumManagementCall(
+		"DELETE",
+		`${orgPath(link.atrium_org_id)}/members/${encodeURIComponent(authServiceId)}`,
+	);
+	// 204 removes the member. Atrium also returns 204 when that user is not a member.
+	// 404 means the organization id was not found. The membership is already gone,
+	// so the row is done. This does not adopt or create an organization.
+	if (removed.ok || removed.status === 404) {
 		await markMember(orgId, authServiceId, {
-			status: "unsupported",
+			status: "linked",
 			action: "remove",
-			lastError: "Atrium management API has no member removal route",
+			lastError: null,
 			failed: false,
 			clearNext: true,
 		});
@@ -663,6 +757,23 @@ async function rememberOrgFailure(
 	}
 }
 
+/** Active wins when the same directory user has more than one row in the tenant. */
+async function membershipState(
+	orgId: string,
+	authServiceId: string,
+): Promise<"active" | "inactive" | "missing"> {
+	const db = await DB.getInstance();
+	const rows = await db
+		.selectFrom("users")
+		.select(["is_active"])
+		.where("org_id", "=", orgId)
+		.where("auth_service_id", "=", authServiceId)
+		.execute();
+	if (rows.length === 0) return "missing";
+	if (rows.some(row => row.is_active === true)) return "active";
+	return "inactive";
+}
+
 async function memberRole(
 	orgId: string,
 	authServiceId: string,
@@ -786,11 +897,22 @@ async function rememberMemberFailure(
 }
 
 function memberPresent(body: unknown, authServiceId: string): boolean {
-	if (!Array.isArray(body)) return false;
-	return body.some(item => {
-		if (!item || typeof item !== "object") return false;
-		return (item as { user_id?: unknown }).user_id === authServiceId;
-	});
+	return listedMember(body, authServiceId).present;
+}
+
+function listedMember(
+	body: unknown,
+	authServiceId: string,
+): { present: false } | { present: true; role: "admin" | "member" | null } {
+	if (!Array.isArray(body)) return { present: false };
+	for (const item of body) {
+		if (!item || typeof item !== "object") continue;
+		const record = item as { user_id?: unknown; role?: unknown };
+		if (record.user_id !== authServiceId) continue;
+		const role = record.role === "admin" || record.role === "member" ? record.role : null;
+		return { present: true, role };
+	}
+	return { present: false };
 }
 
 function readOrgBody(body: unknown): AtriumOrg | null {
@@ -868,7 +990,12 @@ export type AtriumBackfillOrgAction =
 	| "conflict"
 	| "failure";
 
-export type AtriumBackfillMemberAction = "add" | "already_linked" | "sync_local";
+export type AtriumBackfillMemberAction =
+	| "add"
+	| "already_linked"
+	| "sync_local"
+	| "remove"
+	| "role_update";
 
 export type AtriumTenantBackfillPlan = {
 	orgId: string;
@@ -905,7 +1032,10 @@ export async function planAtriumTenantBackfill(orgId: string): Promise<AtriumTen
 	if (row?.atrium_org_id) {
 		const found = await readAtriumOrg(row.atrium_org_id);
 		if (found.kind === "error") return blockedPlan(orgId, "failure", found.detail, people);
-		if (found.kind === "found") atrium = found.org;
+		if (found.kind === "missing") {
+			return blockedPlan(orgId, "conflict", STORED_ATRIUM_ORG_MISSING, people);
+		}
+		atrium = found.org;
 	}
 	if (!atrium) {
 		const bySlug = await readAtriumOrg(atriumSlugForEnvSyncOrg(orgId));
@@ -951,16 +1081,33 @@ export async function planAtriumTenantBackfill(orgId: string): Promise<AtriumTen
 		};
 	}
 	const local = await loadMemberLinkStates(orgId);
+	const members: AtriumTenantBackfillPlan["members"] = [];
+	for (const authServiceId of people.activeIds) {
+		members.push({
+			authServiceId,
+			action: classifyBackfillMember(
+				authServiceId,
+				people.roles.get(authServiceId) ?? "member",
+				listed.body,
+				local,
+			),
+		});
+	}
+	let inactive = 0;
+	for (const authServiceId of people.inactiveIds) {
+		if (shouldRemoveBackfillMember(authServiceId, listed.body, local)) {
+			members.push({ authServiceId, action: "remove" });
+			continue;
+		}
+		inactive += 1;
+	}
 	return {
 		orgId,
 		action,
 		detail: "",
 		activeAuthServiceIds: people.activeIds,
-		memberSkips: { noAtriumUser: people.noAtriumUser, inactive: people.inactive, orgBlocked: 0 },
-		members: people.activeIds.map(authServiceId => ({
-			authServiceId,
-			action: classifyBackfillMember(authServiceId, listed.body, local),
-		})),
+		memberSkips: { noAtriumUser: people.noAtriumUser, inactive, orgBlocked: 0 },
+		members,
 		memberFailure: null,
 	};
 }
@@ -1010,16 +1157,28 @@ function atriumProfileMatches(org: OrgProfile, atrium: AtriumOrg): boolean {
 	return atriumName(org.name) === atrium.name && displaySlug(org.slug, atrium.slug) === atrium.slug;
 }
 
-type BackfillPeople = { noAtriumUser: number; inactive: number; activeIds: string[] };
+type BackfillPeople = {
+	noAtriumUser: number;
+	inactive: number;
+	inactiveIds: string[];
+	activeIds: string[];
+	roles: Map<string, "admin" | "member">;
+};
 
 async function loadBackfillPeople(orgId: string): Promise<BackfillPeople> {
 	const db = await DB.getInstance();
 	const rows = await db
 		.selectFrom("users")
-		.select(["auth_service_id", "is_active"])
-		.where("org_id", "=", orgId)
+		.leftJoin("org_role", "org_role.id", "users.role_id")
+		.select([
+			"users.auth_service_id as auth_service_id",
+			"users.is_active as is_active",
+			"org_role.is_admin as is_admin",
+			"org_role.is_master as is_master",
+		])
+		.where("users.org_id", "=", orgId)
 		.execute();
-	const active = new Map<string, boolean>();
+	const byId = new Map<string, { active: boolean; role: "admin" | "member" }>();
 	let noAtriumUser = 0;
 	for (const row of rows) {
 		const stored = row.auth_service_id ?? "";
@@ -1028,17 +1187,28 @@ async function loadBackfillPeople(orgId: string): Promise<BackfillPeople> {
 			noAtriumUser += 1;
 			continue;
 		}
-		if (row.is_active === true) active.set(id, true);
-		else if (!active.has(id)) active.set(id, false);
+		const role: "admin" | "member" = row.is_admin || row.is_master ? "admin" : "member";
+		const current = byId.get(id);
+		if (row.is_active === true) {
+			const nextRole =
+				current?.active && (current.role === "admin" || role === "admin") ? "admin" : role;
+			byId.set(id, { active: true, role: current?.active ? nextRole : role });
+			continue;
+		}
+		if (!current) byId.set(id, { active: false, role });
 	}
 	const activeIds: string[] = [];
-	let inactive = 0;
-	for (const [id, isActive] of active) {
-		if (isActive) activeIds.push(id);
-		else inactive += 1;
+	const inactiveIds: string[] = [];
+	const roles = new Map<string, "admin" | "member">();
+	for (const [id, state] of byId) {
+		if (state.active) {
+			activeIds.push(id);
+			roles.set(id, state.role);
+		} else inactiveIds.push(id);
 	}
 	activeIds.sort();
-	return { noAtriumUser, inactive, activeIds };
+	inactiveIds.sort();
+	return { noAtriumUser, inactive: inactiveIds.length, inactiveIds, activeIds, roles };
 }
 
 async function atriumOrgOwner(atriumOrgId: string): Promise<string | null> {
@@ -1063,11 +1233,24 @@ async function loadMemberLinkStates(orgId: string) {
 
 function classifyBackfillMember(
 	authServiceId: string,
+	desired: "admin" | "member",
 	body: unknown,
 	local: Map<string, { status: string; action: string }>,
 ): AtriumBackfillMemberAction {
+	const listed = listedMember(body, authServiceId);
+	if (!listed.present) return "add";
+	if (listed.role !== desired) return "role_update";
 	const row = local.get(authServiceId);
-	if (!memberPresent(body, authServiceId)) return "add";
 	if (row?.status === "linked" && row.action === "add") return "already_linked";
 	return "sync_local";
+}
+
+function shouldRemoveBackfillMember(
+	authServiceId: string,
+	body: unknown,
+	local: Map<string, { status: string; action: string }>,
+): boolean {
+	if (memberPresent(body, authServiceId)) return true;
+	const row = local.get(authServiceId);
+	return row?.status === "linked" && row.action === "add";
 }
