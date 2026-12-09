@@ -1297,6 +1297,11 @@ async function main() {
 	const agentList = agentToken ? await mcpCall("/", agentToken, rpc("tools/list")) : null;
 	const agentListMcp = agentToken ? await mcpCall("/mcp", agentToken, rpc("tools/list")) : null;
 	const agentInit = agentToken ? await mcpCall("/", agentToken, rpc("initialize")) : null;
+	const agentInitResult = agentInit?.json?.result;
+	const agentInitVersion =
+		agentInitResult && typeof agentInitResult === "object" && "protocolVersion" in agentInitResult
+			? agentInitResult.protocolVersion
+			: undefined;
 	const agentCheck = agentToken ? await mcpCall("/", agentToken, toolCall("check_access")) : null;
 	const agentVault = agentToken ? await mcpCall("/", agentToken, toolCall("token_vault_list")) : null;
 	const alias = agentToken ? await mcpCall("/token_vault", agentToken, rpc("tools/list")) : null;
@@ -1311,8 +1316,8 @@ async function main() {
 			agentListMcp?.status === 200 &&
 			agentNames.includes("list_projects") &&
 			!agentNames.includes("token_vault_list") &&
-			agentInit?.status === 404 &&
-			agentInit.json?.code === "MCP_METHOD" &&
+			agentInit?.status === 200 &&
+			agentInitVersion === "2025-11-25" &&
 			agentCheck?.status === 200 &&
 			agentVault?.status === 403 &&
 			wwwFlags(agentVault?.www ?? "").insufficient &&

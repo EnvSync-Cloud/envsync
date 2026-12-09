@@ -3,9 +3,12 @@ import { Hono } from "hono";
 import { McpController } from "@/controllers/mcp.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
+import { mcpTransportMethodNotAllowed } from "@/services/mcp/streamable-http";
 
 const app = new Hono();
 
+app.get("/", () => mcpTransportMethodNotAllowed());
+app.delete("/", () => mcpTransportMethodNotAllowed());
 app.post("/oauth/register", McpController.register);
 app.post("/oauth/token", McpController.token);
 app.post("/oauth/execute", McpController.execute);

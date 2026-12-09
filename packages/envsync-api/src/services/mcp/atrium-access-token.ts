@@ -10,9 +10,8 @@ import {
 import infoLogs, { LogTypes } from "@/libs/logger";
 import {
 	discoveryConfigFromEnv,
-	mcpResourceIdentifier,
+	mcpResourceAudiences,
 	normalizeIssuer,
-	resourceById,
 } from "@/services/mcp/oauth-discovery";
 import { config } from "@/utils/env";
 
@@ -140,10 +139,13 @@ export function atriumMcpIssuer(): string {
 	return normalizeIssuer(config.ATRIUM_ISSUER);
 }
 
+/** Canonical MCP resource, then the `/mcp` alias when the canonical path is `/`. */
+export function atriumMcpAudiences(): string[] {
+	return mcpResourceAudiences(discoveryConfigFromEnv());
+}
+
 export function atriumMcpAudience(): string {
-	const cfg = discoveryConfigFromEnv();
-	const resource = resourceById(cfg, "mcp");
-	return mcpResourceIdentifier(cfg, resource.path);
+	return atriumMcpAudiences()[0] ?? "";
 }
 
 export function atriumMcpJwksUrl(): string {
@@ -338,7 +340,7 @@ export async function verifyAtriumMcpAccessToken(token: string): Promise<AtriumM
 
 		const { payload } = await jwtVerify(token, createLocalJWKSet(jwks), {
 			issuer: atriumMcpIssuer(),
-			audience: atriumMcpAudience(),
+			audience: atriumMcpAudiences(),
 			algorithms: [header.alg],
 			clockTolerance: 0,
 			currentDate: new Date(hooks.now()),

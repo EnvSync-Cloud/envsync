@@ -1211,7 +1211,7 @@ describe.serial("token vault", () => {
 		const started = await mcp(consentedOff, { jsonrpc: "2.0", id: "init", method: "initialize" });
 		const startedBody = await readBody(started);
 		expect(started.status).toBe(200);
-		expect(startedBody.result.protocolVersion).toBe("2024-11-05");
+		expect(startedBody.result.protocolVersion).toBe("2025-11-25");
 
 		await withRequireScope("on", async () => {
 			expect(await toolNames(legacy)).toEqual([]);

@@ -4,6 +4,7 @@ import { decodeJwt } from "jose";
 import { confirmationThumbprint, readUnverifiedClientId } from "@/helpers/dpop";
 import { ForbiddenError, ValidationError } from "@/libs/errors";
 import { tokenVaultScopeDenied } from "@/services/mcp/oauth-discovery";
+import { isJsonRpcNotification } from "@/services/mcp/streamable-http";
 import { handleTokenVaultMcp } from "@/services/token-vault.mcp";
 import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
 
@@ -170,6 +171,9 @@ export class TokenVaultController {
 		const body = readObject(await c.req.json().catch(() => null));
 		if (!body || typeof body.method !== "string") {
 			throw new ValidationError("A method is required.", "VALIDATION_ERROR");
+		}
+		if (body.jsonrpc === "2.0" && isJsonRpcNotification(body)) {
+			return c.newResponse(null, 202);
 		}
 		try {
 			const result = await handleTokenVaultMcp(caller, body);

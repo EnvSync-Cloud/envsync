@@ -4,14 +4,48 @@ import { stageMcpChange } from "@/services/mcp/mcp-stage.service";
 import { getSecretRef, listProjectRefs, listSecretRefs } from "@/services/mcp/mcp-read.service";
 import { pendingCheckAccessText, publishMcpResult } from "@/services/mcp/redaction";
 
-export const MCP_TOOL_NAMES = [
-	"check_access",
-	"list_projects",
-	"list_secrets",
-	"get_secret",
-	"create_secret",
-	"list_agent_access",
-] as const;
+const stringProp = { type: "string" };
+
+function mcpTool(
+	name: string,
+	description: string,
+	properties: Record<string, { type: string }>,
+	required: string[] = [],
+) {
+	const inputSchema: {
+		type: "object";
+		properties: Record<string, { type: string }>;
+		required?: string[];
+	} = { type: "object", properties };
+	if (required.length > 0) inputSchema.required = required;
+	return { name, description, inputSchema };
+}
+
+export const MCP_TOOLS = [
+	mcpTool("check_access", "Report whether this agent is approved for the organization.", {}),
+	mcpTool("list_projects", "List projects in the organization.", {}),
+	mcpTool(
+		"list_secrets",
+		"List secret names for a project environment.",
+		{ app_id: stringProp, env_type_id: stringProp },
+		["app_id", "env_type_id"],
+	),
+	mcpTool(
+		"get_secret",
+		"Read one secret value.",
+		{ app_id: stringProp, env_type_id: stringProp, key: stringProp },
+		["app_id", "env_type_id", "key"],
+	),
+	mcpTool(
+		"create_secret",
+		"Stage a new secret for approval.",
+		{ app_id: stringProp, env_type_id: stringProp, key: stringProp, value: stringProp },
+		["app_id", "env_type_id", "key", "value"],
+	),
+	mcpTool("list_agent_access", "List agent access requests for the organization.", {}),
+];
+
+export const MCP_TOOL_NAMES = MCP_TOOLS.map(tool => tool.name);
 
 type ToolResponse = { status: 200 | 400 | 403 | 404; body: unknown };
 
