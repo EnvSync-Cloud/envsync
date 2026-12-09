@@ -421,6 +421,9 @@ describe("mcp exposure", () => {
 			const check = await callTool(token, "check_access");
 			expect(check.status).toBe(403);
 			expect((await check.json()).code).toBe("AGENT_REVOKED");
+			const noted = await rpc(token, "notifications/initialized");
+			expect(noted.status).toBe(403);
+			expect((await noted.json()).code).toBe("AGENT_REVOKED");
 		}
 		const reissued = await issue(first.client_id, first.client_secret);
 		expect(reissued.status).toBe(403);

@@ -71,6 +71,48 @@ describe.serial("mcp root host", () => {
 		expect(health.status).not.toBe(401);
 	});
 
+	test("GET and DELETE on MCP transports are 405 and do not replace health or discovery", async () => {
+		const app = await createMcpApp();
+		for (const pathName of ["/", "/mcp", "/token_vault", "/token_vault/mcp"]) {
+			for (const method of ["GET", "DELETE"] as const) {
+				const response = await app.request(`http://mcp.envsync.cloud${pathName}`, { method });
+				expect(response.status).toBe(405);
+				expect(response.headers.get("Allow")).toBe("POST");
+				expect(response.headers.get("content-type") ?? "").toContain("text/plain");
+			}
+		}
+
+		const health = await app.request("http://mcp.envsync.cloud/health");
+		expect(health.status).not.toBe(405);
+		expect((await health.json()).surface).toBe("mcp");
+		const discovery = await app.request("http://mcp.envsync.cloud/.well-known/oauth-protected-resource");
+		expect(discovery.status).not.toBe(405);
+		const oauth = await app.request("http://mcp.envsync.cloud/oauth/client");
+		expect(oauth.status).not.toBe(405);
+		const agentAccess = await app.request("http://mcp.envsync.cloud/agent-access");
+		expect(agentAccess.status).not.toBe(405);
+		expect((await app.request("http://mcp.envsync.cloud/token_vault/settings")).status).toBe(404);
+		expect((await app.request("http://mcp.envsync.cloud/api/mcp")).status).toBe(404);
+		expect((await app.request("http://mcp.envsync.cloud/api/token_vault/mcp")).status).toBe(404);
+
+		const preflight = await app.request("http://mcp.envsync.cloud/mcp", {
+			method: "OPTIONS",
+			headers: { Origin: "http://127.0.0.1:6274" },
+		});
+		expect(preflight.status).toBe(204);
+
+		const { app: api } = await import("@/app");
+		for (const pathName of ["/api/mcp", "/api/token_vault/mcp"]) {
+			for (const method of ["GET", "DELETE"] as const) {
+				const response = await api.request(`http://api.lvh.me${pathName}`, { method });
+				expect(response.status).toBe(405);
+				expect(response.headers.get("Allow")).toBe("POST");
+			}
+		}
+		expect((await api.request("http://api.lvh.me/health")).status).not.toBe(405);
+		expect((await api.request("http://api.lvh.me/api/token_vault/settings")).status).not.toBe(405);
+	});
+
 	test("API host keeps alias paths and does not serve MCP at /", async () => {
 		const { app } = await import("@/app");
 		const main = await postJson(app, "http://api.lvh.me/api/mcp");
@@ -155,13 +197,21 @@ describe.serial("mcp root host", () => {
 			);
 			expect(legacyMeta.status).toBe(404);
 
-			for (const pathName of ["/", "/mcp"]) {
+			const aliasMeta = await app.request(
+				"https://mcp.example.test/.well-known/oauth-protected-resource/mcp",
+			);
+			expect(aliasMeta.status).toBe(200);
+			expect((await aliasMeta.json()).resource).toBe("https://mcp.example.test/mcp");
+
+			for (const pathName of ["/", "/mcp"] as const) {
 				const res = await postJson(app, `https://mcp.example.test${pathName}`);
 				expect(res.status).toBe(401);
 				expect(res.body.code).toBe("AGENT_AUTH_REJECTED");
-				expect(res.wwwAuthenticate ?? "").toContain(
-					'resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource"',
-				);
+				const metadata =
+					pathName === "/mcp"
+						? 'resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource/mcp"'
+						: 'resource_metadata="https://mcp.example.test/.well-known/oauth-protected-resource"';
+				expect(res.wwwAuthenticate ?? "").toContain(metadata);
 			}
 			for (const pathName of ["/token_vault", "/token_vault/mcp"]) {
 				const res = await postJson(app, `https://mcp.example.test${pathName}`);

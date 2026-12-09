@@ -152,6 +152,48 @@ export function resourceForPath(cfg: McpDiscoveryConfig, requestPath: string): M
 	return mcpResources(cfg).find(resource => resource.path === normalized) ?? null;
 }
 
+/**
+ * Protected-resource document for a request path.
+ * When the canonical MCP resource is `/`, `/mcp` is the same server with its
+ * own resource identifier so a client configured at that URL can match it.
+ */
+export function protectedResourceForRequestPath(
+	cfg: McpDiscoveryConfig,
+	requestPath: string,
+): Record<string, unknown> | null {
+	const normalized = normalizeResourcePath(requestPath);
+	const exact = resourceForPath(cfg, normalized);
+	if (exact) return protectedResourceDocument(cfg, exact);
+	const main = resourceById(cfg, "mcp");
+	if (main.path === "/" && normalized === "/mcp") {
+		return protectedResourceDocument(cfg, main, "/mcp");
+	}
+	return null;
+}
+
+/**
+ * Resource path placed in a 401 or insufficient_scope challenge.
+ * `/mcp` uses the alias document only while the canonical resource is `/`.
+ */
+export function challengeResourcePath(
+	cfg: McpDiscoveryConfig,
+	id: McpResourceId,
+	requestPath: string,
+): string {
+	const resource = resourceById(cfg, id);
+	const normalized = normalizeResourcePath(requestPath);
+	if (id === "mcp" && resource.path === "/" && normalized === "/mcp") return "/mcp";
+	return resource.path;
+}
+
+/** Audiences accepted for the main MCP resource, including the `/mcp` alias. */
+export function mcpResourceAudiences(cfg: McpDiscoveryConfig): string[] {
+	const main = resourceById(cfg, "mcp");
+	const audiences = [mcpResourceIdentifier(cfg, main.path)];
+	if (main.path === "/") audiences.push(mcpResourceIdentifier(cfg, "/mcp"));
+	return audiences;
+}
+
 export function mcpResourceIdentifier(cfg: McpDiscoveryConfig, resourcePath: string): string {
 	const origin = mcpPublicOrigin(cfg);
 	const path = normalizeResourcePath(resourcePath);
@@ -173,9 +215,10 @@ export function protectedResourceMetadataUrl(
 export function protectedResourceDocument(
 	cfg: McpDiscoveryConfig,
 	resource: McpResource,
+	identifierPath = resource.path,
 ): Record<string, unknown> {
 	const document: Record<string, unknown> = {
-		resource: mcpResourceIdentifier(cfg, resource.path),
+		resource: mcpResourceIdentifier(cfg, identifierPath),
 		authorization_servers: [normalizeIssuer(cfg.issuer)],
 		bearer_methods_supported: ["header"],
 		resource_name: resource.name,
@@ -217,8 +260,10 @@ export function tokenVaultScopeDenied(c: Context, resourceId: McpResourceId) {
 	let challenge = `Bearer error="insufficient_scope", scope=${quoteAuthParam(TOKEN_VAULT_MCP_SCOPE)}`;
 	try {
 		const cfg = discoveryConfigFromEnv();
-		const resource = resourceById(cfg, resourceId);
-		challenge = insufficientTokenVaultScopeChallenge(protectedResourceMetadataUrl(cfg, resource.path));
+		const identifierPath = challengeResourcePath(cfg, resourceId, c.req.path);
+		challenge = insufficientTokenVaultScopeChallenge(
+			protectedResourceMetadataUrl(cfg, identifierPath),
+		);
 	} catch {
 		// A discovery config problem still returns the scope error.
 	}
@@ -387,11 +432,12 @@ export function mcpUnauthorizedChallenge(id: McpResourceId): MiddlewareHandler {
 		try {
 			const cfg = discoveryConfigFromEnv();
 			const resource = resourceById(cfg, id);
+			const identifierPath = challengeResourcePath(cfg, id, c.req.path);
 			const headers = new Headers(c.res.headers);
 			headers.set(
 				"WWW-Authenticate",
 				wwwAuthenticateChallenge(
-					protectedResourceMetadataUrl(cfg, resource.path),
+					protectedResourceMetadataUrl(cfg, identifierPath),
 					challengeScopes(resource),
 				),
 			);

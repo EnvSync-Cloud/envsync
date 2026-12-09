@@ -39,7 +39,15 @@ type RpcBody = {
 		projects?: Array<{ name?: string }>;
 		protocolVersion?: string;
 		serverInfo?: { name?: string; version?: string };
-		tools?: Array<string | { name?: string }>;
+		tools?: Array<
+			| string
+			| {
+					name?: string;
+					inputSchema?: { type?: string; properties?: Record<string, unknown>; required?: string[] };
+			  }
+		>;
+		resources?: unknown[];
+		prompts?: unknown[];
 	};
 };
 
@@ -381,10 +389,14 @@ function toolText(body: RpcBody | null) {
 	return body?.result?.content?.[0]?.text ?? "";
 }
 
+const ROOT_RESOURCE_METADATA =
+	'resource_metadata="https://mcp.envsync.cloud/.well-known/oauth-protected-resource"';
+const ALIAS_RESOURCE_METADATA =
+	'resource_metadata="https://mcp.envsync.cloud/.well-known/oauth-protected-resource/mcp"';
+
 function expectChallenge(wwwAuthenticate: string | null) {
-	expect(wwwAuthenticate ?? "").toContain(
-		'resource_metadata="https://mcp.envsync.cloud/.well-known/oauth-protected-resource"',
-	);
+	const header = wwwAuthenticate ?? "";
+	expect(header.includes(ROOT_RESOURCE_METADATA) || header.includes(ALIAS_RESOURCE_METADATA)).toBe(true);
 }
 
 function jwksFetchCount(url = jwksUrl) {
@@ -601,6 +613,93 @@ describe.serial("mcp atrium access token", () => {
 		assertTokenNotForwarded(esToken);
 		expect(hits.length).toBeGreaterThan(0);
 		expect(hits.every(hit => !hit.authorization)).toBe(true);
+	});
+
+	test("streamable HTTP handshake echoes a supported protocol and accepts the /mcp audience", async () => {
+		const orgId = randomUUID();
+		const token = await signAccessToken({ claims: { org_id: orgId }, sub: "handshake-user" });
+
+		const echoed = await postMcp("/", token, {
+			jsonrpc: "2.0",
+			id: 2,
+			method: "initialize",
+			params: { protocolVersion: "2025-11-25" },
+		});
+		expect(echoed.status).toBe(200);
+		expect(echoed.json?.result?.protocolVersion).toBe("2025-11-25");
+		expect(echoed.json?.result?.serverInfo).toEqual({ name: "envsync-mcp", version: "1" });
+
+		const modern = await postMcp("/mcp", token, {
+			jsonrpc: "2.0",
+			id: 3,
+			method: "initialize",
+			params: { protocolVersion: "2026-07-28" },
+		});
+		expect(modern.status).toBe(200);
+		expect(modern.json?.result?.protocolVersion).toBe("2025-11-25");
+
+		for (const path of ["/", "/mcp"] as const) {
+			const noted = await postMcp(path, token, {
+				jsonrpc: "2.0",
+				method: "notifications/initialized",
+			});
+			expect(noted.status).toBe(202);
+			expect(noted.json).toBeNull();
+			const notedWithId = await postMcp(path, token, {
+				jsonrpc: "2.0",
+				id: 9,
+				method: "notifications/initialized",
+			});
+			expect(notedWithId.status).toBe(202);
+			expect(notedWithId.json).toBeNull();
+
+			const ping = await postMcp(path, token, { jsonrpc: "2.0", id: 4, method: "ping" });
+			expect(ping.status).toBe(200);
+			expect(ping.json?.result).toEqual({});
+
+			const resources = await postMcp(path, token, { jsonrpc: "2.0", id: 5, method: "resources/list" });
+			expect(resources.status).toBe(200);
+			expect(resources.json?.result).toEqual({ resources: [] });
+
+			const prompts = await postMcp(path, token, { jsonrpc: "2.0", id: 6, method: "prompts/list" });
+			expect(prompts.status).toBe(200);
+			expect(prompts.json?.result).toEqual({ prompts: [] });
+
+			const discovered = await postMcp(path, token, { jsonrpc: "2.0", id: 7, method: "server/discover" });
+			expect(discovered.status).toBe(200);
+			const rpcError = (discovered.json as { error?: { code?: number; message?: string } } | null)?.error;
+			expect(rpcError?.code).toBe(-32601);
+			expect(rpcError?.message).toBe("Method not found");
+
+			const listed = await postMcp(path, token, { jsonrpc: "2.0", id: 8, method: "tools/list" });
+			expect(listed.status).toBe(200);
+			const tools = listed.json?.result?.tools ?? [];
+			expect(tools.length).toBeGreaterThan(0);
+			expect(tools.every(tool => typeof tool !== "string")).toBe(true);
+			const check = tools.find(tool => typeof tool !== "string" && tool.name === "check_access");
+			const secrets = tools.find(tool => typeof tool !== "string" && tool.name === "list_secrets");
+			expect(check && typeof check !== "string" ? check.inputSchema : undefined).toEqual({
+				type: "object",
+				properties: {},
+			});
+			expect(secrets && typeof secrets !== "string" ? secrets.inputSchema : undefined).toEqual({
+				type: "object",
+				properties: { app_id: { type: "string" }, env_type_id: { type: "string" } },
+				required: ["app_id", "env_type_id"],
+			});
+		}
+
+		const aliasToken = await signAccessToken({
+			claims: { org_id: orgId },
+			sub: "alias-audience",
+			audience: `${AUDIENCE}/mcp`,
+		});
+		const aliasInit = await postMcp("/mcp", aliasToken, initializeBody());
+		expect(aliasInit.status).toBe(200);
+		expect(aliasInit.json?.result?.protocolVersion).toBe("2024-11-05");
+		const aliasOnRoot = await postMcp("/", aliasToken, toolBody("check_access"));
+		expect(aliasOnRoot.status).toBe(200);
+		expect(toolText(aliasOnRoot.json)).toBe("authentication successful");
 	});
 
 	test("AC-1 rejects wrong issuer, wrong audience, expired token, nbf, bad signature, none, and HMAC", async () => {
@@ -1047,6 +1146,12 @@ describe.serial("mcp atrium access token", () => {
 		const pendingInit = await postMcp("/", accessToken, initializeBody());
 		expect(pendingInit.status).toBe(403);
 		expect(pendingInit.json?.code).toBe("AGENT_NOT_APPROVED");
+		const pendingNote = await postMcp("/", accessToken, {
+			jsonrpc: "2.0",
+			method: "notifications/initialized",
+		});
+		expect(pendingNote.status).toBe(202);
+		expect(pendingNote.json).toBeNull();
 
 		const approved = await testRequest(`/api/mcp/agent-access/${created.id}/approve`, {
 			method: "POST",
@@ -1071,8 +1176,9 @@ describe.serial("mcp atrium access token", () => {
 			expect(JSON.stringify(listed.json).includes("list_projects")).toBe(true);
 
 			const initialized = await postMcp(path, accessToken, initializeBody());
-			expect(initialized.status).toBe(404);
-			expect(initialized.json?.code).toBe("MCP_METHOD");
+			expect(initialized.status).toBe(200);
+			expect(initialized.json?.result?.protocolVersion).toBe("2024-11-05");
+			expect(initialized.json?.result?.serverInfo).toEqual({ name: "envsync-mcp", version: "1" });
 		}
 
 		const switched = await postMcp("/", accessToken, toolBody("list_projects"), {
@@ -2342,9 +2448,8 @@ describe.serial("mcp atrium access token", () => {
 				const header = denied.wwwAuthenticate ?? "";
 				expect(header).toContain('error="insufficient_scope"');
 				expect(header).toContain('scope="token_vault"');
-				expect(header).toContain(
-					'resource_metadata="https://mcp.envsync.cloud/.well-known/oauth-protected-resource"',
-				);
+				expect(header).toContain(path === "/mcp" ? ALIAS_RESOURCE_METADATA : ROOT_RESOURCE_METADATA);
+				expect(header).not.toContain(path === "/mcp" ? ROOT_RESOURCE_METADATA : ALIAS_RESOURCE_METADATA);
 				expect(denied.expose ?? "").toContain("WWW-Authenticate");
 
 				const shown = await postMcp(path, withScope, { jsonrpc: "2.0", id: 2, method: "tools/list" });

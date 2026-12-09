@@ -9,9 +9,11 @@ import {
 	fallbackAuthorizationServerMetadata,
 	loadAuthorizationServerMetadata,
 	mcpPublicOrigin,
+	mcpResourceAudiences,
 	mcpResourceIdentifier,
 	normalizeIssuer,
 	protectedResourceDocument,
+	protectedResourceForRequestPath,
 	protectedResourceMetadataUrl,
 	resourceById,
 	resourceForPath,
@@ -67,6 +69,11 @@ describe("mcp oauth discovery urls", () => {
 		expect(protectedResourceMetadataUrl(onApi, "/api/token_vault/mcp")).toBe(
 			"https://api.example.test/.well-known/oauth-protected-resource/api/token_vault/mcp",
 		);
+		expect(mcpResourceAudiences(onApi)).toEqual(["https://api.example.test/api/mcp"]);
+		expect(protectedResourceForRequestPath(onApi, "/mcp")).toBeNull();
+		expect(protectedResourceForRequestPath(onApi, "/api/mcp")?.resource).toBe(
+			"https://api.example.test/api/mcp",
+		);
 
 		const onRoot = sampleConfig({
 			publicBaseUrl: "https://mcp.example.test",
@@ -76,6 +83,16 @@ describe("mcp oauth discovery urls", () => {
 		expect(protectedResourceMetadataUrl(onRoot, "/")).toBe(
 			"https://mcp.example.test/.well-known/oauth-protected-resource",
 		);
+		expect(mcpResourceAudiences(onRoot)).toEqual([
+			"https://mcp.example.test",
+			"https://mcp.example.test/mcp",
+		]);
+		expect(protectedResourceForRequestPath(onRoot, "/")?.resource).toBe("https://mcp.example.test");
+		expect(protectedResourceForRequestPath(onRoot, "/mcp")).toMatchObject({
+			resource: "https://mcp.example.test/mcp",
+			resource_name: "EnvSync MCP",
+			scopes_supported: [TOKEN_VAULT_MCP_SCOPE],
+		});
 		expect(
 			JSON.stringify(protectedResourceDocument(onRoot, resourceById(onRoot, "mcp"))),
 		).not.toContain("envsync.cloud");
@@ -154,6 +171,10 @@ describe("mcp oauth discovery routes", () => {
 		const missing = await testRequest("/.well-known/oauth-protected-resource/api/other");
 		expect(missing.status).toBe(404);
 		expect((await missing.json()).code).toBe("OAUTH_RESOURCE_UNKNOWN");
+
+		const bareAlias = await testRequest("/.well-known/oauth-protected-resource/mcp");
+		expect(bareAlias.status).toBe(404);
+		expect((await bareAlias.json()).code).toBe("OAUTH_RESOURCE_UNKNOWN");
 	});
 
 	test("serves the root protected-resource document when MCP is the host root", async () => {
@@ -167,6 +188,15 @@ describe("mcp oauth discovery routes", () => {
 		expect(body.authorization_servers).toEqual([configuredIssuer()]);
 		expect(JSON.stringify(body)).not.toContain("envsync.cloud");
 		expect(JSON.stringify(body)).not.toContain("api.lvh.me");
+
+		const alias = await testRequest("/.well-known/oauth-protected-resource/mcp");
+		expect(alias.status).toBe(200);
+		const aliasBody = await alias.json();
+		expect(aliasBody.resource).toBe("https://mcp.example.test/mcp");
+		expect(aliasBody.authorization_servers).toEqual([configuredIssuer()]);
+		expect(aliasBody.scopes_supported).toEqual([TOKEN_VAULT_MCP_SCOPE]);
+		expect(aliasBody.resource_name).toBe("EnvSync MCP");
+		expect(JSON.stringify(aliasBody)).not.toContain("envsync.cloud");
 
 		const oldPath = await testRequest("/.well-known/oauth-protected-resource/api/mcp");
 		expect(oldPath.status).toBe(404);

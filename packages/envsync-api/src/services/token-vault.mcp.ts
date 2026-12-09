@@ -9,16 +9,58 @@ import {
 	scrubUnknown,
 	tokenVaultScopeAllowsTools,
 } from "./token-vault.contract";
+import { negotiateMcpProtocolVersion } from "./mcp/streamable-http";
 import { TokenVaultService, type TokenVaultCaller } from "./token-vault.service";
 
-const TOKEN_VAULT_TOOLS: Array<{ name: string; description: string }> = [
-	{ name: "token_vault_list", description: "List token vault names and reference ids." },
-	{ name: "token_vault_read", description: "Read a reference or masked stub." },
-	{ name: "token_vault_exec", description: "Inject a reference into a child process." },
+const stringProp = { type: "string" };
+
+export const TOKEN_VAULT_TOOLS: Array<{
+	name: string;
+	description: string;
+	inputSchema: { type: "object"; properties: Record<string, unknown>; required?: string[] };
+}> = [
+	{
+		name: "token_vault_list",
+		description: "List token vault names and reference ids.",
+		inputSchema: {
+			type: "object",
+			properties: { app_id: stringProp, env_type_id: stringProp, session_id: stringProp },
+		},
+	},
+	{
+		name: "token_vault_read",
+		description: "Read a reference or masked stub.",
+		inputSchema: { type: "object", properties: { reference: stringProp }, required: ["reference"] },
+	},
+	{
+		name: "token_vault_exec",
+		description: "Inject a reference into a child process.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				reference: stringProp,
+				command: { type: "array", items: stringProp },
+				env_name: stringProp,
+				stdin: { type: "boolean" },
+			},
+			required: ["reference", "command", "env_name"],
+		},
+	},
 	{
 		name: "token_vault_request_secret",
 		description:
 			"Open a collection. Returns a reference only. Optional app_id and env_type_id select the environment.",
+		inputSchema: {
+			type: "object",
+			properties: {
+				name: stringProp,
+				session_id: stringProp,
+				app_id: stringProp,
+				env_type_id: stringProp,
+				value: {},
+			},
+			required: ["name", "session_id"],
+		},
 	},
 ];
 
@@ -79,11 +121,17 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 
 	if (method === "initialize") {
 		return rpcResult(id, {
-			protocolVersion: "2024-11-05",
+			protocolVersion: negotiateMcpProtocolVersion(
+				params && typeof params.protocolVersion === "string" ? params.protocolVersion : undefined,
+			),
 			serverInfo: { name: "envsync-token-vault", version: "1" },
 			capabilities: { resources: {}, tools: {} },
 		});
 	}
+
+	if (method === "ping") return rpcResult(id, {});
+
+	if (method === "prompts/list") return rpcResult(id, { prompts: [] });
 
 	if (method === "resources/list") {
 		return rpcResult(id, {
@@ -142,7 +190,7 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 		});
 	}
 
-	return rpcResult(id, { isError: true, message: "Unknown token vault method." });
+	return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } };
 }
 
 async function callTool(

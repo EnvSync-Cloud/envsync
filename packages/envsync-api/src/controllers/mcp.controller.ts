@@ -13,14 +13,20 @@ import {
 } from "@/services/mcp/atrium-access-token";
 import { atriumAgentDcrAllows, atriumAgentDcrClientView, readBasicCredentials, registrarMatches } from "@/services/mcp/atrium-dcr";
 import { applyMcpChange } from "@/services/mcp/mcp-apply.service";
-import { callMcpTool, MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
+import { callMcpTool, MCP_TOOLS } from "@/services/mcp/mcp-tool.service";
 import { tokenVaultScopeDenied } from "@/services/mcp/oauth-discovery";
+import {
+	isJsonRpcNotification,
+	jsonRpcMethodNotFound,
+	jsonRpcResult,
+	mcpInitializeResult,
+} from "@/services/mcp/streamable-http";
 import { RoleService } from "@/services/role.service";
 import { TOKEN_VAULT_OAUTH_SCOPE } from "@/services/token-vault.contract";
 import {
 	handleTokenVaultMcp,
 	isTokenVaultToolName,
-	TOKEN_VAULT_TOOL_NAMES,
+	TOKEN_VAULT_TOOLS,
 	tokenVaultCallerForAtriumMember,
 } from "@/services/token-vault.mcp";
 import { TokenVaultService } from "@/services/token-vault.service";
@@ -63,11 +69,11 @@ function requireRegistrar(c: Context) {
  * list stays the main tools. A direct Token Vault tools/call without the
  * scope is HTTP 403 on this streamable HTTP transport.
  */
-async function toolNamesFor(orgId: string, scopes: readonly string[]): Promise<readonly string[]> {
-	if (!scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) return MCP_TOOL_NAMES;
+async function toolsFor(orgId: string, scopes: readonly string[]) {
+	if (!scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) return MCP_TOOLS;
 	const flags = await TokenVaultService.readFlags(orgId);
-	if (!flags.enabled) return MCP_TOOL_NAMES;
-	return [...MCP_TOOL_NAMES, ...TOKEN_VAULT_TOOL_NAMES];
+	if (!flags.enabled) return MCP_TOOLS;
+	return [...MCP_TOOLS, ...TOKEN_VAULT_TOOLS];
 }
 
 async function callTokenVaultTool(
@@ -232,19 +238,34 @@ export class McpController {
 				// Registered-name lookup must not block authentication or tool calls.
 			}
 		}
-		if (atrium?.ok && body.method === "initialize") {
-			return c.json({
-				jsonrpc: "2.0",
-				id,
-				result: {
-					protocolVersion: "2024-11-05",
-					capabilities: { tools: {} },
-					serverInfo: { name: "envsync-mcp", version: "1" },
-				},
-			});
-		}
 		if (agent.approval_status === "revoked") {
 			return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
+		}
+		if (isJsonRpcNotification(body)) {
+			return c.newResponse(null, 202);
+		}
+		if (
+			body.method === "initialize" ||
+			body.method === "ping" ||
+			body.method === "resources/list" ||
+			body.method === "prompts/list" ||
+			body.method === "tools/list"
+		) {
+			if (agent.approval_status !== "approved") {
+				return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
+			}
+		}
+		if (body.method === "initialize") {
+			return c.json(mcpInitializeResult(id, body.params, "envsync-mcp"));
+		}
+		if (body.method === "ping") {
+			return c.json(jsonRpcResult(id, {}));
+		}
+		if (body.method === "resources/list") {
+			return c.json(jsonRpcResult(id, { resources: [] }));
+		}
+		if (body.method === "prompts/list") {
+			return c.json(jsonRpcResult(id, { prompts: [] }));
 		}
 
 		if (body.method === "tools/call") {
@@ -269,10 +290,10 @@ export class McpController {
 			return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
 		}
 		if (body.method === "tools/list") {
-			const tools = await toolNamesFor(agent.org_id, atrium?.ok ? atrium.scopes : []);
-			return c.json({ jsonrpc: "2.0", id, result: { tools } });
+			const tools = await toolsFor(agent.org_id, atrium?.ok ? atrium.scopes : []);
+			return c.json(jsonRpcResult(id, { tools }));
 		}
-		return jsonError(c, 404, "Unknown MCP method", "MCP_METHOD");
+		return c.json(jsonRpcMethodNotFound(id));
 	};
 
 	public static readonly listAgentAccess = async (c: Context) => {
