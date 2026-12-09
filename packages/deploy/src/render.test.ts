@@ -295,6 +295,53 @@ describe("renderStack", () => {
 		expect(stackBase).not.toContain("SENTINEL_ROOT_KEY_DO_NOT_LEAK");
 	});
 
+	test("MCP image follows the active API slot", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		const candidate = {
+			...generated,
+			deployment: {
+				active_slot: "blue" as const,
+				previous_slot: "" as const,
+				maintenance_mode: false,
+				slots: {
+					blue: {
+						api_image: "ghcr.io/envsync-cloud/envsync-api-enterprise:0.27.0-rc.25",
+						release_version: "0.27.0-rc.25",
+						deployed_at: "2026-12-09T00:00:00.000Z",
+					},
+					green: {
+						api_image: "ghcr.io/envsync-cloud/envsync-api-enterprise:0.27.0-rc.26",
+						release_version: "0.27.0-rc.26",
+						deployed_at: "2026-12-09T01:00:00.000Z",
+					},
+				},
+			},
+		};
+		const candidateStack = renderStack(config, runtimeEnv, candidate, "full", paths);
+		const candidateMcp = candidateStack.slice(
+			candidateStack.indexOf("  envsync_mcp:"),
+			candidateStack.indexOf("  envsync_api_blue:"),
+		);
+		expect(candidateMcp).toContain("envsync-api-enterprise:0.27.0-rc.25");
+		expect(candidateMcp).not.toContain("envsync-api-enterprise:0.27.0-rc.26");
+
+		const promoted = {
+			...candidate,
+			deployment: {
+				...candidate.deployment,
+				active_slot: "green" as const,
+				previous_slot: "blue" as const,
+			},
+		};
+		const promotedStack = renderStack(config, runtimeEnv, promoted, "full", paths);
+		const promotedMcp = promotedStack.slice(
+			promotedStack.indexOf("  envsync_mcp:"),
+			promotedStack.indexOf("  envsync_api_blue:"),
+		);
+		expect(promotedMcp).toContain("envsync-api-enterprise:0.27.0-rc.26");
+		expect(promotedMcp).not.toContain("envsync-api-enterprise:0.27.0-rc.25");
+	});
+
 	test("full mode includes web, api, and netutils", () => {
 		const sentinelRoot = generated.secrets.minikms_root_key;
 		const sentinelSession = generated.secrets.minikms_session_signing_key;

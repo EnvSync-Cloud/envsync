@@ -36,6 +36,17 @@ describe("cmdDeploy rolling convergence placement", () => {
 		expect(snapshot).toBeGreaterThan(promoted);
 	});
 
+	test("promotion redeploys the stack so MCP follows the new active slot", () => {
+		const candidate = blockAfter(deploy, "try {");
+		const promote = candidate.indexOf("createPromotedApiDeploymentState(config, candidateState)");
+		const write = candidate.indexOf("writeDeployArtifacts(config, currentState)");
+		const redeploy = candidate.indexOf('deployActiveMcpImage(config, currentState.deployment, "promoted")');
+		const promoted = candidate.indexOf("promoted = true");
+		expect(write).toBeGreaterThan(promote);
+		expect(redeploy).toBeGreaterThan(write);
+		expect(promoted).toBeGreaterThan(redeploy);
+	});
+
 	test("rollback recovery waits before it reports that the previous release was restored", () => {
 		const recovery = blockAfter(deploy, "} catch (error) {");
 		const redeploy = recovery.indexOf("deployRenderedStack(config, \"rollback recovery\")");
