@@ -66,6 +66,7 @@ export const NAV_DOCS: Record<string, string> = {
   organisation: docsUrl("organizationSettings"),
   preferences: docsUrl("organizationSettings"),
   "agent-workspace": docsUrl("encryptionAndKms"),
+  "ai-usage": docsUrl("auditLogging"),
 
   // Project sidebar
   "project-variables": docsUrl("secretsAndVariables"),
@@ -130,6 +131,7 @@ const PATHNAME_DOCS: ReadonlyArray<{ pattern: RegExp; url: string }> = [
   { pattern: /^\/org\/webhooks$/, url: docsUrl("webhooks") },
   { pattern: /^\/org\/preferences$/, url: docsUrl("organizationSettings") },
   { pattern: /^\/org\/agent-workspace$/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/org\/ai-usage$/, url: docsUrl("auditLogging") },
   { pattern: /^\/org$/, url: docsUrl("organizationSettings") },
   { pattern: /^\/gpgkeys$/, url: docsUrl("gpgKeys") },
   { pattern: /^\/settings$/, url: docsUrl("accountSettings") },

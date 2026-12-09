@@ -299,7 +299,7 @@ export class BrokerService {
 			return { status: 403 as const, body: { error: "Session has expired", code: "BROKER_SESSION_EXPIRED" } };
 		}
 
-		const requestedId = typeof input.body.service_id === "string" ? input.body.service_id : "";
+		const requestedId = typeof input.body.service_id === "string" ? input.body.service_id.trim() : "";
 		const providerName = typeof input.body.provider === "string" ? input.body.provider.trim() : "";
 		let serviceQuery = db
 			.selectFrom("broker_service")
@@ -310,13 +310,12 @@ export class BrokerService {
 			.where("broker_service.enabled", "=", true);
 		if (input.kind === "ai") serviceQuery = serviceQuery.where("broker_service.kind", "=", "ai");
 		const services = await serviceQuery.execute();
-		const service = requestedId
-			? services.find(item => item.id === requestedId)
-			: providerName
-				? services.find(item => item.name === providerName || item.id === providerName)
-				: services.length === 1
-					? services[0]
-					: undefined;
+		const needle = requestedId || providerName;
+		const service = needle
+			? services.find(item => item.id === needle || item.name === needle)
+			: services.length === 1
+				? services[0]
+				: undefined;
 		if (!service) {
 			const callId = await logCall(db, {
 				orgId: session.org_id,
@@ -538,15 +537,16 @@ export class BrokerService {
 		}
 	}
 
-	public static async listCalls(orgId: string, limit = 100): Promise<UsageCall[]> {
+	public static async listCalls(orgId: string, limit = 100, kind?: "http" | "ai"): Promise<UsageCall[]> {
 		const db = await DB.getInstance();
-		const rows = await db
+		let query = db
 			.selectFrom("broker_call_log")
 			.selectAll()
 			.where("org_id", "=", orgId)
 			.orderBy("created_at", "desc")
-			.limit(Math.min(Math.max(limit, 1), 200))
-			.execute();
+			.limit(Math.min(Math.max(limit, 1), 200));
+		if (kind) query = query.where("kind", "=", kind);
+		const rows = await query.execute();
 		return rows.map(row => ({
 			id: row.id,
 			session_id: row.session_id,
@@ -568,8 +568,8 @@ export class BrokerService {
 		}));
 	}
 
-	public static async usage(orgId: string) {
-		const calls = await BrokerService.listCalls(orgId, 200);
+	public static async usage(orgId: string, kind?: "http" | "ai") {
+		const calls = await BrokerService.listCalls(orgId, 200, kind);
 		const allowed = calls.filter(call => call.decision === "allowed");
 		const byProvider = new Map<string, UsageCall[]>();
 		for (const call of allowed) {
@@ -595,8 +595,8 @@ export class BrokerService {
 		};
 	}
 
-	public static async sessions(orgId: string) {
-		const calls = await BrokerService.listCalls(orgId, 200);
+	public static async sessions(orgId: string, kind?: "http" | "ai") {
+		const calls = await BrokerService.listCalls(orgId, 200, kind);
 		return groupCallSessions(calls);
 	}
 }

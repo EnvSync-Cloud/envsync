@@ -33,6 +33,7 @@ export const orgChangeRequestsPath = () => "/org/change-requests";
 export const orgAgentAccessPath = () => "/org/agent-access";
 export const orgPreferencesPath = () => "/org/preferences";
 export const orgAgentWorkspacePath = () => "/org/agent-workspace";
+export const orgAiUsagePath = () => "/org/ai-usage";
 export const orgSettingsPath = () => "/org";
 export const orgIntegrationsPath = () => "/organisation/integrations";
 export const orgOidcPath = () => "/organisation/oidc";

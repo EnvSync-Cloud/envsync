@@ -160,6 +160,11 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/broker.route")).default,
 	},
 	{
+		name: "ai",
+		mountPath: "/ai",
+		createRouter: async () => (await import("@/routes/ai.route")).default,
+	},
+	{
 		name: "system",
 		mountPath: "/system",
 		createRouter: async () => (await import("@/routes/system.route")).default,
