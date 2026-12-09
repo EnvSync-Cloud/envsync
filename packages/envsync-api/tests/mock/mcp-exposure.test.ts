@@ -115,6 +115,16 @@ function callTool(token: string, name: string, args: Record<string, unknown> = {
 	return rpc(token, "tools/call", { name, arguments: args });
 }
 
+function toolPayload(body: {
+	result?: { content?: Array<{ type?: string; text?: string }>; structuredContent?: Record<string, unknown> };
+}) {
+	const text = body.result?.content?.[0]?.text ?? "";
+	expect(body.result?.content?.[0]?.type).toBe("text");
+	const parsed = JSON.parse(text) as Record<string, unknown>;
+	expect(body.result?.structuredContent).toEqual(parsed);
+	return parsed;
+}
+
 async function setFlag(token: string, enabled: boolean) {
 	const res = await testRequest("/api/mcp/agent-dcr", {
 		method: "PATCH",
@@ -468,7 +478,7 @@ describe("mcp exposure", () => {
 			value: raw,
 		});
 		expect(staged.status).toBe(200);
-		const changeId = ((await staged.json()) as { result: { change_request_id: string } }).result.change_request_id;
+		const changeId = toolPayload(await staged.json()).change_request_id as string;
 		const applied = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
 			method: "POST",
 			token: seed.masterUser.token,
@@ -482,8 +492,9 @@ describe("mcp exposure", () => {
 		});
 		expect(read.status).toBe(200);
 		const readBody = await read.json();
-		expect(readBody.result.stub).toBe("********");
-		expect(String(readBody.result.reference).startsWith("secret://")).toBe(true);
+		const readPayload = toolPayload(readBody);
+		expect(readPayload.stub).toBe("********");
+		expect(String(readPayload.reference).startsWith("secret://")).toBe(true);
 		expect(JSON.stringify(readBody).includes(raw)).toBe(false);
 		expect((await storedDigest(seed.org.id, app.id, envType.id, "DB_PASSWORD")) === digestOf(raw)).toBe(true);
 
@@ -528,11 +539,12 @@ describe("mcp exposure", () => {
 		});
 		expect(staged.status).toBe(200);
 		const stagedBody = await staged.json();
-		expect(stagedBody.result.status).toBe("pending");
+		const stagedPayload = toolPayload(stagedBody);
+		expect(stagedPayload.status).toBe("pending");
 		expect(JSON.stringify(stagedBody).includes(raw)).toBe(false);
 		expect(await secretCount(seed.org.id)).toBe(0);
 
-		const changeId = stagedBody.result.change_request_id as string;
+		const changeId = stagedPayload.change_request_id as string;
 		const db = await getDB();
 		const pending = await db
 			.selectFrom("mcp_change_request")
@@ -582,6 +594,9 @@ describe("mcp exposure", () => {
 		const raw = generatedValue();
 		clearMcpCallLogs();
 		const published = publishMcpResult({ reference: "secret://example", stub: "********", note: raw }, [raw]);
+		expect(published.content[0]?.type).toBe("text");
+		expect(JSON.parse(published.content[0]?.text ?? "{}")).toEqual(published.structuredContent);
+		expect(published.structuredContent?.note).toBe("********");
 		expect(JSON.stringify(published).includes(raw)).toBe(false);
 		expect(readMcpCallLogs().some(line => line.includes(raw))).toBe(false);
 		expect(JSON.stringify(published).includes("********")).toBe(true);
@@ -600,7 +615,7 @@ describe("mcp exposure", () => {
 			key: "CACHE_SECRET",
 			value: raw,
 		});
-		const changeId = ((await staged.json()) as { result: { change_request_id: string } }).result.change_request_id;
+		const changeId = toolPayload(await staged.json()).change_request_id as string;
 		await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
 			method: "POST",
 			token: seed.masterUser.token,
@@ -615,7 +630,7 @@ describe("mcp exposure", () => {
 		expect(read.status).toBe(200);
 		const body = await read.json();
 		expect(JSON.stringify(body).includes(raw)).toBe(false);
-		expect(body.result.stub).toBe("********");
+		expect(toolPayload(body).stub).toBe("********");
 		expect(readMcpCallLogs().some(line => line.includes(raw))).toBe(false);
 		expect((await storedDigest(seed.org.id, app.id, envType.id, "CACHE_SECRET")) === digestOf(raw)).toBe(true);
 		expect(await AgentClientService.registrationFlag(seed.org.id)).toBe(true);

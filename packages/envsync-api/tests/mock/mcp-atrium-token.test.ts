@@ -35,8 +35,13 @@ type RpcBody = {
 	code?: string;
 	error?: string;
 	result?: {
-		content?: Array<{ text?: string }>;
-		projects?: Array<{ name?: string }>;
+		content?: Array<{ type?: string; text?: string }>;
+		structuredContent?: {
+			projects?: Array<{ name?: string }>;
+			items?: Array<{ name?: string }>;
+			status?: string;
+			change_request_id?: string;
+		};
 		protocolVersion?: string;
 		serverInfo?: { name?: string; version?: string };
 		tools?: Array<
@@ -387,6 +392,15 @@ function toolBody(name: string, args: Record<string, unknown> = {}) {
 
 function toolText(body: RpcBody | null) {
 	return body?.result?.content?.[0]?.text ?? "";
+}
+
+function projectNames(body: RpcBody | null): string[] {
+	const text = body?.result?.content?.[0]?.text;
+	expect(body?.result?.content?.[0]?.type).toBe("text");
+	expect(typeof text).toBe("string");
+	const parsed = JSON.parse(text ?? "") as { projects?: Array<{ name?: string }> };
+	expect(body?.result?.structuredContent).toEqual(parsed);
+	return (parsed.projects ?? []).map(item => item.name ?? "");
 }
 
 const ROOT_RESOURCE_METADATA =
@@ -1078,7 +1092,7 @@ describe.serial("mcp atrium access token", () => {
 
 		const called = await postMcp("/", accessToken, toolBody("list_projects"));
 		expect(called.status).toBe(200);
-		expect((called.json?.result?.projects ?? []).map(item => item.name)).toContain(project.name);
+		expect(projectNames(called.json)).toContain(project.name);
 		expect(jwksFetchCount(refused)).toBe(0);
 
 		const atrium = await signAccessToken({ claims: { org_id: seed.org.id }, sub: "during-agent" });
@@ -1162,7 +1176,7 @@ describe.serial("mcp atrium access token", () => {
 		for (const path of ["/", "/mcp"] as const) {
 			const called = await postMcp(path, accessToken, toolBody("list_projects"));
 			expect(called.status).toBe(200);
-			const names = (called.json?.result?.projects ?? []).map(item => item.name);
+			const names = projectNames(called.json);
 			expect(names).toContain(project.name);
 			expect(names).not.toContain("Other org project");
 			assertBodyOmitsToken(called.json, accessToken);
@@ -1185,7 +1199,7 @@ describe.serial("mcp atrium access token", () => {
 			"X-EnvSync-Org-Id": other.org.id,
 		});
 		expect(switched.status).toBe(200);
-		expect((switched.json?.result?.projects ?? []).map(item => item.name)).toContain(project.name);
+		expect(projectNames(switched.json)).toContain(project.name);
 
 		const apiAlias = await testRequest("/api/mcp", {
 			method: "POST",
@@ -1217,7 +1231,7 @@ describe.serial("mcp atrium access token", () => {
 		for (const path of ["/", "/mcp"] as const) {
 			const listed = await postMcp(path, token, toolBody("list_projects"));
 			expect(listed.status).toBe(200);
-			const names = (listed.json?.result?.projects ?? []).map(item => item.name);
+			const names = projectNames(listed.json);
 			expect(names).toEqual([boundProject.name]);
 			assertBodyOmitsToken(listed.json, token);
 		}
@@ -1253,13 +1267,13 @@ describe.serial("mcp atrium access token", () => {
 			"X-EnvSync-Org-Id": bound.org.id,
 		});
 		expect(sameHeader.status).toBe(200);
-		expect((sameHeader.json?.result?.projects ?? []).map(item => item.name)).toEqual([
+		expect(projectNames(sameHeader.json)).toEqual([
 			boundProject.name,
 		]);
 
 		const stillBound = await postMcp("/", token, toolBody("list_projects"));
 		expect(stillBound.status).toBe(200);
-		expect((stillBound.json?.result?.projects ?? []).map(item => item.name)).toEqual([
+		expect(projectNames(stillBound.json)).toEqual([
 			boundProject.name,
 		]);
 		assertTokenNotForwarded(token);
@@ -1287,12 +1301,12 @@ describe.serial("mcp atrium access token", () => {
 		const tokenA = await signAccessToken({ claims: { org_id: first.org.id }, sub });
 		const listedA = await postMcp("/", tokenA, toolBody("list_projects"));
 		expect(listedA.status).toBe(200);
-		expect((listedA.json?.result?.projects ?? []).map(item => item.name)).toEqual(["Project A"]);
+		expect(projectNames(listedA.json)).toEqual(["Project A"]);
 
 		const tokenB = await signAccessToken({ claims: { org_id: second.org.id }, sub });
 		const listedB = await postMcp("/mcp", tokenB, toolBody("list_projects"));
 		expect(listedB.status).toBe(200);
-		expect((listedB.json?.result?.projects ?? []).map(item => item.name)).toEqual(["Project B"]);
+		expect(projectNames(listedB.json)).toEqual(["Project B"]);
 
 		const switchOnB = await postMcp("/mcp", tokenB, toolBody("list_projects"), {
 			"X-EnvSync-Org-Id": first.org.id,
@@ -1302,7 +1316,7 @@ describe.serial("mcp atrium access token", () => {
 
 		const stillA = await postMcp("/", tokenA, toolBody("list_projects"));
 		expect(stillA.status).toBe(200);
-		expect((stillA.json?.result?.projects ?? []).map(item => item.name)).toEqual(["Project A"]);
+		expect(projectNames(stillA.json)).toEqual(["Project A"]);
 		assertTokenNotForwarded(tokenA);
 		assertTokenNotForwarded(tokenB);
 		assertTokenNotForwarded(both);
@@ -1320,7 +1334,7 @@ describe.serial("mcp atrium access token", () => {
 		});
 		const listed = await postMcp("/", token, toolBody("list_projects"));
 		expect(listed.status).toBe(200);
-		expect((listed.json?.result?.projects ?? []).map(item => item.name)).toEqual(["Claim project"]);
+		expect(projectNames(listed.json)).toEqual(["Claim project"]);
 		const missing = await signAccessToken({
 			claims: { org_id: bound.org.id },
 			sub: "claim-user",
@@ -1400,9 +1414,16 @@ describe.serial("mcp atrium access token", () => {
 		);
 		expect(created.status).toBe(200);
 		const createdBody = created.json as {
-			result?: { change_request_id?: string; status?: string };
+			result?: {
+				content?: Array<{ type?: string; text?: string }>;
+				structuredContent?: { change_request_id?: string; status?: string };
+			};
 		} | null;
-		expect(createdBody?.result?.status).toBe("pending");
+		expect(createdBody?.result?.content?.[0]?.type).toBe("text");
+		expect(JSON.parse(createdBody?.result?.content?.[0]?.text ?? "{}")).toEqual(
+			createdBody?.result?.structuredContent,
+		);
+		expect(createdBody?.result?.structuredContent?.status).toBe("pending");
 		expect(JSON.stringify(createdBody).includes(createValue)).toBe(false);
 
 		const second = await postMcp(
@@ -1417,9 +1438,16 @@ describe.serial("mcp atrium access token", () => {
 		);
 		expect(second.status).toBe(200);
 		const secondBody = second.json as {
-			result?: { change_request_id?: string; status?: string };
+			result?: {
+				content?: Array<{ type?: string; text?: string }>;
+				structuredContent?: { change_request_id?: string; status?: string };
+			};
 		} | null;
-		expect(secondBody?.result?.status).toBe("pending");
+		expect(secondBody?.result?.content?.[0]?.type).toBe("text");
+		expect(JSON.parse(secondBody?.result?.content?.[0]?.text ?? "{}")).toEqual(
+			secondBody?.result?.structuredContent,
+		);
+		expect(secondBody?.result?.structuredContent?.status).toBe("pending");
 		expect(JSON.stringify(secondBody).includes(secondValue)).toBe(false);
 
 		const authors = await db
@@ -2068,7 +2096,17 @@ describe.serial("mcp atrium access token", () => {
 		};
 		const listed = await postMcp("/", token, toolBody("list_agent_access"));
 		expect(listed.status).toBe(200);
-		const mcpItems = (listed.json as { result?: { queue?: string; items?: AccessItem[] } } | null)?.result?.items ?? [];
+		const listedResult = (
+			listed.json as {
+				result?: {
+					content?: Array<{ type?: string; text?: string }>;
+					structuredContent?: { queue?: string; items?: AccessItem[] };
+				};
+			} | null
+		)?.result;
+		expect(listedResult?.content?.[0]?.type).toBe("text");
+		expect(JSON.parse(listedResult?.content?.[0]?.text ?? "{}")).toEqual(listedResult?.structuredContent);
+		const mcpItems = listedResult?.structuredContent?.items ?? [];
 		const admin = await testRequest("/api/mcp/agent-access", { token: bound.masterUser.token });
 		expect(admin.status).toBe(200);
 		const adminBody = (await admin.json()) as { queue?: string; items?: AccessItem[] };
@@ -2212,7 +2250,7 @@ describe.serial("mcp atrium access token", () => {
 		const token = await signAccessToken({ claims: { org_id: atriumOrgId }, sub: "linked-user" });
 		const listed = await postMcp("/mcp", token, toolBody("list_projects"));
 		expect(listed.status).toBe(200);
-		expect((listed.json?.result?.projects ?? []).map(item => item.name)).toEqual([project.name]);
+		expect(projectNames(listed.json)).toEqual([project.name]);
 
 		const header = await postMcp("/mcp", token, toolBody("list_projects"), {
 			"X-EnvSync-Org-Id": other.org.id,
@@ -2225,7 +2263,7 @@ describe.serial("mcp atrium access token", () => {
 			"X-EnvSync-Org-Id": bound.org.id,
 		});
 		expect(same.status).toBe(200);
-		expect((same.json?.result?.projects ?? []).map(item => item.name)).toEqual([project.name]);
+		expect(projectNames(same.json)).toEqual([project.name]);
 	});
 
 	test("an active member can initialize and call tools", async () => {

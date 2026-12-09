@@ -6,10 +6,10 @@ import {
 	TOKEN_VAULT_RESOURCE_TEXT,
 	TOKEN_VAULT_RESOURCE_URI,
 	TOKEN_VAULT_SCOPE_DENIED_MESSAGE,
-	scrubUnknown,
 	tokenVaultScopeAllowsTools,
 } from "./token-vault.contract";
 import { negotiateMcpProtocolVersion } from "./mcp/streamable-http";
+import { publishMcpResult } from "./mcp/redaction";
 import { TokenVaultService, type TokenVaultCaller } from "./token-vault.service";
 
 const stringProp = { type: "string" };
@@ -184,10 +184,7 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 		const name = typeof params.name === "string" ? params.name : "";
 		const args = (params.arguments ?? {}) as Record<string, unknown>;
 		const payload = await callTool(caller, name, args);
-		return rpcResult(id, {
-			content: [{ type: "text", text: JSON.stringify(scrubUnknown(payload, [])) }],
-			isError: false,
-		});
+		return rpcResult(id, publishMcpResult(payload));
 	}
 
 	return { jsonrpc: "2.0", id, error: { code: -32601, message: "Method not found" } };

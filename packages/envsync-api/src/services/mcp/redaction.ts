@@ -77,10 +77,46 @@ function scrub(text: string, secrets: readonly string[]) {
 	return next;
 }
 
-/** Last step before an MCP tool result or its log line leaves the process. */
-export function publishMcpResult<T>(result: T, secrets: readonly string[] = []) {
+export type McpTextContent = { type: "text"; text: string };
+
+/** tools/call success. `content` is required. `structuredContent` repeats a JSON object payload. */
+export type McpToolCallResult = {
+	content: McpTextContent[];
+	structuredContent?: Record<string, unknown>;
+	isError?: boolean;
+};
+
+function isToolCallResult(value: unknown): value is McpToolCallResult {
+	if (!value || typeof value !== "object" || Array.isArray(value)) return false;
+	const content = (value as { content?: unknown }).content;
+	if (!Array.isArray(content) || content.length === 0) return false;
+	return content.every(
+		block =>
+			!!block &&
+			typeof block === "object" &&
+			(block as { type?: unknown }).type === "text" &&
+			typeof (block as { text?: unknown }).text === "string",
+	);
+}
+
+/**
+ * Last step before an MCP tool result or its log line leaves the process.
+ * A payload that is already a content result is left in that shape.
+ * Every other payload is returned as a text content block plus structuredContent.
+ */
+export function publishMcpResult(result: unknown, secrets: readonly string[] = []): McpToolCallResult {
 	const scrubbed = scrub(JSON.stringify(result), secrets);
 	callLogs.push(scrubbed);
 	infoLogs(scrubbed, LogTypes.LOGS, "McpTool");
-	return JSON.parse(scrubbed) as T;
+	const parsed = JSON.parse(scrubbed) as unknown;
+	if (isToolCallResult(parsed)) return parsed;
+	const structuredContent =
+		parsed !== null && typeof parsed === "object" && !Array.isArray(parsed)
+			? (parsed as Record<string, unknown>)
+			: { value: parsed };
+	return {
+		content: [{ type: "text", text: JSON.stringify(structuredContent) }],
+		structuredContent,
+		isError: false,
+	};
 }
