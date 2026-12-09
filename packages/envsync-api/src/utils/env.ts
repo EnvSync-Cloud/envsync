@@ -105,6 +105,8 @@ export const BaseEnvSchema = z.object({
 	ENVSYNC_MAX_ORGS_SUPPORT_OVERRIDE: z.string().optional(),
 	// Operator setup token for self-host org create (Phase 1b). Not an end-user session.
 	ENVSYNC_SETUP_TOKEN: z.string().optional(),
+	// 32-byte AES key (base64 or hex) for broker credentials. Unset generates an install key.
+	ENVSYNC_BROKER_DATA_KEY: z.string().optional(),
 	// Hosted platform/billing token for org feature grants (and later break-glass).
 	ENVSYNC_PLATFORM_ADMIN_TOKEN: z.string().optional(),
 	// Install-level plan for OSS self-host (developer | plus). Hosted uses org_feature_grant.plan.

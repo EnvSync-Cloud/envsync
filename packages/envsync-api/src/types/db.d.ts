@@ -626,6 +626,101 @@ export interface AtriumOrgLink {
 export type AtriumOrgMemberAction = "add" | "remove";
 export type AtriumOrgMemberStatus = "pending" | "linked" | "failed" | "unsupported";
 
+export type BrokerServiceKind = "http" | "ai";
+export type BrokerAuthType = "bearer" | "header" | "basic" | "none";
+export type StepUpSubjectKind = "broker_session" | "mcp_agent";
+export type BrokerCallDecision = "allowed" | "denied";
+
+export interface BrokerInstallKey {
+	id: ColumnType<string>;
+	key_b64: ColumnType<string>;
+	created_at: ColumnType<Date>;
+}
+
+export interface BrokerServiceRow {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	name: ColumnType<string>;
+	kind: ColumnType<BrokerServiceKind>;
+	base_url: ColumnType<string>;
+	auth_type: ColumnType<BrokerAuthType>;
+	header_name: ColumnType<string | null>;
+	header_prefix: ColumnType<string | null>;
+	sealed_credential: ColumnType<string | null>;
+	credential_hint: ColumnType<string | null>;
+	path_prefix: ColumnType<string>;
+	allowed_methods: ColumnType<string>;
+	allowed_models: ColumnType<string>;
+	price_in_per_million: ColumnType<string>;
+	price_out_per_million: ColumnType<string>;
+	auth_group: ColumnType<string>;
+	step_up_required: ColumnType<boolean>;
+	enabled: ColumnType<boolean>;
+	created_by: ColumnType<string>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export interface BrokerBundle {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	name: ColumnType<string>;
+	created_by: ColumnType<string>;
+	created_at: ColumnType<Date>;
+}
+
+export interface BrokerBundleService {
+	bundle_id: ColumnType<string>;
+	service_id: ColumnType<string>;
+}
+
+export interface BrokerSessionRow {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	bundle_id: ColumnType<string>;
+	token_hash: ColumnType<string>;
+	label: ColumnType<string>;
+	subject_user_id: ColumnType<string | null>;
+	subject_agent_id: ColumnType<string | null>;
+	expires_at: ColumnType<Date>;
+	step_up_until: ColumnType<Date | null>;
+	revoked_at: ColumnType<Date | null>;
+	created_at: ColumnType<Date>;
+}
+
+export interface StepUpGrant {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	token_hash: ColumnType<string>;
+	subject_kind: ColumnType<StepUpSubjectKind>;
+	subject_id: ColumnType<string>;
+	expires_at: ColumnType<Date>;
+	created_by: ColumnType<string>;
+	created_at: ColumnType<Date>;
+}
+
+export interface BrokerCallLog {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	session_id: ColumnType<string | null>;
+	service_id: ColumnType<string | null>;
+	actor_label: ColumnType<string>;
+	auth_group: ColumnType<string>;
+	kind: ColumnType<"http" | "ai">;
+	method: ColumnType<string>;
+	path: ColumnType<string>;
+	status_code: ColumnType<number | null>;
+	decision: ColumnType<BrokerCallDecision>;
+	reason: ColumnType<string>;
+	provider_name: ColumnType<string>;
+	model: ColumnType<string>;
+	tokens_in: ColumnType<number>;
+	tokens_out: ColumnType<number>;
+	cost_usd: ColumnType<string>;
+	duration_ms: ColumnType<number>;
+	created_at: ColumnType<Date>;
+}
+
 /** Desired Atrium membership for one directory user in one tenant. */
 export interface AtriumOrgMemberLink {
 	org_id: ColumnType<string>;
@@ -697,6 +792,13 @@ export interface BaseDatabase {
 	atrium_audit_event: AtriumAuditEvent;
 	atrium_org_link: AtriumOrgLink;
 	atrium_org_member_link: AtriumOrgMemberLink;
+	broker_install_key: BrokerInstallKey;
+	broker_service: BrokerServiceRow;
+	broker_bundle: BrokerBundle;
+	broker_bundle_service: BrokerBundleService;
+	broker_session: BrokerSessionRow;
+	step_up_grant: StepUpGrant;
+	broker_call_log: BrokerCallLog;
 }
 
 /**

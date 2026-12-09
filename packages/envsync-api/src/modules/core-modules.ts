@@ -155,6 +155,11 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/token_vault.route")).default,
 	},
 	{
+		name: "broker",
+		mountPath: "/broker",
+		createRouter: async () => (await import("@/routes/broker.route")).default,
+	},
+	{
 		name: "system",
 		mountPath: "/system",
 		createRouter: async () => (await import("@/routes/system.route")).default,
