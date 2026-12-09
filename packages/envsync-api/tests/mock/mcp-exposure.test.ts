@@ -1,4 +1,4 @@
-import { createHash, randomBytes } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 
@@ -329,7 +329,17 @@ describe("mcp exposure", () => {
 		expect(containsPipelineMetadata(checkedBody)).toBe(false);
 		expect(JSON.stringify(checkedBody).includes(agent.client_secret)).toBe(false);
 
-		for (const name of ["list_projects", "get_secret", "create_secret", "list_agent_access"]) {
+		for (const name of [
+			"list_projects",
+			"list_environments",
+			"list_change_requests",
+			"list_agent_changes",
+			"list_members",
+			"list_audit",
+			"get_secret",
+			"create_secret",
+			"list_agent_access",
+		]) {
 			const denied = await callTool(agent.accessToken, name, {
 				app_id: "missing",
 				env_type_id: "missing",
@@ -634,5 +644,95 @@ describe("mcp exposure", () => {
 		expect(readMcpCallLogs().some(line => line.includes(raw))).toBe(false);
 		expect((await storedDigest(seed.org.id, app.id, envType.id, "CACHE_SECRET")) === digestOf(raw)).toBe(true);
 		expect(await AgentClientService.registrationFlag(seed.org.id)).toBe(true);
+	});
+
+	test("read tools return content blocks and omit secret values", async () => {
+		const seed = await seedOrg();
+		const member = await seedUser(seed.org.id, seed.roles.developer.id, { fullName: "Ada Member" });
+		const app = await seedApp(seed.org.id, { name: "Read catalog" });
+		const envType = await seedEnvType(seed.org.id, app.id, { name: "staging" });
+		const raw = generatedValue();
+		const agent = await provision(seed, "Reader");
+		await testRequest(`/api/mcp/agent-access/${agent.id}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+
+		const db = await getDB();
+		const now = new Date();
+		const changeId = randomUUID();
+		await db
+			.insertInto("change_request")
+			.values({
+				id: changeId,
+				org_id: seed.org.id,
+				app_id: app.id,
+				request_kind: "direct",
+				target_env_type_id: envType.id,
+				status: "pending",
+				title: "Promote staging",
+				message: raw,
+				requested_by_user_id: member.id,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		await db
+			.insertInto("audit_log")
+			.values({
+				id: randomUUID(),
+				org_id: seed.org.id,
+				user_id: member.id,
+				action: "secret_read",
+				details: JSON.stringify({ value: raw }),
+				message: raw,
+				previous_hash: null,
+				entry_hash: null,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+
+		const environments = toolPayload(await (await callTool(agent.accessToken, "list_environments", { app_id: app.id })).json());
+		expect(environments.environments).toEqual([
+			expect.objectContaining({ id: envType.id, name: "staging", app_id: app.id }),
+		]);
+		const missing = await callTool(agent.accessToken, "list_environments", { app_id: randomUUID() });
+		expect(missing.status).toBe(404);
+		expect((await missing.json()).code).toBe("MCP_PROJECT_NOT_FOUND");
+
+		const changes = toolPayload(await (await callTool(agent.accessToken, "list_change_requests")).json());
+		expect(changes.change_requests).toEqual([
+			expect.objectContaining({ id: changeId, title: "Promote staging", status: "pending" }),
+		]);
+		expect(JSON.stringify(changes).includes(raw)).toBe(false);
+
+		const members = toolPayload(await (await callTool(agent.accessToken, "list_members")).json()) as {
+			members: Array<{ id: string; full_name: string | null }>;
+		};
+		expect(members.members.some(item => item.id === member.id && item.full_name === "Ada Member")).toBe(true);
+
+		const events = toolPayload(await (await callTool(agent.accessToken, "list_audit")).json()) as {
+			events: Array<{ action: string; user_id: string }>;
+		};
+		expect(events.events.some(item => item.action === "secret_read" && item.user_id === member.id)).toBe(true);
+		expect(JSON.stringify(events).includes(raw)).toBe(false);
+		expect(JSON.stringify(events).includes("details")).toBe(false);
+
+		const staged = await callTool(agent.accessToken, "create_secret", {
+			app_id: app.id,
+			env_type_id: envType.id,
+			key: "READ_CATALOG",
+			value: raw,
+		});
+		expect(staged.status).toBe(200);
+		const agentChanges = toolPayload(await (await callTool(agent.accessToken, "list_agent_changes")).json()) as {
+			agent_changes: Array<Record<string, unknown>>;
+		};
+		expect(agentChanges.agent_changes).toEqual([
+			expect.objectContaining({ key: "READ_CATALOG", operation: "CREATE", status: "pending" }),
+		]);
+		expect(JSON.stringify(agentChanges).includes(raw)).toBe(false);
+		expect(JSON.stringify(agentChanges).includes("proposed_value")).toBe(false);
 	});
 });
