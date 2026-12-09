@@ -60,6 +60,7 @@ export default function AiUsagePage() {
   const [error, setError] = useState("");
   const [formError, setFormError] = useState("");
   const [pending, setPending] = useState(false);
+  const [formKey, setFormKey] = useState(0);
 
   async function load(nextView = view) {
     const [providerBody, usageBody, logBody] = await Promise.all([
@@ -134,6 +135,7 @@ export default function AiUsagePage() {
         }),
       });
       await load(view);
+      setFormKey((key) => key + 1);
     } catch (err: unknown) {
       setFormError(err instanceof Error ? err.message : "Provider was not connected");
     } finally {
@@ -156,7 +158,7 @@ export default function AiUsagePage() {
         tokensOut={totals.tokensOut}
         cost={totals.cost}
       />
-      <ProviderConnectForm pending={pending} error={formError} onSubmit={(draft) => void connect(draft)} />
+      <ProviderConnectForm key={formKey} pending={pending} error={formError} onSubmit={(draft) => void connect(draft)} />
       {providers.length > 0 ? (
         <ul className="text-sm text-muted-foreground" data-testid="ai-provider-list">
           {providers.map((provider) => (
