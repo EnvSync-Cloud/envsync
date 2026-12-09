@@ -13,7 +13,14 @@ import {
 } from "@/services/mcp/atrium-access-token";
 import { atriumAgentDcrAllows, atriumAgentDcrClientView, readBasicCredentials, registrarMatches } from "@/services/mcp/atrium-dcr";
 import { applyMcpChange } from "@/services/mcp/mcp-apply.service";
+import {
+	agentGuideText,
+	guidePromptMessages,
+	guidePrompts,
+	guideResources,
+} from "@/services/mcp/agent-guide";
 import { callMcpTool, MCP_TOOLS } from "@/services/mcp/mcp-tool.service";
+import { StepUpService } from "@/services/broker/step-up";
 import { tokenVaultScopeDenied } from "@/services/mcp/oauth-discovery";
 import {
 	isJsonRpcNotification,
@@ -248,7 +255,9 @@ export class McpController {
 			body.method === "initialize" ||
 			body.method === "ping" ||
 			body.method === "resources/list" ||
+			body.method === "resources/read" ||
 			body.method === "prompts/list" ||
+			body.method === "prompts/get" ||
 			body.method === "tools/list"
 		) {
 			if (agent.approval_status !== "approved") {
@@ -262,10 +271,34 @@ export class McpController {
 			return c.json(jsonRpcResult(id, {}));
 		}
 		if (body.method === "resources/list") {
-			return c.json(jsonRpcResult(id, { resources: [] }));
+			return c.json(jsonRpcResult(id, { resources: guideResources() }));
+		}
+		if (body.method === "resources/read") {
+			const params =
+				body.params && typeof body.params === "object" && !Array.isArray(body.params)
+					? (body.params as Record<string, unknown>)
+					: {};
+			const uri = typeof params.uri === "string" ? params.uri : "";
+			const text = agentGuideText(uri);
+			if (!text) {
+				return c.json({ jsonrpc: "2.0", id, error: { code: -32002, message: "Unknown resource" } });
+			}
+			return c.json(jsonRpcResult(id, {
+				contents: [{ uri, mimeType: "text/markdown", text }],
+			}));
 		}
 		if (body.method === "prompts/list") {
-			return c.json(jsonRpcResult(id, { prompts: [] }));
+			return c.json(jsonRpcResult(id, { prompts: guidePrompts() }));
+		}
+		if (body.method === "prompts/get") {
+			const params =
+				body.params && typeof body.params === "object" && !Array.isArray(body.params)
+					? (body.params as Record<string, unknown>)
+					: {};
+			if (params.name !== "agent_guide") {
+				return c.json({ jsonrpc: "2.0", id, error: { code: -32002, message: "Unknown prompt" } });
+			}
+			return c.json(jsonRpcResult(id, guidePromptMessages()));
 		}
 
 		if (body.method === "tools/call") {
@@ -281,7 +314,9 @@ export class McpController {
 				params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
 					? (params.arguments as Record<string, unknown>)
 					: {};
-			const result = await callMcpTool(agent, name, args);
+			const result = await callMcpTool(agent, name, args, {
+				stepUpToken: c.req.header("X-EnvSync-Step-Up"),
+			});
 			if (result.status !== 200) return c.json(result.body, result.status);
 			return c.json({ jsonrpc: "2.0", id, result: result.body });
 		}
@@ -294,6 +329,25 @@ export class McpController {
 			return c.json(jsonRpcResult(id, { tools }));
 		}
 		return c.json(jsonRpcMethodNotFound(id));
+	};
+
+	public static readonly issueStepUp = async (c: Context) => {
+		const current = actor(c);
+		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const allowed = await RoleService.checkPermission(current.roleId, "can_manage_agent_dcr");
+		if (!allowed) return jsonError(c, 403, "Only a manager can confirm step-up", "STEP_UP_FORBIDDEN");
+		const body = await readObject(c);
+		const agentId = typeof body?.agent_id === "string" ? body.agent_id.trim() : "";
+		if (!agentId || agentId.length > 256) {
+			return jsonError(c, 400, "agent_id is required", "STEP_UP_INVALID");
+		}
+		const issued = await StepUpService.issue({
+			orgId: current.orgId,
+			subjectKind: "mcp_agent",
+			subjectId: agentId,
+			createdBy: current.userId,
+		});
+		return c.json(issued, 201);
 	};
 
 	public static readonly listAgentAccess = async (c: Context) => {

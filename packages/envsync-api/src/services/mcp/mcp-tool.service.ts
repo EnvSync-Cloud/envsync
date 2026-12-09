@@ -1,6 +1,16 @@
+import { DB } from "@/libs/db";
+
 import type { AgentRecord } from "@/services/mcp/agent-client.service";
 import { AgentClientService } from "@/services/mcp/agent-client.service";
-import { stageMcpChange } from "@/services/mcp/mcp-stage.service";
+import {
+	agentGuideText,
+	AGENT_GUIDE_URI,
+	isSecretWriteTool,
+	MCP_CLI_ONLY_MESSAGE,
+	MCP_TOOL_NAMES,
+	MCP_TOOLS,
+} from "@/services/mcp/agent-guide";
+import { recordMcpToolAudit } from "@/services/mcp/mcp-audit.service";
 import {
 	getSecretRef,
 	listAgentChangeRefs,
@@ -12,59 +22,9 @@ import {
 	listSecretRefs,
 } from "@/services/mcp/mcp-read.service";
 import { pendingCheckAccessText, publishMcpResult } from "@/services/mcp/redaction";
+import { StepUpService } from "@/services/broker/step-up";
 
-const stringProp = { type: "string" };
-
-function mcpTool(
-	name: string,
-	description: string,
-	properties: Record<string, { type: string }>,
-	required: string[] = [],
-) {
-	const inputSchema: {
-		type: "object";
-		properties: Record<string, { type: string }>;
-		required?: string[];
-	} = { type: "object", properties };
-	if (required.length > 0) inputSchema.required = required;
-	return { name, description, inputSchema };
-}
-
-export const MCP_TOOLS = [
-	mcpTool("check_access", "Report whether this agent is approved for the organization.", {}),
-	mcpTool("list_projects", "List projects in the organization.", {}),
-	mcpTool(
-		"list_environments",
-		"List environments for a project.",
-		{ app_id: stringProp },
-		["app_id"],
-	),
-	mcpTool("list_change_requests", "List change requests. Values are omitted.", {}),
-	mcpTool("list_agent_changes", "List agent secret change requests. Proposed values are omitted.", {}),
-	mcpTool("list_members", "List members of the organization.", {}),
-	mcpTool("list_audit", "List recent audit actions. Details and messages are omitted.", {}),
-	mcpTool(
-		"list_secrets",
-		"List secret names for a project environment.",
-		{ app_id: stringProp, env_type_id: stringProp },
-		["app_id", "env_type_id"],
-	),
-	mcpTool(
-		"get_secret",
-		"Read one secret value.",
-		{ app_id: stringProp, env_type_id: stringProp, key: stringProp },
-		["app_id", "env_type_id", "key"],
-	),
-	mcpTool(
-		"create_secret",
-		"Stage a new secret for approval.",
-		{ app_id: stringProp, env_type_id: stringProp, key: stringProp, value: stringProp },
-		["app_id", "env_type_id", "key", "value"],
-	),
-	mcpTool("list_agent_access", "List agent access requests for the organization.", {}),
-];
-
-export const MCP_TOOL_NAMES = MCP_TOOLS.map(tool => tool.name);
+export { MCP_TOOL_NAMES, MCP_TOOLS };
 
 type ToolResponse = { status: 200 | 400 | 403 | 404; body: unknown };
 
@@ -106,25 +66,81 @@ async function authorForWrite(agent: AgentRecord): Promise<
 	};
 }
 
-async function stageSecretWrite(agent: AgentRecord, args: Record<string, unknown>): Promise<ToolResponse> {
+function cleanKey(value: string) {
+	const key = value.trim();
+	if (!key || key.length > 128 || /[\u0000-\u001f]/.test(key)) return null;
+	return key;
+}
+
+async function refuseSecretWrite(
+	agent: AgentRecord,
+	name: string,
+	args: Record<string, unknown>,
+	stepUpToken: string | undefined,
+): Promise<ToolResponse> {
+	const operation = name === "update_secret" ? "update" : name === "delete_secret" ? "delete" : "create";
 	const value = textArg(args, "value");
-	const staged = await stageMcpChange({
+	const key = cleanKey(textArg(args, "key"));
+	if (!key || (operation !== "delete" && (value.length === 0 || value.length > 16_384))) {
+		return { status: 400, body: { error: "A key and value are required", code: "MCP_CHANGE_INVALID" } };
+	}
+	const db = await DB.getInstance();
+	const appId = textArg(args, "app_id");
+	const envTypeId = textArg(args, "env_type_id");
+	const app = await db.selectFrom("app").select(["id", "org_id"]).where("id", "=", appId).executeTakeFirst();
+	if (!app || app.org_id !== agent.org_id) {
+		return { status: 404, body: { error: "Project was not found", code: "MCP_PROJECT_NOT_FOUND" } };
+	}
+	const envType = await db
+		.selectFrom("env_type")
+		.select(["id", "org_id", "app_id"])
+		.where("id", "=", envTypeId)
+		.executeTakeFirst();
+	if (!envType || envType.org_id !== agent.org_id || envType.app_id !== appId) {
+		return { status: 404, body: { error: "Environment was not found", code: "MCP_ENV_NOT_FOUND" } };
+	}
+
+	let agentClientId = agent.atrium ? "" : agent.id;
+	let metadata: Record<string, unknown> | undefined;
+	if (agent.atrium) {
+		const author = await authorForWrite(agent);
+		if (!author.ok) return { status: author.status, body: { error: author.error, code: author.code } };
+		agentClientId = author.agentClientId;
+		metadata = author.metadata;
+	}
+
+	const steppedUp = await StepUpService.verify({
 		orgId: agent.org_id,
-		agentClientId: agent.atrium ? "" : agent.id,
-		appId: textArg(args, "app_id"),
-		envTypeId: textArg(args, "env_type_id"),
-		key: textArg(args, "key"),
-		value,
-		resolveAuthor: agent.atrium ? () => authorForWrite(agent) : undefined,
+		subjectKind: "mcp_agent",
+		subjectId: agent.id,
+		token: stepUpToken,
 	});
-	if (!staged.ok) return { status: staged.status, body: { error: staged.error, code: staged.code } };
+	await recordMcpToolAudit({
+		orgId: agent.org_id,
+		agentClientId,
+		toolName: name,
+		operation,
+		appId,
+		envTypeId,
+		key,
+		decision: steppedUp ? "cli_only" : "step_up_required",
+		metadata,
+	});
+	if (!steppedUp) {
+		return {
+			status: 403,
+			body: { error: "Step-up authentication is required", code: "STEP_UP_REQUIRED" },
+		};
+	}
 	return {
 		status: 200,
 		body: publishMcpResult(
 			{
-				change_request_id: staged.id,
-				status: "pending",
-				reference: `change-request://${staged.id}`,
+				status: "cli_only",
+				code: "MCP_WRITE_CLI_ONLY",
+				message: MCP_CLI_ONLY_MESSAGE,
+				cli: "envsync push",
+				key,
 			},
 			[value],
 		),
@@ -135,6 +151,7 @@ export async function callMcpTool(
 	agent: AgentRecord,
 	name: string,
 	args: Record<string, unknown>,
+	options: { stepUpToken?: string } = {},
 ): Promise<ToolResponse> {
 	if (agent.approval_status === "revoked") {
 		return { status: 403, body: { error: "Agent access was revoked", code: "AGENT_REVOKED" } };
@@ -184,6 +201,15 @@ export async function callMcpTool(
 		return { status: 200, body: publishMcpResult(listed.view, listed.stored) };
 	}
 
+	if (name === "get_agent_guide") {
+		const uri = textArg(args, "uri") || AGENT_GUIDE_URI;
+		const text = agentGuideText(uri);
+		if (!text) return { status: 404, body: { error: "Guide page was not found", code: "MCP_GUIDE_NOT_FOUND" } };
+		return { status: 200, body: publishMcpResult({ content: [{ type: "text", text }] }) };
+	}
+
+	if (isSecretWriteTool(name)) return refuseSecretWrite(agent, name, args, options.stepUpToken);
+
 	if (name === "get_secret") {
 		const found = await getSecretRef(
 			agent.org_id,
@@ -195,8 +221,6 @@ export async function callMcpTool(
 		if (found.missing) return { status: 404, body: { error: "Secret was not found", code: "MCP_SECRET_NOT_FOUND" } };
 		return { status: 200, body: publishMcpResult(found.view, [found.stored]) };
 	}
-
-	if (name === "create_secret") return stageSecretWrite(agent, args);
 
 	if (name === "list_agent_access") {
 		const items = await AgentClientService.list(agent.org_id);

@@ -9,6 +9,8 @@ import {
 	tokenVaultScopeAllowsTools,
 } from "./token-vault.contract";
 import { negotiateMcpProtocolVersion } from "./mcp/streamable-http";
+import { agentGuideText, guideResources } from "./mcp/agent-guide";
+import { recordMcpToolAudit } from "./mcp/mcp-audit.service";
 import { publishMcpResult } from "./mcp/redaction";
 import { TokenVaultService, type TokenVaultCaller } from "./token-vault.service";
 
@@ -125,7 +127,7 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 				params && typeof params.protocolVersion === "string" ? params.protocolVersion : undefined,
 			),
 			serverInfo: { name: "envsync-token-vault", version: "1" },
-			capabilities: { resources: {}, tools: {} },
+			capabilities: { resources: {}, prompts: {}, tools: {} },
 		});
 	}
 
@@ -142,12 +144,19 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 					mimeType: "text/plain",
 					description: "Piped execution format for Token Vault references",
 				},
+				...guideResources().filter(resource => resource.uri.includes("token_vault") || resource.name === "agent-guide"),
 			],
 		});
 	}
 
 	if (method === "resources/read") {
 		const uri = typeof params.uri === "string" ? params.uri : TOKEN_VAULT_RESOURCE_URI;
+		const guide = agentGuideText(uri);
+		if (guide && uri !== TOKEN_VAULT_RESOURCE_URI) {
+			return rpcResult(id, {
+				contents: [{ uri, mimeType: "text/markdown", text: guide }],
+			});
+		}
 		if (uri !== TOKEN_VAULT_RESOURCE_URI) {
 			return rpcResult(id, { contents: [], isError: true, message: "Unknown token vault resource." });
 		}
@@ -208,6 +217,18 @@ async function callTool(
 		return TokenVaultService.readReference(caller, reference);
 	}
 	if (name === "token_vault_request_secret") {
+		if ("value" in args && args.value !== undefined && args.value !== null) {
+			await recordMcpToolAudit({
+				orgId: caller.orgId,
+				agentClientId: caller.clientId ?? caller.userId,
+				toolName: name,
+				operation: "create",
+				appId: typeof args.app_id === "string" ? args.app_id : undefined,
+				envTypeId: typeof args.env_type_id === "string" ? args.env_type_id : undefined,
+				key: typeof args.name === "string" ? args.name : undefined,
+				decision: "cli_only",
+			});
+		}
 		return TokenVaultService.requestSecret(caller, {
 			name: typeof args.name === "string" ? args.name : "",
 			session_id: typeof args.session_id === "string" ? args.session_id : "",

@@ -673,11 +673,13 @@ describe.serial("mcp atrium access token", () => {
 
 			const resources = await postMcp(path, token, { jsonrpc: "2.0", id: 5, method: "resources/list" });
 			expect(resources.status).toBe(200);
-			expect(resources.json?.result).toEqual({ resources: [] });
+			const resourceUris = JSON.stringify(resources.json);
+			expect(resourceUris.includes("envsync://agent-guide")).toBe(true);
+			expect(resourceUris.includes("envsync://agent-guide/tools/create_secret")).toBe(true);
 
 			const prompts = await postMcp(path, token, { jsonrpc: "2.0", id: 6, method: "prompts/list" });
 			expect(prompts.status).toBe(200);
-			expect(prompts.json?.result).toEqual({ prompts: [] });
+			expect(JSON.stringify(prompts.json).includes("agent_guide")).toBe(true);
 
 			const discovered = await postMcp(path, token, { jsonrpc: "2.0", id: 7, method: "server/discover" });
 			expect(discovered.status).toBe(200);
@@ -1372,7 +1374,7 @@ describe.serial("mcp atrium access token", () => {
 		}
 	});
 
-	test("AC-3 Atrium writes stage a pending change request authored by the OAuth client", async () => {
+	test("AC-3 Atrium writes are logged and attributed to the OAuth client", async () => {
 		const bound = await seedOrg({ orgName: "Author Org" });
 		const app = await seedApp(bound.org.id, { name: "Author project" });
 		const envType = await seedEnvType(bound.org.id, app.id);
@@ -1412,19 +1414,9 @@ describe.serial("mcp atrium access token", () => {
 				value: createValue,
 			}),
 		);
-		expect(created.status).toBe(200);
-		const createdBody = created.json as {
-			result?: {
-				content?: Array<{ type?: string; text?: string }>;
-				structuredContent?: { change_request_id?: string; status?: string };
-			};
-		} | null;
-		expect(createdBody?.result?.content?.[0]?.type).toBe("text");
-		expect(JSON.parse(createdBody?.result?.content?.[0]?.text ?? "{}")).toEqual(
-			createdBody?.result?.structuredContent,
-		);
-		expect(createdBody?.result?.structuredContent?.status).toBe("pending");
-		expect(JSON.stringify(createdBody).includes(createValue)).toBe(false);
+		expect(created.status).toBe(403);
+		expect(created.json?.code).toBe("STEP_UP_REQUIRED");
+		expect(JSON.stringify(created.json).includes(createValue)).toBe(false);
 
 		const second = await postMcp(
 			"/mcp",
@@ -1436,19 +1428,9 @@ describe.serial("mcp atrium access token", () => {
 				value: secondValue,
 			}),
 		);
-		expect(second.status).toBe(200);
-		const secondBody = second.json as {
-			result?: {
-				content?: Array<{ type?: string; text?: string }>;
-				structuredContent?: { change_request_id?: string; status?: string };
-			};
-		} | null;
-		expect(secondBody?.result?.content?.[0]?.type).toBe("text");
-		expect(JSON.parse(secondBody?.result?.content?.[0]?.text ?? "{}")).toEqual(
-			secondBody?.result?.structuredContent,
-		);
-		expect(secondBody?.result?.structuredContent?.status).toBe("pending");
-		expect(JSON.stringify(secondBody).includes(secondValue)).toBe(false);
+		expect(second.status).toBe(403);
+		expect(second.json?.code).toBe("STEP_UP_REQUIRED");
+		expect(JSON.stringify(second.json).includes(secondValue)).toBe(false);
 
 		const authors = await db
 			.selectFrom("mcp_agent_client")
@@ -1463,60 +1445,34 @@ describe.serial("mcp atrium access token", () => {
 		expect(author?.client_id.startsWith("agent_")).toBe(true);
 		expect(author?.client_id).not.toBe(oauthClientId);
 
-		const changes = await db
-			.selectFrom("mcp_change_request")
-			.select([
-				"id",
-				"org_id",
-				"agent_client_id",
-				"operation",
-				"status",
-				"key",
-				"proposed_value",
-				"metadata",
-			])
+		const audits = await db
+			.selectFrom("mcp_tool_audit")
+			.select(["org_id", "agent_client_id", "operation", "decision", "target_key", "metadata"])
 			.where("org_id", "=", bound.org.id)
 			.execute();
-		expect(changes).toHaveLength(2);
-		for (const change of changes) {
-			expect(change.agent_client_id).toBe(author?.id);
-			expect(change.status).toBe("pending");
-			expect(change.org_id).toBe(bound.org.id);
-			expect((change.metadata as { atrium_sub?: string }).atrium_sub).toBe(sub);
+		expect(audits).toHaveLength(2);
+		for (const audit of audits) {
+			expect(audit.agent_client_id).toBe(author?.id);
+			expect(audit.decision).toBe("step_up_required");
+			expect(audit.operation).toBe("create");
+			expect(audit.org_id).toBe(bound.org.id);
+			expect((audit.metadata as { atrium_sub?: string }).atrium_sub).toBe(sub);
 		}
-		const createRow = changes.find(change => change.key === "CREATE_KEY");
-		const secondRow = changes.find(change => change.key === "CREATE_KEY_2");
-		expect(createRow?.operation).toBe("CREATE");
-		expect(secondRow?.operation).toBe("CREATE");
-		expect(digestOf(createRow?.proposed_value ?? "")).toBe(digestOf(createValue));
-		expect(digestOf(secondRow?.proposed_value ?? "")).toBe(digestOf(secondValue));
-
-		const secretsBefore = await db
+		expect(audits.map(audit => audit.target_key).sort()).toEqual(["CREATE_KEY", "CREATE_KEY_2"]);
+		expect(JSON.stringify(audits).includes(createValue)).toBe(false);
+		expect(JSON.stringify(audits).includes(secondValue)).toBe(false);
+		const changes = await db
+			.selectFrom("mcp_change_request")
+			.select("id")
+			.where("org_id", "=", bound.org.id)
+			.execute();
+		const secrets = await db
 			.selectFrom("mcp_secret")
 			.select("id")
 			.where("org_id", "=", bound.org.id)
 			.execute();
-		expect(secretsBefore).toHaveLength(0);
-
-		const applied = await testRequest(`/api/mcp/change-requests/${createRow?.id}/approve`, {
-			method: "POST",
-			token: bound.masterUser.token,
-		});
-		expect(applied.status).toBe(200);
-		const secretsAfter = await db
-			.selectFrom("mcp_secret")
-			.select(["key", "value"])
-			.where("org_id", "=", bound.org.id)
-			.execute();
-		expect(secretsAfter.map(row => row.key)).toEqual(["CREATE_KEY"]);
-		expect(digestOf(secretsAfter[0]?.value ?? "")).toBe(digestOf(createValue));
-
-		const stillPending = await db
-			.selectFrom("mcp_change_request")
-			.select(["status"])
-			.where("id", "=", secondRow?.id ?? "")
-			.executeTakeFirst();
-		expect(stillPending?.status).toBe("pending");
+		expect(changes).toHaveLength(0);
+		expect(secrets).toHaveLength(0);
 		assertTokenNotForwarded(token);
 	});
 
@@ -1561,7 +1517,7 @@ describe.serial("mcp atrium access token", () => {
 				}),
 			),
 		]);
-		expect(staged.map(item => item.status)).toEqual([200, 200]);
+		expect(staged.map(item => item.status)).toEqual([403, 403]);
 
 		const again = await postMcp(
 			"/",
@@ -1573,7 +1529,7 @@ describe.serial("mcp atrium access token", () => {
 				value: generatedValue(),
 			}),
 		);
-		expect(again.status).toBe(200);
+		expect(again.status).toBe(403);
 
 		const db = await getDB();
 		const authors = await db
@@ -1586,7 +1542,7 @@ describe.serial("mcp atrium access token", () => {
 		expect(authors[0]?.client_name).toBe(oauthClientId);
 
 		const changes = await db
-			.selectFrom("mcp_change_request")
+			.selectFrom("mcp_tool_audit")
 			.select(["agent_client_id"])
 			.where("org_id", "=", bound.org.id)
 			.execute();
@@ -1631,7 +1587,7 @@ describe.serial("mcp atrium access token", () => {
 				value: generatedValue(),
 			}),
 		);
-		expect(otherWrite.status).toBe(200);
+		expect(otherWrite.status).toBe(403);
 		const otherAuthors = await db
 			.selectFrom("mcp_agent_client")
 			.select(["id", "client_name", "approval_status"])
@@ -1776,7 +1732,8 @@ describe.serial("mcp atrium access token", () => {
 				value: generatedValue(),
 			}),
 		);
-		expect(staged.status).toBe(200);
+		expect(staged.status).toBe(403);
+		expect(staged.json?.code).toBe("STEP_UP_REQUIRED");
 		const db = await getDB();
 		const author = await db
 			.selectFrom("mcp_agent_client")
@@ -1814,8 +1771,14 @@ describe.serial("mcp atrium access token", () => {
 			.select("id")
 			.where("org_id", "=", bound.org.id)
 			.execute();
+		const audits = await db
+			.selectFrom("mcp_tool_audit")
+			.select("id")
+			.where("org_id", "=", bound.org.id)
+			.execute();
 		expect(authors).toHaveLength(1);
-		expect(changes).toHaveLength(1);
+		expect(changes).toHaveLength(0);
+		expect(audits).toHaveLength(1);
 	});
 
 	test("agent client name uses registered metadata, then the claim, then the client id", async () => {
@@ -1838,7 +1801,7 @@ describe.serial("mcp atrium access token", () => {
 					value: generatedValue(),
 				}),
 			);
-			expect(staged.status).toBe(200);
+			expect(staged.status).toBe(403);
 			const row = await db
 				.selectFrom("mcp_agent_client")
 				.select(["client_name"])
@@ -1893,7 +1856,7 @@ describe.serial("mcp atrium access token", () => {
 				value: generatedValue(),
 			}),
 		);
-		expect(staged.status).toBe(200);
+		expect(staged.status).toBe(403);
 
 		const db = await getDB();
 		const read = () =>
@@ -1953,7 +1916,7 @@ describe.serial("mcp atrium access token", () => {
 				value: generatedValue(),
 			}),
 		);
-		expect(hungWrite.status).toBe(200);
+		expect(hungWrite.status).toBe(403);
 
 		async function nameAfter(status: number, key: string) {
 			const oauthClientId = `oauth-http-${status}-${randomUUID()}`;
@@ -1974,7 +1937,7 @@ describe.serial("mcp atrium access token", () => {
 					value: generatedValue(),
 				}),
 			);
-			expect(staged.status).toBe(200);
+			expect(staged.status).toBe(403);
 			const db = await getDB();
 			const row = await db
 				.selectFrom("mcp_agent_client")
@@ -1995,7 +1958,7 @@ describe.serial("mcp atrium access token", () => {
 			.executeTakeFirst();
 		expect(hangAuthor?.client_name).toBe("Fallback Bot");
 		const changes = await db
-			.selectFrom("mcp_change_request")
+			.selectFrom("mcp_tool_audit")
 			.select("id")
 			.where("org_id", "=", bound.org.id)
 			.execute();
@@ -2026,7 +1989,7 @@ describe.serial("mcp atrium access token", () => {
 					value: generatedValue(),
 				}),
 			);
-			expect(staged.status).toBe(200);
+			expect(staged.status).toBe(403);
 			expect(outbound.slice(before).some(call => call.url.includes("/api/clients/"))).toBe(false);
 			const db = await getDB();
 			const row = await db
@@ -2078,12 +2041,13 @@ describe.serial("mcp atrium access token", () => {
 				value: generatedValue(),
 			}),
 		);
-		expect(staged.status).toBe(200);
+		expect(staged.status).toBe(403);
 		const tools = await postMcp("/", token, { jsonrpc: "2.0", id: 2, method: "tools/list" });
 		expect(tools.status).toBe(200);
 		const toolNames = JSON.stringify(tools.json);
 		expect(toolNames.includes("create_secret")).toBe(true);
-		expect(toolNames.includes("update_secret")).toBe(false);
+		expect(toolNames.includes("update_secret")).toBe(true);
+		expect(toolNames.includes("get_agent_guide")).toBe(true);
 
 		type AccessItem = {
 			id: string;

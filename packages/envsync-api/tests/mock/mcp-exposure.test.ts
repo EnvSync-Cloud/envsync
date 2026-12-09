@@ -111,8 +111,18 @@ function rpc(token: string, method: string, params?: unknown, extra?: { apiKey?:
 	});
 }
 
-function callTool(token: string, name: string, args: Record<string, unknown> = {}) {
-	return rpc(token, "tools/call", { name, arguments: args });
+function callTool(
+	token: string,
+	name: string,
+	args: Record<string, unknown> = {},
+	headers: Record<string, string> = {},
+) {
+	return testRequest("/api/mcp", {
+		method: "POST",
+		token: token || undefined,
+		headers,
+		body: { jsonrpc: "2.0", id: 1, method: "tools/call", params: { name, arguments: args } },
+	});
 }
 
 function toolPayload(body: {
@@ -337,7 +347,10 @@ describe("mcp exposure", () => {
 			"list_members",
 			"list_audit",
 			"get_secret",
+			"get_agent_guide",
 			"create_secret",
+			"update_secret",
+			"delete_secret",
 			"list_agent_access",
 		]) {
 			const denied = await callTool(agent.accessToken, name, {
@@ -481,19 +494,26 @@ describe("mcp exposure", () => {
 			method: "POST",
 			token: seed.masterUser.token,
 		});
-		const staged = await callTool(agent.accessToken, "create_secret", {
+		const refused = await callTool(agent.accessToken, "create_secret", {
 			app_id: app.id,
 			env_type_id: envType.id,
 			key: "DB_PASSWORD",
 			value: raw,
 		});
-		expect(staged.status).toBe(200);
-		const changeId = toolPayload(await staged.json()).change_request_id as string;
-		const applied = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
-			method: "POST",
-			token: seed.masterUser.token,
-		});
-		expect(applied.status).toBe(200);
+		expect(refused.status).toBe(403);
+		expect((await refused.json()).code).toBe("STEP_UP_REQUIRED");
+		expect(await secretCount(seed.org.id)).toBe(0);
+		const db = await getDB();
+		await db.insertInto("mcp_secret").values({
+			id: randomUUID(),
+			org_id: seed.org.id,
+			app_id: app.id,
+			env_type_id: envType.id,
+			key: "DB_PASSWORD",
+			value: raw,
+			created_at: new Date(),
+			updated_at: new Date(),
+		}).execute();
 
 		const read = await callTool(agent.accessToken, "get_secret", {
 			app_id: app.id,
@@ -516,7 +536,7 @@ describe("mcp exposure", () => {
 		expect(JSON.stringify(await outside.json()).includes(app.name)).toBe(false);
 	});
 
-	test("AC-9 stages a change request and applies it once off the tool path", async () => {
+	test("AC-9 logs a secret write and leaves the value on the CLI", async () => {
 		const toolSource = readFileSync(new URL("../../src/services/mcp/mcp-tool.service.ts", import.meta.url), "utf8");
 		const stageSource = readFileSync(new URL("../../src/services/mcp/mcp-stage.service.ts", import.meta.url), "utf8");
 		expect(toolSource.includes('insertInto("mcp_secret")')).toBe(false);
@@ -524,6 +544,7 @@ describe("mcp exposure", () => {
 		expect(toolSource.includes("secret_store")).toBe(false);
 		expect(toolSource.includes("mcp-apply.service")).toBe(false);
 		expect(toolSource.includes("vault_entry")).toBe(false);
+		expect(toolSource.includes("stageMcpChange")).toBe(false);
 		expect(stageSource.includes('insertInto("mcp_secret")')).toBe(false);
 		expect(stageSource.includes("vaultWrite")).toBe(false);
 		expect(stageSource.includes("secret_store")).toBe(false);
@@ -547,23 +568,45 @@ describe("mcp exposure", () => {
 			key: "API_TOKEN",
 			value: raw,
 		});
-		expect(staged.status).toBe(200);
-		const stagedBody = await staged.json();
-		const stagedPayload = toolPayload(stagedBody);
-		expect(stagedPayload.status).toBe("pending");
-		expect(JSON.stringify(stagedBody).includes(raw)).toBe(false);
+		expect(staged.status).toBe(403);
+		expect((await staged.json()).code).toBe("STEP_UP_REQUIRED");
 		expect(await secretCount(seed.org.id)).toBe(0);
 
-		const changeId = stagedPayload.change_request_id as string;
+		const stepped = await testRequest("/api/mcp/step-up", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { agent_id: agent.id },
+		});
+		expect(stepped.status).toBe(201);
+		const stepUpToken = ((await stepped.json()) as { token: string }).token;
+		const cliOnly = await callTool(agent.accessToken, "create_secret", {
+			app_id: app.id,
+			env_type_id: envType.id,
+			key: "API_TOKEN",
+			value: raw,
+		}, { "X-EnvSync-Step-Up": stepUpToken });
+		expect(cliOnly.status).toBe(200);
+		const cliBody = await cliOnly.json();
+		expect(toolPayload(cliBody).status).toBe("cli_only");
+		expect(JSON.stringify(cliBody).includes(raw)).toBe(false);
+		expect(await secretCount(seed.org.id)).toBe(0);
+
 		const db = await getDB();
-		const pending = await db
+		const audits = await db
+			.selectFrom("mcp_tool_audit")
+			.select(["decision", "target_key", "agent_client_id"])
+			.where("org_id", "=", seed.org.id)
+			.execute();
+		expect(audits.map(row => row.decision).sort()).toEqual(["cli_only", "step_up_required"]);
+		expect(audits.every(row => row.target_key === "API_TOKEN" && row.agent_client_id === agent.id)).toBe(true);
+		expect(JSON.stringify(audits).includes(raw)).toBe(false);
+		const changes = await db
 			.selectFrom("mcp_change_request")
-			.select(["status", "operation", "agent_client_id"])
-			.where("id", "=", changeId)
-			.executeTakeFirst();
-		expect(pending?.status).toBe("pending");
-		expect(pending?.operation).toBe("CREATE");
-		expect(pending?.agent_client_id).toBe(agent.id);
+			.select("id")
+			.where("org_id", "=", seed.org.id)
+			.execute();
+		expect(changes).toHaveLength(0);
+		expect(developer.id).toBeTruthy();
 		const author = await db
 			.selectFrom("mcp_agent_client")
 			.select(["atrium_client_id", "approval_status"])
@@ -571,33 +614,6 @@ describe("mcp exposure", () => {
 			.executeTakeFirst();
 		expect(author?.atrium_client_id).toBeNull();
 		expect(author?.approval_status).toBe("approved");
-
-		const developerApply = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
-			method: "POST",
-			token: developer.token,
-		});
-		expect(developerApply.status).toBe(403);
-		expect(await secretCount(seed.org.id)).toBe(0);
-
-		const applied = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
-			method: "POST",
-			token: seed.masterUser.token,
-		});
-		expect(applied.status).toBe(200);
-		const appliedBody = await applied.json();
-		expect(appliedBody.status).toBe("approved");
-		expect(Object.prototype.hasOwnProperty.call(appliedBody, "proposed_value")).toBe(false);
-		expect(JSON.stringify(appliedBody).includes(raw)).toBe(false);
-		expect(await secretCount(seed.org.id)).toBe(1);
-		expect((await storedDigest(seed.org.id, app.id, envType.id, "API_TOKEN")) === digestOf(raw)).toBe(true);
-
-		const again = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
-			method: "POST",
-			token: seed.masterUser.token,
-		});
-		expect(again.status).toBe(200);
-		expect(await secretCount(seed.org.id)).toBe(1);
-		expect((await storedDigest(seed.org.id, app.id, envType.id, "API_TOKEN")) === digestOf(raw)).toBe(true);
 	});
 
 	test("AC-10 returns a stub and keeps the raw value out of the result and logs", async () => {
@@ -619,17 +635,17 @@ describe("mcp exposure", () => {
 			method: "POST",
 			token: seed.masterUser.token,
 		});
-		const staged = await callTool(agent.accessToken, "create_secret", {
+		const db = await getDB();
+		await db.insertInto("mcp_secret").values({
+			id: randomUUID(),
+			org_id: seed.org.id,
 			app_id: app.id,
 			env_type_id: envType.id,
 			key: "CACHE_SECRET",
 			value: raw,
-		});
-		const changeId = toolPayload(await staged.json()).change_request_id as string;
-		await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
-			method: "POST",
-			token: seed.masterUser.token,
-		});
+			created_at: new Date(),
+			updated_at: new Date(),
+		}).execute();
 
 		clearMcpCallLogs();
 		const read = await callTool(agent.accessToken, "get_secret", {
@@ -725,14 +741,12 @@ describe("mcp exposure", () => {
 			key: "READ_CATALOG",
 			value: raw,
 		});
-		expect(staged.status).toBe(200);
+		expect(staged.status).toBe(403);
+		expect((await staged.json()).code).toBe("STEP_UP_REQUIRED");
 		const agentChanges = toolPayload(await (await callTool(agent.accessToken, "list_agent_changes")).json()) as {
 			agent_changes: Array<Record<string, unknown>>;
 		};
-		expect(agentChanges.agent_changes).toEqual([
-			expect.objectContaining({ key: "READ_CATALOG", operation: "CREATE", status: "pending" }),
-		]);
+		expect(agentChanges.agent_changes).toEqual([]);
 		expect(JSON.stringify(agentChanges).includes(raw)).toBe(false);
-		expect(JSON.stringify(agentChanges).includes("proposed_value")).toBe(false);
 	});
 });

@@ -699,6 +699,20 @@ export interface StepUpGrant {
 	created_at: ColumnType<Date>;
 }
 
+export interface McpToolAudit {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	agent_client_id: ColumnType<string | null>;
+	tool_name: ColumnType<string>;
+	operation: ColumnType<"create" | "update" | "delete">;
+	target_app_id: ColumnType<string | null>;
+	target_env_type_id: ColumnType<string | null>;
+	target_key: ColumnType<string | null>;
+	decision: ColumnType<"step_up_required" | "cli_only">;
+	metadata: ColumnType<Record<string, unknown>, Record<string, unknown> | undefined, Record<string, unknown> | undefined>;
+	created_at: ColumnType<Date>;
+}
+
 export interface BrokerCallLog {
 	id: ColumnType<string>;
 	org_id: ColumnType<string>;
@@ -799,6 +813,7 @@ export interface BaseDatabase {
 	broker_session: BrokerSessionRow;
 	step_up_grant: StepUpGrant;
 	broker_call_log: BrokerCallLog;
+	mcp_tool_audit: McpToolAudit;
 }
 
 /**

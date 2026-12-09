@@ -52,7 +52,7 @@ export function mcpInitializeResult(id: unknown, params: unknown, serverName: st
 		id,
 		result: {
 			protocolVersion: protocolVersionFromParams(params),
-			capabilities: { tools: {} },
+			capabilities: { tools: {}, resources: {}, prompts: {} },
 			serverInfo: { name: serverName, version: "1" },
 		},
 	};
