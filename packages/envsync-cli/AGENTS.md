@@ -1,72 +1,38 @@
 # EnvSync CLI
 
-Go CLI client for the EnvSync platform.
+Go CLI (`cmd/cli/main.go`, `urfave/cli`) for the platform. Build: `make build` → `bin/envsync`.
 
-## Stack
+## Skills — load before working
 
-- **Language:** Go
-- **CLI framework:** `urfave/cli`
-- **Entry point:** `cmd/cli/main.go`
+| Task | Skill |
+| ---- | ----- |
+| Commands, handlers, use cases, services, repository, output | `cli-commands` |
+| API surface changes needing client regen | `sdk-regeneration` |
+| Edition/license behavior behind commands | `edition-policy` |
+| User-facing strings | `product-copy` |
 
-## Architecture
+## Orientation
 
-```
-cmd/cli/main.go          # entry point + command registration
-internal/
-  actions/               # CLI command handlers
-  features/              # use-case orchestration
-  services/              # business logic
-  repository/            # API client (sdks/envsync-go-sdk — product + manage)
-  domain/                # data models
-  presentation/          # CLI output formatting (tables, etc.)
-  config/                # ~/.envsyncrc.toml config loader
-  mappers/               # domain <-> API mapping
-  constants/             # shared constants
-  logger/                # logging
-  utils/                 # helpers
-```
+- **Layers** — `features/commands` (urfave definitions) → `features/handlers` → `features/usecases` → `services` → `repository` (HTTP via `sdks/envsync-go-sdk` only). Presentation lives in `presentation/{formatters,spinner,style,tui}`; config in `config` (`~/.envsyncrc.toml`). There is no `actions/` layer.
+- **Manage surface** — `repository/management_client.go` + `management_repository.go` call `/api/v1/manage/...` on the same `BackendURL` as product routes. No second host, no separate management SDK.
+- **Build injection** — `make build` ldflags set `internal/config.backendURL` (default `http://localhost:8600`; origin only, no `/api`), `internal/config.telemetryURL`, `internal/telemetry.version`, and `internal/features/commands.version`. CI builds with the same symbol paths — keep them stable. `ENVSYNC_API_URL` overrides the baked origin at runtime.
+- **Telemetry** — every action runs under a `cli/<command path>` span (`features/commands/root.go` `observe`); use cases span `app.<op>`, services span `svc.<domain>.<method>`; HTTP is auto-instrumented (`telemetry.NewInstrumentedTransport`). Logs (`logger.FromContext(ctx)`) carry `trace_id`/`span_id` and export via otelzap when `ENVSYNC_TELEMETRY_URL` is set (graceful no-op otherwise).
 
-**SDK:** use only `github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk`. There is no separate management Go SDK. Manage HTTP paths are under `/api/v1/manage/...` on the same `BackendURL` as the product API (no `:4001` second process).
+## Engineering principles
 
-## Commands
-
-| Command | Description |
-|---------|-------------|
-| `make build` | Build binary (injects backend URL via ldflags) |
-| `make install` | Install binary to `/usr/local/bin` |
-| `make dev` | Run in development mode |
-| `make watch` | Hot reload with `air` (`.air.toml`) |
-| `make lint` | Run `golangci-lint` |
-| `make tidy` | Format code + tidy go.mod |
-
-## Config
-
-- User config: `~/.envsyncrc.toml` (auth tokens and preferences)
-- Backend URL: compile-time injected via ldflags (`BACKEND_URL` make variable). The Makefile default is `http://localhost:8600`. For this repo's Compose API, build with `BACKEND_URL=http://api.lvh.me:4000`. `ENVSYNC_API_URL` overrides the baked-in origin at runtime. The value is the origin only, with no `/api` prefix.
-
-## Logging & telemetry
-
-- Log file: `~/.local/envsync/logs/envsync.log` (macOS/Linux) or `~/envsync/logs/envsync.log` (Windows), JSON, rotated (10 MB, 3 backups, 7 days). There is no console core: stdout/stderr belong to command output (`--json`) and the spinner/TUI.
-- Logs carry `trace_id`/`span_id` fields and are exported as OTEL logs via otelzap when telemetry is enabled, so local records and telemetry signals correlate.
-- Traces: every command action runs under a `cli/<command path>` span (`internal/features/commands/root.go` `observe`); each use case spans its operation via `telemetry.StartSpan`; each service method spans `svc.<domain>.<method>`; HTTP is auto-instrumented with `otelhttp` via `telemetry.NewInstrumentedTransport` (span name `METHOD /path`, one log record per API call with method/path/status/duration).
-- Attribute rule: span attributes and log fields carry identifiers only (ids, names, paths) — never secret values, tokens, key material, or request/response bodies.
-- Use-case convention (named `err` result required):
+- **Span convention** — use cases require a named `err` result and `defer end(&err)`:
 
   ```go
   ctx, end := telemetry.StartSpan(ctx, "app.create", trace.WithAttributes(attribute.String("app.name", app.Name)))
   defer end(&err)
   ```
 
-  `end` records failures on the span (exception + error status), logs them (`logger.FromContext(ctx)`), and ends the span. Logging elsewhere: `logger.FromContext(ctx)`.
-- Telemetry config: `ENVSYNC_TELEMETRY_URL` (collector base or concrete signal URL), `ENVSYNC_OTEL_SERVICE`, `ENVSYNC_OTEL_DISABLED=true`; fallback `telemetry_url` in `~/.envsyncrc.toml`. Graceful no-op when unset.
-- Failures exit non-zero: `FormatError`/`FormatJSONError` return `formatters.RenderedError` (message already displayed); `main` exits 1 without re-printing. `FormatWarning` stays non-fatal.
+  `end` records failures on the span and logs them. Span attributes and log fields carry identifiers only (ids, names, paths) — never secrets, tokens, key material, or bodies.
+- **Output contract** — stdout belongs to command output (`--json` is machine-consumable and stable); the spinner/TUI writes elsewhere. `FormatError`/`FormatJSONError` return `formatters.RenderedError` (message already displayed) and `main` exits 1 without re-printing; `FormatWarning` is non-fatal.
 
-## Release
+## Non-deducible repo traps
 
-GoReleaser config in `.goreleaser.yml`. Release workflow in `.github/workflows/release.yml`.
-
-## Conventions
-
-- All internal packages under `internal/` — not importable externally
-- Follow Go standard project layout
-- Lint with `golangci-lint run` before committing
+- New API calls go through the generated Go SDK — regenerate it instead of hand-writing HTTP (`sdk-regeneration`).
+- Multi-org bearer requests can select an org with `X-EnvSync-Org-Id` (handled by the API's auth middleware); cookie sessions use the `envsync_active_membership` cookie instead.
+- File log goes to `~/.local/envsync/logs/envsync.log` (macOS/Linux) or `~/envsync/logs/envsync.log` (Windows), JSON, rotated — there is no console logger; don't print diagnostics to stdout.
+- Before pushing: `make lint` (golangci-lint) and `make tidy`. Releases are GoReleaser (`.goreleaser.yml`, `release.yml`).
