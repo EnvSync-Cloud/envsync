@@ -186,6 +186,9 @@ async function requestCollection(token: string, args: Record<string, unknown>) {
 		throw new Error(`request failed status=${res.status} code=${body.code ?? ""}`);
 	}
 	const item = JSON.parse(body.result.content[0].text) as Record<string, unknown>;
+	if (body.result.content[0].type !== "text" || JSON.stringify(body.result.structuredContent) !== JSON.stringify(item)) {
+		throw new Error("token vault tool result is missing a content block");
+	}
 	return { body, item };
 }
 

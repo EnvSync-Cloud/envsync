@@ -1,7 +1,16 @@
 import type { AgentRecord } from "@/services/mcp/agent-client.service";
 import { AgentClientService } from "@/services/mcp/agent-client.service";
 import { stageMcpChange } from "@/services/mcp/mcp-stage.service";
-import { getSecretRef, listProjectRefs, listSecretRefs } from "@/services/mcp/mcp-read.service";
+import {
+	getSecretRef,
+	listAgentChangeRefs,
+	listAuditRefs,
+	listChangeRequestRefs,
+	listEnvironmentRefs,
+	listMemberRefs,
+	listProjectRefs,
+	listSecretRefs,
+} from "@/services/mcp/mcp-read.service";
 import { pendingCheckAccessText, publishMcpResult } from "@/services/mcp/redaction";
 
 const stringProp = { type: "string" };
@@ -24,6 +33,16 @@ function mcpTool(
 export const MCP_TOOLS = [
 	mcpTool("check_access", "Report whether this agent is approved for the organization.", {}),
 	mcpTool("list_projects", "List projects in the organization.", {}),
+	mcpTool(
+		"list_environments",
+		"List environments for a project.",
+		{ app_id: stringProp },
+		["app_id"],
+	),
+	mcpTool("list_change_requests", "List change requests. Values are omitted.", {}),
+	mcpTool("list_agent_changes", "List agent secret change requests. Proposed values are omitted.", {}),
+	mcpTool("list_members", "List members of the organization.", {}),
+	mcpTool("list_audit", "List recent audit actions. Details and messages are omitted.", {}),
 	mcpTool(
 		"list_secrets",
 		"List secret names for a project environment.",
@@ -135,6 +154,28 @@ export async function callMcpTool(
 
 	if (name === "list_projects") {
 		return { status: 200, body: publishMcpResult(await listProjectRefs(agent.org_id)) };
+	}
+
+	if (name === "list_environments") {
+		const listed = await listEnvironmentRefs(agent.org_id, textArg(args, "app_id"));
+		if (!listed) return { status: 404, body: { error: "Project was not found", code: "MCP_PROJECT_NOT_FOUND" } };
+		return { status: 200, body: publishMcpResult(listed) };
+	}
+
+	if (name === "list_change_requests") {
+		return { status: 200, body: publishMcpResult(await listChangeRequestRefs(agent.org_id)) };
+	}
+
+	if (name === "list_agent_changes") {
+		return { status: 200, body: publishMcpResult(await listAgentChangeRefs(agent.org_id)) };
+	}
+
+	if (name === "list_members") {
+		return { status: 200, body: publishMcpResult(await listMemberRefs(agent.org_id)) };
+	}
+
+	if (name === "list_audit") {
+		return { status: 200, body: publishMcpResult(await listAuditRefs(agent.org_id)) };
 	}
 
 	if (name === "list_secrets") {

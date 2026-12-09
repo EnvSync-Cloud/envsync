@@ -13,6 +13,7 @@ import {
 	ROLLING_INSPECT_FORMAT,
 	ROLLING_SETTLE_OBSERVATIONS,
 	ROLLING_UPDATE_WAIT_SECONDS,
+	classifyUpdateState,
 	evaluateDataPlaneUpdate,
 	evaluateRollingService,
 	imageReferenceMatches,
@@ -3552,6 +3553,50 @@ function deployRenderedStack(config: DeployConfig, label: string) {
 	deployStackFile(config, label, STACK_FILE);
 }
 
+function activeMcpImage(config: DeployConfig, deployment: DeployGeneratedState["deployment"]) {
+	return deployment.slots[deployment.active_slot].api_image || config.images.api;
+}
+
+/**
+ * The rendered MCP service uses the active slot image. Promotion and rollback
+ * rewrite that file, then this deploy makes the running service match it.
+ */
+function deployActiveMcpImage(
+	config: DeployConfig,
+	deployment: DeployGeneratedState["deployment"],
+	label: string,
+) {
+	const image = activeMcpImage(config, deployment);
+	deployRenderedStack(config, label);
+	waitForMcpServiceImage(config, image);
+}
+
+function waitForMcpServiceImage(config: DeployConfig, image: string) {
+	const serviceName = `${config.services.stack_name}_envsync_mcp`;
+	if (currentOptions.dryRun) {
+		logDryRun(`Would wait until ${serviceName} is running ${image}`);
+		return;
+	}
+	const deadline = Date.now() + ROLLING_UPDATE_WAIT_SECONDS * 1000;
+	let last = `${serviceName} has not reported an image`;
+	while (Date.now() < deadline) {
+		const observed = inspectRollingService(serviceName);
+		const progress = classifyUpdateState(observed.updateState);
+		const imageOk = imageReferenceMatches(observed.image, image);
+		last = `${serviceName} image ${observed.image || "unset"} update ${observed.updateState || "absent"}`;
+		if (progress === "failed") {
+			throw new Error(`${serviceName} update failed before reaching ${image}`);
+		}
+		if (imageOk && progress !== "in_progress") {
+			logSuccess(`MCP service is running ${image}`);
+			return;
+		}
+		logInfo(last);
+		sleepSeconds(3);
+	}
+	throw new Error(`Timed out waiting for MCP service to run ${image}: ${last}`);
+}
+
 function deployStackFile(config: DeployConfig, label: string, stackFile: string) {
 	if (currentOptions.dryRun) {
 		logDryRun(`Would deploy ${label} stack for ${config.services.stack_name}`);
@@ -4341,6 +4386,7 @@ async function cmdDeploy() {
 				},
 			});
 			writeDeployArtifacts(config, currentState);
+			deployActiveMcpImage(config, currentState.deployment, "promoted");
 			activateFrontendReleaseForState(config, currentState, config.release.version);
 			sleepSeconds(3);
 			promoted = true;
@@ -4463,6 +4509,7 @@ async function cmdPromote(target?: string) {
 		},
 	});
 	writeDeployArtifacts(config, promotedState);
+	deployActiveMcpImage(config, promotedState.deployment, "promoted");
 	if (exists(releaseAssetDir("web", promotedState.deployment.slots[targetSlot].release_version))) {
 		activateFrontendReleaseForState(config, promotedState);
 	} else {
@@ -4495,6 +4542,7 @@ async function cmdRollback() {
 		},
 	});
 	writeDeployArtifacts(config, rollbackState);
+	deployActiveMcpImage(config, rollbackState.deployment, "rollback");
 	if (exists(releaseAssetDir("web", rollbackState.deployment.slots[rollbackState.deployment.active_slot].release_version))) {
 		activateFrontendReleaseForState(config, rollbackState);
 	} else {
