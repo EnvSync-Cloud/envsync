@@ -11,6 +11,7 @@ export type OrgProvisionSource =
 	| "hosted_ops"
 	| "selfhost_bootstrap"
 	| "selfhost_cli"
+	| "selfhost_first_visit"
 	| "dev";
 
 type EditionPolicyTestOverrides = {
@@ -220,6 +221,8 @@ export class EditionPolicyService {
 				return "hosted_ops";
 			case "selfhost_bootstrap":
 				return "selfhost_bootstrap";
+			case "selfhost_first_visit":
+				return "selfhost_first_visit";
 			case "selfhost_cli":
 			case "operator":
 				return "selfhost_cli";
@@ -370,6 +373,7 @@ export class EditionPolicyService {
 		// selfhosted
 		return channel === "selfhost_bootstrap"
 			|| channel === "selfhost_cli"
+			|| channel === "selfhost_first_visit"
 			|| channel === "dev";
 	}
 
@@ -386,6 +390,9 @@ export class EditionPolicyService {
 		}
 		if (channel === "hosted_signup" || channel === "hosted_dashboard" || channel === "hosted_ops") {
 			return this.getMaxOrgs() ?? 1;
+		}
+		if (channel === "selfhost_first_visit") {
+			return 1;
 		}
 		if (channel === "selfhost_cli" || channel === "selfhost_bootstrap" || channel === "dev") {
 			return this.getMaxOrgs() ?? 1;

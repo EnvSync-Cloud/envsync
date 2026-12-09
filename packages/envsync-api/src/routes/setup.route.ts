@@ -33,7 +33,11 @@ const setupStatusSchema = z
 
 const app = new Hono();
 
-app.use("*", setupTokenMiddleware());
+app.get("/first-visit", SetupController.firstVisitStatus);
+app.post("/first-visit", SetupController.createFirstVisit);
+
+app.use("/status", setupTokenMiddleware());
+app.use("/org", setupTokenMiddleware());
 
 app.get(
 	"/status",

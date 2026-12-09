@@ -11,10 +11,10 @@ Do **not** reintroduce:
 
 - Separate `envsync-management-api` process or `manage-api.*` host
 - Separate `sdks/envsync-management-*` packages (clients use core SDKs only)
-- OSS deploy spawning enterprise CLI; self-host web org-create; landing required on self-host
+- OSS deploy spawning enterprise CLI; self-host web org-create after the first organization exists; landing required on self-host
 
 **Dual license:** [LICENSE](./LICENSE) · **Editions:** [EDITIONING.md](./EDITIONING.md) · **Deploy all editions:** [DEPLOY.md](./DEPLOY.md) · **Self-host OSS:** [SELFHOSTING.md](./SELFHOSTING.md)  
-Prefer **Organization** in product UI; org create is `POST /auth/create-organization` only.
+Prefer **Organization** in product UI. Hosted org create is `POST /auth/create-organization`. An empty self-host install uses `POST /api/setup/first-visit` once.
 
 ## Architecture facts (current)
 

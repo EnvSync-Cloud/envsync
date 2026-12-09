@@ -61,6 +61,12 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/Login"),
       },
       {
+        id: "first-visit",
+        layout: "standalone",
+        path: "/setup",
+        loadComponent: () => import("@/pages/FirstVisit"),
+      },
+      {
         id: "auth-callback",
         layout: "standalone",
         path: "/auth/callback",

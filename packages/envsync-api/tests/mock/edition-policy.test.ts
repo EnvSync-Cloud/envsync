@@ -67,6 +67,28 @@ describe("EditionPolicyService channel matrix", () => {
 		expect(EditionPolicyService.canCreateOrganizationViaWeb()).toBe(false);
 	});
 
+	test("self-host first visit can create only the empty install", () => {
+		EditionPolicyService.setTestOverrides({
+			edition: "oss",
+			deployment_mode: "selfhosted",
+			max_orgs: 5,
+		});
+		expect(EditionPolicyService.normalizeProvisionSource("selfhost_first_visit")).toBe("selfhost_first_visit");
+		expect(() =>
+			EditionPolicyService.assertCanProvisionOrg({ source: "selfhost_first_visit", orgCount: 0 }),
+		).not.toThrow();
+		expect(() =>
+			EditionPolicyService.assertCanProvisionOrg({ source: "selfhost_first_visit", orgCount: 1 }),
+		).toThrow(expect.objectContaining({ code: "ORG_LIMIT_REACHED" }));
+		EditionPolicyService.setTestOverrides({
+			edition: "enterprise",
+			deployment_mode: "hosted",
+		});
+		expect(() =>
+			EditionPolicyService.assertCanProvisionOrg({ source: "selfhost_first_visit", orgCount: 0 }),
+		).toThrow(expect.objectContaining({ code: "ORG_CREATE_CHANNEL_FORBIDDEN" }));
+	});
+
 	test("normalizes legacy sources", () => {
 		expect(EditionPolicyService.normalizeProvisionSource("workspace_switcher")).toBe("hosted_dashboard");
 		expect(EditionPolicyService.normalizeProvisionSource("org_invite_accept")).toBe("hosted_signup");

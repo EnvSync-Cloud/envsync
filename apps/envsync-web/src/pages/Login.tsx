@@ -74,6 +74,22 @@ const Login = () => {
   }, [isAuthenticated, isLoading, navigate]);
 
   useEffect(() => {
+    if (isLoading || isAuthenticated) return;
+    if (runtimeConfig.deploymentMode !== "selfhosted") return;
+    let cancelled = false;
+    const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
+    fetch(`${base}/api/setup/first-visit`)
+      .then((response) => (response.ok ? response.json() : null))
+      .then((body: { first_visit?: boolean } | null) => {
+        if (!cancelled && body?.first_visit) navigate("/setup", { replace: true });
+      })
+      .catch(() => undefined);
+    return () => {
+      cancelled = true;
+    };
+  }, [isAuthenticated, isLoading, navigate]);
+
+  useEffect(() => {
     if (reportedSsoReturn.current || searchParams.get("sso") !== "failed") return;
     reportedSsoReturn.current = true;
     trackLoginFailed("sso", "sso_returned");
@@ -233,6 +249,13 @@ const Login = () => {
                 </form>
               </>
             )}
+            {runtimeConfig.deploymentMode === "selfhosted" ? (
+              <p className="text-center text-sm text-muted-foreground">
+                <a className="underline" href="/setup" data-testid="login-first-visit">
+                  Set up this install
+                </a>
+              </p>
+            ) : null}
           </CardContent>
         </Card>
       </div>

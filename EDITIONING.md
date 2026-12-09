@@ -12,7 +12,7 @@ proprietary license; OSS builds must not depend on them.
 | `ENVSYNC_EDITION` | `enterprise` | `oss` | `enterprise` |
 | Public org signup (landing) | Yes | No | No |
 | Multi-org | Yes (SaaS) | No (`max_orgs=1`) | Licensed claims only (default 1) |
-| First org | Landing / hosted dashboard | Bootstrap / OSS deploy CLI | EE deploy CLI |
+| First org | Landing / hosted dashboard | First-visit dashboard or `scripts/bootstrap-first-org.ts`. Deploy CLI still works | First-visit dashboard or EE deploy CLI |
 | Further orgs | Dashboard **Organization** create | Never | EE deploy CLI + entitlement |
 | Landing service | Separate (Cloudflare) | No | No |
 | Manage surface (`/api/v1/manage`) | Same core API process | No | Same core API (EE image / modules) |
@@ -87,7 +87,7 @@ proprietary packages from MIT package production graphs.
 
 - MIT packages must not list proprietary packages as **production** dependencies
   (CI: `bun run check:boundaries`).
-- Self-host **web** must never create organizations (any edition).
+- Self-host **web** may create only the first organization, and only while the install has none. Further organizations stay on the deploy CLI and entitlement claims.
 - Multi-org on self-host EE is **CLI + entitlement claims**, not cookie sessions.
 - Do not reintroduce `apps/envsync-management-web` or `/manage` merge.
 

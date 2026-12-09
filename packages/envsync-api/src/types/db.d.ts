@@ -631,6 +631,11 @@ export type BrokerAuthType = "bearer" | "header" | "basic" | "none";
 export type StepUpSubjectKind = "broker_session" | "mcp_agent";
 export type BrokerCallDecision = "allowed" | "denied";
 
+export interface FirstVisitClaim {
+	id: ColumnType<string>;
+	created_at: ColumnType<Date>;
+}
+
 export interface BrokerInstallKey {
 	id: ColumnType<string>;
 	key_b64: ColumnType<string>;
@@ -807,6 +812,7 @@ export interface BaseDatabase {
 	atrium_org_link: AtriumOrgLink;
 	atrium_org_member_link: AtriumOrgMemberLink;
 	broker_install_key: BrokerInstallKey;
+	first_visit_claim: FirstVisitClaim;
 	broker_service: BrokerServiceRow;
 	broker_bundle: BrokerBundle;
 	broker_bundle_service: BrokerBundleService;
