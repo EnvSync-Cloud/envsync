@@ -45,6 +45,8 @@ export type TokenVaultCaller = {
 	/** null when the token has no scope claim. */
 	scopes?: string[] | null;
 	consentSelected?: boolean;
+	/** Set when the Atrium token carries a live step-up elevation. */
+	elevatedUntil?: Date | null;
 };
 
 export type TokenVaultFlags = {
