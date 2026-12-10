@@ -3,6 +3,7 @@ import type { Context, MiddlewareHandler } from "hono";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { TOKEN_VAULT_SCOPE_DENIED_MESSAGE } from "@/services/token-vault.contract";
 import { applyDcrDiscovery } from "@/services/mcp/dcr-policy";
+import { MCP_OAUTH_SCOPES } from "@/services/mcp/mcp-scopes";
 import { config } from "@/utils/env";
 
 /**
@@ -129,7 +130,7 @@ export function mcpResources(cfg: McpDiscoveryConfig): McpResource[] {
 			id: "mcp",
 			path: normalizeResourcePath(cfg.mcpPath?.trim() || DEFAULT_MCP_PATH),
 			name: "EnvSync MCP",
-			scopes: [TOKEN_VAULT_MCP_SCOPE],
+			scopes: [TOKEN_VAULT_MCP_SCOPE, ...MCP_OAUTH_SCOPES],
 			requiredScopes: [],
 		},
 		{
@@ -285,12 +286,12 @@ export function tokenVaultScopeDenied(c: Context, resourceId: McpResourceId) {
  */
 export function advertiseTokenVaultScope(document: Record<string, unknown>): Record<string, unknown> {
 	const current = document.scopes_supported;
-	if (Array.isArray(current)) {
-		const names = current.filter((item): item is string => typeof item === "string");
-		if (names.includes(TOKEN_VAULT_MCP_SCOPE)) return document;
-		return { ...document, scopes_supported: [...current, TOKEN_VAULT_MCP_SCOPE] };
-	}
-	return { ...document, scopes_supported: [TOKEN_VAULT_MCP_SCOPE] };
+	const names = Array.isArray(current)
+		? current.filter((item): item is string => typeof item === "string")
+		: [];
+	const extra = [TOKEN_VAULT_MCP_SCOPE, ...MCP_OAUTH_SCOPES].filter(scope => !names.includes(scope));
+	if (extra.length === 0) return document;
+	return { ...document, scopes_supported: [...names, ...extra] };
 }
 
 /**

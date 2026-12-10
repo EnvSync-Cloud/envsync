@@ -13,7 +13,9 @@ import {
 } from "@/services/mcp/atrium-access-token";
 import { atriumAgentDcrAllows, atriumAgentDcrClientView, readBasicCredentials, registrarMatches } from "@/services/mcp/atrium-dcr";
 import { applyMcpChange } from "@/services/mcp/mcp-apply.service";
-import { callMcpTool, MCP_TOOLS } from "@/services/mcp/mcp-tool.service";
+import { agentGuideResources, readAgentGuide } from "@/services/mcp/mcp-guide";
+import { tokenHasMcpScope } from "@/services/mcp/mcp-scopes";
+import { callMcpTool, MCP_TOOLS, type McpGrant } from "@/services/mcp/mcp-tool.service";
 import { tokenVaultScopeDenied } from "@/services/mcp/oauth-discovery";
 import {
 	isJsonRpcNotification,
@@ -69,11 +71,32 @@ function requireRegistrar(c: Context) {
  * list stays the main tools. A direct Token Vault tools/call without the
  * scope is HTTP 403 on this streamable HTTP transport.
  */
+function elevatedUntilFrom(token: string) {
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as { elevated_until?: unknown };
+		return typeof payload.elevated_until === "number" ? new Date(payload.elevated_until * 1000) : null;
+	} catch {
+		return null;
+	}
+}
+
+function mainToolsFor(scopes: readonly string[]) {
+	if (!tokenHasMcpScope(scopes)) return MCP_TOOLS;
+	return MCP_TOOLS.filter(tool => "scope" in tool && scopes.includes(String(tool.scope)));
+}
+
+function grantFor(scopes: readonly string[], token: string): McpGrant {
+	return { scopes, elevatedUntil: elevatedUntilFrom(token) };
+}
+
 async function toolsFor(orgId: string, scopes: readonly string[]) {
-	if (!scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) return MCP_TOOLS;
+	const main = mainToolsFor(scopes);
+	if (!scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) return main;
 	const flags = await TokenVaultService.readFlags(orgId);
-	if (!flags.enabled) return MCP_TOOLS;
-	return [...MCP_TOOLS, ...TOKEN_VAULT_TOOLS];
+	if (!flags.enabled) return main;
+	return [...main, ...TOKEN_VAULT_TOOLS];
 }
 
 async function callTokenVaultTool(
@@ -248,6 +271,7 @@ export class McpController {
 			body.method === "initialize" ||
 			body.method === "ping" ||
 			body.method === "resources/list" ||
+			body.method === "resources/read" ||
 			body.method === "prompts/list" ||
 			body.method === "tools/list"
 		) {
@@ -262,7 +286,19 @@ export class McpController {
 			return c.json(jsonRpcResult(id, {}));
 		}
 		if (body.method === "resources/list") {
-			return c.json(jsonRpcResult(id, { resources: [] }));
+			return c.json(jsonRpcResult(id, { resources: agentGuideResources(MCP_TOOLS) }));
+		}
+		if (body.method === "resources/read") {
+			const params =
+				body.params && typeof body.params === "object" && !Array.isArray(body.params)
+					? (body.params as Record<string, unknown>)
+					: {};
+			const uri = typeof params.uri === "string" ? params.uri : "";
+			const page = readAgentGuide(MCP_TOOLS, uri);
+			if (!page) return c.json(jsonRpcMethodNotFound(id));
+			return c.json(jsonRpcResult(id, {
+				contents: [{ uri, mimeType: "application/json", text: JSON.stringify(page) }],
+			}));
 		}
 		if (body.method === "prompts/list") {
 			return c.json(jsonRpcResult(id, { prompts: [] }));
@@ -281,7 +317,8 @@ export class McpController {
 				params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
 					? (params.arguments as Record<string, unknown>)
 					: {};
-			const result = await callMcpTool(agent, name, args);
+			const scopes = atrium?.ok ? atrium.scopes : [];
+			const result = await callMcpTool(agent, name, args, grantFor(scopes, presented));
 			if (result.status !== 200) return c.json(result.body, result.status);
 			return c.json({ jsonrpc: "2.0", id, result: result.body });
 		}
