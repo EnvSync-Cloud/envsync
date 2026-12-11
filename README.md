@@ -245,3 +245,4 @@ See [CONTRIBUTING.md](./CONTRIBUTING.md) for guidelines.
 <p align="center">
   Made with ❤️ by the EnvSync team
 </p>
+<!-- clove smoke test -->
