@@ -673,7 +673,8 @@ describe.serial("mcp atrium access token", () => {
 
 			const resources = await postMcp(path, token, { jsonrpc: "2.0", id: 5, method: "resources/list" });
 			expect(resources.status).toBe(200);
-			expect(resources.json?.result).toEqual({ resources: [] });
+			const resourceUris = ((resources.json?.result?.resources ?? []) as Array<{ uri?: string }>).map(item => item.uri);
+			expect(resourceUris).toContain("envsync://agent-guide/tools/get_secret");
 
 			const prompts = await postMcp(path, token, { jsonrpc: "2.0", id: 6, method: "prompts/list" });
 			expect(prompts.status).toBe(200);
@@ -698,9 +699,14 @@ describe.serial("mcp atrium access token", () => {
 			});
 			expect(secrets && typeof secrets !== "string" ? secrets.inputSchema : undefined).toEqual({
 				type: "object",
-				properties: { app_id: { type: "string" }, env_type_id: { type: "string" } },
+				properties: {
+					app_id: { type: "string" },
+					env_type_id: { type: "string" },
+					plaintext: { type: "boolean" },
+				},
 				required: ["app_id", "env_type_id"],
 			});
+			expect(secrets && typeof secrets !== "string" ? (secrets as { scope?: string }).scope : undefined).toBe("mcp:secrets.read");
 		}
 
 		const aliasToken = await signAccessToken({

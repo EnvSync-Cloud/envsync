@@ -10,6 +10,7 @@ import { resetStartupReadinessForTests } from "@/libs/readiness";
 import { loadApiModules } from "@/modules/load-modules";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import { createApiRoutes } from "@/routes";
+import { MCP_OAUTH_SCOPES } from "@/services/mcp/mcp-scopes";
 import { config } from "@/utils/env";
 
 const apiRoot = path.resolve(import.meta.dir, "../..");
@@ -182,7 +183,7 @@ describe.serial("mcp root host", () => {
 			expect(root.status).toBe(200);
 			const rootBody = await root.json();
 			expect(rootBody.resource).toBe("https://mcp.example.test");
-			expect(rootBody.scopes_supported).toEqual(["token_vault"]);
+			expect(rootBody.scopes_supported).toEqual(["token_vault", ...MCP_OAUTH_SCOPES]);
 
 			const vaultMeta = await app.request(
 				"https://mcp.example.test/.well-known/oauth-protected-resource/token_vault",
