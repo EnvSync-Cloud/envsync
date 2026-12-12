@@ -526,6 +526,49 @@ export interface TokenVaultAttachment extends BaseTable {
 	created_by: ColumnType<string>;
 }
 
+export type TokenVaultIntegrationKind = "api_key" | "header" | "oauth";
+export type TokenVaultAuthStatus = "pending_auth" | "active";
+
+export interface TokenVaultAccess extends BaseTable {
+	org_id: ColumnType<string>;
+	name: ColumnType<string>;
+	step_up_required: ColumnType<boolean>;
+	created_by: ColumnType<string>;
+}
+
+export interface TokenVaultIntegration {
+	id: ColumnType<string>;
+	access_id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	name: ColumnType<string>;
+	kind: ColumnType<TokenVaultIntegrationKind>;
+	host: ColumnType<string>;
+	header_name: ColumnType<string | null>;
+	header_prefix: ColumnType<string | null>;
+	query_param: ColumnType<string | null>;
+	env_name: ColumnType<string | null>;
+	path_prefix: ColumnType<string | null>;
+	oauth_authorize_url: ColumnType<string | null>;
+	oauth_token_url: ColumnType<string | null>;
+	oauth_scopes: ColumnType<string>;
+	oauth_client_id: ColumnType<string | null>;
+	vault_key: ColumnType<string | null>;
+	credential_hint: ColumnType<string | null>;
+	status: ColumnType<TokenVaultAuthStatus>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export interface TokenVaultUserCredential {
+	id: ColumnType<string>;
+	integration_id: ColumnType<string>;
+	user_id: ColumnType<string>;
+	vault_key: ColumnType<string>;
+	status: ColumnType<TokenVaultAuthStatus>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
 export interface TokenVaultReference extends BaseTable {
 	org_id: ColumnType<string>;
 	kind: ColumnType<"standing" | "session" | "llm_request">;
@@ -690,6 +733,9 @@ export interface BaseDatabase {
 	minikms_org_sessions: MinikmsOrgSession;
 	token_vault_attachment: TokenVaultAttachment;
 	token_vault_reference: TokenVaultReference;
+	token_vault_access: TokenVaultAccess;
+	token_vault_integration: TokenVaultIntegration;
+	token_vault_user_credential: TokenVaultUserCredential;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;

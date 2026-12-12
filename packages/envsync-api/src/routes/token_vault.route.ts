@@ -1,6 +1,7 @@
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
 
+import { AccessTreeController } from "@/controllers/access-tree.controller";
 import { TokenVaultController } from "@/controllers/token_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
@@ -127,6 +128,15 @@ app.post(
 	}),
 	TokenVaultController.storeSession,
 );
+
+app.get("/access", AccessTreeController.list);
+app.get("/access/:name", AccessTreeController.get);
+app.post("/access", AccessTreeController.create);
+app.post("/access/:name/integrations", AccessTreeController.addIntegration);
+app.post("/access/:name/inject", AccessTreeController.inject);
+app.post("/access/:name/env", AccessTreeController.env);
+app.get("/access/:name/oauth/:integration/start", AccessTreeController.oauthStart);
+app.post("/access/:name/oauth/:integration/callback", AccessTreeController.oauthCallback);
 
 app.post(
 	"/mcp",
