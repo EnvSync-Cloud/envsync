@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, test } from "bun:test";
@@ -8,12 +8,19 @@ const apiSrc = path.join(import.meta.dir, "../../src");
 type CallName = "vault-session" | "encrypt" | "decrypt" | "batchEncrypt" | "batchDecrypt";
 type CallClass = "user-request" | "job";
 
-/** One entry per call, in file-name order. A new call fails this list. */
-const callSites: { file: string; call: CallName; class: CallClass }[] = [
+/** One entry per call, in file-name order. A new call fails this list.
+ *
+ * Entries marked `pending` classify calls that land with in-flight feature
+ * work (PRs #281-#283). They are compared only once their file exists in this
+ * tree, so the snapshot is merge-safe across stacked branches: it is green on
+ * `dev` today and stays green when those branches pick this fixture up. */
+const callSites: { file: string; call: CallName; class: CallClass; pending?: boolean }[] = [
 	{ file: "helpers/env-pit-value.ts", call: "batchEncrypt", class: "job" },
 	{ file: "helpers/env-pit-value.ts", call: "batchDecrypt", class: "job" },
 	{ file: "helpers/key-store.ts", call: "encrypt", class: "job" },
 	{ file: "helpers/key-store.ts", call: "decrypt", class: "job" },
+	{ file: "services/access-tree.service.ts", call: "vault-session", class: "user-request", pending: true },
+	{ file: "services/access-tree.service.ts", call: "vault-session", class: "user-request", pending: true },
 	{ file: "services/app.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/app.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/certificate.service.ts", call: "encrypt", class: "job" },
@@ -26,6 +33,7 @@ const callSites: { file: string; call: CallName; class: CallClass }[] = [
 	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/key_validation.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/key_validation.service.ts", call: "vault-session", class: "user-request" },
+	{ file: "services/mcp/mcp-platform.service.ts", call: "vault-session", class: "user-request", pending: true },
 	{ file: "services/token-vault.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/token-vault.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/token-vault.service.ts", call: "vault-session", class: "user-request" },
@@ -94,7 +102,10 @@ describe("fixture: kms-call-class", () => {
 
 	test("every server-side KMS call is classified", () => {
 		const found = discover();
-		expect(found).toEqual(callSites.map(({ file, call }) => ({ file, call })));
+		// Pending entries describe calls that land with in-flight feature work;
+		// they count once their file exists in this tree.
+		const expected = callSites.filter(site => !site.pending || existsSync(path.join(apiSrc, site.file)));
+		expect(found).toEqual(expected.map(({ file, call }) => ({ file, call })));
 		for (const site of callSites) {
 			expect(site.class === "user-request" || site.class === "job").toBe(true);
 		}
