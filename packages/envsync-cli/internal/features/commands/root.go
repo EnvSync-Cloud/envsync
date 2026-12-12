@@ -114,6 +114,7 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 			ExportCommand(r.exportHandler),
 			InitCommand(r.initHandler),
 			RunCommand(r.runHandler),
+			BrokerCommand(),
 			GenereatePrivateKeyCommand(r.genPEMKeyHandler),
 			GpgKeyCommands(r.gpgKeyHandler),
 			CertificateCommands(r.certificateHandler),
