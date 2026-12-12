@@ -1,6 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
-import { writeFileSync, unlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
@@ -587,6 +587,139 @@ describe("render helpers for supporting artifacts", () => {
 
 	test("renderClickstackClickHouseConfig exposes listen host", () => {
 		expect(renderClickstackClickHouseConfig()).toContain("<listen_host>0.0.0.0</listen_host>");
+	});
+});
+
+type ParsedOtelConfig = {
+	receivers: Record<
+		string,
+		{ include?: string[]; include_file_path?: boolean; operators?: Array<{ type: string }> }
+	>;
+	processors: Record<string, Record<string, unknown>>;
+	exporters: Record<string, { endpoint?: string; headers?: Record<string, string> }>;
+	service: {
+		pipelines: Record<string, { receivers?: string[]; processors?: string[]; exporters?: string[] }>;
+	};
+};
+
+type ParsedStack = {
+	services: Record<
+		string,
+		{
+			deploy?: { mode?: string };
+			volumes?: string[];
+			logging?: { driver?: string; options?: Record<string, string> };
+		}
+	>;
+};
+
+const repoRoot = join(import.meta.dir, "..", "..", "..");
+
+describe("Swarm infra log shipping to ClickStack", () => {
+	test("renderOtelAgentConfig parses as YAML and tails Docker json-file logs", () => {
+		const parsed = parse(renderOtelAgentConfig(config)) as ParsedOtelConfig;
+		const filelog = parsed.receivers["filelog/docker"];
+		expect(filelog.include).toEqual(["/var/lib/docker/containers/*/*-json.log"]);
+		expect(filelog.include_file_path).toBe(true);
+		const operatorTypes = (filelog.operators ?? []).map(operator => operator.type);
+		expect(operatorTypes).toContain("json_parser");
+		expect(operatorTypes).toContain("regex_parser");
+
+		const logs = parsed.service.pipelines.logs;
+		expect(logs.receivers).toEqual(["otlp", "filelog/docker"]);
+		expect(logs.processors).toContain("transform/swarm_enrich");
+		expect(logs.processors).toContain("transform/redact_secrets");
+
+		const exporter = parsed.exporters["otlphttp/clickstack"];
+		expect(exporter.endpoint).toBe("http://clickstack:4318");
+		expect(exporter.headers).toBeUndefined();
+	});
+
+	test("keeps existing OTLP app telemetry intact", () => {
+		const parsed = parse(renderOtelAgentConfig(config)) as ParsedOtelConfig;
+		expect(parsed.service.pipelines.traces.receivers).toEqual(["otlp"]);
+		expect(parsed.service.pipelines.metrics.receivers).toEqual(["otlp"]);
+		expect(parsed.service.pipelines.traces.exporters).toEqual(["otlphttp/clickstack"]);
+		expect(parsed.service.pipelines.metrics.exporters).toEqual(["otlphttp/clickstack"]);
+	});
+
+	test("enriches records with Swarm metadata and scrubs secret-shaped values", () => {
+		const text = renderOtelAgentConfig(config);
+		expect(text).toContain("transform/swarm_enrich:");
+		expect(text).toContain('attributes["container.id"]');
+		expect(text).toContain("com.docker.swarm.service.name");
+		expect(text).toContain('resource.attributes["host.name"]');
+		expect(text).toContain("deployment.environment");
+		expect(text).toContain("transform/redact_secrets:");
+		for (const pattern of ["api[_-]?key", "token", "secret", "password", "authorization", "Bearer", "PRIVATE KEY"]) {
+			expect(text).toContain(pattern);
+		}
+		const parsed = parse(text) as ParsedOtelConfig;
+		expect(parsed.processors["transform/redact_secrets"].error_mode).toBe("ignore");
+	});
+
+	test("exports to an external ClickStack via CLICKSTACK_OTLP_ENDPOINT and the ingest key", () => {
+		const external = renderOtelAgentConfig(config, {
+			otlpEndpoint: "https://otlp.external-clickstack.example:4318",
+			ingestKey: "ingest-key-123",
+		});
+		const parsed = parse(external) as ParsedOtelConfig;
+		const exporter = parsed.exporters["otlphttp/clickstack"];
+		expect(exporter.endpoint).toBe("https://otlp.external-clickstack.example:4318");
+		expect(exporter.headers).toEqual({ Authorization: "ingest-key-123" });
+
+		const withoutKey = parse(
+			renderOtelAgentConfig(config, { otlpEndpoint: "https://otlp.external-clickstack.example:4318" }),
+		) as ParsedOtelConfig;
+		expect(withoutKey.exporters["otlphttp/clickstack"].headers).toBeUndefined();
+	});
+
+	test("renderStack runs otel-agent globally with read-only Docker log and socket mounts", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		for (const mode of ["base", "full"] as const) {
+			const stack = parse(renderStack(config, runtimeEnv, generated, mode, paths)) as ParsedStack;
+			const otelAgent = stack.services["otel-agent"];
+			expect(otelAgent.deploy?.mode).toBe("global");
+			const volumes = (otelAgent.volumes ?? []).join("\n");
+			expect(volumes).toContain("/var/lib/docker/containers:/var/lib/docker/containers:ro");
+			expect(volumes).toContain("/var/run/docker.sock:/var/run/docker.sock:ro");
+		}
+	});
+
+	test("renderStack bounds every service log with json-file rotation", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		for (const mode of ["base", "full"] as const) {
+			const stack = parse(renderStack(config, runtimeEnv, generated, mode, paths)) as ParsedStack;
+			expect(Object.keys(stack.services).length).toBeGreaterThan(5);
+			const offenders = Object.entries(stack.services).filter(([, service]) => {
+				const logging = service.logging;
+				return (
+					logging?.driver !== "json-file" ||
+					logging?.options?.["max-size"] !== "10m" ||
+					logging?.options?.["max-file"] !== "3"
+				);
+			});
+			expect(offenders).toEqual([]);
+		}
+	});
+
+	test("shipped OTel collector configs parse and carry the Docker log pipeline", () => {
+		for (const file of [
+			"docker/otel-agent/otel-agent-config.yaml",
+			"docker/otel-agent/otel-agent-config.local.yaml",
+		]) {
+			const text = readFileSync(join(repoRoot, file), "utf8");
+			const parsed = parse(text) as ParsedOtelConfig;
+			const logs = parsed.service.pipelines.logs;
+			expect(logs.receivers).toContain("filelog/docker");
+			expect(logs.processors).toContain("transform/swarm_enrich");
+			expect(logs.processors).toContain("transform/redact_secrets");
+			expect((parsed.receivers["filelog/docker"].operators ?? []).map(operator => operator.type)).toContain(
+				"json_parser",
+			);
+			expect(parsed.exporters["otlphttp/clickstack"].endpoint).toBe("http://clickstack:4318");
+			expect(parsed.processors["transform/redact_secrets"].error_mode).toBe("ignore");
+		}
 	});
 });
 

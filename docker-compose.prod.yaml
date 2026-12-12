@@ -3,6 +3,11 @@
 services:
   envsync_api:
     image: ghcr.io/envsync-cloud/envsync-api:latest
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     env_file: [.env]
     restart: unless-stopped
     ports:
@@ -55,6 +60,11 @@ services:
   # keeps /api/mcp and /api/token_vault/mcp unless MCP_API_ALIASES=false.
   envsync_mcp:
     image: ghcr.io/envsync-cloud/envsync-api:latest
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     command: ["bun", "run", "src/entrypoint.mcp.ts"]
     env_file: [.env]
     restart: unless-stopped
@@ -110,6 +120,11 @@ services:
 
   envsync_init:
     image: ghcr.io/envsync-cloud/envsync-api:latest
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     command: ["bun", "run", "scripts/prod-init.ts"]
     env_file: [.env]
     environment:
@@ -149,6 +164,11 @@ services:
 
   postgres:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -166,6 +186,11 @@ services:
 
   redis:
     image: redis:7.4.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -179,6 +204,11 @@ services:
 
   rustfs:
     image: rustfs/rustfs:latest
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       RUSTFS_DATA_DIR: /data
@@ -191,6 +221,11 @@ services:
 
   atrium_db:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       POSTGRES_USER: atrium
@@ -208,6 +243,11 @@ services:
 
   atrium:
     image: ${ATRIUM_IMAGE:-ghcr.io/bravo68web/atrium:0.2.0-rc.22}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     ports:
       - "${ATRIUM_PORT:-8080}:8080"
@@ -223,6 +263,11 @@ services:
 
   atrium-seed:
     image: curlimages/curl:8.10.1
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: "no"
     volumes:
       - ${ATRIUM_CLIENTS_PATH:?Set ATRIUM_CLIENTS_PATH to an Atrium clients file}:/clients.json:ro
@@ -251,6 +296,11 @@ services:
 
   openfga_db:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       POSTGRES_USER: openfga
@@ -268,6 +318,11 @@ services:
 
   openfga_migrate:
     image: openfga/openfga:v1.12.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     command: migrate
     environment:
       OPENFGA_DATASTORE_ENGINE: postgres
@@ -280,6 +335,11 @@ services:
 
   openfga:
     image: openfga/openfga:v1.12.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     command: run
     environment:
@@ -296,6 +356,11 @@ services:
 
   minikms_db:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${MINIKMS_DB_USER:-postgres}
@@ -313,6 +378,11 @@ services:
 
   minikms_migrate:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     command: ["sh", "-c", "psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/001_initial_schema.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/002_vault_storage.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/003_escrow_recovery.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/004_multi_replica_ha.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/005_leaf_cert_type.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/006_env_ca.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/007_pending_org_ca.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/008_org_bootstrap_grants.sql"]
     environment:
       PGPASSWORD: ${MINIKMS_DB_PASSWORD:?MINIKMS_DB_PASSWORD is required}
@@ -326,6 +396,11 @@ services:
 
   minikms:
     image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.16
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -364,6 +439,11 @@ services:
 
   clickstack:
     image: clickhouse/clickstack-all-in-one:latest
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     ports:
       - "${CLICKSTACK_PORT:-8800}:8080"
@@ -377,6 +457,11 @@ services:
 
   otel-agent:
     image: otel/opentelemetry-collector-contrib:0.111.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     command: ["--config=/etc/otel-agent.yaml"]
     volumes:
