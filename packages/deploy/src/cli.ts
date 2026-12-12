@@ -2253,7 +2253,15 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 	writeFileMaybe(NGINX_WEB_CONF, renderHelpers.renderNginxConf("web", config.domain.root_domain));
 	// Landing nginx config omitted on self-host (Phase 2).
 	writeFileMaybe(NGINX_API_MAINTENANCE_CONF, renderHelpers.renderApiMaintenanceConf());
-	writeFileMaybe(OTEL_AGENT_CONF, renderHelpers.renderOtelAgentConfig(config));
+	const clickstackIngestKey = (runtimeEnv.CLICKSTACK_INGEST_KEY ?? "").trim();
+	writeFileMaybe(
+		OTEL_AGENT_CONF,
+		renderHelpers.renderOtelAgentConfig(config, {
+			otlpEndpoint: runtimeEnv.CLICKSTACK_OTLP_ENDPOINT,
+			ingestKey: clickstackIngestKey,
+		}),
+		clickstackIngestKey ? SECRET_FILE_MODE : undefined,
+	);
 	writeFileMaybe(CLICKSTACK_CLICKHOUSE_CONF, renderHelpers.renderClickstackClickHouseConfig());
 	if (config.vpn?.provider && config.vpn.provider !== "none") {
 		writeFileMaybe(NGINX_VPN_CONF, renderHelpers.renderNginxVpnConf(config));

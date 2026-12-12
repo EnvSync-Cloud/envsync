@@ -2,6 +2,7 @@ import { readFileSync } from "node:fs";
 import path from "node:path";
 
 import { describe, expect, test } from "bun:test";
+import { parse } from "yaml";
 
 const root = path.resolve(import.meta.dir, "../../..");
 
@@ -40,5 +41,20 @@ describe("production compose hygiene", () => {
 		const dev = readFileSync(path.join(root, "docker-compose.yaml"), "utf8");
 		expect(prod).not.toContain("MINIKMS_DPOP_");
 		expect(dev).not.toContain("MINIKMS_DPOP_");
+	});
+
+	test("fixture prod-compose-log-rotation: every service bounds its json-file logs", () => {
+		const compose = parse(readFileSync(path.join(root, "docker-compose.prod.yaml"), "utf8")) as {
+			services: Record<string, { logging?: { driver?: string; options?: Record<string, string> } }>;
+		};
+		const offenders = Object.entries(compose.services).filter(([, service]) => {
+			const logging = service.logging;
+			return (
+				logging?.driver !== "json-file" ||
+				logging?.options?.["max-size"] !== "10m" ||
+				logging?.options?.["max-file"] !== "3"
+			);
+		});
+		expect(offenders).toEqual([]);
 	});
 });

@@ -336,6 +336,22 @@ export function databaseImageLock() {
 	};
 }
 
+/** Bounded json-file rotation keeps node disks safe when ClickStack is unreachable. */
+export const SWARM_LOG_MAX_SIZE = "10m";
+export const SWARM_LOG_MAX_FILE = "3";
+
+export function renderSwarmLoggingBlock(indent = "    ") {
+	return [
+		`${indent}logging:`,
+		`${indent}  driver: json-file`,
+		`${indent}  options:`,
+		`${indent}    max-size: "${SWARM_LOG_MAX_SIZE}"`,
+		`${indent}    max-file: "${SWARM_LOG_MAX_FILE}"`,
+	].join("\n");
+}
+
+const swarmLogging = renderSwarmLoggingBlock();
+
 function renderStartFirstDeploy(replicas: number) {
 	return `      replicas: ${replicas}
       update_config:
@@ -1031,6 +1047,7 @@ function renderNetutilsService(config: DeployConfig) {
 	return `
   netutils:
     image: alpine/socat
+${swarmLogging}
     command:
       - sh
       - -c
@@ -1061,6 +1078,7 @@ function renderNetbirdService(config: DeployConfig, paths: DeployRenderPaths, ru
 		serviceBlock: `
   netbird_nginx:
     image: ghcr.io/envsync-cloud/netbird-nginx
+${swarmLogging}
     cap_add:
       - NET_ADMIN
       - SYS_ADMIN
@@ -1152,7 +1170,24 @@ http {
 `;
 }
 
-export function renderOtelAgentConfig(config: DeployConfig) {
+export interface OtelAgentOverrides {
+	/** External ClickStack OTLP/HTTP endpoint. Falls back to the in-stack ClickStack service. */
+	otlpEndpoint?: string;
+	/** Ingest key sent as the ClickStack Authorization header. Only used with an external endpoint. */
+	ingestKey?: string;
+}
+
+/**
+ * OTel collector config for the Swarm-global otel-agent.
+ *
+ * Traces and metrics stay on the OTLP receivers. The logs pipeline also tails the
+ * Docker json-file logs of every node (`filelog/docker`), enriches them with Swarm
+ * metadata, and scrubs secret-shaped values before export to ClickStack.
+ */
+export function renderOtelAgentConfig(config: DeployConfig, overrides: OtelAgentOverrides = {}) {
+	const externalEndpoint = (overrides.otlpEndpoint ?? "").trim();
+	const ingestKey = (overrides.ingestKey ?? "").trim();
+	const endpoint = externalEndpoint || `http://clickstack:${config.services.clickstack_otlp_http_port}`;
 	return [
 		"receivers:",
 		"  otlp:",
@@ -1161,6 +1196,32 @@ export function renderOtelAgentConfig(config: DeployConfig) {
 		"        endpoint: 0.0.0.0:4317",
 		"      http:",
 		"        endpoint: 0.0.0.0:4318",
+		"  filelog/docker:",
+		"    include:",
+		"      - /var/lib/docker/containers/*/*-json.log",
+		"    start_at: beginning",
+		"    include_file_path: true",
+		"    operators:",
+		// Docker json-file parser: {"log":"...","stream":"stdout","time":"..."}
+		"      - type: json_parser",
+		"        parse_from: body",
+		"        on_error: send",
+		"        timestamp:",
+		"          parse_from: attributes.time",
+		"          layout: \"%Y-%m-%dT%H:%M:%S.%LZ\"",
+		"      - type: move",
+		"        from: attributes.log",
+		"        to: body",
+		"        if: attributes.log != nil",
+		"      - type: move",
+		"        from: attributes.stream",
+		"        to: attributes[\"log.iostream\"]",
+		"        if: attributes.stream != nil",
+		"      - type: regex_parser",
+		"        parse_from: attributes[\"file.path\"]",
+		"        parse_to: attributes",
+		"        on_error: send",
+		"        regex: '/var/lib/docker/containers/(?P<container_id>[^/]+)/'",
 		"processors:",
 		"  batch: {}",
 		"  resource:",
@@ -1168,22 +1229,49 @@ export function renderOtelAgentConfig(config: DeployConfig) {
 		"      - key: deployment.environment",
 		"        value: production",
 		"        action: upsert",
+		"  resourcedetection:",
+		"    detectors: [system]",
+		"    system:",
+		"      hostname_sources: [os]",
+		"  transform/swarm_enrich:",
+		"    log_statements:",
+		"      - context: log",
+		"        statements:",
+		"          - 'set(attributes[\"container.id\"], attributes[\"container_id\"]) where attributes[\"container_id\"] != nil'",
+		"          - 'set(attributes[\"service.name\"], attributes[\"com.docker.swarm.service.name\"]) where attributes[\"com.docker.swarm.service.name\"] != nil'",
+		"          - 'set(attributes[\"service.name\"], attributes[\"container.name\"]) where attributes[\"service.name\"] == nil and attributes[\"container.name\"] != nil'",
+		"          - 'set(attributes[\"service.name\"], attributes[\"container.id\"]) where attributes[\"service.name\"] == nil'",
+		"          - 'set(attributes[\"host.name\"], resource.attributes[\"host.name\"]) where resource.attributes[\"host.name\"] != nil'",
+		"  transform/redact_secrets:",
+		"    error_mode: ignore",
+		"    log_statements:",
+		"      - context: log",
+		"        statements:",
+		// Scrub secret-shaped values in the log body and in auth attributes.
+		"          - 'replace_pattern(body, `(?i)(api[_-]?key|token|secret|password|authorization)\\s*[:=]\\s*\\S+`, `[REDACTED]`)'",
+		"          - 'replace_pattern(body, `(?i)Bearer\\s+\\S+`, `Bearer [REDACTED]`)'",
+		"          - 'replace_pattern(body, `-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----`, `[REDACTED PRIVATE KEY]`)'",
+		"          - 'replace_pattern(attributes[\"authorization\"], `\\S+`, `[REDACTED]`) where attributes[\"authorization\"] != nil'",
+		"          - 'replace_pattern(attributes[\"http.request.header.authorization\"], `\\S+`, `[REDACTED]`) where attributes[\"http.request.header.authorization\"] != nil'",
 		"exporters:",
 		"  otlphttp/clickstack:",
-		`    endpoint: http://clickstack:${config.services.clickstack_otlp_http_port}`,
+		`    endpoint: ${endpoint}`,
+		...(externalEndpoint && ingestKey
+			? ["    headers:", `      Authorization: ${ingestKey}`]
+			: []),
 		"service:",
 		"  pipelines:",
 		"    traces:",
 		"      receivers: [otlp]",
-		"      processors: [resource, batch]",
+		"      processors: [resourcedetection, resource, batch]",
 		"      exporters: [otlphttp/clickstack]",
 		"    logs:",
-		"      receivers: [otlp]",
-		"      processors: [resource, batch]",
+		"      receivers: [otlp, filelog/docker]",
+		"      processors: [resourcedetection, resource, transform/swarm_enrich, transform/redact_secrets, batch]",
 		"      exporters: [otlphttp/clickstack]",
 		"    metrics:",
 		"      receivers: [otlp]",
-		"      processors: [resource, batch]",
+		"      processors: [resourcedetection, resource, batch]",
 		"      exporters: [otlphttp/clickstack]",
 	].join("\n") + "\n";
 }
@@ -1289,6 +1377,7 @@ version: "3.9"
 services:
   traefik:
     image: ${config.images.traefik}
+${swarmLogging}
     command:
       - --providers.swarm=true
       - --providers.swarm.endpoint=unix:///var/run/docker.sock
@@ -1320,6 +1409,7 @@ services:
 
   postgres:
     image: ${POSTGRES_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "postgres",
@@ -1333,6 +1423,7 @@ ${swarmPgHealthcheck("postgres", "envsync")}
 
   redis:
     image: ${REDIS_IMAGE}
+${swarmLogging}
     volumes:
       - redis_data:/data
 ${swarmRedisHealthcheck()}
@@ -1340,6 +1431,7 @@ ${swarmRedisHealthcheck()}
 
   rustfs:
     image: rustfs/rustfs:latest
+${swarmLogging}
     environment:
 ${renderEnvList({
 		RUSTFS_DATA_DIR: "/data",
@@ -1366,6 +1458,7 @@ ${renderEnvList({
 
   atrium_db:
     image: ${POSTGRES_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "atrium",
@@ -1379,6 +1472,7 @@ ${swarmPgHealthcheck("atrium", "atrium")}
 ${includeRuntimeInfra ? `
   atrium:
     image: ${config.images.atrium}
+${swarmLogging}
     configs:
       - source: atrium_config
         target: /app/config.yaml
@@ -1405,6 +1499,7 @@ ${renderStartFirstDeploy(ATRIUM_REPLICAS)}
 
   atrium_seed:
     image: curlimages/curl:8.10.1
+${swarmLogging}
     environment:
 ${renderEnvList({
 		ATRIUM_MANAGEMENT_CLIENT_ID: runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_ID,
@@ -1430,6 +1525,7 @@ ${renderEnvList({
 
   openfga_db:
     image: ${POSTGRES_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "openfga",
@@ -1443,6 +1539,7 @@ ${swarmPgHealthcheck("openfga", "openfga")}
 ${includeRuntimeInfra ? `
   openfga:
     image: openfga/openfga:v1.12.0
+${swarmLogging}
     command: run
     environment:
 ${renderEnvList({
@@ -1455,6 +1552,7 @@ ${renderEnvList({
 
   minikms_db:
     image: ${POSTGRES_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "postgres",
@@ -1468,6 +1566,7 @@ ${swarmPgHealthcheck("postgres", "minikms")}
 ${includeRuntimeInfra ? `
   minikms:
     image: ${MINIKMS_IMAGE}
+${swarmLogging}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - umask 077 && cp /run/secrets/minikms-root-key /tmp/minikms-root-key && cp /run/secrets/minikms-root-ca-key /tmp/minikms-root-ca-key && chmod 600 /tmp/minikms-root-key /tmp/minikms-root-ca-key && exec minikms
@@ -1508,6 +1607,7 @@ ${renderStartFirstDeploy(MINIKMS_REPLICAS)}` : ""}
 
   clickstack:
     image: ${config.images.clickstack}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		HYPERDX_APP_URL: publicHttpsUrl(config, hosts.obs),
@@ -1527,15 +1627,22 @@ ${renderEnvList({
 
   otel-agent:
     image: ${config.images.otel_agent}
+${swarmLogging}
     command: ["--config=/etc/otel-agent.yaml"]
     configs:
       - source: otel_agent_conf
         target: /etc/otel-agent.yaml
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [envsync]
+    deploy:
+      mode: global
 ${includeAppServices ? `
 
   api_maintenance:
     image: nginx:1.27-alpine
+${swarmLogging}
     configs:
       - source: nginx_api_maintenance_conf
         target: /etc/nginx/conf.d/default.conf
@@ -1544,6 +1651,7 @@ ${includeAppServices ? `
 ${landingEnabled ? `
   landing_nginx:
     image: nginx:1.27-alpine
+${swarmLogging}
     configs:
       - source: nginx_landing_conf
         target: /etc/nginx/conf.d/default.conf
@@ -1553,6 +1661,7 @@ ${landingEnabled ? `
 
   web_nginx:
     image: nginx:1.27-alpine
+${swarmLogging}
     configs:
       - source: nginx_web_conf
         target: /etc/nginx/conf.d/default.conf
@@ -1562,6 +1671,7 @@ ${landingEnabled ? `
 
   envsync_mcp:
     image: ${mcpImage}
+${swarmLogging}
     command: ["bun", "run", "src/entrypoint.mcp.ts"]
     environment:
 ${renderEnvList(mcpEnvironment)}
@@ -1575,6 +1685,7 @@ ${apiSecretBlock}
 
   envsync_api_blue:
     image: ${deployment.slots.blue.api_image || config.images.api}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		...apiEnvironment,
@@ -1591,6 +1702,7 @@ ${apiSecretBlock}
 
   envsync_api_green:
     image: ${deployment.slots.green.api_image || config.images.api}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		...apiEnvironment,

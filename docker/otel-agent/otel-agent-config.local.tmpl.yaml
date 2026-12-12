@@ -22,6 +22,27 @@ receivers:
       - /var/lib/docker/containers/*/*-json.log
     start_at: beginning
     include_file_path: true
+    operators:
+      # Docker json-file parser: {"log":"...","stream":"stdout","time":"..."}
+      - type: json_parser
+        parse_from: body
+        on_error: send
+        timestamp:
+          parse_from: attributes.time
+          layout: "%Y-%m-%dT%H:%M:%S.%LZ"
+      - type: move
+        from: attributes.log
+        to: body
+        if: attributes.log != nil
+      - type: move
+        from: attributes.stream
+        to: attributes["log.iostream"]
+        if: attributes.stream != nil
+      - type: regex_parser
+        parse_from: attributes["file.path"]
+        parse_to: attributes
+        on_error: send
+        regex: '/var/lib/docker/containers/(?P<container_id>[^/]+)/'
 
 processors:
   batch: {}
@@ -34,6 +55,26 @@ processors:
     detectors: [system]
     system:
       hostname_sources: [os]
+  transform/swarm_enrich:
+    log_statements:
+      - context: log
+        statements:
+          - 'set(attributes["container.id"], attributes["container_id"]) where attributes["container_id"] != nil'
+          - 'set(attributes["service.name"], attributes["com.docker.swarm.service.name"]) where attributes["com.docker.swarm.service.name"] != nil'
+          - 'set(attributes["service.name"], attributes["container.name"]) where attributes["service.name"] == nil and attributes["container.name"] != nil'
+          - 'set(attributes["service.name"], attributes["container.id"]) where attributes["service.name"] == nil'
+          - 'set(attributes["host.name"], resource.attributes["host.name"]) where resource.attributes["host.name"] != nil'
+  transform/redact_secrets:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          # Scrub secret-shaped values before anything reaches ClickStack.
+          - 'replace_pattern(body, `(?i)(api[_-]?key|token|secret|password|authorization)\s*[:=]\s*\S+`, `[REDACTED]`)'
+          - 'replace_pattern(body, `(?i)Bearer\s+\S+`, `Bearer [REDACTED]`)'
+          - 'replace_pattern(body, `-----BEGIN [A-Z ]*PRIVATE KEY-----[\s\S]*?-----END [A-Z ]*PRIVATE KEY-----`, `[REDACTED PRIVATE KEY]`)'
+          - 'replace_pattern(attributes["authorization"], `\S+`, `[REDACTED]`) where attributes["authorization"] != nil'
+          - 'replace_pattern(attributes["http.request.header.authorization"], `\S+`, `[REDACTED]`) where attributes["http.request.header.authorization"] != nil'
 
 exporters:
   otlphttp/clickstack:
@@ -50,7 +91,7 @@ service:
       exporters: [otlphttp/clickstack, debug]
     logs:
       receivers: [otlp, filelog/docker]
-      processors: [resourcedetection, resource, batch]
+      processors: [resourcedetection, resource, transform/swarm_enrich, transform/redact_secrets, batch]
       exporters: [otlphttp/clickstack]
     metrics:
       receivers: [otlp, hostmetrics]
