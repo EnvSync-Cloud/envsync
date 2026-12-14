@@ -403,6 +403,25 @@ export interface RotationPolicy extends BaseTable {
 	enabled: ColumnType<boolean>;
 	last_rotated_at?: ColumnType<Date | null>;
 	next_rotation_at?: ColumnType<Date | null>;
+	connection_config_encrypted?: ColumnType<string | null>;
+}
+
+export interface SecretRotationVersion extends BaseTable {
+	org_id: ColumnType<string>;
+	rotation_policy_id: ColumnType<string>;
+	version: ColumnType<number>;
+	actor: ColumnType<string>;
+	status: ColumnType<"active" | "revoked" | "expired">;
+	revoked_at?: ColumnType<Date | null>;
+}
+
+export interface VaultAccessPolicy extends BaseTable {
+	org_id: ColumnType<string>;
+	subject: ColumnType<string>;
+	action: ColumnType<"issue" | "use" | "revoke" | "rotate" | "inject">;
+	resource: ColumnType<string>;
+	effect: ColumnType<"allow" | "deny">;
+	created_by?: ColumnType<string | null>;
 }
 
 export interface RotationState extends BaseTable {
@@ -413,6 +432,7 @@ export interface RotationState extends BaseTable {
 	old_credential_expires_at: ColumnType<Date>;
 	old_credential_revoked: ColumnType<boolean>;
 	revoked_at?: ColumnType<Date | null>;
+	old_version_id?: ColumnType<string | null>;
 }
 
 export interface DynamicSecretEngine extends BaseTable {
@@ -431,6 +451,7 @@ export interface DynamicSecretLease extends BaseTable {
 	credential_data: ColumnType<Record<string, unknown>>;
 	expires_at: ColumnType<Date>;
 	revoked_at?: ColumnType<Date | null>;
+	created_by?: ColumnType<string | null>;
 }
 
 export interface LogForwardingConfig extends BaseTable {
@@ -813,6 +834,8 @@ export interface BaseDatabase {
 	dynamic_secret_leases: DynamicSecretLease;
 	rotation_policies: RotationPolicy;
 	rotation_state: RotationState;
+	secret_rotation_versions: SecretRotationVersion;
+	vault_access_policies: VaultAccessPolicy;
 	log_forwarding_configs: LogForwardingConfig;
 	org_feature_grant: OrgFeatureGrant;
 	org_kms_config: OrgKmsConfig;

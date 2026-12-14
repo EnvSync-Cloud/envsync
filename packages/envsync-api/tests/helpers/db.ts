@@ -39,6 +39,12 @@ const TABLES_IN_ORDER = [
 	"machine_identity_audit",
 	"machine_identity_policy",
 	"machine_identity",
+	"secret_rotation_versions",
+	"vault_access_policies",
+	"dynamic_secret_leases",
+	"dynamic_secret_engines",
+	"rotation_state",
+	"rotation_policies",
 	"session_devices",
 	"mcp_change_request",
 	"mcp_agent_token",
@@ -352,16 +358,19 @@ export async function seedEnvType(
  */
 export async function cleanupDB(): Promise<void> {
 	const db = await DB.getInstance();
-	for (const table of TABLES_IN_ORDER) {
-		try {
-			await sql`TRUNCATE TABLE ${sql.raw(table)} CASCADE`.execute(db);
-		} catch (error) {
-			if ((error as { code?: string }).code === "42P01") {
-				continue;
-			}
-			throw error;
-		}
+	// One TRUNCATE statement for every table that exists: dozens of sequential
+	// truncates push beforeEach past its timeout on a loaded machine and leave
+	// hooks interleaving mid-seed.
+	const existing = await sql<{ table_name: string }>`
+		SELECT table_name FROM information_schema.tables
+		WHERE table_schema = 'public'
+	`.execute(db);
+	const present = new Set(existing.rows.map(row => row.table_name));
+	const tables = TABLES_IN_ORDER.filter(table => present.has(table));
+	if (tables.length === 0) {
+		return;
 	}
+	await sql`TRUNCATE TABLE ${sql.raw(tables.map(table => `"${table}"`).join(", "))} CASCADE`.execute(db);
 }
 
 /**

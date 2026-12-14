@@ -10,17 +10,24 @@ import (
 )
 
 // ChildEnv builds the child environment. Access-tree env names are included.
-// Proxy variables point only at the broker. The EnvSync access token is not copied.
-// The CA file is the system bundle with the broker CA appended, so the child
-// can reach both public https sites and the brokered host.
+// When the proxy is on, proxy variables point only at the broker and the CA
+// file is the system bundle with the broker CA appended, so the child can
+// reach both public https sites and the brokered host. When the proxy is off,
+// no proxy or CA variable is touched. The EnvSync access token is not copied.
 func ChildEnv(base []string, values map[string]string, proxyURL, caFile string) []string {
-	skip := map[string]struct{}{}
-	for _, name := range []string{
-		"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy",
-		"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE",
-		"ENVSYNC_ACCESS_TOKEN", "ENVSYNC_TOKEN",
-	} {
-		skip[name] = struct{}{}
+	skip := map[string]struct{}{
+		"ENVSYNC_ACCESS_TOKEN": {},
+		"ENVSYNC_TOKEN":        {},
+	}
+	if proxyURL != "" {
+		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+			skip[name] = struct{}{}
+		}
+	}
+	if caFile != "" {
+		for _, name := range []string{"SSL_CERT_FILE", "NODE_EXTRA_CA_CERTS", "REQUESTS_CA_BUNDLE"} {
+			skip[name] = struct{}{}
+		}
 	}
 	for name := range values {
 		skip[name] = struct{}{}
@@ -39,14 +46,16 @@ func ChildEnv(base []string, values map[string]string, proxyURL, caFile string) 
 	for name, value := range values {
 		out = append(out, name+"="+value)
 	}
-	out = append(out,
-		"HTTP_PROXY="+proxyURL,
-		"HTTPS_PROXY="+proxyURL,
-		"ALL_PROXY="+proxyURL,
-		"http_proxy="+proxyURL,
-		"https_proxy="+proxyURL,
-		"all_proxy="+proxyURL,
-	)
+	if proxyURL != "" {
+		out = append(out,
+			"HTTP_PROXY="+proxyURL,
+			"HTTPS_PROXY="+proxyURL,
+			"ALL_PROXY="+proxyURL,
+			"http_proxy="+proxyURL,
+			"https_proxy="+proxyURL,
+			"all_proxy="+proxyURL,
+		)
+	}
 	if caFile != "" {
 		out = append(out,
 			"SSL_CERT_FILE="+caFile,

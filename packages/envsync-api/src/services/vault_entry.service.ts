@@ -84,6 +84,13 @@ function resourceName(entryType: VaultEntryType) {
 	return entryType === "env" ? "Env" : "Secret";
 }
 
+/**
+ * System-initiated writes (scheduled secret rotation) carry this sentinel as
+ * their actor. It is never a real user id: the operation itself is gated by the
+ * rotation policy, deny by default for anything a person triggers.
+ */
+export const SYSTEM_ACTOR = "system";
+
 export class VaultEntryService {
 	public static assertMutableEnvType = async ({
 		env_type_id,
@@ -106,12 +113,14 @@ export class VaultEntryService {
 			throw new ForbiddenError("Environment type does not belong to this application.");
 		}
 
-		const canEdit = await AuthorizationService.check(
-			user_id,
-			envType.is_protected ? "can_manage_protected" : "can_edit",
-			"env_type",
-			env_type_id,
-		);
+		const canEdit =
+			user_id === SYSTEM_ACTOR ||
+			(await AuthorizationService.check(
+				user_id,
+				envType.is_protected ? "can_manage_protected" : "can_edit",
+				"env_type",
+				env_type_id,
+			));
 		if (!canEdit) {
 			throw new ForbiddenError("You do not have permission to perform this action.");
 		}

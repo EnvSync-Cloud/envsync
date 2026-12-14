@@ -18,6 +18,11 @@ import {
 	dynamicSecretLeasesResponseSchema,
 	revokeLeaseResponseSchema,
 	cleanupResponseSchema,
+	createVaultPolicyRequestSchema,
+	vaultPolicyResponseSchema,
+	vaultPoliciesResponseSchema,
+	vaultPolicyIdParamSchema,
+	deleteVaultPolicyResponseSchema,
 } from "../validators/dynamic_secret.validator";
 import { errorResponseSchema } from "envsync-api/ports/validators-common";
 
@@ -425,6 +430,108 @@ app.post(
 	}),
 	requirePermission("can_manage_apps", "org"),
 	DynamicSecretController.cleanupExpired,
+);
+
+// ── Access Policies ─────────────────────────────────────────────────────
+
+app.get(
+	"/policies",
+	describeRoute({
+		operationId: "listVaultAccessPolicies",
+		summary: "List Vault Access Policies",
+		description: "List the deny-by-default access policies for Agent Vault actions",
+		tags: ["Dynamic Secrets"],
+		responses: {
+			200: {
+				description: "Policies retrieved successfully",
+				content: {
+					"application/json": {
+						schema: resolver(vaultPoliciesResponseSchema),
+					},
+				},
+			},
+			500: {
+				description: "Internal server error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	requirePermission("can_view", "org"),
+	DynamicSecretController.listPolicies,
+);
+
+app.post(
+	"/policies",
+	describeRoute({
+		operationId: "createVaultAccessPolicy",
+		summary: "Create Vault Access Policy",
+		description: "Allow an identity to issue, use, revoke, rotate or inject a dynamic credential",
+		tags: ["Dynamic Secrets"],
+		responses: {
+			201: {
+				description: "Policy created successfully",
+				content: {
+					"application/json": {
+						schema: resolver(vaultPolicyResponseSchema),
+					},
+				},
+			},
+			422: {
+				description: "Validation error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+			500: {
+				description: "Internal server error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	zValidator("json", createVaultPolicyRequestSchema),
+	requirePermission("can_manage_apps", "org"),
+	DynamicSecretController.createPolicy,
+);
+
+app.delete(
+	"/policies/:policyId",
+	describeRoute({
+		operationId: "deleteVaultAccessPolicy",
+		summary: "Delete Vault Access Policy",
+		description: "Remove an access policy (the subject is denied again)",
+		tags: ["Dynamic Secrets"],
+		responses: {
+			200: {
+				description: "Policy deleted successfully",
+				content: {
+					"application/json": {
+						schema: resolver(deleteVaultPolicyResponseSchema),
+					},
+				},
+			},
+			500: {
+				description: "Internal server error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	zValidator("param", vaultPolicyIdParamSchema),
+	requirePermission("can_manage_apps", "org"),
+	DynamicSecretController.deletePolicy,
 );
 
 export default app;

@@ -1,11 +1,27 @@
+import { v4 as uuidv4 } from "uuid";
+
 import { DB } from "envsync-api/ports/db";
 import { NotFoundError, ConflictError } from "envsync-api/ports/errors";
-import { smartEncrypt, rsaLayerDecrypt } from "envsync-api/ports/helpers";
+import { rsaLayerDecrypt, smartEncrypt } from "envsync-api/ports/helpers";
+import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 import { AppService } from "envsync-api/ports/services";
 
+import { asJsonRecord, isCredentialEnvelope, openJsonCredential, sealJsonCredential } from "./credential-envelope";
 import { getRotationEngine } from "./rotation-engines";
+import { VaultPolicyService } from "./vault-policy.service";
 
 // --- Types ---------------------------------------------------------------
+
+function rotationPolicyAad(orgId: string, policyId: string) {
+	return `org:${orgId}:rotation-policy:${policyId}`;
+}
+
+/** Policies never expose the stored connection config. */
+function presentPolicy<T extends Record<string, unknown>>(row: T) {
+	const presented = { ...row };
+	delete presented.connection_config_encrypted;
+	return presented;
+}
 
 interface CreatePolicyInput {
 	org_id: string;
@@ -54,20 +70,23 @@ export class RotationService {
 		const engine = getRotationEngine(input.engine_type);
 		engine.validateConfig({ connectionConfig: input.connection_config });
 
-		// Encrypt connection config before storing
+		// The connection config is sealed in miniKMS and never stored in the clear.
 		const app = await AppService.getApp({ id: input.app_id });
 		if (!app) throw new NotFoundError("App", input.app_id);
 		if (app.org_id !== input.org_id) throw new NotFoundError("App", input.app_id);
 
-		const encryptedConfig = smartEncrypt(
-			JSON.stringify(input.connection_config),
-			app.public_key!,
+		const id = uuidv4();
+		const sealedConfig = await sealJsonCredential(
+			input.org_id,
+			rotationPolicyAad(input.org_id, id),
+			asJsonRecord(input.connection_config),
 		);
 
 		const now = new Date();
 		const policy = await db
 			.insertInto("rotation_policies")
 			.values({
+				id,
 				org_id: input.org_id,
 				app_id: input.app_id,
 				env_type_id: input.env_type_id,
@@ -76,13 +95,15 @@ export class RotationService {
 				schedule_cron: input.schedule_cron,
 				dual_window_minutes: input.dual_window_minutes,
 				enabled: input.enabled,
+				connection_config_encrypted: sealedConfig as unknown as string,
+				next_rotation_at: this.calculateNextRotation(input.schedule_cron, now),
 				created_at: now,
 				updated_at: now,
 			} as any)
 			.returningAll()
 			.executeTakeFirstOrThrow();
 
-		return policy;
+		return presentPolicy(policy as Record<string, unknown>);
 	}
 
 	public static async getPolicies(
@@ -105,10 +126,12 @@ export class RotationService {
 			query = query.where("enabled", "=", filters.enabled);
 		}
 
-		return query.orderBy("created_at", "desc").execute();
+		const rows = await query.orderBy("created_at", "desc").execute();
+		return rows.map(row => presentPolicy(row as Record<string, unknown>));
 	}
 
-	public static async getPolicyById(id: string, org_id: string) {
+	/** Raw row including the sealed connection config. Internal use only. */
+	private static async loadPolicyRow(id: string, org_id: string) {
 		const db = await DB.getInstance();
 		const policy = await db
 			.selectFrom("rotation_policies")
@@ -119,6 +142,10 @@ export class RotationService {
 
 		if (!policy) throw new NotFoundError("RotationPolicy", id);
 		return policy;
+	}
+
+	public static async getPolicyById(id: string, org_id: string) {
+		return presentPolicy((await this.loadPolicyRow(id, org_id)) as Record<string, unknown>);
 	}
 
 	public static async updatePolicy(id: string, org_id: string, input: UpdatePolicyInput) {
@@ -133,13 +160,12 @@ export class RotationService {
 		if (input.enabled !== undefined) updates.enabled = input.enabled;
 
 		if (input.connection_config !== undefined) {
-			const policy = await this.getPolicyById(id, org_id);
-			const app = await AppService.getApp({ id: policy.app_id });
-			if (!app) throw new NotFoundError("App", policy.app_id);
-			updates.connection_config_encrypted = smartEncrypt(
-				JSON.stringify(input.connection_config),
-				app.public_key!,
+			const sealed = await sealJsonCredential(
+				org_id,
+				rotationPolicyAad(org_id, id),
+				asJsonRecord(input.connection_config),
 			);
+			updates.connection_config_encrypted = sealed as unknown as string;
 		}
 
 		const updated = await db
@@ -150,7 +176,7 @@ export class RotationService {
 			.returningAll()
 			.executeTakeFirstOrThrow();
 
-		return updated;
+		return presentPolicy(updated as Record<string, unknown>);
 	}
 
 	public static async deletePolicy(id: string, org_id: string) {
@@ -169,17 +195,73 @@ export class RotationService {
 	// ── Rotation Execution ───────────────────────────────────────────────
 
 	/**
+	 * Decrypt the stored connection config from miniKMS. Rows written before
+	 * the miniKMS envelope existed hold the app-layer ciphertext and are opened
+	 * with the managed app private key. Missing config reads as an empty record.
+	 */
+	private static async connectionConfigForUse(policy: {
+		id: string;
+		org_id: string;
+		app_id: string;
+		connection_config_encrypted?: unknown;
+	}): Promise<Record<string, unknown>> {
+		const raw = policy.connection_config_encrypted;
+		if (raw === null || raw === undefined || raw === "") {
+			return {};
+		}
+		const stored = typeof raw === "string" ? this.parseStoredConfig(raw) : raw;
+		if (!stored) return {};
+
+		if (isCredentialEnvelope(stored)) {
+			return asJsonRecord(await openJsonCredential(policy.org_id, rotationPolicyAad(policy.org_id, policy.id), stored));
+		}
+		if (typeof stored === "string" && (stored.startsWith("RSA:") || stored.startsWith("HYB:"))) {
+			const privateKey = await AppService.getManagedAppPrivateKey(policy.app_id);
+			return asJsonRecord(JSON.parse(rsaLayerDecrypt(stored, privateKey)));
+		}
+		return asJsonRecord(stored);
+	}
+
+	private static parseStoredConfig(raw: string): unknown {
+		try {
+			return JSON.parse(raw);
+		} catch {
+			return raw;
+		}
+	}
+
+	/** Open a credential stored under the app key layer before revoking it. */
+	private static async openStoredCredential(appId: string, stored: string): Promise<string> {
+		if (!stored) return "";
+		if (stored.startsWith("RSA:") || stored.startsWith("HYB:")) {
+			const privateKey = await AppService.getManagedAppPrivateKey(appId);
+			return rsaLayerDecrypt(stored, privateKey);
+		}
+		return stored;
+	}
+
+	/**
+	 * Manual rotation: the caller needs a matching rotate policy (deny by
+	 * default), then the rotation runs like a scheduled one and the version is
+	 * attributed to the caller.
+	 */
+	public static async rotatePolicy(policyId: string, org_id: string, subject: string) {
+		await VaultPolicyService.assertAllowed({ org_id, subject, action: "rotate", resource: policyId });
+		return this.executeRotation(policyId, org_id, subject);
+	}
+
+	/**
 	 * Execute a rotation for the given policy.
 	 *
 	 * Implements the dual-credential window:
-	 * 1. Generate a new credential via the engine
+	 * 1. Generate a new credential via the engine (connection config from miniKMS)
 	 * 2. Encrypt and store the new credential as the variable's value
-	 * 3. Store both old and new in rotation_state
-	 * 4. After dual_window_minutes, the old credential should be revoked
+	 * 3. Store both old and new in rotation_state and record one version row
+	 * 4. After dual_window_minutes the old credential is revoked by the scheduler
 	 */
-	public static async executeRotation(policyId: string, org_id: string) {
+	public static async executeRotation(policyId: string, org_id: string, actor = "scheduler") {
 		const db = await DB.getInstance();
-		const policy = await this.getPolicyById(policyId, org_id);
+		const policy = await this.loadPolicyRow(policyId, org_id);
 
 		if (!policy.enabled) {
 			throw new ConflictError("Rotation policy is disabled");
@@ -192,14 +274,11 @@ export class RotationService {
 		// Get the engine
 		const engine = getRotationEngine(policy.engine_type);
 
-		// Decrypt connection config
-		// In production, this would use KMS to decrypt the stored config
-		// For now, we pass it through as the engine will validate
+		// The connection config is decrypted from miniKMS, never passed empty.
+		const connectionConfig = await this.connectionConfigForUse(policy);
 
 		// Generate new credential
-		const result = await engine.generateCredential({
-			connectionConfig: {}, // Decrypted config would go here
-		});
+		const result = await engine.generateCredential({ connectionConfig });
 
 		// Encrypt the new credential for storage
 		const encryptedCredential = smartEncrypt(result.credential, app.public_key!);
@@ -251,6 +330,30 @@ export class RotationService {
 			.orderBy("rotated_at", "desc")
 			.executeTakeFirst();
 
+		// One version row per rotation. Metadata only: no value is ever stored.
+		const lastVersion = await db
+			.selectFrom("secret_rotation_versions")
+			.select(["id", "version"])
+			.where("rotation_policy_id", "=", policyId)
+			.orderBy("version", "desc")
+			.executeTakeFirst();
+		const versionNumber = (lastVersion?.version ?? 0) + 1;
+
+		const versionRow = await db
+			.insertInto("secret_rotation_versions")
+			.values({
+				id: uuidv4(),
+				org_id,
+				rotation_policy_id: policyId,
+				version: versionNumber,
+				actor,
+				status: "active",
+				created_at: now,
+				updated_at: now,
+			})
+			.returningAll()
+			.executeTakeFirstOrThrow();
+
 		// Create rotation state record
 		const rotationState = await db
 			.insertInto("rotation_state")
@@ -261,6 +364,7 @@ export class RotationService {
 				rotated_at: now,
 				old_credential_expires_at: oldExpiresAt,
 				old_credential_revoked: false,
+				old_version_id: lastVersion?.id ?? null,
 				created_at: now,
 				updated_at: now,
 			} as any)
@@ -278,8 +382,18 @@ export class RotationService {
 			.where("id", "=", policyId)
 			.execute();
 
+		// User-driven rotations are audited by the caller (rotation_triggered).
+		// Scheduled runs are recorded in the version and rotation state rows
+		// because audit_log.user_id references users(id).
+		infoLogs(
+			`Rotated policy ${policyId} to version ${versionNumber} (actor ${actor})`,
+			LogTypes.LOGS,
+			"RotationService",
+		);
+
 		return {
 			rotation_state_id: rotationState.id,
+			version: versionRow.version,
 			new_credential_stored: true,
 			old_credential_expires_at: oldExpiresAt.toISOString(),
 		};
@@ -304,9 +418,11 @@ export class RotationService {
 				"rotation_state.rotation_policy_id",
 				"rotation_state.old_credential_encrypted",
 				"rotation_state.old_credential_expires_at",
+				"rotation_state.old_version_id",
 				"rotation_policies.engine_type",
 				"rotation_policies.org_id",
 				"rotation_policies.app_id",
+				"rotation_policies.connection_config_encrypted",
 			])
 			.where("rotation_state.old_credential_revoked", "=", false)
 			.where("rotation_state.old_credential_expires_at", "<=", now)
@@ -323,12 +439,18 @@ export class RotationService {
 				try {
 					const engine = getRotationEngine(state.engine_type);
 
-					// In production, decrypt the old credential before revoking
-					// For now, we pass it through
-					await engine.revokeCredential(
-						{ connectionConfig: {} },
-						state.old_credential_encrypted ?? "",
-					);
+					// The connection config is decrypted from miniKMS.
+					const connectionConfig = await this.connectionConfigForUse({
+						id: state.rotation_policy_id,
+						org_id: state.org_id,
+						app_id: state.app_id,
+						connection_config_encrypted: state.connection_config_encrypted,
+					});
+
+					// The old credential is stored under the app key layer; open it
+					// before the engine revokes it.
+					const oldCredential = await this.openStoredCredential(state.app_id, state.old_credential_encrypted ?? "");
+					await engine.revokeCredential({ connectionConfig }, oldCredential);
 
 					// Mark as revoked
 					await db
@@ -340,6 +462,15 @@ export class RotationService {
 						})
 						.where("id", "=", state.state_id)
 						.execute();
+
+					// The version the old credential belongs to is revoked with it.
+					if (state.old_version_id) {
+						await db
+							.updateTable("secret_rotation_versions")
+							.set({ status: "revoked", revoked_at: now, updated_at: now })
+							.where("id", "=", state.old_version_id)
+							.execute();
+					}
 
 					return { state_id: state.state_id, revoked: true };
 				} catch (error) {
@@ -357,19 +488,43 @@ export class RotationService {
 
 	// ── State Queries ────────────────────────────────────────────────────
 
+	/**
+	 * Version history for one policy: number, time, actor and status. Never a
+	 * credential or any other value.
+	 */
+	public static async getVersions(policyId: string, org_id: string) {
+		const db = await DB.getInstance();
+		await this.getPolicyById(policyId, org_id);
+
+		return db
+			.selectFrom("secret_rotation_versions")
+			.select(["version", "created_at", "actor", "status"])
+			.where("rotation_policy_id", "=", policyId)
+			.orderBy("version", "desc")
+			.execute();
+	}
+
 	public static async getRotationStates(policyId: string, org_id: string) {
 		const db = await DB.getInstance();
 
 		// Verify policy belongs to org
 		await this.getPolicyById(policyId, org_id);
 
-		return db
+		const rows = await db
 			.selectFrom("rotation_state")
 			.selectAll()
 			.where("rotation_policy_id", "=", policyId)
 			.orderBy("rotated_at", "desc")
 			.limit(50)
 			.execute();
+
+		// Rotation state is metadata: no credential material in a response.
+		return rows.map(row => {
+			const presented = { ...row } as Record<string, unknown>;
+			delete presented.old_credential_encrypted;
+			delete presented.new_credential_encrypted;
+			return presented;
+		});
 	}
 
 	public static async getActiveRotationState(policyId: string) {

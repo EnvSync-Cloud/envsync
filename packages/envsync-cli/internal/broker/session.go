@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"runtime"
+	"strings"
 	"time"
 )
 
@@ -74,26 +75,6 @@ func (s Session) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	ca, err := NewAuthority()
-	if err != nil {
-		return err
-	}
-	caPath, err := WriteMergedCABundle(ca.PEM())
-	if err != nil {
-		return err
-	}
-	defer os.Remove(caPath)
-	proxyCtx, cancel := context.WithCancel(ctx)
-	defer cancel()
-	addr, err := Listen(proxyCtx, s.ProxyAddr, &Proxy{
-		Injector: accessInjector{client: client, tree: s.Access},
-		Creds:    creds,
-		CA:       ca,
-	})
-	if err != nil {
-		return err
-	}
-	s.errf("broker listening on %s", ProxyURL(addr))
 	stdout := s.Stdout
 	if stdout == nil {
 		stdout = os.Stdout
@@ -102,7 +83,36 @@ func (s Session) Start(ctx context.Context) error {
 	if stderr == nil {
 		stderr = os.Stderr
 	}
-	return RunChild(ctx, s.Argv, ChildEnv(os.Environ(), envMap, ProxyURL(addr), caPath), stdout, stderr)
+
+	// The local proxy is opt-in: without --proxy the child talks to the API
+	// directly (the default) and no broker listener, CA file or proxy
+	// variable exists.
+	proxyURL := ""
+	caPath := ""
+	if strings.TrimSpace(s.ProxyAddr) != "" {
+		ca, err := NewAuthority()
+		if err != nil {
+			return err
+		}
+		caPath, err = WriteMergedCABundle(ca.PEM())
+		if err != nil {
+			return err
+		}
+		defer os.Remove(caPath)
+		proxyCtx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		addr, err := Listen(proxyCtx, s.ProxyAddr, &Proxy{
+			Injector: accessInjector{client: client, tree: s.Access},
+			Creds:    creds,
+			CA:       ca,
+		})
+		if err != nil {
+			return err
+		}
+		s.errf("broker listening on %s", ProxyURL(addr))
+		proxyURL = ProxyURL(addr)
+	}
+	return RunChild(ctx, s.Argv, ChildEnv(os.Environ(), envMap, proxyURL, caPath), stdout, stderr)
 }
 
 type accessInjector struct {
