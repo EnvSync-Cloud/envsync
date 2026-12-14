@@ -180,6 +180,32 @@ describe("product tour routes", () => {
 		expect(reload.auto_start).toBe(false);
 	});
 
+	test("terminal tour status is not replaced", async () => {
+		const user = await seedUser(seed.org.id, seed.roles.master.id);
+		const finished = await (await record("completed", user.token)).json();
+		expect(finished.status).toBe("completed");
+		expect(finished.completed_at).not.toBeNull();
+
+		// A later skip or dismiss never overwrites the terminal status.
+		const afterSkip = await (await record("skipped", user.token)).json();
+		expect(afterSkip.status).toBe("completed");
+		expect(afterSkip.skipped_at).toBeNull();
+
+		const afterDismiss = await (await record("dismissed", user.token)).json();
+		expect(afterDismiss.status).toBe("completed");
+		expect(afterDismiss.dismissed_at).toBeNull();
+
+		// Any other terminal pair is frozen the same way.
+		const skippedUser = await seedUser(seed.org.id, seed.roles.master.id);
+		await record("skipped", skippedUser.token);
+		const dismissAfterSkip = await (await record("dismissed", skippedUser.token)).json();
+		expect(dismissAfterSkip.status).toBe("skipped");
+		expect(dismissAfterSkip.dismissed_at).toBeNull();
+
+		const reloaded = await (await state(user.token)).json();
+		expect(reloaded.status).toBe("completed");
+	});
+
 	test("rejects an unknown event", async () => {
 		const response = await record("exploded", adminUser.token);
 		expect(response.status).toBe(400);

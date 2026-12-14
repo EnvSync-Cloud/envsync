@@ -1,7 +1,10 @@
 import { describe, expect, test } from "bun:test";
 
 import {
+  PRODUCT_TOUR_QUERY_KEY,
   PRODUCT_TOUR_STEPS,
+  productTourQueryKey,
+  recordStartAfterModuleLoad,
   resolveTourSteps,
   shouldAutoStart,
   tourAnalyticsPayload,
@@ -58,6 +61,29 @@ describe("resolveTourSteps", () => {
     expect(steps.map((entry) => entry.step.id)).toEqual(["projects", "settings"]);
   });
 
+  test("a step with no availability row is skipped", () => {
+    // The server knows nothing about `ai-gateway`: the row is absent, not false.
+    const steps = resolveTourSteps(
+      PRODUCT_TOUR_STEPS,
+      availability().filter((item) => item.id !== "ai-gateway"),
+      visible(
+        "projects",
+        "environments",
+        "secrets",
+        "agent-vault",
+        "ai-gateway",
+        "settings",
+      ),
+    );
+    expect(steps.map((entry) => entry.step.id)).toEqual([
+      "projects",
+      "environments",
+      "secrets",
+      "agent-vault",
+      "settings",
+    ]);
+  });
+
   test("resolves the first visible selector of each step", () => {
     const steps = resolveTourSteps(
       PRODUCT_TOUR_STEPS,
@@ -92,5 +118,53 @@ describe("shouldAutoStart", () => {
     expect(shouldAutoStart({ state: { enabled: false, auto_start: true }, alreadyRanThisSession: false })).toBe(false);
     expect(shouldAutoStart({ state: { enabled: true, auto_start: false }, alreadyRanThisSession: false })).toBe(false);
     expect(shouldAutoStart({ state: undefined, alreadyRanThisSession: false })).toBe(false);
+  });
+});
+
+describe("productTourQueryKey", () => {
+  test("tour query key includes user and org", () => {
+    const key = productTourQueryKey("user-42", "org-7");
+    expect(key).toContain("user-42");
+    expect(key).toContain("org-7");
+    expect(key).toContain(PRODUCT_TOUR_QUERY_KEY);
+    // Two users or two orgs never share a cache entry.
+    expect(productTourQueryKey("user-42", "org-7")).toEqual(key);
+    expect(productTourQueryKey("user-43", "org-7")).not.toEqual(key);
+    expect(productTourQueryKey("user-42", "org-8")).not.toEqual(key);
+  });
+});
+
+describe("recordStartAfterModuleLoad", () => {
+  test("started is recorded after the tour module loads", async () => {
+    const events: string[] = [];
+    const module = await recordStartAfterModuleLoad(
+      async () => {
+        events.push("load");
+        return { run: async () => {} };
+      },
+      async () => {
+        events.push("started");
+      },
+    );
+
+    expect(events).toEqual(["load", "started"]);
+    expect(module).not.toBeNull();
+  });
+
+  test("a failed module load records nothing so auto-start can retry", async () => {
+    const events: string[] = [];
+    const module = await recordStartAfterModuleLoad(
+      async () => {
+        events.push("load");
+        throw new Error("driver.js failed to load");
+      },
+      async () => {
+        events.push("started");
+      },
+    );
+
+    expect(module).toBeNull();
+    // Nothing is recorded, so the saved status stays `none`.
+    expect(events).toEqual(["load"]);
   });
 });

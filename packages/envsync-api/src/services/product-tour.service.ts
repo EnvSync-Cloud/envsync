@@ -39,8 +39,9 @@ export class ProductTourService {
 	}
 
 	/**
-	 * Record a tour event for the user. Replay (`started` after a terminal
-	 * state) keeps the terminal state so the tour never auto-starts again.
+	 * Record a tour event for the user. A terminal state is final: a replay
+	 * (`started`) or a later skip or dismiss never replaces it, so the tour is
+	 * never re-shown by accident.
 	 */
 	public static async recordEvent(user_id: string, org_id: string, event: ProductTourEvent) {
 		const db = await DB.getInstance();
@@ -66,9 +67,11 @@ export class ProductTourService {
 			return (await this.getState(user_id))!;
 		}
 
-		const terminal = TERMINAL_STATUSES.includes(existing.status);
-		const nextStatus: ProductTourStatus =
-			event === "started" && terminal ? existing.status : event === "started" ? "started" : event;
+		// A terminal status is never replaced by a later event: `completed` stays
+		// `completed` when a skip or dismiss arrives after it.
+		if (TERMINAL_STATUSES.includes(existing.status)) return existing;
+
+		const nextStatus: ProductTourStatus = event;
 
 		const shared = {
 			status: nextStatus,

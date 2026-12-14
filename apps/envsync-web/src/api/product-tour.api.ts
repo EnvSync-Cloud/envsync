@@ -1,7 +1,7 @@
 import { useQuery, type UseQueryResult } from "@tanstack/react-query";
 
-import { API_KEYS } from "@/constants";
-import type { ProductTourState } from "@/lib/product-tour";
+import { useAuthContext } from "@/contexts/auth";
+import { productTourQueryKey, type ProductTourState } from "@/lib/product-tour";
 
 import { apiRequest } from "./base";
 
@@ -17,8 +17,9 @@ export const productTourApi = {
 export function useProductTourState(
   options: { enabled?: boolean } = {},
 ): UseQueryResult<ProductTourState> {
+  const { user } = useAuthContext();
   return useQuery({
-    queryKey: [API_KEYS.PRODUCT_TOUR],
+    queryKey: productTourQueryKey(user?.user.id ?? "", user?.org.id ?? ""),
     queryFn: productTourApi.state,
     enabled: options.enabled ?? true,
     refetchOnWindowFocus: false,

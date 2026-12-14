@@ -2,9 +2,10 @@ import { useCallback, useEffect, useRef } from "react";
 import { useQueryClient } from "@tanstack/react-query";
 
 import { productTourApi, useProductTourState } from "@/api/product-tour.api";
-import { API_KEYS } from "@/constants";
 import {
+  PRODUCT_TOUR_QUERY_KEY,
   PRODUCT_TOUR_STEPS,
+  recordStartAfterModuleLoad,
   resolveTourSteps,
   shouldAutoStart,
   tourAnalyticsPayload,
@@ -13,7 +14,7 @@ import {
 } from "@/lib/product-tour";
 import { trackAction } from "@/telemetry";
 
-import { runProductTour, type TourOutcome } from "./tour-runner";
+import { loadTourModule, type TourOutcome } from "./tour-runner";
 
 export const PRODUCT_TOUR_REPLAY_EVENT = "envsync:replay-product-tour";
 
@@ -59,16 +60,23 @@ export function useProductTour(
 
         const steps = resolveTourSteps(PRODUCT_TOUR_STEPS, current.steps, isAnchorVisible);
         if (steps.length === 0) return;
-        if (mode === "auto") tourRanThisSession = true;
 
-        await recordSafely("started");
+        // `started` is recorded only after the Driver.js module loads. A failed
+        // import records nothing, so the status stays `none` and auto-start can
+        // try again later.
+        const tour = await recordStartAfterModuleLoad(loadTourModule, () =>
+          recordSafely("started"),
+        );
+        if (!tour) return;
+
+        if (mode === "auto") tourRanThisSession = true;
         trackAction("product_tour_started", tourAnalyticsPayload(steps[0].step.id, steps.length));
 
-        await runProductTour(steps, {
+        await tour.run(steps, {
           onFinished: (outcome: TourOutcome, payload) => {
             const event: ProductTourEvent = outcome;
             void recordSafely(event).then(() => {
-              queryClient.invalidateQueries({ queryKey: [API_KEYS.PRODUCT_TOUR] });
+              queryClient.invalidateQueries({ queryKey: [PRODUCT_TOUR_QUERY_KEY] });
             });
             // Only three tour events exist: started, completed and skipped.
             trackAction(
