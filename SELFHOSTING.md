@@ -93,6 +93,7 @@ Important facts:
 - `setup` writes the desired self-host config (edition **oss** for this package).
 - `bootstrap` is destructive and rebuilds the managed EnvSync infra.
 - `bootstrap` / deploy may prompt for the first org when a TTY is available.
+- An empty self-host install can also create that first organization from the dashboard at `/setup`, or with `bun run scripts/bootstrap-first-org.ts`. This path closes after the first organization exists.
 - `deploy` performs the release rollout.
 - running `envsync-deploy` with no subcommand shows the current status and the recommended next step.
 

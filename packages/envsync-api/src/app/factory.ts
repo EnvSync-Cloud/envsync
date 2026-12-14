@@ -245,6 +245,7 @@ export async function createApiApp(surface: ApiSurface) {
 				"X-EnvSync-Org-Id",
 				"X-EnvSync-Client",
 				"X-EnvSync-Platform-Token",
+				"X-EnvSync-Setup-Token",
 				"DPoP",
 			],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -278,6 +279,7 @@ export async function createApiApp(surface: ApiSurface) {
 				"/api/system/status",
 				"/api/setup/status",
 				"/api/setup/org",
+				"/api/setup/first-visit",
 				"/api/platform/organizations",
 			];
 	const publicSamlAllow = manageMounted

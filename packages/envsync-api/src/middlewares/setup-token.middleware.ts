@@ -19,10 +19,15 @@ function tokensMatch(provided: string, expected: string) {
 /**
  * Operator setup authentication for self-host org provisioning.
  * Requires ENVSYNC_SETUP_TOKEN and selfhosted deployment mode.
+ *
+ * With `{ requireToken: false }` (first-visit setup) the token is enforced only
+ * when ENVSYNC_SETUP_TOKEN is configured: an unconfigured install lets the
+ * request through, a configured install refuses missing or wrong tokens.
  */
-export function setupTokenMiddleware(): MiddlewareHandler {
+export function setupTokenMiddleware(options: { requireToken?: boolean } = {}): MiddlewareHandler {
+	const requireToken = options.requireToken !== false;
 	return async (ctx, next) => {
-		if (!EditionPolicyService.isSelfhosted()) {
+		if (requireToken && !EditionPolicyService.isSelfhosted()) {
 			return ctx.json(
 				{
 					error: "Setup API is only available on self-hosted deployments.",
@@ -34,6 +39,10 @@ export function setupTokenMiddleware(): MiddlewareHandler {
 
 		const expected = config.ENVSYNC_SETUP_TOKEN?.trim() ?? "";
 		if (!expected) {
+			if (!requireToken) {
+				await next();
+				return;
+			}
 			return ctx.json(
 				{
 					error: "Setup token is not configured on this deployment.",
