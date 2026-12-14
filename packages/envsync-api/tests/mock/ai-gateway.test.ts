@@ -720,10 +720,11 @@ describe("AI gateway", () => {
 		expect(seen.length).toBe(1);
 
 		const records = await usageRecords();
-		const denied = records.find(item => item.decision_reason === "spend_cap_exceeded");
-		expect(denied).toBeDefined();
-		expect(denied?.status).toBe("denied");
-		expect(records.filter(item => item.decision_reason === "spend_cap_exceeded").length).toBe(1);
+		const deniedRows = records.filter(
+			item => item.gateway_id === gateway.id && item.decision_reason === "spend_cap_exceeded",
+		);
+		expect(deniedRows.length).toBe(1);
+		expect(deniedRows[0]?.status).toBe("denied");
 	});
 
 	test("auth group match ignores case", async () => {
