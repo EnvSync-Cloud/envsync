@@ -1,0 +1,334 @@
+import { randomUUID } from "node:crypto";
+
+import { beforeAll, describe, expect, mock, test } from "bun:test";
+import { decodeJwt, SignJWT } from "jose";
+
+import { setAccessOAuthFetchForTests } from "@/services/access-tree.service";
+import { getDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
+import { setupUserOrgTuples } from "../helpers/fga";
+import { testRequest } from "../helpers/request";
+
+mock.module("@/helpers/jwt", () => ({
+	verifyJWTToken: async (token: string) => {
+		if (token.startsWith("test-token-")) {
+			const sub = token.slice("test-token-".length);
+			return { sub, iss: "http://localhost:8080", aud: "test" };
+		}
+		return decodeJwt(token);
+	},
+}));
+
+const SECRET = "fc-live-secret-91ab";
+const GITHUB = "ghp_user_token_77cd";
+
+let seed: SeedOrgResult;
+let other: SeedOrgResult;
+let viewerToken = "";
+
+async function enable(token: string) {
+	const res = await testRequest("/api/token_vault/settings", {
+		method: "PUT",
+		token,
+		body: { enabled: true },
+	});
+	if (res.status !== 200) {
+		const body = await res.json();
+		throw new Error(`enable failed status=${res.status} code=${body.code ?? ""}`);
+	}
+}
+
+async function sign(sub: string, claims: Record<string, unknown>) {
+	return new SignJWT({ sub, ...claims })
+		.setProtectedHeader({ alg: "HS256" })
+		.sign(new TextEncoder().encode("access-tree-test"));
+}
+
+describe.serial("access trees", () => {
+	beforeAll(async () => {
+		process.env.TOKEN_VAULT = "on";
+		seed = await seedOrg();
+		other = await seedOrg();
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		setupUserOrgTuples(other.masterUser.id, other.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		const viewer = await seedUser(seed.org.id, seed.roles.viewer.id);
+		viewerToken = viewer.token;
+		await enable(seed.masterUser.token);
+		await enable(other.masterUser.token);
+	}, 120000);
+
+	test("api key and header secrets stay in miniKMS and inject by host or query", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "Research", step_up_required: false },
+		});
+		expect(created.status).toBe(201);
+
+		const firecrawl = await testRequest("/api/token_vault/access/Research/integrations", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {
+				name: "Firecrawl",
+				kind: "api_key",
+				host: "api.firecrawl.dev",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				env_name: "FIRECRAWL_API_KEY",
+				secret: SECRET,
+			},
+		});
+		const firecrawlBody = await firecrawl.json();
+		expect(firecrawl.status).toBe(201);
+		expect(firecrawlBody.credential_hint).toBe("91ab");
+		expect(JSON.stringify(firecrawlBody).includes(SECRET)).toBe(false);
+
+		const linear = await testRequest("/api/token_vault/access/Research/integrations", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {
+				name: "Linear",
+				kind: "header",
+				host: "api.linear.app",
+				query_param: "api_key",
+				secret: "lin_api_key_22ef",
+			},
+		});
+		expect(linear.status).toBe(201);
+
+		const db = await getDB();
+		const rows = await db
+			.selectFrom("token_vault_integration")
+			.selectAll()
+			.where("org_id", "=", seed.org.id)
+			.execute();
+		const stored = JSON.stringify(rows);
+		expect(stored.includes(SECRET)).toBe(false);
+		expect(stored.includes("lin_api_key_22ef")).toBe(false);
+		expect(rows.find(row => row.name === "Firecrawl")?.vault_key?.startsWith("access:")).toBe(true);
+
+		const inject = await testRequest("/api/token_vault/access/Research/inject", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { host: "api.firecrawl.dev", path: "/v1/scrape", query: { q: "docs" } },
+		});
+		const injectBody = await inject.json();
+		expect(inject.status).toBe(200);
+		expect(injectBody.matched).toBe(true);
+		expect(injectBody.headers.Authorization).toBe(`Bearer ${SECRET}`);
+		expect(injectBody.query.q).toBe("docs");
+
+		const queried = await testRequest("/api/token_vault/access/Research/inject", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { host: "api.linear.app:443", path: "/graphql", query: { team: "eng" } },
+		});
+		const queriedBody = await queried.json();
+		expect(queriedBody.matched).toBe(true);
+		expect(queriedBody.query.api_key).toBe("lin_api_key_22ef");
+		expect(queriedBody.query.team).toBe("eng");
+		expect(queriedBody.headers).toEqual({});
+
+		const miss = await testRequest("/api/token_vault/access/Research/inject", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { host: "example.com", path: "/" },
+		});
+		expect((await miss.json()).matched).toBe(false);
+
+		const found = await testRequest("/api/token_vault/access", {
+			token: seed.masterUser.token,
+			query: { q: "firecrawl.dev" },
+		});
+		const foundBody = await found.json();
+		expect(foundBody.access_trees.map((tree: { name: string }) => tree.name)).toEqual(["Research"]);
+
+		const tree = await testRequest("/api/token_vault/access/Research", { token: seed.masterUser.token });
+		const treeBody = await tree.json();
+		expect(tree.status).toBe(200);
+		expect(treeBody.integrations.map((item: { name: string }) => item.name).sort()).toEqual(["Firecrawl", "Linear"]);
+		expect(JSON.stringify(treeBody).includes(SECRET)).toBe(false);
+
+		const env = await testRequest("/api/token_vault/access/Research/env", {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect((await env.json()).env.FIRECRAWL_API_KEY).toBe(SECRET);
+
+		const foreign = await testRequest("/api/token_vault/access", { token: other.masterUser.token });
+		expect((await foreign.json()).access_trees).toEqual([]);
+		const foreignGet = await testRequest("/api/token_vault/access/Research", { token: other.masterUser.token });
+		expect(foreignGet.status).toBe(404);
+
+		const denied = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: viewerToken,
+			body: { name: "Nope" },
+		});
+		expect((await denied.json()).code).toBe("TOKEN_VAULT_FORBIDDEN");
+
+		const duplicate = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "Research" },
+		});
+		expect((await duplicate.json()).code).toBe("ACCESS_TREE_EXISTS");
+	});
+
+	test("oauth stays pending until the callback stores the user token", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "Dev" },
+		});
+		expect(created.status).toBe(201);
+		const added = await testRequest("/api/token_vault/access/Dev/integrations", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {
+				name: "GitHub",
+				kind: "oauth",
+				host: "api.github.com",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				oauth_authorize_url: "https://github.com/login/oauth/authorize",
+				oauth_token_url: "https://github.com/login/oauth/access_token",
+				oauth_scopes: "repo",
+				oauth_client_id: "client-1",
+			},
+		});
+		const addedBody = await added.json();
+		expect(added.status).toBe(201);
+		expect(addedBody.status).toBe("pending_auth");
+		expect(addedBody.credential_hint).toBeNull();
+
+		const pending = await testRequest("/api/token_vault/access/Dev/inject", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { host: "api.github.com", path: "/user" },
+		});
+		const pendingBody = await pending.json();
+		expect(pendingBody.pending_auth).toBe(true);
+		expect(pendingBody.headers).toEqual({});
+		expect(JSON.stringify(pendingBody).includes(GITHUB)).toBe(false);
+
+		const start = await testRequest(`/api/token_vault/access/Dev/oauth/${addedBody.id}/start`, {
+			token: seed.masterUser.token,
+		});
+		const startBody = await start.json();
+		expect(start.status).toBe(200);
+		expect(startBody.authorize_url).toContain("client_id=client-1");
+		expect(startBody.status).toBe("pending_auth");
+
+		setAccessOAuthFetchForTests(async () => new Response(JSON.stringify({ access_token: GITHUB, refresh_token: "refresh-1" }), { status: 200 }));
+		try {
+			const callback = await testRequest(`/api/token_vault/access/Dev/oauth/${addedBody.id}/callback`, {
+				method: "POST",
+				token: seed.masterUser.token,
+				body: { code: "auth-code", redirect_uri: "http://127.0.0.1/callback" },
+			});
+			const callbackBody = await callback.json();
+			expect(callback.status).toBe(200);
+			expect(callbackBody.status).toBe("active");
+			expect(JSON.stringify(callbackBody).includes(GITHUB)).toBe(false);
+		} finally {
+			setAccessOAuthFetchForTests(null);
+		}
+
+		const db = await getDB();
+		const grants = await db.selectFrom("token_vault_user_credential").selectAll().execute();
+		expect(JSON.stringify(grants).includes(GITHUB)).toBe(false);
+
+		const ready = await testRequest("/api/token_vault/access/Dev/inject", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { host: "api.github.com", path: "/user" },
+		});
+		const readyBody = await ready.json();
+		expect(readyBody.headers.Authorization).toBe(`Bearer ${GITHUB}`);
+		expect(readyBody.pending_auth).toBe(false);
+
+		const listed = await testRequest("/api/token_vault/access", {
+			token: seed.masterUser.token,
+			query: { q: "github" },
+		});
+		const github = (await listed.json()).access_trees
+			.flatMap((tree: { integrations: Array<{ name: string; status: string }> }) => tree.integrations)
+			.find((item: { name: string }) => item.name === "GitHub");
+		expect(github.status).toBe("active");
+	});
+
+	test("step-up blocks inject until elevated_until is in the future", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "Guarded", step_up_required: true },
+		});
+		expect(created.status).toBe(201);
+		const added = await testRequest("/api/token_vault/access/Guarded/integrations", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {
+				name: "User API",
+				kind: "header",
+				host: "api.example.test",
+				header_name: "X-Api-Key",
+				secret: "header-secret-44aa",
+			},
+		});
+		expect(added.status).toBe(201);
+
+		const blocked = await testRequest("/api/token_vault/access/Guarded/inject", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { host: "api.example.test", path: "/" },
+		});
+		const blockedBody = await blocked.json();
+		expect(blocked.status).toBe(403);
+		expect(blockedBody.code).toBe("STEP_UP_REQUIRED");
+		expect(blockedBody.authorize_url).toContain("prompt=login");
+		expect(blockedBody.authorize_url).toContain("max_age=0");
+		expect(JSON.stringify(blockedBody).includes("header-secret-44aa")).toBe(false);
+
+		const expired = await sign(seed.masterUser.authServiceId, {
+			scope: "token_vault step_up",
+			elevated_until: Math.floor(Date.now() / 1000) - 30,
+		});
+		const stale = await testRequest("/api/token_vault/access/Guarded/inject", {
+			method: "POST",
+			token: expired,
+			body: { host: "api.example.test", path: "/" },
+		});
+		expect((await stale.json()).code).toBe("STEP_UP_REQUIRED");
+
+		const fresh = await sign(seed.masterUser.authServiceId, {
+			scope: "token_vault step_up",
+			elevated_until: Math.floor(Date.now() / 1000) + 300,
+		});
+		const allowed = await testRequest("/api/token_vault/access/Guarded/inject", {
+			method: "POST",
+			token: fresh,
+			body: { host: "api.example.test", path: "/" },
+		});
+		const allowedBody = await allowed.json();
+		expect(allowed.status).toBe(200);
+		expect(allowedBody.headers["X-Api-Key"]).toBe("header-secret-44aa");
+
+		const mcp = await sign(seed.masterUser.authServiceId, { scope: "mcp:secrets.read" });
+		const refused = await testRequest("/api/token_vault/access/Guarded/inject", {
+			method: "POST",
+			token: mcp,
+			body: { host: "api.example.test", path: "/" },
+		});
+		expect((await refused.json()).code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
+	});
+});
