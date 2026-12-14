@@ -666,6 +666,49 @@ describe.serial("access-tree security fixtures", () => {
 			}
 		});
 
+		test("F0-AC-7 · the connect address is the address that was validated", async () => {
+			const token = await scoped(seed.masterUser.authServiceId);
+			const added = await addOAuthIntegration("UrlTree", "Pinned", token, {
+				authorize: "https://accounts.provider.test/authorize",
+				token: "https://pinned.provider.test/token",
+			});
+			expect(added.status).toBe(201);
+			const integrationId = (await added.json()).id;
+			const start = await testRequest(`/api/token_vault/access/UrlTree/oauth/${integrationId}/start`, {
+				token,
+			});
+			expect(start.status).toBe(200);
+			const state = (await start.json()).state;
+
+			// A second lookup would be loopback. The socket must stay on the first answer.
+			let resolves = 0;
+			setProviderHostResolverForTests(async () => {
+				resolves += 1;
+				return resolves === 1 ? [PUBLIC_IP] : ["127.0.0.1"];
+			});
+			const connected: string[] = [];
+			setAccessOAuthFetchForTests(async (url, init) => {
+				connected.push(new URL(url).hostname.replace(/^\[|\]$/g, ""));
+				expect(new Headers(init.headers).get("host")).toBe("pinned.provider.test");
+				expect(init.tls?.serverName).toBe("pinned.provider.test");
+				expect(init.redirect).toBe("manual");
+				return new Response(JSON.stringify({ access_token: "pinned-token" }), { status: 200 });
+			});
+			try {
+				const callback = await testRequest(`/api/token_vault/access/UrlTree/oauth/${integrationId}/callback`, {
+					method: "POST",
+					token,
+					body: { code: "auth-code", state },
+				});
+				expect(callback.status).toBe(200);
+				expect(resolves).toBe(1);
+				expect(connected).toEqual([PUBLIC_IP]);
+			} finally {
+				setAccessOAuthFetchForTests(null);
+				setProviderHostResolverForTests(async () => [PUBLIC_IP]);
+			}
+		});
+
 		test("F0-AC-7 · a redirect to a metadata address is rejected before the second request", async () => {
 			const token = await scoped(seed.masterUser.authServiceId);
 			const added = await addOAuthIntegration("UrlTree", "Redirect", token, {

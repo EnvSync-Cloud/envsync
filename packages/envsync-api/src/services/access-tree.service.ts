@@ -1,6 +1,6 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { assertSafeProviderUrl, safeProviderFetch } from "@/helpers/provider-url";
+import { assertSafeProviderUrl, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
 import { KMSClient } from "@/libs/kms/client";
@@ -36,7 +36,7 @@ type StoredSecret = {
 	refresh_token?: string;
 };
 
-export type OAuthFetch = (url: string, init: RequestInit) => Promise<Response>;
+export type OAuthFetch = (url: string, init: ProviderFetchInit) => Promise<Response>;
 
 let oauthFetch: OAuthFetch = (url, init) => fetch(url, init);
 

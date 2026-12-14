@@ -3,10 +3,12 @@
  *
  * A provider URL must be https and must not resolve to loopback, private,
  * link-local or cloud-metadata addresses. The check runs when the URL is
- * stored and again before every outbound request, including each redirect
- * hop, so a stored URL cannot be re-pointed at internal infrastructure and
- * a DNS answer cannot be rebound to an internal address between check and
- * use. Redirects are followed manually so every hop is checked first.
+ * stored and again before every outbound request. The request connects to an
+ * address from that same lookup: Bun's fetch has no undici dispatcher, so the
+ * URL host is rewritten to the checked address while the Host header and TLS
+ * server name stay on the original hostname. A second lookup cannot move the
+ * socket onto a private address. Redirects are not followed by the client;
+ * each hop this helper does take is checked and pinned the same way.
  */
 
 import { lookup } from "node:dns/promises";
@@ -167,11 +169,42 @@ function blocked(field: string) {
 	return new ForbiddenError(`The ${field} is not allowed.`, "ACCESS_URL_BLOCKED");
 }
 
+type VettedUrl = { url: URL; address: string; hostname: string };
+
+/** Bun fetch accepts this. Undici's `dispatcher` is ignored by Bun, so it is not used. */
+export type ProviderFetchInit = RequestInit & {
+	tls?: { serverName?: string };
+};
+
+function sameAddress(left: string, right: string): boolean {
+	const a = left.trim().toLowerCase().replace(/^\[|\]$/g, "");
+	const b = right.trim().toLowerCase().replace(/^\[|\]$/g, "");
+	if (a === b) return true;
+	const leftGroups = parseIPv6(a);
+	const rightGroups = parseIPv6(b);
+	if (!leftGroups || !rightGroups) return false;
+	return leftGroups.every((part, index) => part === rightGroups[index]);
+}
+
+/**
+ * Rewrite the URL host to `address` so the HTTP client connects there without
+ * another DNS lookup. Fails closed if the URL parser will not keep that address.
+ */
+function pinnedRequestUrl(url: URL, address: string, field: string): string {
+	const next = new URL(url.toString());
+	const bare = address.trim().replace(/^\[|\]$/g, "");
+	next.hostname = bare.includes(":") ? `[${bare}]` : bare;
+	const got = next.hostname.replace(/^\[|\]$/g, "");
+	if (!sameAddress(got, bare)) throw blocked(field);
+	return next.toString();
+}
+
 /**
  * Throws `ACCESS_URL_BLOCKED` unless `raw` is an https URL that resolves only
  * to public addresses. Fails closed when the host cannot be resolved.
+ * Hostnames are resolved once; the returned address is safe to connect to.
  */
-export async function assertSafeProviderUrl(raw: string, field = "provider URL"): Promise<URL> {
+async function vetProviderUrl(raw: string, field: string): Promise<VettedUrl> {
 	let url: URL;
 	try {
 		url = new URL(raw);
@@ -185,7 +218,7 @@ export async function assertSafeProviderUrl(raw: string, field = "provider URL")
 	const literal = hostname.includes(":") || parseV4(hostname) !== null ? hostname : null;
 	if (literal) {
 		if (isBlockedAddress(literal)) throw blocked(field);
-		return url;
+		return { url, address: literal, hostname };
 	}
 	if (isBlockedHostname(hostname)) throw blocked(field);
 	let addresses: string[] = [];
@@ -196,27 +229,50 @@ export async function assertSafeProviderUrl(raw: string, field = "provider URL")
 	}
 	if (addresses.length === 0) throw blocked(field);
 	if (addresses.some((address) => isBlockedAddress(address))) throw blocked(field);
-	return url;
+	const address = addresses[0];
+	if (!address) throw blocked(field);
+	return { url, address, hostname };
+}
+
+export async function assertSafeProviderUrl(raw: string, field = "provider URL"): Promise<URL> {
+	return (await vetProviderUrl(raw, field)).url;
+}
+
+async function fetchPinned(
+	fetchImpl: (url: string, init: ProviderFetchInit) => Promise<Response>,
+	vetted: VettedUrl,
+	init: RequestInit,
+	field: string,
+): Promise<Response> {
+	const headers = new Headers(init.headers ?? undefined);
+	headers.set("host", vetted.url.host);
+	return fetchImpl(pinnedRequestUrl(vetted.url, vetted.address, field), {
+		...init,
+		headers,
+		redirect: "manual",
+		tls: { serverName: vetted.hostname },
+	});
 }
 
 /**
- * POST to a provider with every hop validated. Redirects are followed by hand
- * so a redirect to an internal address is rejected before any request goes out.
+ * POST to a provider. The socket uses the address vetting just returned.
+ * Redirects are followed by hand so each hop is vetted and pinned before connect.
  */
 export async function safeProviderFetch(
-	fetchImpl: (url: string, init: RequestInit) => Promise<Response>,
+	fetchImpl: (url: string, init: ProviderFetchInit) => Promise<Response>,
 	rawUrl: string,
 	init: RequestInit,
 	field = "provider URL",
 ): Promise<Response> {
-	let target = await assertSafeProviderUrl(rawUrl, field);
+	let raw = rawUrl;
 	for (let hop = 0; hop <= MAX_PROVIDER_REDIRECTS; hop++) {
-		const response = await fetchImpl(target.toString(), { ...init, redirect: "manual" });
+		const vetted = await vetProviderUrl(raw, field);
+		const response = await fetchPinned(fetchImpl, vetted, init, field);
 		const location = response.headers.get("location");
 		const redirected = response.status >= 300 && response.status < 400 && Boolean(location);
 		if (!redirected) return response;
 		if (hop === MAX_PROVIDER_REDIRECTS) break;
-		target = await assertSafeProviderUrl(new URL(location ?? "", target).toString(), field);
+		raw = new URL(location ?? "", vetted.url).toString();
 	}
 	throw blocked(field);
 }
