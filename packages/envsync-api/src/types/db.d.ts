@@ -37,6 +37,8 @@ export interface OrgRole extends BaseTable {
 	is_master?: ColumnType<boolean>;
 	toggle_token_vault: ColumnType<boolean, boolean | undefined, boolean | undefined>;
 	configure_token_vault: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	use_ai_gateway: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	manage_ai_gateway: ColumnType<boolean, boolean | undefined, boolean | undefined>;
 }
 
 export interface EnvStore extends BaseTable {
@@ -796,6 +798,58 @@ export interface MachineIdentityAudit {
 	created_at: ColumnType<Date>;
 }
 
+export interface AiGateway extends BaseTable {
+	org_id: ColumnType<string>;
+	app_id: ColumnType<string | null>;
+	name: ColumnType<string>;
+	provider: ColumnType<string>;
+	base_url: ColumnType<string | null>;
+	auth_group: ColumnType<string | null>;
+	step_up_required: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	allowed_models: ColumnType<string[], string[] | undefined, string[] | undefined>;
+	/** Sealed in miniKMS. Postgres holds ciphertext only, never the provider key. */
+	key_ciphertext: ColumnType<string>;
+	key_version_id: ColumnType<string>;
+	/** Non-secret display hint (last characters). Never the full key or the hash. */
+	key_hint: ColumnType<string | null>;
+	created_by: ColumnType<string>;
+}
+
+export interface AiGatewayPrice extends BaseTable {
+	gateway_id: ColumnType<string>;
+	model: ColumnType<string>;
+	input_per_million: ColumnType<string>;
+	output_per_million: ColumnType<string>;
+}
+
+export type AiGatewayIdentityType = "user" | "agent" | "machine";
+export type AiGatewayUsageStatus = "ok" | "denied" | "error";
+
+/** Metadata only. There is deliberately no prompt or response content column. */
+export interface AiGatewayUsage extends BaseTable {
+	org_id: ColumnType<string>;
+	gateway_id: ColumnType<string | null>;
+	app_id: ColumnType<string | null>;
+	env_type_id: ColumnType<string | null>;
+	identity_type: ColumnType<AiGatewayIdentityType>;
+	identity_id: ColumnType<string>;
+	identity_label: ColumnType<string | null>;
+	provider: ColumnType<string>;
+	model: ColumnType<string>;
+	input_tokens: ColumnType<number, number | undefined, number | undefined>;
+	output_tokens: ColumnType<number, number | undefined, number | undefined>;
+	latency_ms: ColumnType<number, number | undefined, number | undefined>;
+	status: ColumnType<AiGatewayUsageStatus>;
+	decision_reason: ColumnType<string | null>;
+	estimated_cost: ColumnType<string, string | undefined, string | undefined>;
+}
+
+export interface AiGatewayHostAllowlist extends BaseTable {
+	org_id: ColumnType<string>;
+	host: ColumnType<string>;
+	created_by: ColumnType<string>;
+}
+
 export interface BaseDatabase {
 	invite_org: InviteOrg;
 	invite_user: InviteUser;
@@ -855,6 +909,10 @@ export interface BaseDatabase {
 	machine_identity: MachineIdentity;
 	machine_identity_policy: MachineIdentityPolicy;
 	machine_identity_audit: MachineIdentityAudit;
+	ai_gateway: AiGateway;
+	ai_gateway_price: AiGatewayPrice;
+	ai_gateway_usage: AiGatewayUsage;
+	ai_gateway_host_allowlist: AiGatewayHostAllowlist;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;

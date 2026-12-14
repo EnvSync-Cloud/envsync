@@ -333,7 +333,9 @@ export class RoleService {
 			| "is_admin"
 			| "is_master"
 			| "toggle_token_vault"
-			| "configure_token_vault",
+			| "configure_token_vault"
+			| "use_ai_gateway"
+			| "manage_ai_gateway",
 	) => {
 		const role = await RoleService.getRole(role_id);
 

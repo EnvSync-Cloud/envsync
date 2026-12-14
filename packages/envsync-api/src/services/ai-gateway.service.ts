@@ -1,0 +1,498 @@
+import { randomUUID } from "node:crypto";
+
+import { DB, JsonValue } from "@/libs/db";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import { KMSClient } from "@/libs/kms/client";
+import { assertSafeProviderUrl } from "@/helpers/provider-url";
+import { RoleService } from "@/services/role.service";
+import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
+
+/**
+ * AI Gateway management (Cut 14 Dec, Item 3).
+ *
+ * A gateway is an org-defined AI provider route: provider, allowed models,
+ * optional custom or self-hosted base URL, optional project scope, a per-model
+ * price table and an optional step-up gate. The provider key is sealed in
+ * miniKMS at create time and is never returned after that — every response
+ * carries at most a short display hint.
+ */
+
+export const AI_GATEWAY_KMS_SCOPE = "ai-gateway";
+
+export type AiGatewayCaller = {
+	userId: string;
+	orgId: string;
+	roleId: string;
+	/** Set when the caller's token carries a live `elevated_until` claim (Atrium step-up). */
+	elevatedUntil?: Date | null;
+};
+
+export type AiGatewayPriceInput = {
+	model: string;
+	input_per_million: number;
+	output_per_million: number;
+};
+
+export type AiGatewayPricePublic = {
+	model: string;
+	input_per_million: string;
+	output_per_million: string;
+};
+
+/** Safe shape: carries no key material of any kind. */
+export type AiGatewayPublic = {
+	id: string;
+	org_id: string;
+	app_id: string | null;
+	name: string;
+	provider: string;
+	base_url: string | null;
+	auth_group: string | null;
+	step_up_required: boolean;
+	allowed_models: string[];
+	key_hint: string | null;
+	prices: AiGatewayPricePublic[];
+	created_by: string;
+	created_at: string;
+	updated_at: string;
+};
+
+export type AiGatewayCreateInput = {
+	name: string;
+	provider: string;
+	base_url?: string | null;
+	auth_group?: string | null;
+	step_up_required?: boolean;
+	app_id?: string | null;
+	allowed_models: string[];
+	provider_key: string;
+	prices?: AiGatewayPriceInput[];
+};
+
+const NAME_LIMIT = 200;
+const MODELS_MAX = 200;
+const MODEL_LIMIT = 200;
+
+const PROVIDER_DEFAULT_BASE: Record<string, string> = {
+	openai: "https://api.openai.com/v1",
+	anthropic: "https://api.anthropic.com",
+	mistral: "https://api.mistral.ai/v1",
+	cohere: "https://api.cohere.ai/v2",
+	google: "https://generativelanguage.googleapis.com/v1beta",
+};
+
+export function providerCatalog(): Array<{ provider: string; base_url: string }> {
+	return Object.entries(PROVIDER_DEFAULT_BASE).map(([provider, base_url]) => ({ provider, base_url }));
+}
+
+function cleanName(value: unknown, field: string, limit = NAME_LIMIT): string {
+	if (typeof value !== "string") throw new ValidationError(`${field} is required.`);
+	const text = value.trim();
+	if (!text || text.length > limit) {
+		throw new ValidationError(`${field} must be between 1 and ${limit} characters.`);
+	}
+	return text;
+}
+
+function cleanOptional(value: unknown, field: string, limit = NAME_LIMIT): string | null {
+	if (value === undefined || value === null || value === "") return null;
+	return cleanName(value, field, limit);
+}
+
+function cleanModels(value: unknown): string[] {
+	if (!Array.isArray(value)) throw new ValidationError("allowed_models must be an array.");
+	if (value.length === 0) throw new ValidationError("allowed_models must not be empty.");
+	if (value.length > MODELS_MAX) throw new ValidationError("allowed_models is too long.");
+	const models = value.map(item => cleanName(item, "model", MODEL_LIMIT));
+	return [...new Set(models)];
+}
+
+function cleanPrices(value: unknown): AiGatewayPriceInput[] {
+	if (value === undefined || value === null) return [];
+	if (!Array.isArray(value)) throw new ValidationError("prices must be an array.");
+	return value.map(item => {
+		const row = (item ?? {}) as Record<string, unknown>;
+		const model = cleanName(row.model, "price model", MODEL_LIMIT);
+		const input = Number(row.input_per_million ?? 0);
+		const output = Number(row.output_per_million ?? 0);
+		if (!Number.isFinite(input) || input < 0 || !Number.isFinite(output) || output < 0) {
+			throw new ValidationError("Prices must be non-negative numbers.");
+		}
+		return { model, input_per_million: input, output_per_million: output };
+	});
+}
+
+function keyHint(key: string): string | null {
+	return key.length >= 4 ? key.slice(-4) : null;
+}
+
+function hostOfUrl(url: URL): string {
+	return url.hostname.toLowerCase().replace(/^\[|\]$/g, "");
+}
+
+async function isAllowlisted(orgId: string, host: string): Promise<boolean> {
+	const db = await DB.getInstance();
+	const row = await db
+		.selectFrom("ai_gateway_host_allowlist")
+		.select("id")
+		.where("org_id", "=", orgId)
+		.where("host", "=", host)
+		.executeTakeFirst();
+	return Boolean(row);
+}
+
+/**
+ * Validate a custom or self-hosted base URL. https only. Loopback, private,
+ * link-local and cloud-metadata targets are rejected unless an admin has
+ * allowlisted the exact host with Atrium step-up. Enforced when the URL is
+ * stored and again before every outbound request.
+ */
+export async function assertGatewayBaseUrlAllowed(orgId: string, raw: string): Promise<URL> {
+	let url: URL;
+	try {
+		url = new URL(raw);
+	} catch {
+		throw new ValidationError("base_url must be an absolute https URL.");
+	}
+	if (url.protocol !== "https:") {
+		throw new ForbiddenError("base_url must use https.", "AI_GATEWAY_URL_BLOCKED");
+	}
+	if (url.username || url.password) {
+		throw new ForbiddenError("base_url must not include credentials.", "AI_GATEWAY_URL_BLOCKED");
+	}
+	if (await isAllowlisted(orgId, hostOfUrl(url))) {
+		return url;
+	}
+	// Throws ACCESS_URL_BLOCKED for loopback, private, link-local and metadata targets.
+	await assertSafeProviderUrl(url.toString(), "base URL");
+	return url;
+}
+
+async function requireManage(caller: AiGatewayCaller): Promise<void> {
+	const allowed = await RoleService.checkPermission(caller.roleId, "manage_ai_gateway");
+	if (!allowed) {
+		throw new ForbiddenError("Only a manager can configure AI gateways.", "AI_GATEWAY_FORBIDDEN");
+	}
+}
+
+function requireElevated(caller: AiGatewayCaller): void {
+	if (caller.elevatedUntil && caller.elevatedUntil.getTime() > Date.now()) return;
+	const error = new ForbiddenError("Step-up authentication is required.", "STEP_UP_REQUIRED") as
+		ForbiddenError & { authorize_url?: string };
+	error.authorize_url = stepUpAuthorizeUrl();
+	throw error;
+}
+
+export class AiGatewayService {
+	public static async create(
+		caller: AiGatewayCaller,
+		input: AiGatewayCreateInput,
+	): Promise<AiGatewayPublic> {
+		await requireManage(caller);
+		const name = cleanName(input.name, "name");
+		const provider = cleanName(input.provider, "provider");
+		const authGroup = cleanOptional(input.auth_group, "auth_group");
+		const models = cleanModels(input.allowed_models);
+		const prices = cleanPrices(input.prices);
+		const providerKey = typeof input.provider_key === "string" ? input.provider_key.trim() : "";
+		if (!providerKey) throw new ValidationError("provider_key is required.");
+
+		let baseUrl: string | null = null;
+		if (input.base_url !== undefined && input.base_url !== null && input.base_url !== "") {
+			baseUrl = (await assertGatewayBaseUrlAllowed(caller.orgId, String(input.base_url))).toString();
+		} else {
+			const preset = PROVIDER_DEFAULT_BASE[provider.toLowerCase()];
+			if (!preset) {
+				throw new ValidationError("base_url is required for this provider.");
+			}
+			baseUrl = preset;
+		}
+
+		let appId: string | null = null;
+		if (input.app_id !== undefined && input.app_id !== null && input.app_id !== "") {
+			const db = await DB.getInstance();
+			const app = await db
+				.selectFrom("app")
+				.select("id")
+				.where("id", "=", String(input.app_id))
+				.where("org_id", "=", caller.orgId)
+				.executeTakeFirst();
+			if (!app) throw new ValidationError("app_id is not a project of this organization.");
+			appId = app.id;
+		}
+
+		const id = randomUUID();
+		const kms = await KMSClient.getInstance();
+		const sealed = await kms.encrypt(caller.orgId, AI_GATEWAY_KMS_SCOPE, providerKey, `ai-gateway:${id}`);
+
+		const db = await DB.getInstance();
+		const now = new Date();
+		try {
+			await db
+				.insertInto("ai_gateway")
+				.values({
+					id,
+					org_id: caller.orgId,
+					app_id: appId,
+					name,
+					provider,
+					base_url: baseUrl,
+					auth_group: authGroup,
+					step_up_required: input.step_up_required === true,
+					allowed_models: new JsonValue(models) as unknown as string[],
+					key_ciphertext: sealed.ciphertext,
+					key_version_id: sealed.keyVersionId,
+					key_hint: keyHint(providerKey),
+					created_by: caller.userId,
+					created_at: now,
+					updated_at: now,
+				})
+				.execute();
+		} catch (error) {
+			if (error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "23505") {
+				throw new ConflictError("A gateway with this name already exists.");
+			}
+			throw error;
+		}
+
+		for (const price of prices) {
+			await db
+				.insertInto("ai_gateway_price")
+				.values({
+					id: randomUUID(),
+					gateway_id: id,
+					model: price.model,
+					input_per_million: price.input_per_million.toFixed(6),
+					output_per_million: price.output_per_million.toFixed(6),
+					created_at: now,
+					updated_at: now,
+				})
+				.execute();
+		}
+
+		return this.get(caller.orgId, id);
+	}
+
+	public static async list(orgId: string): Promise<AiGatewayPublic[]> {
+		const db = await DB.getInstance();
+		const rows = await db
+			.selectFrom("ai_gateway")
+			.selectAll()
+			.where("org_id", "=", orgId)
+			.orderBy("created_at", "desc")
+			.execute();
+		return Promise.all(rows.map(row => this.toPublic(row)));
+	}
+
+	public static async get(orgId: string, id: string): Promise<AiGatewayPublic> {
+		const row = await this.getRow(orgId, id);
+		return this.toPublic(row);
+	}
+
+	public static async update(
+		caller: AiGatewayCaller,
+		orgId: string,
+		id: string,
+		input: Partial<AiGatewayCreateInput>,
+	): Promise<AiGatewayPublic> {
+		await requireManage(caller);
+		const row = await this.getRow(orgId, id);
+		const db = await DB.getInstance();
+		const patch: Record<string, unknown> = { updated_at: new Date() };
+
+		if (input.name !== undefined) patch.name = cleanName(input.name, "name");
+		if (input.provider !== undefined) patch.provider = cleanName(input.provider, "provider");
+		if (input.auth_group !== undefined) patch.auth_group = cleanOptional(input.auth_group, "auth_group");
+		if (input.step_up_required !== undefined) patch.step_up_required = input.step_up_required === true;
+		if (input.allowed_models !== undefined) {
+			patch.allowed_models = new JsonValue(cleanModels(input.allowed_models)) as unknown as string[];
+		}
+		if (input.base_url !== undefined) {
+			if (input.base_url === null || input.base_url === "") {
+				patch.base_url = row.base_url;
+			} else {
+				patch.base_url = (await assertGatewayBaseUrlAllowed(orgId, String(input.base_url))).toString();
+			}
+		}
+		if (input.app_id !== undefined) {
+			if (input.app_id === null || input.app_id === "") {
+				patch.app_id = null;
+			} else {
+				const app = await db
+					.selectFrom("app")
+					.select("id")
+					.where("id", "=", String(input.app_id))
+					.where("org_id", "=", orgId)
+					.executeTakeFirst();
+				if (!app) throw new ValidationError("app_id is not a project of this organization.");
+				patch.app_id = app.id;
+			}
+		}
+		if (typeof input.provider_key === "string" && input.provider_key.trim()) {
+			const kms = await KMSClient.getInstance();
+			const sealed = await kms.encrypt(
+				orgId,
+				AI_GATEWAY_KMS_SCOPE,
+				input.provider_key.trim(),
+				`ai-gateway:${id}`,
+			);
+			patch.key_ciphertext = sealed.ciphertext;
+			patch.key_version_id = sealed.keyVersionId;
+			patch.key_hint = keyHint(input.provider_key.trim());
+		}
+
+		await db.updateTable("ai_gateway").set(patch).where("id", "=", id).execute();
+
+		if (input.prices !== undefined) {
+			const prices = cleanPrices(input.prices);
+			await db.deleteFrom("ai_gateway_price").where("gateway_id", "=", id).execute();
+			const now = new Date();
+			for (const price of prices) {
+				await db
+					.insertInto("ai_gateway_price")
+					.values({
+						id: randomUUID(),
+						gateway_id: id,
+						model: price.model,
+						input_per_million: price.input_per_million.toFixed(6),
+						output_per_million: price.output_per_million.toFixed(6),
+						created_at: now,
+						updated_at: now,
+					})
+					.execute();
+			}
+		}
+
+		return this.get(orgId, id);
+	}
+
+	public static async remove(caller: AiGatewayCaller, orgId: string, id: string): Promise<void> {
+		await requireManage(caller);
+		await this.getRow(orgId, id);
+		const db = await DB.getInstance();
+		await db.deleteFrom("ai_gateway_price").where("gateway_id", "=", id).execute();
+		await db.deleteFrom("ai_gateway").where("id", "=", id).execute();
+	}
+
+	/**
+	 * Allowlist a base-URL host (for self-hosted models on private networks).
+	 * Requires Atrium step-up; there is no local step-up grant.
+	 */
+	public static async addAllowlistHost(caller: AiGatewayCaller, rawHost: string): Promise<{ host: string }> {
+		await requireManage(caller);
+		requireElevated(caller);
+		const host = String(rawHost ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/:\d+$/, "");
+		if (!host || /[\s/\\]/.test(host)) throw new ValidationError("host must be a hostname.");
+		const db = await DB.getInstance();
+		const existing = await db
+			.selectFrom("ai_gateway_host_allowlist")
+			.select("id")
+			.where("org_id", "=", caller.orgId)
+			.where("host", "=", host)
+			.executeTakeFirst();
+		if (!existing) {
+			await db
+				.insertInto("ai_gateway_host_allowlist")
+				.values({
+					id: randomUUID(),
+					org_id: caller.orgId,
+					host,
+					created_by: caller.userId,
+					created_at: new Date(),
+				})
+				.execute();
+		}
+		return { host };
+	}
+
+	public static async listAllowlistHosts(orgId: string): Promise<string[]> {
+		const db = await DB.getInstance();
+		const rows = await db
+			.selectFrom("ai_gateway_host_allowlist")
+			.select("host")
+			.where("org_id", "=", orgId)
+			.orderBy("host", "asc")
+			.execute();
+		return rows.map(row => row.host);
+	}
+
+	/** Read the sealed provider key. Internal: never surfaced over HTTP. */
+	public static async readProviderKey(orgId: string, gatewayId: string): Promise<string> {
+		const row = await this.getRow(orgId, gatewayId);
+		const kms = await KMSClient.getInstance();
+		const opened = await kms.decrypt(
+			orgId,
+			AI_GATEWAY_KMS_SCOPE,
+			row.key_ciphertext,
+			`ai-gateway:${gatewayId}`,
+			row.key_version_id,
+		);
+		return opened.plaintext;
+	}
+
+	private static async getRow(orgId: string, id: string) {
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("ai_gateway")
+			.selectAll()
+			.where("org_id", "=", orgId)
+			.where("id", "=", id)
+			.executeTakeFirst();
+		if (!row) throw new NotFoundError("Gateway not found.");
+		return row;
+	}
+
+	private static async toPublic(row: {
+		id: string;
+		org_id: string;
+		app_id: string | null;
+		name: string;
+		provider: string;
+		base_url: string | null;
+		auth_group: string | null;
+		step_up_required: boolean;
+		allowed_models: unknown;
+		key_hint: string | null;
+		created_by: string;
+		created_at: Date;
+		updated_at: Date;
+	}): Promise<AiGatewayPublic> {
+		const db = await DB.getInstance();
+		const prices = await db
+			.selectFrom("ai_gateway_price")
+			.select(["model", "input_per_million", "output_per_million"])
+			.where("gateway_id", "=", row.id)
+			.orderBy("model", "asc")
+			.execute();
+		let models: string[] = [];
+		if (Array.isArray(row.allowed_models)) models = row.allowed_models as string[];
+		else if (typeof row.allowed_models === "string") {
+			try {
+				const parsed = JSON.parse(row.allowed_models);
+				if (Array.isArray(parsed)) models = parsed;
+			} catch {
+				models = [];
+			}
+		}
+		return {
+			id: row.id,
+			org_id: row.org_id,
+			app_id: row.app_id,
+			name: row.name,
+			provider: row.provider,
+			base_url: row.base_url,
+			auth_group: row.auth_group,
+			step_up_required: row.step_up_required === true,
+			allowed_models: models,
+			key_hint: row.key_hint,
+			prices: prices.map(price => ({
+				model: price.model,
+				input_per_million: String(price.input_per_million),
+				output_per_million: String(price.output_per_million),
+			})),
+			created_by: row.created_by,
+			created_at: row.created_at.toISOString(),
+			updated_at: row.updated_at.toISOString(),
+		};
+	}
+}
