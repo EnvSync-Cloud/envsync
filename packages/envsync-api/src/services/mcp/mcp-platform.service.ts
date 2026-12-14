@@ -132,6 +132,30 @@ async function currentKeys(kind: ChangeKind, orgId: string, appId: string, envTy
 	return rows.map(row => row.key);
 }
 
+async function actingMember(agent: AgentRecord): Promise<LinkedMember> {
+	// Atrium calls must match the token subject. Agent tokens have no subject,
+	// so they use the earliest active organization member. Neither path falls
+	// through to a different user, and a missing member is refused.
+	if (agent.atrium) return linkedMember(agent);
+	const db = await DB.getInstance();
+	const user = await db
+		.selectFrom("users")
+		.select("id")
+		.where("org_id", "=", agent.org_id)
+		.where("is_active", "=", true)
+		.orderBy("created_at", "asc")
+		.executeTakeFirst();
+	if (!user) {
+		return {
+			ok: false,
+			status: 403,
+			error: "This call is not tied to an organization member",
+			code: "MCP_MEMBER_REQUIRED",
+		};
+	}
+	return { ok: true, userId: user.id };
+}
+
 export async function readProductEntries(
 	kind: ChangeKind,
 	agent: AgentRecord,
@@ -142,7 +166,7 @@ export async function readProductEntries(
 ) {
 	const names = await namesFor(agent.org_id, appId, envTypeId);
 	if (!names) return { missingProject: true as const };
-	const member = await linkedMember(agent);
+	const member = await actingMember(agent);
 	if (!member.ok) return { refused: true as const, error: member.error, code: member.code };
 	const keys = key ? [key] : await currentKeys(kind, agent.org_id, appId, envTypeId);
 	if (keys.length === 0) return { missingProject: false as const, entries: [] as ReturnType<typeof entryView>[] };
@@ -158,22 +182,6 @@ export async function readProductEntries(
 	}
 	return { missingProject: false as const, entries };
 }
-
-/** One pending product change request, authored by the named agent client. Nothing is applied. */
-export async function openModifyRequest(
-	agent: AgentRecord,
-	author: { agentClientId: string; clientName: string; metadata?: Record<string, unknown> },
-	appId: string,
-	envTypeId: string,
-	changes: unknown,
-) {
-	const parsed = parseChanges(changes);
-	const names = await namesFor(agent.org_id, appId, envTypeId);
-	if (!names) throw new NotFoundError("Project", appId);
-	await PlanLimitService.assertFeature(agent.org_id, "change_requests");
-	const member = await linkedMember(agent);
-	if (!member.ok) throw new ForbiddenError(member.error, member.code);
-	const userId = member.userId;
 
 function parseChanges(value: unknown): ChangeInput[] {
 	if (!Array.isArray(value) || value.length === 0 || value.length > 50) {
@@ -198,21 +206,42 @@ function parseChanges(value: unknown): ChangeInput[] {
 	});
 }
 
-/** One pending product change request. Nothing is applied. */
-export async function openModifyRequest(agent: AgentRecord, appId: string, envTypeId: string, changes: unknown) {
+/** One pending product change request, authored by the named agent client. Nothing is applied. */
+export async function openModifyRequest(
+	agent: AgentRecord,
+	author: { agentClientId: string; clientName: string; metadata?: Record<string, unknown> },
+	appId: string,
+	envTypeId: string,
+	changes: unknown,
+) {
 	const parsed = parseChanges(changes);
 	const names = await namesFor(agent.org_id, appId, envTypeId);
 	if (!names) throw new NotFoundError("Project", appId);
 	await PlanLimitService.assertFeature(agent.org_id, "change_requests");
-	const userId = await requesterId(agent);
+	const member = await actingMember(agent);
+	if (!member.ok) throw new ForbiddenError(member.error, member.code);
+	if (!author.agentClientId.trim() || !author.clientName.trim()) {
+		throw new ValidationError("Change request author is missing.", "MCP_AUTHOR_REQUIRED");
+	}
+	const userId = member.userId;
 	const app = await AppService.getApp({ id: appId });
 	const secretCount = parsed.filter(item => item.kind === "secret" && item.op !== "delete").length;
 	const publicKey = secretCount > 0 ? await AppService.ensureEncryptionKey(app) : "";
 	const db = await DB.getInstance();
 	const now = new Date();
 	const changeRequestId = randomUUID();
-	const envItems = [];
-	const secretItems = [];
+	type ItemRow = {
+		id: string;
+		change_request_id: string;
+		key: string;
+		previous_value: string | null;
+		proposed_value: string | null;
+		operation: (typeof OPS)[ChangeOp];
+		created_at: Date;
+		updated_at: Date;
+	};
+	const envItems: ItemRow[] = [];
+	const secretItems: ItemRow[] = [];
 	for (const change of parsed) {
 		const operation = OPS[change.op];
 		const existing = change.kind === "variable"
@@ -255,7 +284,7 @@ export async function openModifyRequest(agent: AgentRecord, appId: string, envTy
 			target_env_type_id: envTypeId,
 			status: "pending",
 			title: "Agent change request",
-			message: "Opened by an MCP agent. Approve it on the dashboard.",
+			message: `Opened by ${author.clientName}. Approve it on the dashboard.`,
 			requested_by_user_id: userId,
 			reviewed_by_user_id: null,
 			reviewed_at: null,
@@ -276,6 +305,9 @@ export async function openModifyRequest(agent: AgentRecord, appId: string, envTy
 			change_request_id: changeRequestId,
 			app_id: appId,
 			env_type_id: envTypeId,
+			agent_client_id: author.agentClientId,
+			agent_client_name: author.clientName,
+			...(author.metadata ? { author_metadata: author.metadata } : {}),
 			items: parsed.map(item => ({ kind: item.kind, op: item.op, key: item.key })),
 		},
 	});
