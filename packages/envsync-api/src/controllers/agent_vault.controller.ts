@@ -1,7 +1,7 @@
 import type { Context, Next } from "hono";
 
 import { confirmationThumbprint } from "@/helpers/dpop";
-import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { AccessTreeService, stepUpAuthorizeUrl } from "@/services/access-tree.service";
 import {
 	canonicalizePath,
@@ -52,6 +52,31 @@ async function bodyOf(c: Context) {
 	const body = await c.req.json().catch(() => null);
 	if (!body || typeof body !== "object" || Array.isArray(body)) return {};
 	return body as Record<string, unknown>;
+}
+
+/** Parse the raw body bytes already read for the device proof binding. */
+function jsonBodyOf(raw: string): Record<string, unknown> {
+	try {
+		const body: unknown = JSON.parse(raw || "");
+		if (!body || typeof body !== "object" || Array.isArray(body)) return {};
+		return body as Record<string, unknown>;
+	} catch {
+		return {};
+	}
+}
+
+/**
+ * `from` / `to` audit bounds must be real dates: an unparseable value is a
+ * 400 and is never applied as a filter. The action filter below stays a
+ * bound parameter.
+ */
+function auditTimeBound(value: string, field: string): Date | null {
+	if (!value) return null;
+	const parsed = Date.parse(value);
+	if (Number.isNaN(parsed)) {
+		throw new BusinessRuleError(`${field} is not a valid date.`, 400, "MACHINE_AUDIT_DATE_INVALID");
+	}
+	return new Date(parsed);
 }
 
 /** Agent Vault admin surface: same manager-level grant the inject path requires. */
@@ -185,16 +210,16 @@ export class AgentVaultController {
 		const identityId = c.req.query("identity_id") || "";
 		const action = c.req.query("action") || "";
 		const decision = c.req.query("decision") || "";
-		const from = c.req.query("from") || "";
-		const to = c.req.query("to") || "";
+		const fromBound = auditTimeBound(c.req.query("from") || "", "from");
+		const toBound = auditTimeBound(c.req.query("to") || "", "to");
 		const { DB } = await import("@/libs/db");
 		const db = await DB.getInstance();
 		let query = db.selectFrom("machine_identity_audit").selectAll().where("org_id", "=", caller.orgId);
 		if (identityId) query = query.where("identity_id", "=", identityId);
 		if (action) query = query.where("action", "=", action as MachineIdentityAuditAction);
 		if (decision) query = query.where("decision", "=", decision as MachineIdentityAuditDecision);
-		if (from) query = query.where("created_at", ">=", new Date(from));
-		if (to) query = query.where("created_at", "<=", new Date(to));
+		if (fromBound) query = query.where("created_at", ">=", fromBound);
+		if (toBound) query = query.where("created_at", "<=", toBound);
 		const entries = await query.orderBy("created_at", "desc").limit(200).execute();
 		return c.json({ entries });
 	};
@@ -245,10 +270,16 @@ export class AgentVaultController {
 		};
 	}
 
-	private static deviceProofOf(c: Context): DeviceProof {
+	/**
+	 * The proof binds the request: method, the URL path plus search, and the
+	 * raw body bytes are taken from the request itself, never from headers.
+	 */
+	private static deviceProofOf(c: Context, rawBody = ""): DeviceProof {
+		const url = new URL(c.req.url);
 		return {
 			method: c.req.method,
-			path: new URL(c.req.url).pathname,
+			path: `${url.pathname}${url.search}`,
+			body: rawBody,
 			deviceProof: c.req.header("x-device-proof") || "",
 			deviceTimestamp: c.req.header("x-device-timestamp") || "",
 		};
@@ -257,10 +288,11 @@ export class AgentVaultController {
 	private static async authenticate(
 		c: Context,
 		action: MachineIdentityPolicyAction,
+		rawBody: string,
 	): Promise<MachineIdentityRow> {
 		const header = c.req.header("authorization") || "";
 		const token = header.replace(/^bearer\s+/i, "").trim();
-		return MachineIdentityService.verifyToken(token, AgentVaultController.deviceProofOf(c), action);
+		return MachineIdentityService.verifyToken(token, AgentVaultController.deviceProofOf(c, rawBody), action);
 	}
 
 	private static async denyCall(
@@ -384,11 +416,13 @@ export class AgentVaultController {
 	}
 
 	public static readonly machineInject = async (c: Context) => {
-		let identity = await AgentVaultController.authenticate(c, "inject");
-		const body = await bodyOf(c);
+		// The raw body is read once and is both parsed and signed over as-is.
+		const rawBody = await c.req.text().catch(() => "");
+		let identity = await AgentVaultController.authenticate(c, "inject", rawBody);
+		const body = jsonBodyOf(rawBody);
 		const host = text(body.host);
 		if (!host) throw new ValidationError("host is required.", "ACCESS_INJECT_INVALID");
-		const proof = AgentVaultController.deviceProofOf(c);
+		const proof = AgentVaultController.deviceProofOf(c, rawBody);
 		const authz = await AgentVaultController.authorizeResource(c, identity, "inject", body);
 		if (!authz.ok) return c.json(authz.body, authz.status);
 		identity = await MachineIdentityService.assertCurrent(identity, proof, "inject");
@@ -408,8 +442,9 @@ export class AgentVaultController {
 	};
 
 	public static readonly machineEnv = async (c: Context) => {
-		let identity = await AgentVaultController.authenticate(c, "read");
-		const proof = AgentVaultController.deviceProofOf(c);
+		const rawBody = await c.req.text().catch(() => "");
+		let identity = await AgentVaultController.authenticate(c, "read", rawBody);
+		const proof = AgentVaultController.deviceProofOf(c, rawBody);
 		const authz = await AgentVaultController.authorizeResource(c, identity, "read", {});
 		if (!authz.ok) return c.json(authz.body, authz.status);
 		identity = await MachineIdentityService.assertCurrent(identity, proof, "read");

@@ -2,6 +2,7 @@ import { generateKeyPairSync, sign } from "node:crypto";
 
 import { beforeAll, describe, expect, mock, test } from "bun:test";
 
+import { DB } from "@/libs/db";
 import {
 	deviceProofPayload,
 	type DeviceProof,
@@ -38,18 +39,27 @@ function deviceKeyPair() {
 
 type DeviceKeyPair = ReturnType<typeof deviceKeyPair>;
 
+/**
+ * A proof binds the request as the server sees it: the URL path plus search
+ * and the raw body bytes. `target` must be exactly the path (with search)
+ * that testRequest is called with.
+ */
 function proofFor(
 	device: DeviceKeyPair,
-	options: { method?: string; path?: string; timestamp?: number | string } = {},
+	options: { method?: string; target?: string; body?: string; timestamp?: number | string } = {},
 ): DeviceProof {
 	const method = options.method ?? "POST";
-	const path = options.path ?? "/api/token_vault/access/Research/inject";
+	const target = options.target ?? "/api/token_vault/access/Research/inject";
+	const body = options.body ?? "";
 	const timestamp = options.timestamp ?? Math.floor(Date.now() / 1000);
+	const url = new URL(target, "http://localhost");
+	const path = `${url.pathname}${url.search}`;
 	return {
 		method,
 		path,
+		body,
 		deviceTimestamp: timestamp,
-		deviceProof: device.signPayload(deviceProofPayload(timestamp, method, path)),
+		deviceProof: device.signPayload(deviceProofPayload(timestamp, method, path, body)),
 	};
 }
 
@@ -61,8 +71,18 @@ async function adminToken(elevated: boolean) {
 	});
 }
 
-function machineHeaders(device: DeviceKeyPair, token: string, options: Parameters<typeof proofFor>[1] = {}) {
-	const proof = proofFor(device, options);
+function machineHeaders(
+	device: DeviceKeyPair,
+	token: string,
+	options: { method?: string; target?: string; body?: unknown } = {},
+) {
+	// `body` is the same object testRequest serializes, so the signed bytes and
+	// the sent bytes are identical JSON.stringify output.
+	const proof = proofFor(device, {
+		method: options.method,
+		target: options.target,
+		body: options.body === undefined ? "" : JSON.stringify(options.body),
+	});
 	return {
 		Authorization: `Bearer ${token}`,
 		"x-device-proof": proof.deviceProof,
@@ -188,10 +208,11 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 	});
 
 	test("inject without policy is denied; the policy editor needs step-up", async () => {
+		const injectBody = { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId };
 		const res = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			headers: machineHeaders(device, token),
-			body: { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(device, token, { body: injectBody }),
+			body: injectBody,
 		});
 		expect(res.status).toBe(403);
 		const body = await res.json<{ code: string; reason: string }>();
@@ -215,10 +236,11 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 		});
 		expect(policy.status).toBe(201);
 
+		const injectRequest = { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId };
 		const inject = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			headers: machineHeaders(device, token),
-			body: { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(device, token, { body: injectRequest }),
+			body: injectRequest,
 		});
 		expect(inject.status).toBe(200);
 		const injectBody = await inject.json<{ matched: boolean; headers: Record<string, string> }>();
@@ -231,17 +253,18 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 		expect(injectSerialized.includes(PREFIX_SECRET)).toBe(false);
 		expect(injectSerialized.includes(HOST_WIDE_SECRET)).toBe(false);
 
-		const read = await testRequest(
-			`/api/token_vault/access/Research/env?project_id=${appId}&env_id=${envTypeId}&path=/svc/token`,
-			{ headers: machineHeaders(device, token, { method: "GET", path: "/api/token_vault/access/Research/env" }) },
-		);
+		const readTarget = `/api/token_vault/access/Research/env?project_id=${appId}&env_id=${envTypeId}&path=/svc/token`;
+		const read = await testRequest(readTarget, {
+			headers: machineHeaders(device, token, { method: "GET", target: readTarget }),
+		});
 		expect(read.status).toBe(403);
 		expect((await read.json<{ code: string }>()).code).toBe("MACHINE_POLICY_DENIED");
 
+		const deniedBody = { host: HOST, path: "/other/path", project_id: appId, env_id: envTypeId };
 		const deniedHost = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			headers: machineHeaders(device, token),
-			body: { host: HOST, path: "/other/path", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(device, token, { body: deniedBody }),
+			body: deniedBody,
 		});
 		expect(deniedHost.status).toBe(403);
 	});
@@ -254,10 +277,10 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 		});
 		expect(policy.status).toBe(201);
 
-		const read = await testRequest(
-			`/api/token_vault/access/Research/env?project_id=${appId}&env_id=${envTypeId}&path=/svc/token`,
-			{ headers: machineHeaders(device, token, { method: "GET", path: "/api/token_vault/access/Research/env" }) },
-		);
+		const readTarget = `/api/token_vault/access/Research/env?project_id=${appId}&env_id=${envTypeId}&path=/svc/token`;
+		const read = await testRequest(readTarget, {
+			headers: machineHeaders(device, token, { method: "GET", target: readTarget }),
+		});
 		expect(read.status).toBe(200);
 		const readBody = await read.json<{ env: Record<string, string> }>();
 		expect(readBody.env.EXAMPLE_API_KEY).toBe(SECRET);
@@ -269,10 +292,11 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 		expect(readSerialized.includes(PREFIX_SECRET)).toBe(false);
 		expect(readSerialized.includes(HOST_WIDE_SECRET)).toBe(false);
 
+		const unmatchedRequest = { host: "unknown.example.dev", path: "/svc/token", project_id: appId, env_id: envTypeId };
 		const unmatched = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			headers: machineHeaders(device, token),
-			body: { host: "unknown.example.dev", path: "/svc/token", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(device, token, { body: unmatchedRequest }),
+			body: unmatchedRequest,
 		});
 		expect(unmatched.status).toBe(200);
 		const unmatchedBody = await unmatched.json<{ matched: boolean }>();
@@ -280,10 +304,11 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 	});
 
 	test("a token presented with a different device key is rejected", async () => {
+		const injectBody = { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId };
 		const res = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			headers: machineHeaders(wrongDevice, token),
-			body: { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(wrongDevice, token, { body: injectBody }),
+			body: injectBody,
 		});
 		expect(res.status).toBe(403);
 		expect((await res.json<{ code: string }>()).code).toBe("DEVICE_KEY_MISMATCH");
@@ -314,10 +339,11 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 		});
 		expect(otherIntegration.status).toBe(201);
 
+		const injectBody = { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId };
 		const res = await testRequest("/api/token_vault/access/Other/inject", {
 			method: "POST",
-			headers: machineHeaders(device, token, { path: "/api/token_vault/access/Other/inject" }),
-			body: { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(device, token, { target: "/api/token_vault/access/Other/inject", body: injectBody }),
+			body: injectBody,
 		});
 		const raw = await res.text();
 		expect(res.status).toBe(403);
@@ -341,10 +367,11 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 		});
 		expect(revoke.status).toBe(200);
 
+		const injectBody = { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId };
 		const res = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			headers: machineHeaders(device, token),
-			body: { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(device, token, { body: injectBody }),
+			body: injectBody,
 		});
 		expect(res.status).toBe(401);
 		expect((await res.json<{ code: string }>()).code).toBe("MACHINE_IDENTITY_REVOKED");
@@ -411,10 +438,11 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 
 		const fresh = deviceKeyPair();
 		const created = await createIdentity(fresh, "loose-agent");
+		const looseRequest = { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId };
 		const loose = await testRequest("/api/token_vault/access/Loose/inject", {
 			method: "POST",
-			headers: machineHeaders(fresh, created.token, { path: "/api/token_vault/access/Loose/inject" }),
-			body: { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(fresh, created.token, { target: "/api/token_vault/access/Loose/inject", body: looseRequest }),
+			body: looseRequest,
 		});
 		const looseRaw = await loose.text();
 		expect(loose.status).toBe(403);
@@ -429,10 +457,11 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 			body: { project_id: appId, env_id: "*", path_prefix: "/svc", action: "inject" },
 		});
 		expect(policy.status).toBe(201);
+		const escapedRequest = { host: HOST, path: "/svc/../billing", project_id: appId, env_id: envTypeId };
 		const escaped = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			headers: machineHeaders(fresh, created.token, { path: "/api/token_vault/access/Research/inject" }),
-			body: { host: HOST, path: "/svc/../billing", project_id: appId, env_id: envTypeId },
+			headers: machineHeaders(fresh, created.token, { target: "/api/token_vault/access/Research/inject", body: escapedRequest }),
+			body: escapedRequest,
 		});
 		const escapedRaw = await escaped.text();
 		expect(escaped.status).toBe(403);
@@ -441,5 +470,92 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 		expect(escapedBody.reason).toBe("path_mismatch");
 		expect(escapedRaw.includes(BILLING_SECRET)).toBe(false);
 		expect(escapedRaw.includes(SECRET)).toBe(false);
+	});
+
+	test("device proof covers the env query", async () => {
+		const fresh = deviceKeyPair();
+		const created = await createIdentity(fresh, "env-query-agent");
+		const policy = await testRequest(`/api/machine_vault/identities/${created.identity.id}/policies`, {
+			method: "PUT",
+			token: await adminToken(true),
+			body: { project_id: appId, env_id: "*", path_prefix: "/svc", action: "read" },
+		});
+		expect(policy.status).toBe(201);
+
+		const target = `/api/token_vault/access/Research/env?project_id=${appId}&env_id=${envTypeId}&path=/svc/token`;
+		const ok = await testRequest(target, {
+			headers: machineHeaders(fresh, created.token, { method: "GET", target }),
+		});
+		expect(ok.status).toBe(200);
+
+		// The env query is part of the signed path: a proof signed for a
+		// different env does not bind this request.
+		const otherEnv = `/api/token_vault/access/Research/env?project_id=${appId}&env_id=other-env&path=/svc/token`;
+		const wrongEnv = await testRequest(target, {
+			headers: machineHeaders(fresh, created.token, { method: "GET", target: otherEnv }),
+		});
+		expect(wrongEnv.status).toBe(403);
+		expect((await wrongEnv.json<{ code: string }>()).code).toBe("DEVICE_KEY_MISMATCH");
+	});
+
+	test("audit from and to reject invalid dates", async () => {
+		const badFrom = await testRequest(`/api/machine_vault/audit?identity_id=${identityId}&from=not-a-date`, {
+			token: await adminToken(false),
+		});
+		expect(badFrom.status).toBe(400);
+		const badTo = await testRequest(`/api/machine_vault/audit?identity_id=${identityId}&to=also-not-a-date`, {
+			token: await adminToken(false),
+		});
+		expect(badTo.status).toBe(400);
+
+		// A valid range filters created_at; the action filter stays bound.
+		const since = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+		const future = new Date(Date.now() + 60 * 60 * 1000).toISOString();
+		const ranged = await testRequest(
+			`/api/machine_vault/audit?identity_id=${identityId}&from=${encodeURIComponent(since)}&to=${encodeURIComponent(future)}&action=machine_identity_created`,
+			{ token: await adminToken(false) },
+		);
+		expect(ranged.status).toBe(200);
+		const rangedBody = await ranged.json<{ entries: { action: string }[] }>();
+		expect(rangedBody.entries.length).toBeGreaterThan(0);
+		for (const entry of rangedBody.entries) expect(entry.action).toBe("machine_identity_created");
+
+		const empty = await testRequest(
+			`/api/machine_vault/audit?identity_id=${identityId}&from=${encodeURIComponent(future)}`,
+			{ token: await adminToken(false) },
+		);
+		expect(empty.status).toBe(200);
+		expect((await empty.json<{ entries: unknown[] }>()).entries.length).toBe(0);
+	});
+
+	test("rotate of a revoked identity is refused", async () => {
+		const fresh = deviceKeyPair();
+		const created = await createIdentity(fresh, "revoked-rotate");
+		const db = await DB.getInstance();
+		const before = await db
+			.selectFrom("machine_identity")
+			.selectAll()
+			.where("id", "=", created.identity.id)
+			.executeTakeFirstOrThrow();
+
+		const revoke = await testRequest(`/api/machine_vault/identities/${created.identity.id}/revoke`, {
+			method: "POST",
+			token: await adminToken(true),
+		});
+		expect(revoke.status).toBe(200);
+
+		const res = await testRequest(`/api/machine_vault/identities/${created.identity.id}/rotate`, {
+			method: "POST",
+			token: await adminToken(true),
+		});
+		expect(res.status).toBe(409);
+		expect((await res.json<{ code: string }>()).code).toBe("MACHINE_IDENTITY_REVOKED");
+
+		const after = await db
+			.selectFrom("machine_identity")
+			.selectAll()
+			.where("id", "=", created.identity.id)
+			.executeTakeFirstOrThrow();
+		expect(after.token_hash).toBe(before.token_hash);
 	});
 });
