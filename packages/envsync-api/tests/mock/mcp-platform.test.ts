@@ -1,8 +1,10 @@
+import { randomUUID } from "node:crypto";
+
 import { beforeAll, describe, expect, test } from "bun:test";
 
 import { callMcpTool } from "@/services/mcp/mcp-tool.service";
 import type { AgentRecord } from "@/services/mcp/agent-client.service";
-import { getDB, seedOrg, type SeedOrgResult } from "../helpers/db";
+import { getDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 import { testRequest } from "../helpers/request";
 import { config } from "@/utils/env";
@@ -16,6 +18,18 @@ function agent(): AgentRecord {
 		client_id: "agent-test",
 		client_name: "Agent",
 		approval_status: "approved",
+	};
+}
+
+/** Token subject is the seeded master user. No other member is selected. */
+function ownedAgent(): AgentRecord {
+	return {
+		...agent(),
+		atrium: {
+			sub: seed.masterUser.authServiceId,
+			oauthClientId: "owned-oauth-client",
+			oauthClientName: "Owned Agent",
+		},
 	};
 }
 
@@ -36,14 +50,14 @@ describe.serial("mcp platform tools", () => {
 	}, 120000);
 
 	test("scopes, schemas, ciphertext, and step-up change requests", async () => {
-		const narrow = await callMcpTool(agent(), "create_project", { name: "Blocked" }, {
+		const narrow = await callMcpTool(ownedAgent(), "create_project", { name: "Blocked" }, {
 			scopes: ["mcp:projects.read"],
 			elevatedUntil: null,
 		});
 		expect(narrow.status).toBe(403);
 		expect((narrow.body as { code?: string }).code).toBe("insufficient_scope");
 
-		const created = await callMcpTool(agent(), "create_project", { name: "Billing", description: "api" }, {
+		const created = await callMcpTool(ownedAgent(), "create_project", { name: "Billing", description: "api" }, {
 			scopes: ["mcp:projects.write"],
 			elevatedUntil: null,
 		});
@@ -51,7 +65,7 @@ describe.serial("mcp platform tools", () => {
 		const project = payload(created.body);
 		expect(typeof project.id).toBe("string");
 
-		const env = await callMcpTool(agent(), "create_environment", {
+		const env = await callMcpTool(ownedAgent(), "create_environment", {
 			app_id: project.id,
 			name: "staging",
 		}, { scopes: ["mcp:environments.write"], elevatedUntil: null });
@@ -59,7 +73,7 @@ describe.serial("mcp platform tools", () => {
 		const environment = payload(env.body);
 		expect(environment.name).toBe("staging");
 
-		const blockedDelete = await callMcpTool(agent(), "delete_environment", {
+		const blockedDelete = await callMcpTool(ownedAgent(), "delete_environment", {
 			env_type_id: environment.id,
 		}, { scopes: ["mcp:environments.delete"], elevatedUntil: null });
 		expect(blockedDelete.status).toBe(403);
@@ -68,7 +82,7 @@ describe.serial("mcp platform tools", () => {
 
 		const secret = "lin_api_secret_value_91";
 		const variable = "https://app.example/billing";
-		const blockedChange = await callMcpTool(agent(), "modify_secret", {
+		const blockedChange = await callMcpTool(ownedAgent(), "modify_secret", {
 			app_id: project.id,
 			env_type_id: environment.id,
 			changes: [
@@ -80,7 +94,7 @@ describe.serial("mcp platform tools", () => {
 		expect(blockedChange.status).toBe(403);
 		expect((blockedChange.body as { code?: string }).code).toBe("STEP_UP_REQUIRED");
 
-		const opened = await callMcpTool(agent(), "modify_secret", {
+		const opened = await callMcpTool(ownedAgent(), "modify_secret", {
 			app_id: project.id,
 			env_type_id: environment.id,
 			changes: [
@@ -108,7 +122,7 @@ describe.serial("mcp platform tools", () => {
 		expect(secretItems.map(row => row.key).sort()).toEqual(["LINEAR_API_KEY", "OLD_TOKEN"]);
 		expect(JSON.stringify(secretItems).includes(secret)).toBe(false);
 
-		const still = await callMcpTool(agent(), "get_variable", {
+		const still = await callMcpTool(ownedAgent(), "get_variable", {
 			app_id: project.id,
 			env_type_id: environment.id,
 			key: "APP_URL",
@@ -116,7 +130,7 @@ describe.serial("mcp platform tools", () => {
 		}, { scopes: ["mcp:variables.read"], elevatedUntil: null });
 		expect(still.status).toBe(404);
 
-		const guide = await callMcpTool(agent(), "get_agent_guide", { name: "get_secret" }, {
+		const guide = await callMcpTool(ownedAgent(), "get_agent_guide", { name: "get_secret" }, {
 			scopes: ["mcp:guide.read"],
 			elevatedUntil: null,
 		});
@@ -126,7 +140,7 @@ describe.serial("mcp platform tools", () => {
 		expect(JSON.stringify(page.result_schema)).toContain("ciphertext");
 		expect(page.example).toBeTruthy();
 
-		const deleted = await callMcpTool(agent(), "delete_environment", {
+		const deleted = await callMcpTool(ownedAgent(), "delete_environment", {
 			env_type_id: environment.id,
 		}, {
 			scopes: ["mcp:environments.delete", "step_up"],
@@ -137,9 +151,9 @@ describe.serial("mcp platform tools", () => {
 	});
 
 	test("a variable read returns ciphertext and the pull command", async () => {
-		const app = await callMcpTool(agent(), "create_project", { name: "Reads" });
+		const app = await callMcpTool(ownedAgent(), "create_project", { name: "Reads" });
 		const project = payload(app.body);
-		const env = await callMcpTool(agent(), "create_environment", { app_id: project.id, name: "dev" });
+		const env = await callMcpTool(ownedAgent(), "create_environment", { app_id: project.id, name: "dev" });
 		const environment = payload(env.body);
 		const plain = "https://reads.example/app";
 		const written = await testRequest("/api/env/single", {
@@ -149,7 +163,7 @@ describe.serial("mcp platform tools", () => {
 		});
 		expect(written.status).toBe(201);
 
-		const read = await callMcpTool(agent(), "get_variable", {
+		const read = await callMcpTool(ownedAgent(), "get_variable", {
 			app_id: project.id,
 			env_type_id: environment.id,
 			key: "APP_URL",
@@ -162,5 +176,97 @@ describe.serial("mcp platform tools", () => {
 		const schema = body.schema as { encrypted?: boolean; plaintext_command?: string };
 		expect(schema.encrypted).toBe(true);
 		expect(schema.plaintext_command).toBe("envsync pull");
+	});
+
+	test("a token with no explicit owner is denied and creates no change request", async () => {
+		const created = await callMcpTool(agent(), "create_project", { name: "Unowned", description: "none" });
+		expect(created.status).toBe(200);
+		const project = payload(created.body);
+		const env = await callMcpTool(agent(), "create_environment", { app_id: project.id, name: "dev" });
+		expect(env.status).toBe(200);
+		const environment = payload(env.body);
+		const db = await getDB();
+		const clientId = randomUUID();
+		const now = new Date();
+		await db.insertInto("mcp_agent_client").values({
+			id: clientId,
+			org_id: seed.org.id,
+			client_id: `agent_${clientId.replaceAll("-", "")}`,
+			client_name: "Unowned",
+			secret_hash: "ab".repeat(32),
+			approval_status: "approved",
+			approved_at: now,
+			revoked_at: null,
+			atrium_client_id: null,
+			synced_client_name: null,
+			created_at: now,
+			updated_at: now,
+		}).execute();
+		const unowned: AgentRecord = {
+			id: clientId,
+			org_id: seed.org.id,
+			client_id: `agent_${clientId.replaceAll("-", "")}`,
+			client_name: "Unowned",
+			approval_status: "approved",
+		};
+		const before = await db
+			.selectFrom("change_request")
+			.select("id")
+			.where("org_id", "=", seed.org.id)
+			.where("app_id", "=", String(project.id))
+			.execute();
+		expect(before).toHaveLength(0);
+		const grant = {
+			scopes: ["mcp:changes.write", "step_up"],
+			elevatedUntil: new Date(Date.now() + 60_000),
+		};
+		const changes = {
+			app_id: project.id,
+			env_type_id: environment.id,
+			changes: [{ kind: "variable", op: "create", key: "APP_URL", value: "https://example.test/unowned" }],
+		};
+		for (const caller of [agent(), unowned]) {
+			const denied = await callMcpTool(caller, "modify_secret", changes, grant);
+			expect(denied.status).toBe(403);
+			expect((denied.body as { code?: string }).code).toBe("MCP_OWNER_REQUIRED");
+		}
+		const after = await db
+			.selectFrom("change_request")
+			.select("id")
+			.where("org_id", "=", seed.org.id)
+			.where("app_id", "=", String(project.id))
+			.execute();
+		expect(after).toHaveLength(0);
+	});
+
+	test("an explicit owner still opens a change request as that member", async () => {
+		const older = await seedUser(seed.org.id, seed.roles.developer.id);
+		const db = await getDB();
+		await db.updateTable("users").set({ created_at: new Date("2020-01-01T00:00:00.000Z") }).where("id", "=", older.id).execute();
+		const created = await callMcpTool(ownedAgent(), "create_project", { name: "Owned", description: "member" });
+		expect(created.status).toBe(200);
+		const project = payload(created.body);
+		const env = await callMcpTool(ownedAgent(), "create_environment", { app_id: project.id, name: "dev" });
+		expect(env.status).toBe(200);
+		const environment = payload(env.body);
+		const opened = await callMcpTool(ownedAgent(), "modify_secret", {
+			app_id: project.id,
+			env_type_id: environment.id,
+			changes: [{ kind: "variable", op: "create", key: "APP_URL", value: "https://example.test/owned" }],
+		}, {
+			scopes: ["mcp:changes.write", "step_up"],
+			elevatedUntil: new Date(Date.now() + 60_000),
+		});
+		expect(opened.status).toBe(200);
+		const change = payload(opened.body);
+		expect(change.status).toBe("pending");
+		const row = await db
+			.selectFrom("change_request")
+			.select(["requested_by_user_id", "status"])
+			.where("id", "=", String(change.change_request_id))
+			.executeTakeFirst();
+		expect(row?.status).toBe("pending");
+		expect(row?.requested_by_user_id).toBe(seed.masterUser.id);
+		expect(row?.requested_by_user_id).not.toBe(older.id);
 	});
 });

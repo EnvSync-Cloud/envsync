@@ -6,13 +6,14 @@ import {
 	createProject,
 	deleteEnvironment,
 	deleteProject,
+	explicitOwner,
 	openModifyRequest,
 	platformError,
 	readProductEntries,
 	updateEnvironment,
 	updateProject,
 } from "@/services/mcp/mcp-platform.service";
-import { tokenHasMcpScope } from "@/services/mcp/mcp-scopes";
+import { isKnownScope, stepUpAuthorizeUrl, tokenHasMcpScope } from "@/services/mcp/mcp-scopes";
 import { stageMcpChange } from "@/services/mcp/mcp-stage.service";
 import {
 	getSecretRef,
@@ -25,7 +26,6 @@ import {
 	listSecretRefs,
 } from "@/services/mcp/mcp-read.service";
 import { pendingCheckAccessText, publishMcpResult } from "@/services/mcp/redaction";
-import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
 
 const stringProp = { type: "string" };
 const boolProp = { type: "boolean" };
@@ -272,20 +272,47 @@ function boolArg(args: Record<string, unknown>, key: string) {
 	return args[key] === true;
 }
 
-function scopeDenied(name: string, grant: McpGrant | undefined): ToolResponse | null {
-	const meta = TOOL_META[name];
-	if (!meta || !grant || !tokenHasMcpScope(grant.scopes)) return null;
-	if (grant.scopes.includes(meta.scope)) return null;
+function insufficientScope(scope: string): ToolResponse {
 	return {
 		status: 403,
-		body: { error: "insufficient_scope", code: "insufficient_scope", scope: meta.scope },
+		body: { error: "insufficient_scope", code: "insufficient_scope", scope },
 	};
 }
 
+/** A usable grant carries at least one known scope and nothing else. */
+function usableScopes(scopes: readonly unknown[] | undefined): scopes is readonly string[] {
+	return Boolean(scopes && scopes.length > 0 && scopes.every(entry => isKnownScope(entry)));
+}
+
+/**
+ * Fail closed when a scope claim is unusable.
+ * An empty claim is an opaque agent token, or an Atrium token with no scope
+ * claim, and MCP tool scopes are not enforced. A non-string or unknown scope
+ * denies every tool. A claim that includes an `mcp:` scope must include the
+ * tool's scope.
+ */
+function scopeDenied(name: string, grant: McpGrant | undefined): ToolResponse | null {
+	const required = TOOL_META[name]?.scope ?? "";
+	const scopes = grant?.scopes;
+	if (!scopes || scopes.length === 0) return null;
+	if (!usableScopes(scopes)) return insufficientScope(required);
+	if (!tokenHasMcpScope(scopes)) return null;
+	if (!isKnownScope(required) || !scopes.includes(required)) return insufficientScope(required);
+	return null;
+}
+
+/** Deletes and secret modify run only with a live elevation from the token. */
 function stepUpDenied(name: string, grant: McpGrant | undefined): ToolResponse | null {
 	const meta = TOOL_META[name];
 	if (!meta?.stepUp) return null;
-	if (grant?.elevatedUntil && grant.elevatedUntil.getTime() > Date.now()) return null;
+	const elevated = grant?.elevatedUntil;
+	if (
+		elevated instanceof Date
+		&& Number.isFinite(elevated.getTime())
+		&& elevated.getTime() > Date.now()
+	) {
+		return null;
+	}
 	return {
 		status: 403,
 		body: {
@@ -374,7 +401,15 @@ export async function callMcpTool(
 			if (name === "delete_environment") {
 				return { status: 200, body: publishMcpResult(await deleteEnvironment(agent.org_id, textArg(args, "env_type_id"))) };
 			}
-			const opened = await openModifyRequest(agent, textArg(args, "app_id"), textArg(args, "env_type_id"), args.changes);
+			const owner = await explicitOwner(agent);
+			if (!owner.ok) return { status: owner.status, body: { error: owner.error, code: owner.code } };
+			const authorResult = await authorForWrite(agent);
+			if (!authorResult.ok) return { status: authorResult.status, body: { error: authorResult.error, code: authorResult.code } };
+			const opened = await openModifyRequest(agent, {
+				agentClientId: authorResult.agentClientId,
+				clientName: agent.atrium?.oauthClientName || agent.client_name,
+				metadata: authorResult.metadata,
+			}, textArg(args, "app_id"), textArg(args, "env_type_id"), args.changes);
 			const secrets = Array.isArray(args.changes)
 				? args.changes.flatMap(item => item && typeof item === "object" && typeof (item as { value?: unknown }).value === "string" ? [(item as { value: string }).value] : [])
 				: [];
@@ -390,7 +425,8 @@ export async function callMcpTool(
 		const kind = name.includes("variable") ? "variable" : "secret";
 		const key = name.startsWith("get_") ? textArg(args, "key") : null;
 		try {
-			const read = await readProductEntries(kind, agent.org_id, textArg(args, "app_id"), textArg(args, "env_type_id"), key, boolArg(args, "plaintext"));
+			const read = await readProductEntries(kind, agent, textArg(args, "app_id"), textArg(args, "env_type_id"), key, boolArg(args, "plaintext"));
+			if ("refused" in read) return { status: 403, body: { error: read.error, code: read.code } };
 			if (read.missingProject) return { status: 404, body: { error: "Project was not found", code: "MCP_PROJECT_NOT_FOUND" } };
 			if (key && read.entries.length === 0 && kind === "secret") {
 				const found = await getSecretRef(agent.org_id, textArg(args, "app_id"), textArg(args, "env_type_id"), key);
