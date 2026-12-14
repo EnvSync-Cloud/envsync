@@ -16,7 +16,6 @@ import { RoleService } from "@/services/role.service";
 import { SystemCertificateProvisioningService } from "@/services/system-certificate-provisioning.service";
 import { UserService } from "@/services/user.service";
 import { validateAccess, detectAuthType } from "@/helpers/access";
-import { decodeJwt } from "jose";
 
 import {
 	confirmationThumbprint,
@@ -134,46 +133,45 @@ export const authMiddleware = (): MiddlewareHandler => {
 				});
 			}
 
+			// The verified payload, including the token minted by a cookie refresh.
+			// Handlers must read authorization claims from here, not from the request cookie.
+			if (access_info.jwt_payload) {
+				ctx.set("verified_jwt", access_info.jwt_payload);
+			}
+
 			let dpopJkt = "";
 			let dpopSub = "";
 			let dpopClientId = "";
-			if (verifyAs === "JWT") {
+			if (verifyAs === "JWT" && access_info.jwt_payload) {
 				// Mock suites authenticate with "test-token-..." rather than a compact JWT.
 				// Those tokens have already passed validateAccess. DPoP applies only when
-				// the presented credential is a session JWT we can read.
-				let payload: Record<string, unknown> | null = null;
-				try {
-					payload = decodeJwt(presentedToken()) as Record<string, unknown>;
-				} catch {
-					payload = null;
-				}
-				if (payload) {
-					const jkt = confirmationThumbprint(payload);
-					dpopJkt = jkt;
-					dpopSub = typeof payload.sub === "string" ? payload.sub : "";
-					dpopClientId = typeof payload.client_id === "string" ? payload.client_id : "";
-					if (sessionClientRequiresDpop(payload.client_id)) {
-						if (!jkt) {
-							return ctx.json(
-								{
-									error: "Session is not bound to a device key. Sign in again.",
-									code: "DPOP_REQUIRED",
-								},
-								401,
-							);
-						}
-						await verifyDpopProof({
-							proof: ctx.req.header("DPoP") ?? "",
-							method: ctx.req.method,
-							url: ctx.req.url,
-							urls: requestProofUrls(ctx.req.url),
-							accessToken: presentedToken(),
-							expectedJkt: jkt,
-						});
-						await SessionDeviceService.assertActive(dpopSub, jkt);
+				// the presented credential is a session JWT we verified.
+				const payload = access_info.jwt_payload;
+				const jkt = confirmationThumbprint(payload);
+				dpopJkt = jkt;
+				dpopSub = typeof payload.sub === "string" ? payload.sub : "";
+				dpopClientId = typeof payload.client_id === "string" ? payload.client_id : "";
+				if (sessionClientRequiresDpop(payload.client_id)) {
+					if (!jkt) {
+						return ctx.json(
+							{
+								error: "Session is not bound to a device key. Sign in again.",
+								code: "DPOP_REQUIRED",
+							},
+							401,
+						);
 					}
-					ctx.set("dpop_jkt", jkt);
+					await verifyDpopProof({
+						proof: ctx.req.header("DPoP") ?? "",
+						method: ctx.req.method,
+						url: ctx.req.url,
+						urls: requestProofUrls(ctx.req.url),
+						accessToken: presentedToken(),
+						expectedJkt: jkt,
+					});
+					await SessionDeviceService.assertActive(dpopSub, jkt);
 				}
+				ctx.set("dpop_jkt", jkt);
 			}
 
 			const inboundProof = captureInboundKmsProof({

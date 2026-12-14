@@ -37,14 +37,18 @@ export const validateAccess = async ({
 	auth_service_id?: string;
 	auth_type: AuthTokenType;
 	service_token?: Awaited<ReturnType<typeof ServiceTokenService.validateTokenByHash>>;
+	/** Claims from `verifyJWTToken`, set only after the signature check succeeds. */
+	jwt_payload?: Record<string, unknown>;
 }> => {
 	try {
 		let userId: string = "";
 		let orgId: string | undefined;
 		let authServiceId: string | undefined;
+		let jwtPayload: Record<string, unknown> | undefined;
 
 		if (type === "JWT") {
 			const decoded = await verifyJWTToken(token);
+			jwtPayload = { ...decoded };
 			const idpSub = decoded.sub as string;
 			if (!idpSub) {
 				throw new Error("JWT subject claim is missing");
@@ -124,6 +128,7 @@ export const validateAccess = async ({
 			org_id: orgId,
 			auth_service_id: authServiceId,
 			auth_type: type,
+			jwt_payload: jwtPayload,
 		};
 	} catch (error) {
 		if (error instanceof AppError) throw error;
