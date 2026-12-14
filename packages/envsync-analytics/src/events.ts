@@ -26,6 +26,9 @@ export const BROWSER_EVENTS = [
 	"sso_test_login_started",
 	"kms_attach_started",
 	"integration_sync_started",
+	"product_tour_started",
+	"product_tour_completed",
+	"product_tour_skipped",
 ] as const;
 
 export type BrowserAnalyticsEvent = (typeof BROWSER_EVENTS)[number];

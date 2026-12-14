@@ -42,6 +42,7 @@ export function ProductSwitcher({ expanded, product, projectIds }: ProductSwitch
       <PopoverTrigger asChild>
         <button
           data-testid="product-switcher-trigger"
+          data-tour="tour-secrets"
           className={cn(
             "flex w-full items-center rounded-lg border border-sidebar-border bg-background text-left text-foreground transition-colors hover:bg-sidebar-accent",
             expanded ? "gap-2 px-3 py-2" : "justify-center p-2",

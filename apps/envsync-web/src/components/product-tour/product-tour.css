@@ -1,0 +1,100 @@
+/* Product tour (Driver.js) tooltips, themed with the EnvSync design tokens. */
+
+.driver-popover.envsync-tour-popover {
+  background-color: hsl(var(--card));
+  border: 1px solid hsl(var(--border));
+  border-radius: 12px;
+  color: hsl(var(--foreground));
+  box-shadow:
+    0 10px 30px -12px rgb(0 0 0 / 0.35),
+    0 2px 8px -2px rgb(0 0 0 / 0.2);
+  max-width: min(22rem, calc(100vw - 2rem));
+  padding: 14px 16px;
+  font-family: "Inter", system-ui, -apple-system, sans-serif;
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-title {
+  color: hsl(var(--foreground));
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.35;
+  margin-bottom: 6px;
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-description {
+  color: hsl(var(--muted-foreground, var(--foreground)));
+  font-size: 0.8125rem;
+  line-height: 1.55;
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-progress-text {
+  color: hsl(var(--muted-foreground, var(--foreground)));
+  font-size: 0.75rem;
+  background: transparent;
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-footer {
+  margin-top: 12px;
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-footer-btn {
+  border-radius: 8px;
+  font-size: 0.8125rem;
+  font-weight: 500;
+  padding: 7px 12px;
+  transition:
+    background-color 150ms ease,
+    color 150ms ease;
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-next-btn {
+  background-color: hsl(var(--primary));
+  border: 1px solid hsl(var(--primary));
+  color: hsl(var(--primary-foreground, var(--background)));
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-next-btn:hover {
+  filter: brightness(0.95);
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-prev-btn {
+  background-color: transparent;
+  border: 1px solid hsl(var(--border));
+  color: hsl(var(--foreground));
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-prev-btn:hover {
+  background-color: hsl(var(--muted));
+}
+
+.driver-popover.envsync-tour-popover .driver-popover-close-btn {
+  color: hsl(var(--muted-foreground, var(--foreground)));
+}
+
+.driver-popover.envsync-tour-popover .envsync-tour-skip {
+  background: transparent;
+  border: 0;
+  border-radius: 8px;
+  color: hsl(var(--muted-foreground, var(--foreground)));
+  cursor: pointer;
+  font-size: 0.8125rem;
+  padding: 7px 8px;
+}
+
+.driver-popover.envsync-tour-popover .envsync-tour-skip:hover {
+  color: hsl(var(--foreground));
+  text-decoration: underline;
+}
+
+.driver-popover.envsync-tour-popover button:focus-visible {
+  outline: 2px solid hsl(var(--ring));
+  outline-offset: 2px;
+}
+
+/* Keep tooltips clear of the highlighted content on narrow screens. */
+@media (max-width: 480px) {
+  .driver-popover.envsync-tour-popover {
+    max-width: calc(100vw - 1.5rem);
+    padding: 12px 14px;
+  }
+}

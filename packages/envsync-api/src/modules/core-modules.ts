@@ -116,6 +116,11 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/user.route")).default,
 	},
 	{
+		name: "product_tour",
+		mountPath: "/product_tour",
+		createRouter: async () => (await import("@/routes/product_tour.route")).default,
+	},
+	{
 		name: "team",
 		mountPath: "/team",
 		createRouter: async () => (await import("@/routes/team.route")).default,
