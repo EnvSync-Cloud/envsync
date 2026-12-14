@@ -1,8 +1,7 @@
-import { randomUUID } from "node:crypto";
-
 import { beforeAll, describe, expect, mock, test } from "bun:test";
 import { decodeJwt, SignJWT } from "jose";
 
+import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { setAccessOAuthFetchForTests } from "@/services/access-tree.service";
 import { getDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
@@ -20,6 +19,7 @@ mock.module("@/helpers/jwt", () => ({
 
 const SECRET = "fc-live-secret-91ab";
 const GITHUB = "ghp_user_token_77cd";
+const CLIENT_SECRET = "oauth-client-secret-7f3d";
 
 let seed: SeedOrgResult;
 let other: SeedOrgResult;
@@ -43,9 +43,15 @@ async function sign(sub: string, claims: Record<string, unknown>) {
 		.sign(new TextEncoder().encode("access-tree-test"));
 }
 
+/** Access-tree routes need a string scope claim with token_vault. */
+function scoped(sub: string, claims: Record<string, unknown> = {}) {
+	return sign(sub, { scope: "token_vault", ...claims });
+}
+
 describe.serial("access trees", () => {
 	beforeAll(async () => {
 		process.env.TOKEN_VAULT = "on";
+		setProviderHostResolverForTests(async () => ["93.184.216.34"]);
 		seed = await seedOrg();
 		other = await seedOrg();
 		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
@@ -61,22 +67,23 @@ describe.serial("access trees", () => {
 			can_edit: true,
 		});
 		const viewer = await seedUser(seed.org.id, seed.roles.viewer.id);
-		viewerToken = viewer.token;
+		viewerToken = await scoped(viewer.authServiceId);
 		await enable(seed.masterUser.token);
 		await enable(other.masterUser.token);
 	}, 120000);
 
 	test("api key and header secrets stay in miniKMS and inject by host or query", async () => {
+		const token = await scoped(seed.masterUser.authServiceId);
 		const created = await testRequest("/api/token_vault/access", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { name: "Research", step_up_required: false },
 		});
 		expect(created.status).toBe(201);
 
 		const firecrawl = await testRequest("/api/token_vault/access/Research/integrations", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: {
 				name: "Firecrawl",
 				kind: "api_key",
@@ -94,7 +101,7 @@ describe.serial("access trees", () => {
 
 		const linear = await testRequest("/api/token_vault/access/Research/integrations", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: {
 				name: "Linear",
 				kind: "header",
@@ -118,7 +125,7 @@ describe.serial("access trees", () => {
 
 		const inject = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { host: "api.firecrawl.dev", path: "/v1/scrape", query: { q: "docs" } },
 		});
 		const injectBody = await inject.json();
@@ -129,7 +136,7 @@ describe.serial("access trees", () => {
 
 		const queried = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { host: "api.linear.app:443", path: "/graphql", query: { team: "eng" } },
 		});
 		const queriedBody = await queried.json();
@@ -140,19 +147,19 @@ describe.serial("access trees", () => {
 
 		const miss = await testRequest("/api/token_vault/access/Research/inject", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { host: "example.com", path: "/" },
 		});
 		expect((await miss.json()).matched).toBe(false);
 
 		const found = await testRequest("/api/token_vault/access", {
-			token: seed.masterUser.token,
+			token,
 			query: { q: "firecrawl.dev" },
 		});
 		const foundBody = await found.json();
 		expect(foundBody.access_trees.map((tree: { name: string }) => tree.name)).toEqual(["Research"]);
 
-		const tree = await testRequest("/api/token_vault/access/Research", { token: seed.masterUser.token });
+		const tree = await testRequest("/api/token_vault/access/Research", { token });
 		const treeBody = await tree.json();
 		expect(tree.status).toBe(200);
 		expect(treeBody.integrations.map((item: { name: string }) => item.name).sort()).toEqual(["Firecrawl", "Linear"]);
@@ -160,13 +167,13 @@ describe.serial("access trees", () => {
 
 		const env = await testRequest("/api/token_vault/access/Research/env", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 		});
 		expect((await env.json()).env.FIRECRAWL_API_KEY).toBe(SECRET);
 
-		const foreign = await testRequest("/api/token_vault/access", { token: other.masterUser.token });
+		const foreign = await testRequest("/api/token_vault/access", { token: await scoped(other.masterUser.authServiceId) });
 		expect((await foreign.json()).access_trees).toEqual([]);
-		const foreignGet = await testRequest("/api/token_vault/access/Research", { token: other.masterUser.token });
+		const foreignGet = await testRequest("/api/token_vault/access/Research", { token: await scoped(other.masterUser.authServiceId) });
 		expect(foreignGet.status).toBe(404);
 
 		const denied = await testRequest("/api/token_vault/access", {
@@ -178,22 +185,23 @@ describe.serial("access trees", () => {
 
 		const duplicate = await testRequest("/api/token_vault/access", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { name: "Research" },
 		});
 		expect((await duplicate.json()).code).toBe("ACCESS_TREE_EXISTS");
 	});
 
 	test("oauth stays pending until the callback stores the user token", async () => {
+		const token = await scoped(seed.masterUser.authServiceId);
 		const created = await testRequest("/api/token_vault/access", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { name: "Dev" },
 		});
 		expect(created.status).toBe(201);
 		const added = await testRequest("/api/token_vault/access/Dev/integrations", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: {
 				name: "GitHub",
 				kind: "oauth",
@@ -204,6 +212,7 @@ describe.serial("access trees", () => {
 				oauth_token_url: "https://github.com/login/oauth/access_token",
 				oauth_scopes: "repo",
 				oauth_client_id: "client-1",
+				oauth_client_secret: CLIENT_SECRET,
 			},
 		});
 		const addedBody = await added.json();
@@ -213,7 +222,7 @@ describe.serial("access trees", () => {
 
 		const pending = await testRequest("/api/token_vault/access/Dev/inject", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { host: "api.github.com", path: "/user" },
 		});
 		const pendingBody = await pending.json();
@@ -222,19 +231,27 @@ describe.serial("access trees", () => {
 		expect(JSON.stringify(pendingBody).includes(GITHUB)).toBe(false);
 
 		const start = await testRequest(`/api/token_vault/access/Dev/oauth/${addedBody.id}/start`, {
-			token: seed.masterUser.token,
+			token,
 		});
 		const startBody = await start.json();
 		expect(start.status).toBe(200);
 		expect(startBody.authorize_url).toContain("client_id=client-1");
+		expect(startBody.authorize_url).toContain("code_challenge_method=S256");
+		expect(startBody.authorize_url).toContain(`state=${startBody.state}`);
 		expect(startBody.status).toBe("pending_auth");
 
-		setAccessOAuthFetchForTests(async () => new Response(JSON.stringify({ access_token: GITHUB, refresh_token: "refresh-1" }), { status: 200 }));
+		setAccessOAuthFetchForTests(async (_url, init) => {
+			const body = String(init.body ?? "");
+			expect(body).toContain("grant_type=authorization_code");
+			expect(body).toContain("code_verifier=");
+			expect(body).toContain(`client_secret=${CLIENT_SECRET}`);
+			return new Response(JSON.stringify({ access_token: GITHUB, refresh_token: "refresh-1" }), { status: 200 });
+		});
 		try {
 			const callback = await testRequest(`/api/token_vault/access/Dev/oauth/${addedBody.id}/callback`, {
 				method: "POST",
-				token: seed.masterUser.token,
-				body: { code: "auth-code", redirect_uri: "http://127.0.0.1/callback" },
+				token,
+				body: { code: "auth-code", redirect_uri: "http://127.0.0.1/callback", state: startBody.state },
 			});
 			const callbackBody = await callback.json();
 			expect(callback.status).toBe(200);
@@ -247,10 +264,11 @@ describe.serial("access trees", () => {
 		const db = await getDB();
 		const grants = await db.selectFrom("token_vault_user_credential").selectAll().execute();
 		expect(JSON.stringify(grants).includes(GITHUB)).toBe(false);
+		expect(JSON.stringify(grants).includes(CLIENT_SECRET)).toBe(false);
 
 		const ready = await testRequest("/api/token_vault/access/Dev/inject", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { host: "api.github.com", path: "/user" },
 		});
 		const readyBody = await ready.json();
@@ -258,7 +276,7 @@ describe.serial("access trees", () => {
 		expect(readyBody.pending_auth).toBe(false);
 
 		const listed = await testRequest("/api/token_vault/access", {
-			token: seed.masterUser.token,
+			token,
 			query: { q: "github" },
 		});
 		const github = (await listed.json()).access_trees
@@ -268,15 +286,16 @@ describe.serial("access trees", () => {
 	});
 
 	test("step-up blocks inject until elevated_until is in the future", async () => {
+		const token = await scoped(seed.masterUser.authServiceId);
 		const created = await testRequest("/api/token_vault/access", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { name: "Guarded", step_up_required: true },
 		});
 		expect(created.status).toBe(201);
 		const added = await testRequest("/api/token_vault/access/Guarded/integrations", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: {
 				name: "User API",
 				kind: "header",
@@ -289,7 +308,7 @@ describe.serial("access trees", () => {
 
 		const blocked = await testRequest("/api/token_vault/access/Guarded/inject", {
 			method: "POST",
-			token: seed.masterUser.token,
+			token,
 			body: { host: "api.example.test", path: "/" },
 		});
 		const blockedBody = await blocked.json();
