@@ -513,15 +513,22 @@ describe("AI gateway", () => {
 
 	test("oversized upstream body is dropped", async () => {
 		seen = [];
+		// Chunked, with no Content-Length, so the byte cap is what drops the body.
+		// The usage object would price at 7.505000 if it were kept. It must not be.
+		const oversized = JSON.stringify({
+			id: "chatcmpl-big",
+			choices: [{ message: { role: "assistant", content: "x".repeat(2 * 1024 * 1024) } }],
+			usage: { prompt_tokens: 1000, completion_tokens: 500_000 },
+		});
 		setAiProviderFetchForTests(async (url, init) => {
 			seen.push({ url, authorization: "", body: String(init?.body ?? "") });
-			// Over 1 MiB of upstream body must never reach the caller.
-			const oversized = JSON.stringify({
-				id: "chatcmpl-big",
-				choices: [{ message: { role: "assistant", content: "x".repeat(2 * 1024 * 1024) } }],
-				usage: { prompt_tokens: 1, completion_tokens: 1 },
+			const stream = new ReadableStream<Uint8Array>({
+				start(controller) {
+					controller.enqueue(new TextEncoder().encode(oversized));
+					controller.close();
+				},
 			});
-			return new Response(oversized, {
+			return new Response(stream, {
 				status: 200,
 				headers: { "content-type": "application/json" },
 			});
@@ -535,6 +542,20 @@ describe("AI gateway", () => {
 		const text = await call.text();
 		expect(text.length).toBeLessThan(1024);
 		expect(JSON.parse(text)).toEqual({});
+		expect(seen.length).toBe(1);
+
+		const records = await usageRecords();
+		const dropped = records.find(
+			item => item.gateway_id === gateway.id && item.decision_reason === "upstream_body_dropped",
+		);
+		expect(dropped?.status).toBe("error");
+		// GATEWAY_BODY cap is 100. Charging it closes the ceiling.
+		expect(dropped?.estimated_cost).toBe("100.000000");
+
+		const again = await chatCall({ token: seed.masterUser.token, gateway: gateway.id });
+		expect(again.status).toBe(403);
+		expect((await again.json<{ code: string }>()).code).toBe("daily_spend_cap_exceeded");
+		expect(seen.length).toBe(1);
 	});
 
 	test("allowlisted redirect fails closed", async () => {

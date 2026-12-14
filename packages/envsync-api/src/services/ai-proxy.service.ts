@@ -58,7 +58,10 @@ async function readBodyCapped(
 	cap = MAX_UPSTREAM_BODY_BYTES,
 ): Promise<string | null> {
 	const declared = Number(response.headers.get("content-length") ?? "");
-	if (Number.isFinite(declared) && declared > cap) return null;
+	if (Number.isFinite(declared) && declared > cap) {
+		await response.body?.cancel().catch(() => undefined);
+		return null;
+	}
 	const stream = response.body;
 	if (!stream) return "";
 	const reader = stream.getReader();
@@ -77,7 +80,11 @@ async function readBodyCapped(
 			chunks.push(value);
 		}
 	} finally {
-		reader.releaseLock();
+		try {
+			reader.releaseLock();
+		} catch {
+			// cancel() may already have released the reader.
+		}
 	}
 	const merged = new Uint8Array(total);
 	let offset = 0;
@@ -361,6 +368,7 @@ export class AiProxyService {
 		let upstreamStatus = 502;
 		let payload: unknown = null;
 		let redirectBlocked = false;
+		let bodyDropped = false;
 		try {
 			const url = completionsUrl(target.toString());
 			const init: RequestInit = {
@@ -383,11 +391,13 @@ export class AiProxyService {
 				// Fail closed (Cut 15 Dec, Item 6): no redirect is followed.
 				redirectBlocked = true;
 				payload = {};
+				await response.body?.cancel().catch(() => undefined);
 			} else {
 				const text = await readBodyCapped(response);
 				if (text === null) {
 					// Over the cap: the body is dropped and replaced with an empty body.
 					payload = {};
+					bodyDropped = true;
 				} else {
 					try {
 						payload = text ? JSON.parse(text) : {};
@@ -429,8 +439,19 @@ export class AiProxyService {
 		}
 
 		const tokens = readTokenUsage(payload);
-		const estimatedCost = estimateCost(prices, model, tokens.input, tokens.output);
-		const status = upstreamStatus >= 200 && upstreamStatus < 300 ? "ok" : "error";
+		let estimatedCost = estimateCost(prices, model, tokens.input, tokens.output);
+		let status: "ok" | "error" = upstreamStatus >= 200 && upstreamStatus < 300 ? "ok" : "error";
+		let decisionReason: string | null = status === "ok" ? null : `upstream_${upstreamStatus}`;
+		if (bodyDropped) {
+			// Usage is inside the body we dropped. A zero cost would let
+			// oversized replies bypass the daily ceiling, so charge the cap.
+			// An unreadable cap charges the numeric(18, 6) maximum instead.
+			const capNumber = Number(capRaw);
+			estimatedCost =
+				Number.isFinite(capNumber) && capNumber > 0 ? capNumber.toFixed(6) : "999999999999.000000";
+			status = "error";
+			decisionReason = "upstream_body_dropped";
+		}
 
 		await AiUsageService.record({
 			orgId: caller.orgId,
@@ -442,7 +463,7 @@ export class AiProxyService {
 			outputTokens: tokens.output,
 			latencyMs,
 			status,
-			decisionReason: status === "ok" ? null : `upstream_${upstreamStatus}`,
+			decisionReason,
 			estimatedCost,
 		});
 
