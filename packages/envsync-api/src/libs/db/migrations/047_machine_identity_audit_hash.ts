@@ -8,9 +8,10 @@ import { sql, type Kysely } from "kysely";
  * decision, reason, and the previous hash, so a tampered row fails the
  * verify helper. Existing rows predate the chain and keep null hashes.
  *
- * A direct UPDATE or DELETE of an audit row raises. A row trigger reached
- * from another trigger (the ON DELETE CASCADE when an org is removed) is
- * exempt, so deleting an org still works while hand edits do not.
+ * A direct UPDATE or DELETE of an audit row raises. A row reached through the
+ * FK ON DELETE CASCADE when an org is removed fires from inside the referential
+ * trigger at depth 2 and is exempt, so deleting an org still works while hand
+ * edits do not.
  */
 export async function up(db: Kysely<any>): Promise<void> {
 	await db.schema
@@ -26,7 +27,7 @@ export async function up(db: Kysely<any>): Promise<void> {
 	await sql`
 		CREATE OR REPLACE FUNCTION machine_identity_audit_immutable() RETURNS trigger AS $$
 		BEGIN
-			IF pg_trigger_depth() > 0 THEN
+			IF pg_trigger_depth() > 1 THEN
 				RETURN OLD;
 			END IF;
 			RAISE EXCEPTION 'machine_identity_audit rows are immutable';
