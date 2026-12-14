@@ -3,7 +3,8 @@ package broker
 import (
 	"context"
 	"crypto/tls"
-	"encoding/pem"
+	"crypto/x509"
+	"encoding/hex"
 	"fmt"
 	"io"
 	"net"
@@ -144,29 +145,53 @@ func TestRunChildSeesOnlyRequestedEnv(t *testing.T) {
 	}
 }
 
-// AC1: the keychain write must not carry the secret in the process args,
-// where `ps` can show it. It travels on stdin instead.
+// AC1: the keychain write must not carry the secret in the process args or
+// as a raw stdin password. `security -i` receives only the hex form.
 func TestKeychainWriteKeepsSecretOutOfProcessArgs(t *testing.T) {
 	const secret = "ghp_test_secret_value"
-	cmd := keychainPutCommand("envsync-broker-test", "hdr:host:Authorization", secret)
-	for _, arg := range cmd.Args {
-		if strings.Contains(arg, secret) {
-			t.Fatalf("secret visible in process args: %q", arg)
-		}
-	}
-	if last := cmd.Args[len(cmd.Args)-1]; last != "-w" {
-		t.Fatalf("password flag must be last and valueless, got %q", last)
-	}
-	stdin, ok := cmd.Stdin.(io.Reader)
-	if !ok {
-		t.Fatal("password must be supplied through stdin")
-	}
-	raw, err := io.ReadAll(stdin)
+	cmd, err := keychainPutCommand("envsync-broker-test", "hdr:host:Authorization", secret, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.TrimSpace(string(raw)) != secret {
-		t.Fatalf("stdin = %q, want the secret", raw)
+	if len(cmd.Args) != 2 || cmd.Args[0] != securityBin || cmd.Args[1] != "-i" {
+		t.Fatalf("args = %q, want security -i only", cmd.Args)
+	}
+	if cmd.Stdout != io.Discard || cmd.Stderr != io.Discard {
+		t.Fatal("security stdout and stderr must be discarded")
+	}
+	raw, err := io.ReadAll(cmd.Stdin)
+	if err != nil {
+		t.Fatal(err)
+	}
+	text := string(raw)
+	if strings.Contains(text, secret) {
+		t.Fatal("secret visible on stdin")
+	}
+	const marker = `-X "`
+	start := strings.Index(text, marker)
+	if start < 0 {
+		t.Fatal("stdin missing hex password")
+	}
+	start += len(marker)
+	end := strings.Index(text[start:], `"`)
+	if end < 0 {
+		t.Fatal("stdin missing hex password")
+	}
+	decoded, err := hex.DecodeString(text[start : start+end])
+	if err != nil || string(decoded) != secret {
+		t.Fatal("stdin hex does not match the secret")
+	}
+	for _, name := range []string{"bad\naccount", "bad\raccount", "bad\x7fname"} {
+		cmd, err := keychainPutCommand("envsync-broker-test", name, secret, "")
+		if err == nil || cmd != nil {
+			t.Fatalf("control character in account was accepted")
+		}
+	}
+	if !secretStored(secret, secret) || !secretStored("a\nb", hex.EncodeToString([]byte("a\nb"))) {
+		t.Fatal("readback comparison rejected a stored secret")
+	}
+	if secretStored("deadbeef", "6869") {
+		t.Fatal("hex comparison decoded a different secret")
 	}
 }
 
@@ -301,7 +326,19 @@ func startBrokeredServer(t *testing.T, ca *Authority) string {
 	})}
 	go func() { _ = server.Serve(ln) }()
 	t.Cleanup(func() { server.Close() })
-	return "https://localhost:" + port
+	// Dial 127.0.0.1. The leaf only has a localhost DNS name; the probe sets ServerName.
+	return "https://127.0.0.1:" + port
+}
+
+func TestSystemBundlePEM(t *testing.T) {
+	t.Setenv("SSL_CERT_FILE", "")
+	raw, err := systemBundlePEM()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), "BEGIN CERTIFICATE") {
+		t.Fatal("system bundle is not PEM")
+	}
 }
 
 // AC4: a child process must reach both a public https site and the brokered
@@ -312,31 +349,36 @@ func TestChildProcessTrustsPublicAndBrokeredHosts(t *testing.T) {
 		return
 	}
 
-	// The public site: its self-signed cert stands in for the system bundle.
-	public := httptest.NewTLSServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		w.WriteHeader(http.StatusNoContent)
-	}))
-	defer public.Close()
-
-	// The brokered host: served with a cert signed by the broker CA.
-	ca, err := NewAuthority()
+	// The public site's CA stands in for the system bundle. The brokered
+	// host uses a second CA. Both are real CAs with a localhost DNS name.
+	publicCA, err := NewAuthority()
 	if err != nil {
 		t.Fatal(err)
 	}
-	brokered := startBrokeredServer(t, ca)
+	brokerCA, err := NewAuthority()
+	if err != nil {
+		t.Fatal(err)
+	}
+	publicURL := startBrokeredServer(t, publicCA)
+	brokered := startBrokeredServer(t, brokerCA)
 
-	systemPEM := pem.EncodeToMemory(&pem.Block{Type: "CERTIFICATE", Bytes: public.Certificate().Raw})
+	merged := MergeCABundle(publicCA.PEM(), brokerCA.PEM())
+	if !strings.Contains(string(merged), string(publicCA.PEM())) || !strings.Contains(string(merged), string(brokerCA.PEM())) {
+		t.Fatal("merged bundle dropped a CA")
+	}
 	caFile, err := os.CreateTemp(t.TempDir(), "envsync-broker-ca-*.pem")
 	if err != nil {
 		t.Fatal(err)
 	}
-	if _, err := caFile.Write(MergeCABundle(systemPEM, ca.PEM())); err != nil {
+	if _, err := caFile.Write(merged); err != nil {
 		t.Fatal(err)
 	}
-	caFile.Close()
+	if err := caFile.Close(); err != nil {
+		t.Fatal(err)
+	}
 
 	env := ChildEnv(nil, map[string]string{}, "http://127.0.0.1:9", caFile.Name())
-	env = append(env, "ENSYNC_BROKER_CA_PROBE="+public.URL+","+brokered)
+	env = append(env, "ENSYNC_BROKER_CA_PROBE="+publicURL+","+brokered)
 	var stdout strings.Builder
 	err = RunChild(
 		context.Background(),
@@ -354,7 +396,29 @@ func TestChildProcessTrustsPublicAndBrokeredHosts(t *testing.T) {
 }
 
 func runChildTrustProbe(t *testing.T, urls string) {
-	client := &http.Client{Transport: &http.Transport{Proxy: nil}}
+	caFile := os.Getenv("SSL_CERT_FILE")
+	if caFile == "" || os.Getenv("REQUESTS_CA_BUNDLE") != caFile || os.Getenv("NODE_EXTRA_CA_CERTS") != caFile {
+		t.Fatal("CA env vars do not name one bundle")
+	}
+	pemBytes, err := os.ReadFile(caFile)
+	if err != nil {
+		t.Fatal(err)
+	}
+	pool := x509.NewCertPool()
+	if !pool.AppendCertsFromPEM(pemBytes) {
+		t.Fatal("bundle has no certificates")
+	}
+	// The probe loads the bundle the broker pointed at. The platform verifier
+	// does not honor SSL_CERT_FILE on every OS (Go on darwin uses the system
+	// trust store). The fixture certs name localhost, and the servers listen
+	// on 127.0.0.1, so ServerName stays localhost.
+	client := &http.Client{Transport: &http.Transport{
+		Proxy: nil,
+		TLSClientConfig: &tls.Config{
+			RootCAs:    pool,
+			ServerName: "localhost",
+		},
+	}}
 	for _, target := range strings.Split(urls, ",") {
 		res, err := client.Get(target)
 		if err != nil {
