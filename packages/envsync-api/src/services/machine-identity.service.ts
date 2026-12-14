@@ -3,7 +3,7 @@ import { createHash, createPublicKey, randomBytes, randomUUID, verify as cryptoV
 import type { Selectable } from "kysely";
 
 import { DB } from "@/libs/db";
-import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { AuditLogService } from "@/services/audit_log.service";
 import type { TokenVaultCaller } from "@/services/token-vault.service";
 import type {
@@ -38,7 +38,10 @@ export type MachineIdentityCreateInput = {
 
 export type DeviceProof = {
 	method: string;
+	/** URL path plus search, exactly as the request carries it. */
 	path: string;
+	/** Raw request body exactly as sent; "" for a bodiless request. */
+	body?: string;
 	deviceProof: string;
 	deviceTimestamp: number | string;
 };
@@ -183,9 +186,20 @@ function deviceProofDenyReason(code: string | undefined): string {
 	return "device_proof_invalid";
 }
 
-/** Exact signed payload for a device proof. Shared with tests and the HTTP layer. */
-export function deviceProofPayload(timestamp: number | string, method: string, path: string): string {
-	return `${timestamp}\n${method.toUpperCase()}\n${normalizePathPrefix(path)}`;
+/**
+ * Exact signed payload for a device proof: the timestamp, the method, the URL
+ * path plus search, and the sha256 of the raw body. Shared with tests and the
+ * HTTP layer. There is no server nonce: the proof binds exactly what the
+ * caller intends to send, so a changed host, path, query, or any body byte
+ * breaks the signature.
+ */
+export function deviceProofPayload(
+	timestamp: number | string,
+	method: string,
+	path: string,
+	body = "",
+): string {
+	return `${timestamp}\n${method.toUpperCase()}\n${normalizePathPrefix(path)}\n${sha256Hex(body)}`;
 }
 
 export class MachineIdentityService {
@@ -277,6 +291,10 @@ export class MachineIdentityService {
 	): Promise<{ identity: SanitizedMachineIdentity; token: string; client_id: string; expires_at: Date }> => {
 		assertStepUp(caller);
 		const existing = await MachineIdentityService.findRow(caller, id);
+		if (existing.status !== "active") {
+			// Refused before anything is written: token_hash is left unchanged.
+			throw new ConflictError("Machine identity is revoked.", "MACHINE_IDENTITY_REVOKED");
+		}
 		const token = `${MACHINE_TOKEN_PREFIX}.${existing.client_id}.${randomBytes(32).toString("base64url")}`;
 		const expiresAt = new Date(Date.now() + existing.token_lifetime_seconds * 1000);
 		const db = await DB.getInstance();
@@ -426,7 +444,12 @@ export class MachineIdentityService {
 		if (Math.abs(Date.now() - timestampMs) > DEVICE_PROOF_FRESHNESS_SECONDS * 1000) {
 			throw new ForbiddenError("Device proof timestamp is stale.", "DEVICE_PROOF_STALE");
 		}
-		const payload = deviceProofPayload(proof.deviceTimestamp, proof.method, proof.path);
+		const payload = deviceProofPayload(
+			proof.deviceTimestamp,
+			proof.method,
+			proof.path,
+			proof.body ?? "",
+		);
 		if (!verifyDeviceSignature(row.device_key, payload, proof.deviceProof)) {
 			throw new ForbiddenError("Device key does not match this identity.", "DEVICE_KEY_MISMATCH");
 		}

@@ -239,6 +239,128 @@ describe("machine identity lifecycle", () => {
 	});
 });
 
+describe("device proof binds the request", () => {
+	test("device proof rejects a changed body path host or query", async () => {
+		const device = deviceKeyPair();
+		const created = await MachineIdentityService.create(elevated, {
+			name: "proof-binding",
+			kind: "agent",
+			device_key: device.spki,
+		});
+		const timestamp = Math.floor(Date.now() / 1000);
+		const request = {
+			path: "/api/token_vault/access/demo/inject?env=dev",
+			body: JSON.stringify({
+				host: "api.example.dev",
+				path: "/svc/token",
+				project_id: "project-1",
+				env_id: "env-1",
+			}),
+		};
+		// The signature covers the signed target; the request carries `sent`.
+		const signedProof = (signed: typeof request, sent: typeof request): DeviceProof => ({
+			method: "POST",
+			path: sent.path,
+			body: sent.body,
+			deviceTimestamp: timestamp,
+			deviceProof: device.signPayload(deviceProofPayload(timestamp, "POST", signed.path, signed.body)),
+		});
+
+		// The exact request verifies.
+		const ok = await MachineIdentityService.verifyToken(created.token, signedProof(request, request));
+		expect(ok.client_id).toBe(created.client_id);
+
+		const changed: Array<{ signed: typeof request; sent: typeof request }> = [
+			// changed host
+			{
+				signed: request,
+				sent: {
+					...request,
+					body: JSON.stringify({
+						host: "evil.example.dev",
+						path: "/svc/token",
+						project_id: "project-1",
+						env_id: "env-1",
+					}),
+				},
+			},
+			// changed body path
+			{
+				signed: request,
+				sent: {
+					...request,
+					body: JSON.stringify({
+						host: "api.example.dev",
+						path: "/other/token",
+						project_id: "project-1",
+						env_id: "env-1",
+					}),
+				},
+			},
+			// changed project_id
+			{
+				signed: request,
+				sent: {
+					...request,
+					body: JSON.stringify({
+						host: "api.example.dev",
+						path: "/svc/token",
+						project_id: "project-2",
+						env_id: "env-1",
+					}),
+				},
+			},
+			// changed env_id
+			{
+				signed: request,
+				sent: {
+					...request,
+					body: JSON.stringify({
+						host: "api.example.dev",
+						path: "/svc/token",
+						project_id: "project-1",
+						env_id: "env-2",
+					}),
+				},
+			},
+			// any body byte
+			{ signed: request, sent: { ...request, body: `${request.body} ` } },
+			// changed URL path
+			{ signed: request, sent: { ...request, path: "/api/token_vault/access/other/inject?env=dev" } },
+			// changed query
+			{ signed: request, sent: { ...request, path: "/api/token_vault/access/demo/inject?env=prod" } },
+			// changed host in the signed target
+			{ signed: request, sent: { ...request, path: `https://evil.example.dev${request.path}` } },
+		];
+		const proofs = changed.map(pair => signedProof(pair.signed, pair.sent));
+		for (const proof of proofs) {
+			let caught: unknown;
+			try {
+				await MachineIdentityService.verifyToken(created.token, proof);
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeDefined();
+			expect((caught as { code?: string }).code).toBe("DEVICE_KEY_MISMATCH");
+			expect((caught as { statusCode?: number }).statusCode).toBe(403);
+		}
+
+		// Exactly one deny audit row per rejected call, and no secret in any row.
+		const db = await DB.getInstance();
+		const denials = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("identity_id", "=", created.identity.id)
+			.where("decision", "=", "deny")
+			.execute();
+		expect(denials.length).toBe(proofs.length);
+		const serialized = JSON.stringify(denials);
+		expect(serialized.includes(created.token)).toBe(false);
+		expect(serialized.includes(request.body)).toBe(false);
+		for (const proof of proofs) expect(serialized.includes(proof.deviceProof)).toBe(false);
+	});
+});
+
 describe("deny-by-default policy evaluation", () => {
 	test("an identity with no policy is denied read and inject", async () => {
 		const device = deviceKeyPair();
