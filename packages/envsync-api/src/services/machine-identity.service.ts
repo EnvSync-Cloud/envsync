@@ -11,6 +11,7 @@ import type {
 	MachineIdentityAuditAction,
 	MachineIdentityAuditDecision,
 	MachineIdentityKind,
+	MachineIdentityPolicyAction,
 } from "@/types/db";
 
 export const MACHINE_TOKEN_PREFIX = "miv1";
@@ -64,16 +65,56 @@ export function normalizePathPrefix(input: string): string {
 	return path;
 }
 
+const MAX_POLICY_PATH_LENGTH = 500;
+
 /**
- * Segment-boundary prefix match: a policy on /a/b allows /a/b and /a/b/c but
- * never the sibling /a/c or the near-miss /a/bc. A root policy "/" matches all
- * paths under the root.
+ * Canonical path for policy and machine integration matching. `.` and `..`
+ * are resolved. A path that escapes the root, or that contains `%`, `\`, or
+ * NUL, is rejected so an encoded dot-segment cannot widen a prefix. Device
+ * proofs keep using normalizePathPrefix; this helper is only for grants.
+ */
+export function canonicalizePath(input: string): string | null {
+	const raw = (input || "/").trim();
+	if (!raw || raw.length > MAX_POLICY_PATH_LENGTH) return null;
+	if (/[\u0000\\%]/.test(raw)) return null;
+	const path = raw.startsWith("/") ? raw : `/${raw}`;
+	const resolved: string[] = [];
+	for (const segment of path.split("/")) {
+		if (segment === "" || segment === ".") continue;
+		if (segment === "..") {
+			if (resolved.length === 0) return null;
+			resolved.pop();
+			continue;
+		}
+		resolved.push(segment);
+	}
+	return resolved.length === 0 ? "/" : `/${resolved.join("/")}`;
+}
+
+/**
+ * Segment-boundary prefix match on canonical paths. A policy on /a/b allows
+ * /a/b and /a/b/c, never the sibling /a/c or the near-miss /a/bc. `/a/b/../c`
+ * is `/a/c` and does not match `/a/b`. A root policy "/" matches every valid
+ * path. An invalid path matches nothing.
  */
 export function pathMatchesPrefix(prefix: string, path: string): boolean {
-	const policy = normalizePathPrefix(prefix);
-	const target = normalizePathPrefix(path);
+	const policy = canonicalizePath(prefix);
+	const target = canonicalizePath(path);
+	if (!policy || !target) return false;
 	if (policy === "/") return true;
 	return target === policy || target.startsWith(`${policy}/`);
+}
+
+/**
+ * Machine integration match. A null prefix is not a catch-all: it covers only
+ * a request for `/`. A stored prefix uses the same segment-boundary rules as a
+ * policy, so `/s` does not cover `/service`.
+ */
+export function integrationCoversPath(prefix: string | null | undefined, requestPath: string): boolean {
+	const target = canonicalizePath(requestPath);
+	if (!target) return false;
+	if (!prefix) return target === "/";
+	return pathMatchesPrefix(prefix, target);
 }
 
 export function sanitizeIdentity(row: MachineIdentityRow): SanitizedMachineIdentity {
@@ -133,6 +174,13 @@ function parseDeviceTimestamp(value: number | string): number {
 	}
 	// Accept unix seconds or milliseconds.
 	return raw > 1e12 ? raw : raw * 1000;
+}
+
+function deviceProofDenyReason(code: string | undefined): string {
+	if (code === "DEVICE_PROOF_REQUIRED") return "device_proof_required";
+	if (code === "DEVICE_PROOF_STALE") return "device_proof_stale";
+	if (code === "DEVICE_KEY_MISMATCH") return "device_key_mismatch";
+	return "device_proof_invalid";
 }
 
 /** Exact signed payload for a device proof. Shared with tests and the HTTP layer. */
@@ -300,6 +348,7 @@ export class MachineIdentityService {
 	public static verifyToken = async (
 		presentedToken: string,
 		proof: DeviceProof,
+		action?: MachineIdentityPolicyAction,
 	): Promise<MachineIdentityRow> => {
 		const parts = (presentedToken || "").split(".");
 		if (parts.length !== 3 || parts[0] !== MACHINE_TOKEN_PREFIX || !parts[1] || !parts[2]) {
@@ -314,17 +363,59 @@ export class MachineIdentityService {
 			.where("client_id", "=", clientId)
 			.where("token_hash", "=", tokenHash)
 			.executeTakeFirst();
+		// Unknown tokens are not audited. A caller must not be able to fill the log.
 		if (!row) {
 			throw new ForbiddenError("Invalid machine identity token.", "MACHINE_TOKEN_INVALID");
 		}
 		if (row.status !== "active") {
+			await MachineIdentityService.auditAuthDeny(row, proof, "revoked", action);
 			throw new ForbiddenError("Machine identity is revoked.", "MACHINE_IDENTITY_REVOKED");
 		}
 		if (row.token_expires_at.getTime() <= Date.now()) {
+			await MachineIdentityService.auditAuthDeny(row, proof, "expired", action);
 			throw new ForbiddenError("Machine identity token expired.", "MACHINE_TOKEN_EXPIRED");
 		}
-		MachineIdentityService.assertDeviceProof(row, proof);
+		try {
+			MachineIdentityService.assertDeviceProof(row, proof);
+		} catch (error) {
+			if (error instanceof ForbiddenError) {
+				await MachineIdentityService.auditAuthDeny(row, proof, deviceProofDenyReason(error.code), action);
+			}
+			throw error;
+		}
 		return row;
+	};
+
+	/**
+	 * Re-read status, expiry, and token hash immediately before an allow is
+	 * recorded. Revocation or rotation between verifyToken and the secret read
+	 * still fails closed and writes a deny row.
+	 */
+	public static assertCurrent = async (
+		row: MachineIdentityRow,
+		proof: DeviceProof,
+		action?: MachineIdentityPolicyAction,
+	): Promise<MachineIdentityRow> => {
+		const db = await DB.getInstance();
+		const fresh = await db
+			.selectFrom("machine_identity")
+			.selectAll()
+			.where("id", "=", row.id)
+			.where("org_id", "=", row.org_id)
+			.executeTakeFirst();
+		if (!fresh || fresh.status !== "active") {
+			await MachineIdentityService.auditAuthDeny(fresh ?? row, proof, "revoked", action);
+			throw new ForbiddenError("Machine identity is revoked.", "MACHINE_IDENTITY_REVOKED");
+		}
+		if (fresh.token_expires_at.getTime() <= Date.now()) {
+			await MachineIdentityService.auditAuthDeny(fresh, proof, "expired", action);
+			throw new ForbiddenError("Machine identity token expired.", "MACHINE_TOKEN_EXPIRED");
+		}
+		if (fresh.token_hash !== row.token_hash) {
+			await MachineIdentityService.auditAuthDeny(fresh, proof, "token_rotated", action);
+			throw new ForbiddenError("Invalid machine identity token.", "MACHINE_TOKEN_INVALID");
+		}
+		return fresh;
 	};
 
 	public static assertDeviceProof = (row: MachineIdentityRow, proof: DeviceProof) => {
@@ -339,6 +430,28 @@ export class MachineIdentityService {
 		if (!verifyDeviceSignature(row.device_key, payload, proof.deviceProof)) {
 			throw new ForbiddenError("Device key does not match this identity.", "DEVICE_KEY_MISMATCH");
 		}
+	};
+
+	private static auditAuthDeny = async (
+		row: MachineIdentityRow,
+		proof: DeviceProof,
+		reason: string,
+		action?: MachineIdentityPolicyAction,
+	) => {
+		const method = (proof.method || "").toUpperCase();
+		const auditAction: MachineIdentityAuditAction =
+			action === "read" || (action === undefined && method === "GET")
+				? "machine_identity_read"
+				: "machine_identity_inject";
+		await MachineIdentityService.writeAudit({
+			org_id: row.org_id,
+			identity_id: row.id,
+			client_id: row.client_id,
+			path: normalizePathPrefix(proof.path || "/").slice(0, MAX_POLICY_PATH_LENGTH),
+			action: auditAction,
+			decision: "deny",
+			reason,
+		});
 	};
 
 	public static writeAudit = async (input: {

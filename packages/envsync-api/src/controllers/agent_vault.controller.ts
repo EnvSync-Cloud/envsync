@@ -1,9 +1,10 @@
 import type { Context, Next } from "hono";
 
 import { confirmationThumbprint } from "@/helpers/dpop";
-import { ForbiddenError, ValidationError } from "@/libs/errors";
+import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { AccessTreeService, stepUpAuthorizeUrl } from "@/services/access-tree.service";
 import {
+	canonicalizePath,
 	MachineIdentityService,
 	MACHINE_TOKEN_PREFIX,
 	type DeviceProof,
@@ -253,23 +254,113 @@ export class AgentVaultController {
 		};
 	}
 
-	private static async authenticate(c: Context): Promise<MachineIdentityRow> {
-		const header = c.req.header("authorization") || "";
-		const token = header.replace(/^bearer\s+/i, "").trim();
-		return MachineIdentityService.verifyToken(token, AgentVaultController.deviceProofOf(c));
-	}
-
-	private static policyTargetOf(
-		body: Record<string, unknown>,
+	private static async authenticate(
 		c: Context,
 		action: MachineIdentityPolicyAction,
-		fallbackPath: string,
-	): PolicyTarget {
+	): Promise<MachineIdentityRow> {
+		const header = c.req.header("authorization") || "";
+		const token = header.replace(/^bearer\s+/i, "").trim();
+		return MachineIdentityService.verifyToken(token, AgentVaultController.deviceProofOf(c), action);
+	}
+
+	private static async denyCall(
+		identity: MachineIdentityRow,
+		action: MachineIdentityPolicyAction,
+		path: string,
+		reason: string,
+		projectId = "",
+		envId = "",
+	) {
+		await MachineIdentityService.writeAudit({
+			org_id: identity.org_id,
+			identity_id: identity.id,
+			client_id: identity.client_id,
+			project_id: projectId,
+			env_id: envId,
+			path: path.slice(0, 500),
+			action: action === "inject" ? "machine_identity_inject" : "machine_identity_read",
+			decision: "deny",
+			reason,
+		});
+	}
+
+	/**
+	 * The grant is the access tree's application and environment, plus the
+	 * canonical request path. A client project or environment that disagrees
+	 * is a deny. The audit row records the tree's ids, not the claim.
+	 */
+	private static async authorizeResource(
+		c: Context,
+		identity: MachineIdentityRow,
+		action: MachineIdentityPolicyAction,
+		body: Record<string, unknown>,
+	): Promise<
+		| { ok: true; target: PolicyTarget }
+		| { ok: false; status: 403; body: { error: string; code: string; reason: string } }
+	> {
+		const rawPath = text(body.path) || c.req.query("path") || "/";
+		const canonical = canonicalizePath(rawPath);
+		if (!canonical) {
+			await AgentVaultController.denyCall(identity, action, rawPath, "path_invalid");
+			throw new ValidationError("path is invalid.", "MACHINE_POLICY_PATH_INVALID");
+		}
+		let scope: { appId: string | null; envTypeId: string | null };
+		try {
+			scope = await AccessTreeService.machineScope(identity.org_id, c.req.param("name"));
+		} catch (error) {
+			if (error instanceof NotFoundError) {
+				await AgentVaultController.denyCall(identity, action, canonical, "tree_not_found");
+			}
+			throw error;
+		}
+		const treeEnv = scope.envTypeId ?? "*";
+		const denied = (reason: string) => ({
+			ok: false as const,
+			status: 403 as const,
+			body: {
+				error: action === "inject"
+					? "This machine identity may not inject here."
+					: "This machine identity may not read here.",
+				code: "MACHINE_POLICY_DENIED",
+				reason,
+			},
+		});
+		if (!scope.appId) {
+			await AgentVaultController.denyCall(identity, action, canonical, "tree_unscoped", "", treeEnv);
+			return denied("tree_unscoped");
+		}
+		const claimedProject = text(body.project_id) || c.req.query("project_id") || "";
+		const claimedEnv = text(body.env_id) || c.req.query("env_id") || "";
+		if (claimedProject && claimedProject !== scope.appId) {
+			await AgentVaultController.denyCall(
+				identity,
+				action,
+				canonical,
+				"project_mismatch",
+				scope.appId,
+				treeEnv,
+			);
+			return denied("project_mismatch");
+		}
+		if (claimedEnv && claimedEnv !== "*" && claimedEnv !== treeEnv) {
+			await AgentVaultController.denyCall(
+				identity,
+				action,
+				canonical,
+				"env_mismatch",
+				scope.appId,
+				treeEnv,
+			);
+			return denied("env_mismatch");
+		}
 		return {
-			project_id: text(body.project_id) || c.req.query("project_id") || "",
-			env_id: text(body.env_id) || c.req.query("env_id") || "*",
-			path: text(body.path) || c.req.query("path") || fallbackPath,
-			action,
+			ok: true,
+			target: {
+				project_id: scope.appId,
+				env_id: treeEnv,
+				path: canonical,
+				action,
+			},
 		};
 	}
 
@@ -293,12 +384,15 @@ export class AgentVaultController {
 	}
 
 	public static readonly machineInject = async (c: Context) => {
-		const identity = await AgentVaultController.authenticate(c);
+		let identity = await AgentVaultController.authenticate(c, "inject");
 		const body = await bodyOf(c);
 		const host = text(body.host);
 		if (!host) throw new ValidationError("host is required.", "ACCESS_INJECT_INVALID");
-		const target = AgentVaultController.policyTargetOf(body, c, "inject", text(body.path) || "/");
-		const decision = await AgentVaultController.decideAndAudit(identity, target);
+		const proof = AgentVaultController.deviceProofOf(c);
+		const authz = await AgentVaultController.authorizeResource(c, identity, "inject", body);
+		if (!authz.ok) return c.json(authz.body, authz.status);
+		identity = await MachineIdentityService.assertCurrent(identity, proof, "inject");
+		const decision = await AgentVaultController.decideAndAudit(identity, authz.target);
 		if (!decision.allowed) {
 			return c.json(
 				{ error: "This machine identity may not inject here.", code: "MACHINE_POLICY_DENIED", reason: decision.reason },
@@ -307,23 +401,32 @@ export class AgentVaultController {
 		}
 		const result = await AccessTreeService.inject(AgentVaultController.machineCaller(identity), c.req.param("name"), {
 			host,
-			path: target.path,
+			path: authz.target.path,
 			query: AgentVaultController.queryRecordOf(body.query),
 		});
 		return c.json(result);
 	};
 
 	public static readonly machineEnv = async (c: Context) => {
-		const identity = await AgentVaultController.authenticate(c);
-		const target = AgentVaultController.policyTargetOf({}, c, "read", "/");
-		const decision = await AgentVaultController.decideAndAudit(identity, target);
+		let identity = await AgentVaultController.authenticate(c, "read");
+		const proof = AgentVaultController.deviceProofOf(c);
+		const authz = await AgentVaultController.authorizeResource(c, identity, "read", {});
+		if (!authz.ok) return c.json(authz.body, authz.status);
+		identity = await MachineIdentityService.assertCurrent(identity, proof, "read");
+		const decision = await AgentVaultController.decideAndAudit(identity, authz.target);
 		if (!decision.allowed) {
 			return c.json(
 				{ error: "This machine identity may not read here.", code: "MACHINE_POLICY_DENIED", reason: decision.reason },
 				403,
 			);
 		}
-		return c.json(await AccessTreeService.env(AgentVaultController.machineCaller(identity), c.req.param("name")));
+		return c.json(
+			await AccessTreeService.env(
+				AgentVaultController.machineCaller(identity),
+				c.req.param("name"),
+				authz.target.path,
+			),
+		);
 	};
 
 	private static queryRecordOf(value: unknown): Record<string, string> {

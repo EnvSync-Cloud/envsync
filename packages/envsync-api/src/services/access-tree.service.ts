@@ -5,6 +5,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
 import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
+import { canonicalizePath, integrationCoversPath } from "@/services/machine-identity.service";
 import { TOKEN_VAULT_SCOPE_ID } from "@/services/token-vault.contract";
 import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
 import type { AccessTreeOAuthState, TokenVaultIntegration, TokenVaultIntegrationKind } from "@/types/db";
@@ -57,6 +58,12 @@ function hostOf(value: string) {
 
 function hint(secret: string) {
 	return secret.length >= 4 ? secret.slice(-4) : null;
+}
+
+function machineIntegrationRank(prefix: string | null): number {
+	if (!prefix) return 0;
+	const canonical = canonicalizePath(prefix);
+	return canonical ? canonical.length : 0;
 }
 
 function isUniqueViolation(error: unknown) {
@@ -249,6 +256,42 @@ export class AccessTreeService {
 		const name = clean(body.name, 80);
 		if (!name) throw new ValidationError("A tree name is required.", "ACCESS_TREE_INVALID");
 		const db = await DB.getInstance();
+		const appId = clean(body.app_id, 80);
+		const envTypeId = clean(body.env_type_id, 80);
+		if (envTypeId && !appId) {
+			throw new ValidationError(
+				"An application is required when an environment is set.",
+				"ACCESS_TREE_SCOPE_INVALID",
+			);
+		}
+		if (appId) {
+			const app = await db
+				.selectFrom("app")
+				.select("id")
+				.where("id", "=", appId)
+				.where("org_id", "=", caller.orgId)
+				.executeTakeFirst();
+			if (!app) {
+				throw new ValidationError(
+					"The application is not in this organization.",
+					"ACCESS_TREE_SCOPE_INVALID",
+				);
+			}
+		}
+		if (envTypeId && appId) {
+			const env = await db
+				.selectFrom("env_type")
+				.select(["id", "app_id"])
+				.where("id", "=", envTypeId)
+				.where("org_id", "=", caller.orgId)
+				.executeTakeFirst();
+			if (!env || env.app_id !== appId) {
+				throw new ValidationError(
+					"The environment is not in this application.",
+					"ACCESS_TREE_SCOPE_INVALID",
+				);
+			}
+		}
 		const id = randomUUID();
 		const now = new Date();
 		try {
@@ -257,6 +300,8 @@ export class AccessTreeService {
 				org_id: caller.orgId,
 				name,
 				step_up_required: body.step_up_required === true,
+				app_id: appId,
+				env_type_id: envTypeId,
 				created_by: caller.userId,
 				created_at: now,
 				updated_at: now,
@@ -394,7 +439,11 @@ export class AccessTreeService {
 			.execute();
 		const onHost = rows.filter(row => row.host === host);
 		if (onHost.length === 0) return { matched: false, mitm: false, headers: {}, query: {} };
-		const match = onHost.find(row => !row.path_prefix || path.startsWith(row.path_prefix));
+		const match = machine
+			? onHost
+				.filter(row => integrationCoversPath(row.path_prefix, path))
+				.sort((a, b) => machineIntegrationRank(b.path_prefix) - machineIntegrationRank(a.path_prefix))[0]
+			: onHost.find(row => !row.path_prefix || path.startsWith(row.path_prefix));
 		if (!match) return { matched: false, mitm: true, headers: {}, query: {} };
 		if (match.kind === "oauth") {
 			// Machine identities never receive a human's OAuth user grant.
@@ -423,7 +472,7 @@ export class AccessTreeService {
 		return this.materialResponse(match, stored?.secret ?? "", input.query ?? {});
 	}
 
-	public static async env(caller: TokenVaultCaller, treeName: string) {
+	public static async env(caller: TokenVaultCaller, treeName: string, machinePath?: string) {
 		const machine = Boolean(caller.machineIdentityId);
 		if (!machine) {
 			await assertAccessPrincipal(caller);
@@ -439,7 +488,10 @@ export class AccessTreeService {
 			.where("access_id", "=", tree.id)
 			.execute();
 		const values: Record<string, string> = {};
-		for (const row of rows) {
+		const selected = machine
+			? rows.filter(row => typeof machinePath === "string" && integrationCoversPath(row.path_prefix, machinePath))
+			: rows;
+		for (const row of selected) {
 			if (!row.env_name) continue;
 			let secret = "";
 			if (row.kind === "oauth") {
@@ -671,6 +723,12 @@ export class AccessTreeService {
 		}
 		if (row.query_param && secret) nextQuery[row.query_param] = secret;
 		return { matched: true, mitm: true, pending_auth: false, integration: row.name, headers, query: nextQuery };
+	}
+
+	/** Application and environment stamped on the tree. Machine calls use this instead of the request body. */
+	public static async machineScope(orgId: string, name: string): Promise<{ appId: string | null; envTypeId: string | null }> {
+		const tree = await this.requireTree(orgId, name);
+		return { appId: tree.app_id, envTypeId: tree.env_type_id };
 	}
 
 	private static async requireTree(orgId: string, name: string) {

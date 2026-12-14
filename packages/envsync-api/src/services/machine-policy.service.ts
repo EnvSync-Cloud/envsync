@@ -7,8 +7,8 @@ import { NotFoundError, ValidationError } from "@/libs/errors";
 import { AuditLogService } from "@/services/audit_log.service";
 import {
 	assertStepUp,
+	canonicalizePath,
 	MachineIdentityService,
-	normalizePathPrefix,
 	pathMatchesPrefix,
 	type MachineIdentityRow,
 } from "@/services/machine-identity.service";
@@ -39,7 +39,9 @@ export type PolicyDecision = {
 
 /**
  * Deny-by-default evaluation. A request is allowed only when some policy
- * matches project, environment, action AND the path at a segment boundary.
+ * matches the project id exactly, the environment (`*` or the same id), the
+ * action, and the canonical path at a segment boundary. Project `*` is not a
+ * wildcard. `..` does not widen a prefix.
  */
 export function evaluatePolicies(
 	policies: MachineIdentityPolicyRow[],
@@ -48,7 +50,7 @@ export function evaluatePolicies(
 	let sawNearMatch = false;
 	for (const policy of policies) {
 		if (policy.action !== target.action) continue;
-		if (policy.project_id !== "*" && policy.project_id !== target.project_id) continue;
+		if (policy.project_id !== target.project_id) continue;
 		if (policy.env_id !== "*" && policy.env_id !== target.env_id) continue;
 		if (!pathMatchesPrefix(policy.path_prefix, target.path)) {
 			sawNearMatch = true;
@@ -61,6 +63,35 @@ export function evaluatePolicies(
 	return { allowed: false, reason: "no_matching_policy" };
 }
 
+async function assertPolicyScope(orgId: string, projectId: string, envId: string) {
+	const db = await DB.getInstance();
+	const app = await db
+		.selectFrom("app")
+		.select("id")
+		.where("id", "=", projectId)
+		.where("org_id", "=", orgId)
+		.executeTakeFirst();
+	if (!app) {
+		throw new ValidationError(
+			"project_id must be an application in this organization.",
+			"MACHINE_POLICY_PROJECT_INVALID",
+		);
+	}
+	if (envId === "*") return;
+	const env = await db
+		.selectFrom("env_type")
+		.select(["id", "app_id"])
+		.where("id", "=", envId)
+		.where("org_id", "=", orgId)
+		.executeTakeFirst();
+	if (!env || env.app_id !== projectId) {
+		throw new ValidationError(
+			"env_id must be an environment of that application, or '*'.",
+			"MACHINE_POLICY_ENV_INVALID",
+		);
+	}
+}
+
 export class MachinePolicyService {
 	public static upsert = async (
 		caller: TokenVaultCaller,
@@ -69,14 +100,21 @@ export class MachinePolicyService {
 	): Promise<MachineIdentityPolicyRow> => {
 		assertStepUp(caller);
 		const projectId = (input.project_id || "").trim();
-		if (!projectId) {
-			throw new ValidationError("project_id is required.", "MACHINE_POLICY_PROJECT_INVALID");
+		if (!projectId || projectId === "*") {
+			throw new ValidationError(
+				"project_id must be an application in this organization.",
+				"MACHINE_POLICY_PROJECT_INVALID",
+			);
 		}
 		const envId = (input.env_id || "*").trim() || "*";
-		const pathPrefix = normalizePathPrefix(input.path_prefix || "/");
+		const pathPrefix = canonicalizePath(input.path_prefix || "/");
+		if (!pathPrefix) {
+			throw new ValidationError("path_prefix is invalid.", "MACHINE_POLICY_PATH_INVALID");
+		}
 		if (input.action !== "read" && input.action !== "inject") {
 			throw new ValidationError("action must be 'read' or 'inject'.", "MACHINE_POLICY_ACTION_INVALID");
 		}
+		await assertPolicyScope(caller.orgId, projectId, envId);
 
 		const db = await DB.getInstance();
 		const identity = await db

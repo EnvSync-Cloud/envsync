@@ -24,7 +24,11 @@ export const createMachineIdentityRequestSchema = z
 
 export const machineIdentityPolicyRequestSchema = z
 	.object({
-		project_id: z.string().min(1).openapi({ example: "550e8400-e29b-41d4-a716-446655440000" }),
+		project_id: z
+			.string()
+			.min(1)
+			.refine(value => value.trim() !== "*", { message: "project_id must be an application id." })
+			.openapi({ example: "550e8400-e29b-41d4-a716-446655440000" }),
 		env_id: z.string().min(1).default("*").openapi({ example: "*", description: "Environment id or '*' for any." }),
 		path_prefix: z.string().min(1).default("/").openapi({ example: "/db", description: "Path prefix; matched on segment boundaries only." }),
 		action: z.enum(["read", "inject"]).openapi({ example: "inject" }),

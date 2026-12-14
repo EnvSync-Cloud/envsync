@@ -6,13 +6,14 @@ import { DB } from "@/libs/db";
 import {
 	MachineIdentityService,
 	deviceProofPayload,
+	integrationCoversPath,
 	type DeviceProof,
 } from "@/services/machine-identity.service";
 import { MachinePolicyService, evaluatePolicies } from "@/services/machine-policy.service";
 import type { TokenVaultCaller } from "@/services/token-vault.service";
 import type { MachineIdentityPolicyRow } from "@/services/machine-policy.service";
 
-import { seedOrg, type SeedOrgResult } from "../helpers/db";
+import { seedApp, seedEnvType, seedOrg, type SeedOrgResult } from "../helpers/db";
 let seed: SeedOrgResult;
 let elevated: TokenVaultCaller;
 let plain: TokenVaultCaller;
@@ -164,6 +165,17 @@ describe("machine identity lifecycle", () => {
 			() => MachineIdentityService.verifyToken(created.token, proofFor(other)),
 			"DEVICE_KEY_MISMATCH",
 		);
+		const db = await DB.getInstance();
+		const denials = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("identity_id", "=", created.identity.id)
+			.where("decision", "=", "deny")
+			.execute();
+		expect(denials.length).toBe(1);
+		expect(denials[0]?.reason).toBe("device_key_mismatch");
+		expect(denials[0]?.action).toBe("machine_identity_inject");
+		expect(JSON.stringify(denials).includes(created.token)).toBe(false);
 	});
 
 	test("rejects an expired token", async () => {
@@ -183,6 +195,15 @@ describe("machine identity lifecycle", () => {
 			() => MachineIdentityService.verifyToken(created.token, proofFor(device)),
 			"MACHINE_TOKEN_EXPIRED",
 		);
+		const denials = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("identity_id", "=", created.identity.id)
+			.where("decision", "=", "deny")
+			.execute();
+		expect(denials.length).toBe(1);
+		expect(denials[0]?.reason).toBe("expired");
+		expect(JSON.stringify(denials).includes(created.token)).toBe(false);
 	});
 
 	test("revocation takes effect immediately and writes an audit row", async () => {
@@ -207,6 +228,14 @@ describe("machine identity lifecycle", () => {
 			.execute();
 		expect(rows.length).toBe(1);
 		expect(rows[0]?.decision).toBe("allow");
+		const denials = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("identity_id", "=", created.identity.id)
+			.where("decision", "=", "deny")
+			.execute();
+		expect(denials.some(row => row.reason === "revoked")).toBe(true);
+		expect(JSON.stringify(denials).includes(created.token)).toBe(false);
 	});
 });
 
@@ -279,6 +308,33 @@ describe("deny-by-default policy evaluation", () => {
 		expect(scoped.allowed).toBe(false);
 	});
 
+	test("project '*' is not a wildcard and '..' does not widen a prefix", () => {
+		const star = evaluatePolicies([policyRow({ project_id: "*" })], {
+			project_id: "project-1",
+			env_id: "dev",
+			path: "/svc",
+			action: "read",
+		});
+		expect(star.allowed).toBe(false);
+		const escaped = evaluatePolicies([policyRow({ path_prefix: "/a/b", action: "inject" })], {
+			project_id: "project-1",
+			env_id: "dev",
+			path: "/a/b/../c",
+			action: "inject",
+		});
+		expect(escaped.allowed).toBe(false);
+		expect(escaped.reason).toBe("path_mismatch");
+	});
+
+	test("integration prefixes are segment-bound and an empty prefix covers only '/'", () => {
+		expect(integrationCoversPath("/service", "/service/token")).toBe(true);
+		expect(integrationCoversPath("/s", "/service")).toBe(false);
+		expect(integrationCoversPath("/billing", "/service/token")).toBe(false);
+		expect(integrationCoversPath(null, "/")).toBe(true);
+		expect(integrationCoversPath(null, "/svc/token")).toBe(false);
+		expect(integrationCoversPath("/svc", "/svc/../billing")).toBe(false);
+	});
+
 	test("upserted policies drive evaluation and persist exactly one audit row per change", async () => {
 		const device = deviceKeyPair();
 		const created = await MachineIdentityService.create(elevated, {
@@ -286,9 +342,11 @@ describe("deny-by-default policy evaluation", () => {
 			kind: "agent",
 			device_key: device.spki,
 		});
+		const app = await seedApp(seed.org.id);
+		const env = await seedEnvType(seed.org.id, app.id, { name: "dev" });
 		const policy = await MachinePolicyService.upsert(elevated, created.identity.id, {
-			project_id: "project-1",
-			env_id: "dev",
+			project_id: app.id,
+			env_id: env.id,
 			path_prefix: "/svc/token",
 			action: "inject",
 		});
@@ -296,15 +354,15 @@ describe("deny-by-default policy evaluation", () => {
 
 		const identity = { id: created.identity.id, org_id: seed.org.id } as never;
 		const allowed = await MachinePolicyService.evaluate(identity, {
-			project_id: "project-1",
-			env_id: "dev",
+			project_id: app.id,
+			env_id: env.id,
 			path: "/svc/token",
 			action: "inject",
 		});
 		expect(allowed.allowed).toBe(true);
 		const deniedRead = await MachinePolicyService.evaluate(identity, {
-			project_id: "project-1",
-			env_id: "dev",
+			project_id: app.id,
+			env_id: env.id,
 			path: "/svc/token",
 			action: "read",
 		});
@@ -329,6 +387,63 @@ describe("deny-by-default policy evaluation", () => {
 			.execute();
 		expect(afterRemove.length).toBe(2);
 		expect(afterRemove.some(row => row.reason === "removed")).toBe(true);
+	});
+
+	test("upsert rejects a wildcard, a foreign project, another app's environment, and a path that escapes root", async () => {
+		const device = deviceKeyPair();
+		const created = await MachineIdentityService.create(elevated, {
+			name: "policy-scope",
+			kind: "agent",
+			device_key: device.spki,
+		});
+		const app = await seedApp(seed.org.id);
+		const otherApp = await seedApp(seed.org.id);
+		const otherEnv = await seedEnvType(seed.org.id, otherApp.id);
+		const foreign = await seedOrg();
+		const foreignApp = await seedApp(foreign.org.id);
+		const base = { path_prefix: "/svc", action: "inject" as const };
+
+		await expectCode(
+			() => MachinePolicyService.upsert(elevated, created.identity.id, { ...base, project_id: "*", env_id: "*" }),
+			"MACHINE_POLICY_PROJECT_INVALID",
+		);
+		await expectCode(
+			() =>
+				MachinePolicyService.upsert(elevated, created.identity.id, {
+					...base,
+					project_id: "00000000-0000-4000-8000-000000000000",
+					env_id: "*",
+				}),
+			"MACHINE_POLICY_PROJECT_INVALID",
+		);
+		await expectCode(
+			() =>
+				MachinePolicyService.upsert(elevated, created.identity.id, {
+					...base,
+					project_id: foreignApp.id,
+					env_id: "*",
+				}),
+			"MACHINE_POLICY_PROJECT_INVALID",
+		);
+		await expectCode(
+			() =>
+				MachinePolicyService.upsert(elevated, created.identity.id, {
+					...base,
+					project_id: app.id,
+					env_id: otherEnv.id,
+				}),
+			"MACHINE_POLICY_ENV_INVALID",
+		);
+		await expectCode(
+			() =>
+				MachinePolicyService.upsert(elevated, created.identity.id, {
+					project_id: app.id,
+					env_id: "*",
+					path_prefix: "../",
+					action: "inject",
+				}),
+			"MACHINE_POLICY_PATH_INVALID",
+		);
 	});
 });
 

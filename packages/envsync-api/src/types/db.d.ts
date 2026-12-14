@@ -534,6 +534,10 @@ export interface TokenVaultAccess extends BaseTable {
 	name: ColumnType<string>;
 	step_up_required: ColumnType<boolean>;
 	created_by: ColumnType<string>;
+	/** Application this tree is allowed to serve to machine identities. Null fails closed. */
+	app_id: ColumnType<string | null>;
+	/** Environment of app_id, or null for every environment of that application. */
+	env_type_id: ColumnType<string | null>;
 }
 
 export interface TokenVaultIntegration {
