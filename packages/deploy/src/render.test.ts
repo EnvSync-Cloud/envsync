@@ -35,6 +35,10 @@ import {
 	REDIS_IMAGE,
 	ROLLING_UPDATE_MONITOR,
 	flagsmithAdminUrl,
+	coalesceFlagsmithDbPassword,
+	flagsmithGeneratedSecretFields,
+	reconcileFlagsmithServerKeyRef,
+	sealedFlagsmithKeyRef,
 	FLAGSMITH_ADMIN_PATH,
 	FLAGSMITH_IMAGE,
 	FLAGSMITH_PORT,
@@ -1103,6 +1107,7 @@ describe("self-hosted Flagsmith (DEV-160 feature flags)", () => {
 		expect(dbEnv).toContain("POSTGRES_USER=flagsmith");
 		expect(dbEnv).toContain("POSTGRES_DB=flagsmith");
 		expect(dbEnv).toContain("POSTGRES_PASSWORD=flagsmith-db-pass");
+		expect(stack).not.toContain("flagsmith-postgres");
 		expect(db?.volumes?.[0] ?? "").toContain("flagsmith_db_data");
 		expect(db?.volumes?.[0] ?? "").not.toContain("postgres_data");
 		expect(parsed.volumes ? "flagsmith_db_data" in parsed.volumes : false).toBe(true);
@@ -1150,5 +1155,61 @@ describe("self-hosted Flagsmith (DEV-160 feature flags)", () => {
 		expect(JSON.stringify(runtimeEnv)).not.toContain(FLAGSMITH_KEY_SENTINEL);
 		expect(stack).not.toContain(FLAGSMITH_KEY_SENTINEL);
 		expect(stack).not.toContain("FLAGSMITH_SERVER_KEY:");
+	});
+
+	test("a missing or known Flagsmith database password is not rendered", () => {
+		const renderWith = (password: string | undefined) => renderStack(
+			config,
+			buildRuntimeEnv(config, generated),
+			{
+				...generated,
+				secrets: { ...generated.secrets, flagsmith_db_password: password },
+			},
+			"full",
+			paths,
+		);
+		for (const password of [undefined, "", "flagsmith-postgres"]) {
+			let message = "";
+			try {
+				renderWith(password);
+			} catch (error) {
+				message = error instanceof Error ? error.message : String(error);
+			}
+			expect(message).toContain("flagsmith_db_password");
+			expect(message).not.toContain("flagsmith-postgres");
+		}
+		expect(coalesceFlagsmithDbPassword("flagsmith-postgres", "unique-db-pass")).toBe("unique-db-pass");
+		expect(coalesceFlagsmithDbPassword(undefined, "flagsmith-postgres")).toBe("");
+	});
+
+	test("a plaintext server key ref is not rendered and does not replace a sealed envelope", () => {
+		const plaintext = "plaintext-flagsmith-server-key-ref";
+		const stored = generated.secrets.flagsmith_server_key_ref ?? "";
+		const fromState = flagsmithGeneratedSecretFields({
+			storedKeyRef: stored,
+			envKeyRef: plaintext,
+			envPassword: "flagsmith-postgres",
+			storedPassword: "unique-db-pass",
+		});
+		expect(fromState.flagsmith_server_key_ref).toBe(stored);
+		expect(fromState.flagsmith_db_password).toBe("unique-db-pass");
+		expect(JSON.stringify(fromState)).not.toContain(plaintext);
+		expect(sealedFlagsmithKeyRef(plaintext)).toBe("");
+		expect(sealedFlagsmithKeyRef("enc:v1:only-three:parts:here")).toBe("");
+		expect(sealedFlagsmithKeyRef(stored)).toBe(stored);
+
+		const plaintextState = {
+			...generated,
+			secrets: { ...generated.secrets, flagsmith_server_key_ref: plaintext },
+		};
+		const runtimeEnv = buildRuntimeEnv(config, plaintextState);
+		expect(runtimeEnv.FLAGSMITH_SERVER_KEY_REF).toBe("");
+		expect(JSON.stringify(runtimeEnv)).not.toContain(plaintext);
+
+		const template = buildRuntimeEnv(config, generated);
+		const merged = mergeRuntimeEnvLocalFirst(template, { FLAGSMITH_SERVER_KEY_REF: plaintext });
+		const reconciled = reconcileFlagsmithServerKeyRef(template, merged.env);
+		expect(reconciled.FLAGSMITH_SERVER_KEY_REF).toBe(template.FLAGSMITH_SERVER_KEY_REF);
+		expect(JSON.stringify(reconciled)).not.toContain(plaintext);
 	});
 });

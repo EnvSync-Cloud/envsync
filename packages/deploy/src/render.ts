@@ -239,9 +239,68 @@ export function flagsmithAdminUrl(config: DeployConfig, hosts: { flagsmith: stri
 	return `${base}${FLAGSMITH_ADMIN_PATH}`;
 }
 
-/** Flagsmith's own database password. Same posture as the main Postgres password in this file. */
+/** Placeholder this renderer used to emit. It is refused, never written into a stack. */
+const KNOWN_FLAGSMITH_DB_PASSWORD = "flagsmith-postgres";
+const FLAGSMITH_ENVELOPE_PREFIX = "enc:v1:";
+
+/**
+ * Keeps a sealed miniKMS envelope (`enc:v1:` plus four non-empty parts).
+ * A plaintext server key, or any other string, becomes empty so it is not rendered.
+ */
+export function sealedFlagsmithKeyRef(ref: string | null | undefined): string {
+	const trimmed = ref?.trim() ?? "";
+	if (!trimmed.startsWith(FLAGSMITH_ENVELOPE_PREFIX)) return "";
+	const parts = trimmed.slice(FLAGSMITH_ENVELOPE_PREFIX.length).split(":");
+	if (parts.length !== 4 || parts.some(part => part.length === 0)) return "";
+	return trimmed;
+}
+
+/** First candidate that is set and is not the known placeholder. */
+export function coalesceFlagsmithDbPassword(...candidates: Array<string | null | undefined>): string {
+	for (const candidate of candidates) {
+		const value = candidate?.trim() ?? "";
+		if (value && value !== KNOWN_FLAGSMITH_DB_PASSWORD) return value;
+	}
+	return "";
+}
+
+/**
+ * Password and sealed key ref to store on generated state.
+ * A sealed env ref wins. A plaintext env ref does not wipe a stored envelope.
+ * `FLAGSMITH_SERVER_KEY` is never read here.
+ */
+export function flagsmithGeneratedSecretFields(input: {
+	storedPassword?: string | null;
+	storedKeyRef?: string | null;
+	envPassword?: string | null;
+	envKeyRef?: string | null;
+}): { flagsmith_db_password: string; flagsmith_server_key_ref: string } {
+	const envRef = sealedFlagsmithKeyRef(input.envKeyRef);
+	const storedRef = sealedFlagsmithKeyRef(input.storedKeyRef);
+	return {
+		flagsmith_db_password: coalesceFlagsmithDbPassword(input.envPassword, input.storedPassword),
+		flagsmith_server_key_ref: envRef || storedRef,
+	};
+}
+
+/**
+ * After deploy.env is merged over the template, drop a plaintext key ref.
+ * An empty or plaintext local value must not hide a sealed template envelope.
+ */
+export function reconcileFlagsmithServerKeyRef(template: RuntimeEnv, merged: RuntimeEnv): RuntimeEnv {
+	const local = sealedFlagsmithKeyRef(merged.FLAGSMITH_SERVER_KEY_REF);
+	const next = local || sealedFlagsmithKeyRef(template.FLAGSMITH_SERVER_KEY_REF);
+	if ((merged.FLAGSMITH_SERVER_KEY_REF ?? "") === next) return merged;
+	return { ...merged, FLAGSMITH_SERVER_KEY_REF: next };
+}
+
+/** Flagsmith's own database password. Missing and the known placeholder both fail closed. */
 function flagsmithDbPassword(generated: DeployGeneratedState): string {
-	return generated.secrets.flagsmith_db_password ?? "flagsmith-postgres";
+	const password = coalesceFlagsmithDbPassword(generated.secrets.flagsmith_db_password);
+	if (!password) {
+		throw new Error("flagsmith_db_password is not set. Generate a unique password before rendering the stack.");
+	}
+	return password;
 }
 
 function publicBucketUrl(config: DeployConfig, host: string, bucket: string) {
@@ -557,7 +616,7 @@ export function buildRuntimeEnv(
 		// envelope reference is rendered here, never the key itself.
 		FLAGSMITH_API_URL: `http://flagsmith:${FLAGSMITH_PORT}`,
 		FLAGSMITH_ADMIN_URL: flagsmithAdminUrl(config, hosts),
-		FLAGSMITH_SERVER_KEY_REF: generated.secrets.flagsmith_server_key_ref ?? "",
+		FLAGSMITH_SERVER_KEY_REF: sealedFlagsmithKeyRef(generated.secrets.flagsmith_server_key_ref),
 		FLAGSMITH_TIMEOUT_MS: "1500",
 		OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-agent:4318",
 		OTEL_SERVICE_NAME: "envsync-api",

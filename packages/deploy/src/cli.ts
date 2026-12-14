@@ -225,6 +225,8 @@ interface DeployGeneratedState {
 		minikms_session_signing_key: string;
 		minikms_db_password: string;
 		saml_session_secret: string;
+		flagsmith_db_password: string;
+		flagsmith_server_key_ref: string;
 		protected_secrets?: ProtectedSecretRef[];
 	};
 	bootstrap: {
@@ -1812,6 +1814,8 @@ function emptyGeneratedState(): DeployGeneratedState {
 			minikms_session_signing_key: "",
 			minikms_db_password: "",
 			saml_session_secret: "",
+			flagsmith_db_password: "",
+			flagsmith_server_key_ref: "",
 		},
 		bootstrap: {
 			completed_at: "",
@@ -1856,6 +1860,10 @@ function normalizeGeneratedState(raw?: Partial<DeployGeneratedState>): DeployGen
 				raw?.secrets?.minikms_session_signing_key ?? defaults.secrets.minikms_session_signing_key,
 			minikms_db_password: raw?.secrets?.minikms_db_password ?? defaults.secrets.minikms_db_password,
 			saml_session_secret: raw?.secrets?.saml_session_secret ?? defaults.secrets.saml_session_secret,
+			...renderHelpers.flagsmithGeneratedSecretFields({
+				storedPassword: raw?.secrets?.flagsmith_db_password,
+				storedKeyRef: raw?.secrets?.flagsmith_server_key_ref,
+			}),
 			protected_secrets: normalizeProtectedSecretRefs(raw?.secrets?.protected_secrets),
 		},
 		bootstrap: {
@@ -1916,6 +1924,12 @@ function mergeGeneratedState(env: RuntimeEnv, generated?: Partial<DeployGenerate
 				env.MINIKMS_SESSION_SIGNING_KEY ?? normalized.secrets.minikms_session_signing_key,
 			minikms_db_password: env.MINIKMS_DB_PASSWORD ?? normalized.secrets.minikms_db_password,
 			saml_session_secret: env.SAML_SESSION_SECRET ?? normalized.secrets.saml_session_secret,
+			...renderHelpers.flagsmithGeneratedSecretFields({
+				storedPassword: normalized.secrets.flagsmith_db_password,
+				storedKeyRef: normalized.secrets.flagsmith_server_key_ref,
+				envPassword: env.FLAGSMITH_DB_PASSWORD,
+				envKeyRef: env.FLAGSMITH_SERVER_KEY_REF,
+			}),
 		},
 		bootstrap: normalized.bootstrap,
 	});
@@ -1963,6 +1977,10 @@ function loadState() {
 }
 
 function ensureGeneratedRuntimeState(config: DeployConfig, generated: DeployGeneratedState) {
+	const flagsmithSecrets = renderHelpers.flagsmithGeneratedSecretFields({
+		storedPassword: generated.secrets.flagsmith_db_password,
+		storedKeyRef: generated.secrets.flagsmith_server_key_ref,
+	});
 	return normalizeGeneratedState({
 		openfga: generated.openfga,
 		deployment: generated.deployment,
@@ -1985,6 +2003,8 @@ function ensureGeneratedRuntimeState(config: DeployConfig, generated: DeployGene
 				generated.secrets.minikms_session_signing_key || generateMinikmsSessionSigningKey(),
 			minikms_db_password: generated.secrets.minikms_db_password || randomSecret(),
 			saml_session_secret: generated.secrets.saml_session_secret || randomBytes(32).toString("hex"),
+			flagsmith_db_password: flagsmithSecrets.flagsmith_db_password || randomSecret(),
+			flagsmith_server_key_ref: flagsmithSecrets.flagsmith_server_key_ref,
 		},
 		bootstrap: generated.bootstrap,
 	});
@@ -2211,7 +2231,7 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 	const generatedEnv = renderHelpers.buildRuntimeEnv(config, generated, { setupToken });
 	const merged = renderHelpers.mergeRuntimeEnvLocalFirst(generatedEnv, existingEnv);
 	const protectedEnvKeys = new Set<string>(PROTECTED_ENV_KEYS);
-	const runtimeEnv = omitProtectedEnv(merged.env);
+	const runtimeEnv = renderHelpers.reconcileFlagsmithServerKeyRef(generatedEnv, omitProtectedEnv(merged.env));
 	for (const key of merged.forced) {
 		if (protectedEnvKeys.has(key)) continue;
 		logInfo(`Applying generated ${key} (overriding ${DEPLOY_ENV})`);
