@@ -1,4 +1,5 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import type { Context } from "hono";
 
 import {
 	DiscoveryConfigError,
@@ -10,6 +11,7 @@ import {
 	mcpPublicOrigin,
 	normalizeIssuer,
 	normalizeResourcePath,
+	tokenVaultScopeDenied,
 	type McpDiscoveryConfig,
 } from "@/services/mcp/oauth-discovery";
 import { MCP_OAUTH_SCOPES } from "@/services/mcp/mcp-scopes";
@@ -63,6 +65,28 @@ function stubFetch(responder: () => Response): { calls: FetchCall[]; impl: typeo
 		return responder();
 	}) as unknown as typeof fetch;
 	return { calls, impl };
+}
+
+type CapturedResponse = {
+	headers: Record<string, string>;
+	body?: unknown;
+	status?: number;
+};
+
+function fakeContext(path: string): { c: Context; result: CapturedResponse } {
+	const result: CapturedResponse = { headers: {} };
+	const c = {
+		req: { path },
+		header: (name: string, value: string) => {
+			result.headers[name] = value;
+		},
+		json: (body: unknown, status?: number) => {
+			result.body = body;
+			result.status = status;
+			return new Response(JSON.stringify(body), { status: status ?? 200 });
+		},
+	};
+	return { c: c as unknown as Context, result };
 }
 
 describe("mcp oauth discovery fail-closed edges", () => {
@@ -237,5 +261,22 @@ describe("mcp oauth discovery fail-closed edges", () => {
 		expect(document.token_endpoint).toBe("https://issuer.example.test/oauth/token");
 		expect(document.registration_endpoint).toBeUndefined();
 		expect(JSON.stringify(document)).not.toContain("evil.example.test");
+	});
+
+	test("config errors leave the 401 and 403 challenges fail-closed", async () => {
+		config.MCP_PUBLIC_BASE_URL = "https://user:pass@api.example.test";
+
+		const mcp = await testRequest("/api/mcp", {
+			method: "POST",
+			body: { jsonrpc: "2.0", id: 1, method: "initialize" },
+		});
+		expect(mcp.status).toBe(401);
+		expect(mcp.headers.get("WWW-Authenticate") ?? "").not.toContain("resource_metadata");
+
+		const { c, result } = fakeContext("/api/mcp");
+		tokenVaultScopeDenied(c, "mcp");
+		expect(result.status).toBe(403);
+		expect((result.body as { code?: string }).code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
+		expect(result.headers["WWW-Authenticate"] ?? "").not.toContain("resource_metadata");
 	});
 });
