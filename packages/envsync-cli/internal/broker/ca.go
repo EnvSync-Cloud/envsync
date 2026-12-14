@@ -57,13 +57,11 @@ func (a *Authority) PEM() []byte {
 // trusting public sites and additionally trusts the broker's MITM cert; a
 // broker-CA-only file would break every public TLS connection.
 func MergeCABundle(system, brokerPEM []byte) []byte {
-	out := make([]byte, 0, len(system)+len(brokerPEM)+1)
-	out = append(out, system...)
+	out := append([]byte(nil), system...)
 	if len(out) > 0 && out[len(out)-1] != '\n' {
 		out = append(out, '\n')
 	}
-	out = append(out, brokerPEM...)
-	return out
+	return append(out, brokerPEM...)
 }
 
 // systemBundlePEM returns the platform's CA bundle file. SSL_CERT_FILE names
