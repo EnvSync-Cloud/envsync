@@ -18,6 +18,10 @@ func PullCommand(handler *handlers.SyncHandler) *cli.Command {
 				Usage:       "Path to the configuration file",
 				Value:       "envsyncrc.toml",
 			},
+			&cli.StringFlag{
+				Name:  "env",
+				Usage: "Environment name to pull instead of the one in the configuration file",
+			},
 		},
 	}
 }
@@ -34,6 +38,10 @@ func PushCommand(handler *handlers.SyncHandler) *cli.Command {
 				Required:    false,
 				Usage:       "Path to the configuration file",
 				Value:       "envsyncrc.toml",
+			},
+			&cli.StringFlag{
+				Name:  "env",
+				Usage: "Environment name to push instead of the one in the configuration file",
 			},
 		},
 	}
