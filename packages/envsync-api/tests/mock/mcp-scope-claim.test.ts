@@ -39,7 +39,17 @@ describe("mcp scope claim parser", () => {
 		expect(readScopeClaim("mcp:bad/scope")).toEqual({ ok: false, reason: "malformed" });
 		expect(readScopeClaim("not-a-real-scope")).toEqual({ ok: false, reason: "unknown" });
 		expect(readScopeClaim("mcp:bogus.read")).toEqual({ ok: false, reason: "unknown" });
+		expect(readScopeClaim("mcp:projects.read mcp:bogus.read")).toEqual({ ok: false, reason: "unknown" });
+		expect(readScopeClaim(["mcp:projects.read", "mcp:bogus.read"])).toEqual({
+			ok: false,
+			reason: "unknown",
+		});
+		expect(readScopeClaim(["openid", "not-a-real-scope"])).toEqual({ ok: false, reason: "unknown" });
 		expect(readScopeClaim("openid scope_consent mcp:projects.read")).toEqual({
+			ok: true,
+			scopes: ["openid", "mcp:projects.read"],
+		});
+		expect(readScopeClaim(["openid", "scope_consent", "mcp:projects.read"])).toEqual({
 			ok: true,
 			scopes: ["openid", "mcp:projects.read"],
 		});
@@ -50,7 +60,9 @@ describe("mcp scope claim parser", () => {
 		expect(tokenHasMcpScope(["profile"])).toBe(false);
 		expect(tokenHasMcpScope(["email"])).toBe(false);
 		expect(tokenHasMcpScope(["openid", "profile", "email", "token_vault"])).toBe(false);
+		expect(tokenHasMcpScope(["step_up"])).toBe(false);
 		expect(tokenHasMcpScope([])).toBe(false);
+		expect(tokenHasMcpScope(["step_up", "mcp:secrets.read"])).toBe(true);
 		expect(tokenHasMcpScope(["mcp:access.read"])).toBe(true);
 		expect(tokenHasMcpScope(["openid", "mcp:guide.read"])).toBe(true);
 		for (const scope of MCP_OAUTH_SCOPES) {
