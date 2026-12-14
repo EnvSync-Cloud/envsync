@@ -19,8 +19,7 @@ func DefaultStore() CredStore {
 }
 
 func (s *KeychainStore) Put(account, secret string) error {
-	cmd := exec.Command("security", "add-generic-password", "-U", "-s", s.service, "-a", account, "-w", secret)
-	return cmd.Run()
+	return keychainPutCommand(s.service, account, secret).Run()
 }
 
 func (s *KeychainStore) Get(account string) (string, bool, error) {
