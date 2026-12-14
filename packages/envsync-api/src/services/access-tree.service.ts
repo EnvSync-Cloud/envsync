@@ -1,4 +1,4 @@
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { assertSafeProviderUrl, safeProviderFetch } from "@/helpers/provider-url";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
@@ -101,8 +101,14 @@ async function assertManagerRole(caller: TokenVaultCaller) {
 	}
 }
 
-function pkceChallenge(verifier: string) {
-	return createHash("sha256").update(verifier).digest("base64url");
+/**
+ * PKCE code_challenge = BASE64URL(SHA256(code_verifier)) exactly as RFC 7636
+ * requires: a slow KDF here would break the exchange. The digest is the same
+ * WebCrypto SHA-256 the DPoP `ath` claim uses.
+ */
+async function pkceChallenge(verifier: string) {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+	return Buffer.from(digest).toString("base64url");
 }
 
 /**
@@ -435,7 +441,7 @@ export class AccessTreeService {
 		if (row.oauth_client_id) url.searchParams.set("client_id", row.oauth_client_id);
 		url.searchParams.set("state", pending.id);
 		if (row.oauth_scopes) url.searchParams.set("scope", row.oauth_scopes);
-		url.searchParams.set("code_challenge", pkceChallenge(pending.code_verifier));
+		url.searchParams.set("code_challenge", await pkceChallenge(pending.code_verifier));
 		url.searchParams.set("code_challenge_method", "S256");
 		return { integration_id: row.id, status: "pending_auth" as const, authorize_url: url.toString(), state: pending.id };
 	}

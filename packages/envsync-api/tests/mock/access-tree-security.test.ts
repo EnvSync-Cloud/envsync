@@ -1,4 +1,4 @@
-import { createHash, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { beforeAll, describe, expect, mock, test } from "bun:test";
 import {
@@ -670,7 +670,8 @@ describe.serial("access-tree security fixtures", () => {
 				if (!verifier || secret !== CLIENT_SECRET) {
 					return new Response(JSON.stringify({ error: "missing verifier or secret" }), { status: 400 });
 				}
-				if (createHash("sha256").update(verifier).digest("base64url") !== challenge) {
+				const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+				if (Buffer.from(digest).toString("base64url") !== challenge) {
 					return new Response(JSON.stringify({ error: "verifier does not match the challenge" }), { status: 400 });
 				}
 				return new Response(JSON.stringify({ access_token: "pkce-token" }), { status: 200 });
