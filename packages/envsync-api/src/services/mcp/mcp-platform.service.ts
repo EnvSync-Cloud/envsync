@@ -132,28 +132,40 @@ async function currentKeys(kind: ChangeKind, orgId: string, appId: string, envTy
 	return rows.map(row => row.key);
 }
 
+const OWNER_REQUIRED: LinkedMember = {
+	ok: false,
+	status: 403,
+	error: "This call has no explicit owner",
+	code: "MCP_OWNER_REQUIRED",
+};
+
+/**
+ * The member a write may attribute. An explicit owner is an active member
+ * bound to the token subject. A registered agent client is a service identity,
+ * not a member, and is never replaced with the earliest org user.
+ */
 async function actingMember(agent: AgentRecord): Promise<LinkedMember> {
-	// Atrium calls must match the token subject. Agent tokens have no subject,
-	// so they use the earliest active organization member. Neither path falls
-	// through to a different user, and a missing member is refused.
 	if (agent.atrium) return linkedMember(agent);
+	return OWNER_REQUIRED;
+}
+
+/** Active or pending agent client row. Revoked clients are not an identity. */
+async function registeredService(agent: AgentRecord): Promise<boolean> {
+	if (!agent.id || agent.id.startsWith("atrium:")) return false;
 	const db = await DB.getInstance();
-	const user = await db
-		.selectFrom("users")
+	const row = await db
+		.selectFrom("mcp_agent_client")
 		.select("id")
+		.where("id", "=", agent.id)
 		.where("org_id", "=", agent.org_id)
-		.where("is_active", "=", true)
-		.orderBy("created_at", "asc")
+		.where("approval_status", "!=", "revoked")
 		.executeTakeFirst();
-	if (!user) {
-		return {
-			ok: false,
-			status: 403,
-			error: "This call is not tied to an organization member",
-			code: "MCP_MEMBER_REQUIRED",
-		};
-	}
-	return { ok: true, userId: user.id };
+	return Boolean(row);
+}
+
+/** Same rule as {@link actingMember}, for the tool boundary. */
+export async function explicitOwner(agent: AgentRecord): Promise<LinkedMember> {
+	return actingMember(agent);
 }
 
 export async function readProductEntries(
@@ -167,7 +179,14 @@ export async function readProductEntries(
 	const names = await namesFor(agent.org_id, appId, envTypeId);
 	if (!names) return { missingProject: true as const };
 	const member = await actingMember(agent);
-	if (!member.ok) return { refused: true as const, error: member.error, code: member.code };
+	if (!member.ok) {
+		// A registered agent may list its own catalog. It does not open the
+		// vault as some other member.
+		if (await registeredService(agent)) {
+			return { missingProject: false as const, entries: [] as ReturnType<typeof entryView>[] };
+		}
+		return { refused: true as const, error: member.error, code: member.code };
+	}
 	const keys = key ? [key] : await currentKeys(kind, agent.org_id, appId, envTypeId);
 	if (keys.length === 0) return { missingProject: false as const, entries: [] as ReturnType<typeof entryView>[] };
 	const entries = [];

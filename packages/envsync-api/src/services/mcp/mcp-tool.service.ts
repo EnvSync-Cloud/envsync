@@ -6,6 +6,7 @@ import {
 	createProject,
 	deleteEnvironment,
 	deleteProject,
+	explicitOwner,
 	openModifyRequest,
 	platformError,
 	readProductEntries,
@@ -400,6 +401,8 @@ export async function callMcpTool(
 			if (name === "delete_environment") {
 				return { status: 200, body: publishMcpResult(await deleteEnvironment(agent.org_id, textArg(args, "env_type_id"))) };
 			}
+			const owner = await explicitOwner(agent);
+			if (!owner.ok) return { status: owner.status, body: { error: owner.error, code: owner.code } };
 			const authorResult = await authorForWrite(agent);
 			if (!authorResult.ok) return { status: authorResult.status, body: { error: authorResult.error, code: authorResult.code } };
 			const opened = await openModifyRequest(agent, {
