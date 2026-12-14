@@ -296,7 +296,7 @@ test("provider failure redacts credentials", async () => {
 	googleFetch.mockRestore();
 
 	const azureFetch = stubFetch((url, init) => {
-		if (url.includes("login.microsoftonline.com")) return json({ access_token: ACCESS_TOKEN });
+		if (new URL(url).host === "login.microsoftonline.com") return json({ access_token: ACCESS_TOKEN });
 		if (init.method === "PUT") return json({ message: "Insufficient privileges" }, 403);
 		return json({});
 	});
@@ -522,7 +522,7 @@ const providerCases: ProviderCase[] = [
 		provider: "azure-key-vault",
 		auth: { tenant_id: "fixture-tenant", client_id: "fixture-client", client_secret: CLIENT_SECRET },
 		target: "https://fixture-vault.vault.azure.net",
-		respond: (url) => (url.includes("login.microsoftonline.com") ? json({ access_token: ACCESS_TOKEN }) : json({})),
+		respond: (url) => (new URL(url).host === "login.microsoftonline.com" ? json({ access_token: ACCESS_TOKEN }) : json({})),
 		calls: [
 			["POST", "https://login.microsoftonline.com/fixture-tenant/oauth2/v2.0/token"],
 			["PUT", "https://fixture-vault.vault.azure.net/secrets/app_url?api-version=7.4"],
@@ -540,7 +540,7 @@ const providerCases: ProviderCase[] = [
 			resource_group: "rg-1",
 		},
 		target: "app-1",
-		respond: (url) => (url.includes("login.microsoftonline.com") ? json({ access_token: ACCESS_TOKEN }) : json({})),
+		respond: (url) => (new URL(url).host === "login.microsoftonline.com" ? json({ access_token: ACCESS_TOKEN }) : json({})),
 		calls: [
 			["POST", "https://login.microsoftonline.com/fixture-tenant/oauth2/v2.0/token"],
 			["PUT", "https://management.azure.com/subscriptions/sub-1/resourceGroups/rg-1/providers/Microsoft.Web/sites/app-1/config/appsettings?api-version=2024-04-01"],
