@@ -136,7 +136,8 @@ if (!isE2E) {
 			DATABASE_PORT: process.env.DATABASE_PORT ?? "5432",
 			DATABASE_USER: process.env.DATABASE_USER ?? "postgres",
 			DATABASE_PASSWORD: process.env.DATABASE_PASSWORD ?? "postgres",
-			DATABASE_NAME: "envsync_test",
+			// Overridable so concurrent test runs do not share (and truncate) one database.
+			DATABASE_NAME: process.env.DATABASE_NAME ?? "envsync_test",
 			// S3
 			S3_BUCKET: "test-bucket",
 			S3_REGION: "us-east-1",
