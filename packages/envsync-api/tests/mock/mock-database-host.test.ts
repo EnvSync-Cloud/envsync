@@ -22,6 +22,8 @@ test("allows loopback and a docker service name", () => {
 		"[::1]",
 		"postgres",
 		"db_test",
+		"db1",
+		"postgres1",
 	]) {
 		expect(() => assertLocalMockDatabaseHost(host)).not.toThrow();
 	}
@@ -40,6 +42,11 @@ test("refuses remote hosts and does not log the host value", () => {
 		"",
 		"   ",
 		"127.0.0.1:5432",
+		"134744072",
+		"0x7f000001",
+		"0X7F000001",
+		"2130706433",
+		"017700000001",
 	];
 
 	for (const host of cases) {
