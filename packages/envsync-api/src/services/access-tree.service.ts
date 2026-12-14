@@ -161,25 +161,66 @@ async function writeSecret(caller: TokenVaultCaller, key: string, payload: Store
 	);
 }
 
-async function readSecret(caller: TokenVaultCaller, key: string): Promise<StoredSecret | null> {
+async function readStoredSecret(caller: TokenVaultCaller, key: string): Promise<StoredSecret> {
 	const kms = await KMSClient.getInstance();
 	const session = await getVaultSessionToken(caller.userId, caller.orgId, "vault:read");
+	const result = await kms.vaultRead(
+		{
+			orgId: caller.orgId,
+			scopeId: TOKEN_VAULT_SCOPE_ID,
+			entryType: ENTRY_TYPE,
+			key,
+			envTypeId: "access",
+			clientSideDecrypt: false,
+		},
+		session,
+	);
+	return JSON.parse(result.encryptedValue.toString("utf8")) as StoredSecret;
+}
+
+async function readSecret(caller: TokenVaultCaller, key: string): Promise<StoredSecret | null> {
 	try {
-		const result = await kms.vaultRead(
-			{
-				orgId: caller.orgId,
-				scopeId: TOKEN_VAULT_SCOPE_ID,
-				entryType: ENTRY_TYPE,
-				key,
-				envTypeId: "access",
-				clientSideDecrypt: false,
-			},
-			session,
-		);
-		return JSON.parse(result.encryptedValue.toString("utf8")) as StoredSecret;
+		return await readStoredSecret(caller, key);
 	} catch {
 		return null;
 	}
+}
+
+/** The OAuth client secret. A vault error or an empty value fails closed. */
+async function requireClientSecret(caller: TokenVaultCaller, key: string | null): Promise<string> {
+	if (!key) throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+	let stored: StoredSecret;
+	try {
+		stored = await readStoredSecret(caller, key);
+	} catch {
+		throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+	}
+	const secret = stored.secret ?? "";
+	if (!secret) throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+	return secret;
+}
+
+/** A consume update that matched nothing. Map the row back to the same 403 the pre-check uses. */
+async function oauthStateConsumeError(
+	stateId: string,
+	userId: string,
+	accessId: string,
+	integrationId: string,
+): Promise<ForbiddenError> {
+	const db = await DB.getInstance();
+	const again = await db
+		.selectFrom("access_tree_oauth_state")
+		.selectAll()
+		.where("id", "=", stateId)
+		.executeTakeFirst();
+	if (!again) return new ForbiddenError("The OAuth state is not valid.", "ACCESS_OAUTH_STATE_INVALID");
+	if (again.user_id !== userId || again.access_id !== accessId || again.integration_id !== integrationId) {
+		return new ForbiddenError("The OAuth state is not valid for this request.", "ACCESS_OAUTH_STATE_FORBIDDEN");
+	}
+	if (again.expires_at.getTime() <= Date.now()) {
+		return new ForbiddenError("The OAuth state has expired.", "ACCESS_OAUTH_STATE_EXPIRED");
+	}
+	return new ForbiddenError("The OAuth state was already used.", "ACCESS_OAUTH_STATE_CONSUMED");
 }
 
 function publicIntegration(row: IntegrationRow, userStatus?: string) {
@@ -481,17 +522,23 @@ export class AccessTreeService {
 		if (tree.step_up_required && !isElevated(caller)) {
 			throw new ForbiddenError("Step-up authentication is required.", "STEP_UP_REQUIRED");
 		}
+		// A missing secret must not burn the state or send a request with an empty secret.
+		const clientSecret = await requireClientSecret(caller, row.vault_key);
 		// Single use: the state is burned before any outbound request goes out.
+		const now = new Date();
 		const consumed = await db
 			.updateTable("access_tree_oauth_state")
-			.set({ consumed_at: new Date() })
+			.set({ consumed_at: now })
 			.where("id", "=", stateId)
 			.where("consumed_at", "is", null)
+			.where("user_id", "=", caller.userId)
+			.where("access_id", "=", tree.id)
+			.where("integration_id", "=", row.id)
+			.where("expires_at", ">", now)
 			.executeTakeFirst();
 		if (!consumed || Number(consumed.numUpdatedRows ?? 0n) === 0) {
-			throw new ForbiddenError("The OAuth state was already used.", "ACCESS_OAUTH_STATE_CONSUMED");
+			throw await oauthStateConsumeError(stateId, caller.userId, tree.id, row.id);
 		}
-		const clientSecret = row.vault_key ? (await readSecret(caller, row.vault_key))?.secret ?? "" : "";
 		const response = await safeProviderFetch(
 			oauthFetch,
 			row.oauth_token_url,
@@ -518,7 +565,7 @@ export class AccessTreeService {
 		}
 		const key = vaultKeyFor(row.id, caller.userId);
 		await writeSecret(caller, key, { access_token: token.access_token, refresh_token: token.refresh_token });
-		const now = new Date();
+		const recordedAt = new Date();
 		await db
 			.insertInto("token_vault_user_credential")
 			.values({
@@ -527,13 +574,13 @@ export class AccessTreeService {
 				user_id: caller.userId,
 				vault_key: key,
 				status: "active",
-				created_at: now,
-				updated_at: now,
+				created_at: recordedAt,
+				updated_at: recordedAt,
 			})
 			.onConflict(conflict => conflict.columns(["integration_id", "user_id"]).doUpdateSet({
 				vault_key: key,
 				status: "active",
-				updated_at: now,
+				updated_at: recordedAt,
 			}))
 			.execute();
 		return { integration_id: row.id, status: "active" as const };

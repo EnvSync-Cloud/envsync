@@ -11,6 +11,7 @@ import {
 } from "jose";
 
 import * as identity from "@/helpers/identity";
+import { KMSClient, type VaultReadResult } from "@/libs/kms/client";
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { setAccessOAuthFetchForTests } from "@/services/access-tree.service";
 import { config } from "@/utils/env";
@@ -904,6 +905,75 @@ describe.serial("access-tree security fixtures", () => {
 				expect(callback.status).toBe(200);
 				expect((await callback.json()).status).toBe("active");
 			} finally {
+				setAccessOAuthFetchForTests(null);
+			}
+		});
+
+		test("a vault error or an empty client secret sends no request and leaves the state unused", async () => {
+			const token = await scoped(seed.masterUser.authServiceId);
+			await addTree("SecretTree", false, token);
+			const db = await getDB();
+
+			async function pendingCallback(name: string) {
+				const added = await addOAuthIntegration("SecretTree", name, token);
+				expect(added.status).toBe(201);
+				const integrationId = (await added.json()).id as string;
+				const start = await testRequest(`/api/token_vault/access/SecretTree/oauth/${integrationId}/start`, {
+					token,
+				});
+				expect(start.status).toBe(200);
+				return { integrationId, state: (await start.json()).state as string };
+			}
+
+			const emptyPending = await pendingCallback("Empty secret");
+			const thrownPending = await pendingCallback("Thrown secret");
+			let calls = 0;
+			setAccessOAuthFetchForTests(async () => {
+				calls += 1;
+				return new Response(JSON.stringify({ access_token: "should-not-run" }), { status: 200 });
+			});
+			const emptySecret: VaultReadResult = {
+				id: "empty",
+				orgId: seed.org.id,
+				scopeId: "token-vault",
+				entryType: "integration",
+				key: "access:empty",
+				envTypeId: "access",
+				encryptedValue: Buffer.from(JSON.stringify({ secret: "" }), "utf8"),
+				keyVersionId: "kv",
+				version: 1,
+				createdAt: "0",
+				createdBy: seed.masterUser.id,
+			};
+			const kms = await KMSClient.getInstance();
+			const read = spyOn(kms, "vaultRead");
+			try {
+				read.mockResolvedValueOnce(emptySecret);
+				const empty = await testRequest(
+					`/api/token_vault/access/SecretTree/oauth/${emptyPending.integrationId}/callback`,
+					{ method: "POST", token, body: { code: "auth-code", state: emptyPending.state } },
+				);
+				expect(empty.status).toBe(422);
+				expect((await empty.json()).code).toBe("ACCESS_OAUTH_FAILED");
+
+				read.mockRejectedValueOnce(new Error("vault unavailable"));
+				const thrown = await testRequest(
+					`/api/token_vault/access/SecretTree/oauth/${thrownPending.integrationId}/callback`,
+					{ method: "POST", token, body: { code: "auth-code", state: thrownPending.state } },
+				);
+				expect(thrown.status).toBe(422);
+				expect((await thrown.json()).code).toBe("ACCESS_OAUTH_FAILED");
+				expect(calls).toBe(0);
+				for (const stateId of [emptyPending.state, thrownPending.state]) {
+					const row = await db
+						.selectFrom("access_tree_oauth_state")
+						.select(["consumed_at"])
+						.where("id", "=", stateId)
+						.executeTakeFirst();
+					expect(row?.consumed_at ?? null).toBeNull();
+				}
+			} finally {
+				read.mockRestore();
 				setAccessOAuthFetchForTests(null);
 			}
 		});
