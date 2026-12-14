@@ -316,6 +316,7 @@ app.get(
 			},
 		},
 	}),
+	requirePermission("can_manage_apps", "org"),
 	DynamicSecretController.getLeasesByEngine,
 );
 
@@ -353,6 +354,7 @@ app.get(
 			},
 		},
 	}),
+	requirePermission("can_manage_apps", "org"),
 	DynamicSecretController.getLease,
 );
 

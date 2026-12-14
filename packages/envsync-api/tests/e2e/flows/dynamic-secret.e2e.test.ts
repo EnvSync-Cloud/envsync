@@ -24,17 +24,6 @@ beforeAll(async () => {
 	await checkServiceHealth();
 	seed = await seedE2EOrg();
 
-	// Issuing, using and revoking a dynamic credential is deny-by-default:
-	// this flow's actor needs matching vault policies (V1b-AC-3).
-	for (const action of ["issue", "use", "revoke"] as const) {
-		await VaultPolicyService.createPolicy({
-			org_id: seed.org.id,
-			subject: seed.masterUser.id,
-			action,
-			resource: "*",
-		});
-	}
-
 	// Create prerequisite app
 	const appRes = await testRequest("/api/app", {
 		method: "POST",
@@ -101,6 +90,17 @@ describe("Dynamic Secret Engine E2E", () => {
 		expect(body.name).toBe("e2e-postgres-engine");
 		expect(body.enabled).toBe(true);
 		engineId = body.id;
+
+		// Issuing, using and revoking a dynamic credential is deny-by-default:
+		// this flow's actor needs vault policies on this engine (V1b-AC-3).
+		for (const action of ["issue", "use", "revoke"] as const) {
+			await VaultPolicyService.createPolicy({
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+				action,
+				resource: engineId,
+			});
+		}
 	});
 
 	test("list dynamic secret engines returns created engine", async () => {

@@ -512,9 +512,11 @@ export class DynamicSecretService {
 		return presentLease({ ...lease, credential_data });
 	};
 
-	public static getLeasesByEngine = async (engine_id: string, org_id: string) => {
+	public static getLeasesByEngine = async (engine_id: string, org_id: string, subject: string) => {
 		const db = await DB.getInstance();
 		await this.loadEngine(engine_id, org_id);
+		// Listing leases is a use of the dynamic credential: deny-by-default.
+		await VaultPolicyService.assertAllowed({ org_id, subject, action: "use", resource: engine_id });
 		const leases = await db
 			.selectFrom("dynamic_secret_leases")
 			.selectAll()
@@ -607,11 +609,13 @@ export class DynamicSecretService {
 	/**
 	 * Drop the database credential behind every lease that is past its expiry
 	 * and mark it revoked. Runs from the expiry worker with no human action.
+	 * Pass `org_id` to scope the sweep to one organization (the HTTP cleanup
+	 * endpoint); the background worker omits it and scans every org.
 	 */
-	public static expireLeases = async (now: Date = new Date()) => {
+	public static expireLeases = async (now: Date = new Date(), org_id?: string) => {
 		const db = await DB.getInstance();
 
-		const leases = await db
+		let query = db
 			.selectFrom("dynamic_secret_leases")
 			.innerJoin("dynamic_secret_engines", "dynamic_secret_engines.id", "dynamic_secret_leases.engine_id")
 			.select([
@@ -625,8 +629,11 @@ export class DynamicSecretService {
 				"dynamic_secret_engines.org_id as org_id",
 			])
 			.where("dynamic_secret_leases.expires_at", "<=", now)
-			.where("dynamic_secret_leases.revoked_at", "is", null)
-			.execute();
+			.where("dynamic_secret_leases.revoked_at", "is", null);
+		if (org_id) {
+			query = query.where("dynamic_secret_engines.org_id", "=", org_id);
+		}
+		const leases = await query.execute();
 
 		const expired: {
 			id: string;
@@ -674,13 +681,15 @@ export class DynamicSecretService {
 	};
 
 	/**
-	 * Clean up expired leases. Intended for periodic background execution.
+	 * Clean up expired leases. Pass `org_id` to count and revoke only one
+	 * organization's leases (the HTTP cleanup endpoint); omit it for periodic
+	 * background execution across every org.
 	 */
-	public static cleanupExpiredLeases = async () => {
-		const { cleaned } = await this.expireLeases();
+	public static cleanupExpiredLeases = async (org_id?: string) => {
+		const { cleaned } = await this.expireLeases(new Date(), org_id);
 
 		infoLogs(
-			`Cleaned up ${cleaned} expired leases`,
+			`Cleaned up ${cleaned} expired leases${org_id ? ` for org ${org_id}` : ""}`,
 			LogTypes.LOGS,
 			"DynamicSecretService",
 		);

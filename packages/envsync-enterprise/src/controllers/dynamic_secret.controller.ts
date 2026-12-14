@@ -129,9 +129,10 @@ export class DynamicSecretController {
 	public static readonly getLeasesByEngine = async (c: Context) => {
 		await assertEntitled("dynamic_secrets");
 		const org_id = c.get("org_id");
+		const user_id = c.get("user_id");
 		const engine_id = c.req.param("id");
 
-		const leases = await DynamicSecretService.getLeasesByEngine(engine_id, org_id);
+		const leases = await DynamicSecretService.getLeasesByEngine(engine_id, org_id, user_id);
 		return c.json(leases);
 	};
 
@@ -150,7 +151,9 @@ export class DynamicSecretController {
 		await assertEntitled("dynamic_secrets");
 		const org_id = c.get("org_id");
 
-		const result = await DynamicSecretService.cleanupExpiredLeases();
+		// The caller only ever sees their own org's count; the expiry worker
+		// still sweeps every org on its own.
+		const result = await DynamicSecretService.cleanupExpiredLeases(org_id);
 		return c.json(result);
 	};
 

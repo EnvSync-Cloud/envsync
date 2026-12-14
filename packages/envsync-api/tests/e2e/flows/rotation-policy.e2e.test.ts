@@ -24,15 +24,6 @@ beforeAll(async () => {
 	await checkServiceHealth();
 	seed = await seedE2EOrg();
 
-	// Rotating a secret is deny-by-default: this flow's actor needs a matching
-	// vault policy (V1b-AC-3).
-	await VaultPolicyService.createPolicy({
-		org_id: seed.org.id,
-		subject: seed.masterUser.id,
-		action: "rotate",
-		resource: "*",
-	});
-
 	// Create prerequisite app
 	const appRes = await testRequest("/api/app", {
 		method: "POST",
@@ -117,6 +108,15 @@ describe("Rotation Policy E2E", () => {
 		expect(body.dual_window_minutes).toBe(120);
 		expect(body.enabled).toBe(true);
 		policyId = body.id;
+
+		// Rotating a secret is deny-by-default: this flow's actor needs a vault
+		// policy on this rotation policy (V1b-AC-3).
+		await VaultPolicyService.createPolicy({
+			org_id: seed.org.id,
+			subject: seed.masterUser.id,
+			action: "rotate",
+			resource: policyId,
+		});
 	});
 
 	test("list rotation policies returns created policy", async () => {

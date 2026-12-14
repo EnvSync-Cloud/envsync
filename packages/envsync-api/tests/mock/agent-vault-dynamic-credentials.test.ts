@@ -12,13 +12,20 @@ import {
 import { getRotationEngine } from "envsync-enterprise/services/rotation-engines/index.ts";
 import { RotationSchedulerWorker } from "envsync-enterprise/services/rotation-scheduler.worker.ts";
 import { RotationService } from "envsync-enterprise/services/rotation.service.ts";
-import { VaultPolicyService } from "envsync-enterprise/services/vault-policy.service.ts";
+import {
+	VaultPolicyService,
+	type VaultPolicyAction,
+} from "envsync-enterprise/services/vault-policy.service.ts";
+
+import { AuditLogService } from "envsync-api/ports/services";
 
 import { generateKeyPair } from "@/helpers/key-store";
 import { invalidateCache } from "@/helpers/cache";
 import { CacheKeys } from "@/helpers/cache-keys";
 
 import { cleanupDB, getDB, seedApp, seedEnvType, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
+import { setupUserOrgTuples } from "../helpers/fga";
+import { testRequest } from "../helpers/request";
 
 const ENGINE_PASSWORD = "dev157-superuser-password-plaintext";
 const LEASE_PASSWORD = "dev157-lease-password-plaintext";
@@ -88,13 +95,21 @@ function engineConfig(password: string) {
 	};
 }
 
-async function allowAllActions() {
-	for (const action of ["issue", "use", "revoke", "rotate", "inject"] as const) {
+/**
+ * Deny-by-default: grant the given actions on one concrete resource.
+ * Wildcard rows match nothing, so every fixture is per-resource.
+ */
+async function allowActions(
+	resource: string,
+	actions: readonly VaultPolicyAction[] = ["issue", "use", "revoke"],
+	subject: string = seed.masterUser.id,
+) {
+	for (const action of actions) {
 		await VaultPolicyService.createPolicy({
 			org_id: seed.org.id,
-			subject: seed.masterUser.id,
+			subject,
 			action,
-			resource: "*",
+			resource,
 		});
 	}
 }
@@ -104,15 +119,19 @@ async function auditRows() {
 	return db.selectFrom("audit_log").selectAll().where("org_id", "=", seed.org.id).execute();
 }
 
-async function createTestEngine() {
+async function createTestEngine(options?: { grantPolicies?: boolean; name?: string }) {
 	const app = await seedApp(seed.org.id);
 	const envType = await seedEnvType(seed.org.id, app.id);
 	const engine = await DynamicSecretService.createEngine({
 		org_id: seed.org.id,
 		engine_type: "postgres",
-		name: "primary",
+		name: options?.name ?? "primary",
 		config: engineConfig(ENGINE_PASSWORD),
 	});
+	// Deny-by-default: the test actor gets allow policies on this engine only.
+	if (options?.grantPolicies !== false) {
+		await allowActions(engine.id);
+	}
 	return { app, envType, engine };
 }
 
@@ -132,7 +151,6 @@ async function createTestLease(overrides?: { ttl_seconds?: number }) {
 
 describe("agent vault: dynamic credential issue", () => {
 	test("issues a lease with the default 15 minute TTL and returns the credential only once", async () => {
-		await allowAllActions();
 		const { engine, lease } = await createTestLease();
 
 		const ttl = (new Date(lease.expires_at).getTime() - Date.now()) / 1000;
@@ -157,7 +175,6 @@ describe("agent vault: dynamic credential issue", () => {
 	});
 
 	test("rejects a TTL above the policy maximum instead of clamping it", async () => {
-		await allowAllActions();
 		const { app, envType, engine } = await createTestEngine();
 		expect(MAX_TTL_SECONDS).toBe(3600);
 
@@ -181,7 +198,7 @@ describe("agent vault: dynamic credential issue", () => {
 	});
 
 	test("deny by default: no policy is 403, one allow policy lets the call through", async () => {
-		const { app, envType, engine } = await createTestEngine();
+		const { app, envType, engine } = await createTestEngine({ grantPolicies: false });
 
 		let denied: unknown;
 		try {
@@ -235,7 +252,6 @@ describe("agent vault: dynamic credential issue", () => {
 	});
 
 	test("issue, use and revoke each write one audit row and no row holds a credential", async () => {
-		await allowAllActions();
 		const { lease } = await createTestLease();
 		await DynamicSecretService.getLease(lease.id, seed.org.id, seed.masterUser.id);
 		await DynamicSecretService.revokeLease(lease.id, seed.org.id, seed.masterUser.id);
@@ -262,7 +278,6 @@ describe("agent vault: dynamic credential issue", () => {
 	});
 
 	test("refuses to attach a lease to another organization's application", async () => {
-		await allowAllActions();
 		const { engine } = await createTestEngine();
 		const other = await seedOrg({ orgSlug: `other-${crypto.randomUUID().slice(0, 8)}` });
 		const app = await seedApp(other.org.id);
@@ -285,7 +300,6 @@ describe("agent vault: dynamic credential issue", () => {
 	});
 
 	test("refuses to attach a lease to an environment from another application", async () => {
-		await allowAllActions();
 		const { app, engine } = await createTestEngine();
 		const otherApp = await seedApp(seed.org.id);
 		const otherEnv = await seedEnvType(seed.org.id, otherApp.id);
@@ -309,7 +323,6 @@ describe("agent vault: dynamic credential issue", () => {
 
 describe("agent vault: lease expiry and revocation", () => {
 	test("the expiry worker drops the database credential with no cleanup call", async () => {
-		await allowAllActions();
 		const { lease } = await createTestLease();
 		const db = await getDB();
 		const expiresAt = new Date(Date.now() - 1_000);
@@ -339,7 +352,6 @@ describe("agent vault: lease expiry and revocation", () => {
 	});
 
 	test("manual revoke drops the credential immediately", async () => {
-		await allowAllActions();
 		const { lease } = await createTestLease();
 		seenRevoke = null;
 
@@ -348,7 +360,6 @@ describe("agent vault: lease expiry and revocation", () => {
 	});
 
 	test("a failed revoke leaves the lease active and writes no success audit", async () => {
-		await allowAllActions();
 		const { lease } = await createTestLease();
 		PostgresEngine.prototype.revokeCredentials = async () => {
 			throw new Error("database unavailable");
@@ -370,7 +381,6 @@ describe("agent vault: lease expiry and revocation", () => {
 	});
 
 	test("a failed expiry drop leaves the lease active and writes no expiry audit", async () => {
-		await allowAllActions();
 		const { lease } = await createTestLease();
 		const db = await getDB();
 		await db
@@ -416,11 +426,12 @@ describe("agent vault: rotation with versions", () => {
 				admin_password: ADMIN_PASSWORD,
 			},
 		});
+		// Deny-by-default: manual rotation needs a policy on this policy id.
+		await allowActions(policy.id, ["rotate"]);
 		return { app, envType, policy };
 	}
 
 	test("a step schedule like 0 */6 * * * computes a valid next run time", async () => {
-		await allowAllActions();
 		const { policy } = await createRotationPolicy("0 */6 * * *");
 
 		const next = new Date(policy.next_rotation_at);
@@ -431,7 +442,6 @@ describe("agent vault: rotation with versions", () => {
 	});
 
 	test("keeps the connection config sealed in miniKMS and opens it for the engine", async () => {
-		await allowAllActions();
 		const { app, policy } = await createRotationPolicy();
 
 		const db = await getDB();
@@ -458,7 +468,6 @@ describe("agent vault: rotation with versions", () => {
 	});
 
 	test("manual rotation adds exactly one version per rotation and the list never shows a value", async () => {
-		await allowAllActions();
 		const { policy } = await createRotationPolicy();
 
 		let versions = await RotationService.getVersions(policy.id, seed.org.id);
@@ -483,7 +492,6 @@ describe("agent vault: rotation with versions", () => {
 	});
 
 	test("the scheduler runs a due policy on its own and the dual window ends by revoking the old version", async () => {
-		await allowAllActions();
 		const { policy } = await createRotationPolicy();
 		const db = await getDB();
 
@@ -528,7 +536,6 @@ describe("agent vault: rotation with versions", () => {
 	});
 
 	test("a null next_rotation_at is not due and does not mint a credential", async () => {
-		await allowAllActions();
 		const { policy } = await createRotationPolicy();
 		const db = await getDB();
 		await db
@@ -544,7 +551,6 @@ describe("agent vault: rotation with versions", () => {
 	});
 
 	test("a protected environment is not rotated and does not mint a credential", async () => {
-		await allowAllActions();
 		const { policy } = await createRotationPolicy("0 2 * * *", { isProtected: true });
 		const db = await getDB();
 		await db
@@ -561,7 +567,6 @@ describe("agent vault: rotation with versions", () => {
 	});
 
 	test("a failed secret write drops the credential that rotation just minted", async () => {
-		await allowAllActions();
 		const { app, policy } = await createRotationPolicy();
 		const db = await getDB();
 		await db.updateTable("app").set({ public_key: "not-a-key" }).where("id", "=", app.id).execute();
@@ -600,5 +605,355 @@ describe("agent vault: rotation with versions", () => {
 		const rows = await (await getDB()).selectFrom("rotation_policies").select("id").execute();
 		expect(rows).toHaveLength(0);
 		expect(seenRotationConfig).toBeNull();
+	});
+});
+
+describe("agent vault: vault policy wildcards fail closed", () => {
+	test("vault policy star does not match", async () => {
+		const { app, envType, engine } = await createTestEngine({ grantPolicies: false });
+
+		// Creating a subject or resource "*" is refused with 422.
+		await expect(
+			VaultPolicyService.createPolicy({
+				org_id: seed.org.id,
+				subject: "*",
+				action: "issue",
+				resource: engine.id,
+			}),
+		).rejects.toMatchObject({ statusCode: 422 });
+		await expect(
+			VaultPolicyService.createPolicy({
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+				action: "issue",
+				resource: "*",
+			}),
+		).rejects.toMatchObject({ statusCode: 422 });
+
+		// The same 422 on create over HTTP.
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+			have_api_access: true,
+		});
+		const created = await testRequest("/api/dynamic_secret/policies", {
+			method: "POST",
+			surface: "management",
+			token: seed.masterUser.token,
+			body: { subject: "*", action: "issue", resource: engine.id },
+		});
+		expect(created.status).toBe(422);
+
+		// A stored "*" (planted before the rule existed) allows nothing.
+		const db = await getDB();
+		const wild = "*" as unknown as VaultPolicyAction;
+		await db
+			.insertInto("vault_access_policies")
+			.values([
+				{
+					id: crypto.randomUUID(),
+					org_id: seed.org.id,
+					subject: "*",
+					action: "issue" as VaultPolicyAction,
+					resource: engine.id,
+					effect: "allow",
+					created_at: new Date(),
+					updated_at: new Date(),
+				},
+				{
+					id: crypto.randomUUID(),
+					org_id: seed.org.id,
+					subject: seed.masterUser.id,
+					action: wild,
+					resource: engine.id,
+					effect: "allow",
+					created_at: new Date(),
+					updated_at: new Date(),
+				},
+				{
+					id: crypto.randomUUID(),
+					org_id: seed.org.id,
+					subject: seed.masterUser.id,
+					action: "issue" as VaultPolicyAction,
+					resource: "*",
+					effect: "allow",
+					created_at: new Date(),
+					updated_at: new Date(),
+				},
+			])
+			.execute();
+
+		await expect(
+			DynamicSecretService.createLease({
+				engine_id: engine.id,
+				app_id: app.id,
+				env_type_id: envType.id,
+				variable_key: "DATABASE_URL",
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+			}),
+		).rejects.toMatchObject({ statusCode: 403, code: "POLICY_DENIED" });
+		expect(seenGenerate).toBeNull();
+	});
+});
+
+describe("agent vault: denial audit reasons", () => {
+	function denialReason(row: { details: unknown }) {
+		return (JSON.parse(String(row.details)) as { reason?: string }).reason;
+	}
+
+	test("explicit deny is audited as explicit_deny", async () => {
+		const { app, envType, engine } = await createTestEngine({ grantPolicies: false });
+
+		// An explicit deny wins over a matching allow.
+		await VaultPolicyService.createPolicy({
+			org_id: seed.org.id,
+			subject: seed.masterUser.id,
+			action: "issue",
+			resource: engine.id,
+			effect: "deny",
+		});
+		await VaultPolicyService.createPolicy({
+			org_id: seed.org.id,
+			subject: seed.masterUser.id,
+			action: "issue",
+			resource: engine.id,
+			effect: "allow",
+		});
+
+		await expect(
+			DynamicSecretService.createLease({
+				engine_id: engine.id,
+				app_id: app.id,
+				env_type_id: envType.id,
+				variable_key: "DATABASE_URL",
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+			}),
+		).rejects.toMatchObject({ statusCode: 403, code: "POLICY_DENIED" });
+		expect(seenGenerate).toBeNull();
+
+		const denials = (await auditRows()).filter(row => row.action === "dynamic_secret_access_denied");
+		expect(denials.map(denialReason)).toEqual(["explicit_deny"]);
+
+		// A missing row stays no_matching_policy.
+		const { app: otherApp, envType: otherEnv, engine: otherEngine } = await createTestEngine({
+			grantPolicies: false,
+			name: "secondary",
+		});
+		await expect(
+			DynamicSecretService.createLease({
+				engine_id: otherEngine.id,
+				app_id: otherApp.id,
+				env_type_id: otherEnv.id,
+				variable_key: "DATABASE_URL",
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+			}),
+		).rejects.toMatchObject({ statusCode: 403, code: "POLICY_DENIED" });
+		const reasons = (await auditRows())
+			.filter(row => row.action === "dynamic_secret_access_denied")
+			.map(denialReason);
+		expect(reasons).toContain("explicit_deny");
+		expect(reasons).toContain("no_matching_policy");
+	});
+
+	test("a failed audit write still returns 403 POLICY_DENIED and logs no credential", async () => {
+		const { app, envType, engine } = await createTestEngine({ grantPolicies: false });
+		const originalNotify = AuditLogService.notifyAuditSystem;
+		AuditLogService.notifyAuditSystem = async () => {
+			throw new Error("audit backend unavailable");
+		};
+
+		try {
+			await expect(
+				DynamicSecretService.createLease({
+					engine_id: engine.id,
+					app_id: app.id,
+					env_type_id: envType.id,
+					variable_key: "DATABASE_URL",
+					org_id: seed.org.id,
+					subject: seed.masterUser.id,
+				}),
+			).rejects.toMatchObject({ statusCode: 403, code: "POLICY_DENIED" });
+		} finally {
+			AuditLogService.notifyAuditSystem = originalNotify;
+		}
+
+		// The deny happens before any credential exists, so nothing can leak.
+		expect(seenGenerate).toBeNull();
+		const leases = await (await getDB()).selectFrom("dynamic_secret_leases").select("id").execute();
+		expect(leases).toHaveLength(0);
+	});
+});
+
+describe("agent vault: lease reads are checked", () => {
+	test("lease list requires permission and a use policy", async () => {
+		const { app, envType, engine } = await createTestEngine();
+		const lease = await DynamicSecretService.createLease({
+			engine_id: engine.id,
+			app_id: app.id,
+			env_type_id: envType.id,
+			variable_key: "DATABASE_URL",
+			org_id: seed.org.id,
+			subject: seed.masterUser.id,
+		});
+
+		// The list and read routes carry the same permission gate as lease
+		// create and revoke: no can_manage_apps means 403 on all four.
+		const outsider = await seedUser(seed.org.id, seed.roles.developer.id);
+		const gated = await Promise.all([
+			testRequest(`/api/dynamic_secret/engines/${engine.id}/leases`, {
+				surface: "management",
+				token: outsider.token,
+			}),
+			testRequest(`/api/dynamic_secret/leases/${lease.id}`, {
+				surface: "management",
+				token: outsider.token,
+			}),
+			testRequest(`/api/dynamic_secret/engines/${engine.id}/leases`, {
+				method: "POST",
+				surface: "management",
+				token: outsider.token,
+				body: {
+					app_id: app.id,
+					env_type_id: envType.id,
+					variable_key: "DATABASE_URL",
+				},
+			}),
+			testRequest(`/api/dynamic_secret/leases/${lease.id}/revoke`, {
+				method: "POST",
+				surface: "management",
+				token: outsider.token,
+			}),
+		]);
+		for (const denied of gated) {
+			expect(denied.status).toBe(403);
+		}
+
+		// With the permission but without a matching use policy the list is
+		// still denied with POLICY_DENIED.
+		setupUserOrgTuples(outsider.id, seed.org.id, {
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+			have_api_access: true,
+		});
+		const noUsePolicy = await testRequest(`/api/dynamic_secret/engines/${engine.id}/leases`, {
+			surface: "management",
+			token: outsider.token,
+		});
+		expect(noUsePolicy.status).toBe(403);
+		expect(await noUsePolicy.json<{ code: string }>()).toMatchObject({ code: "POLICY_DENIED" });
+
+		// With a use policy the list succeeds and credential_data stays {}.
+		await allowActions(engine.id, ["use"], outsider.id);
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+			have_api_access: true,
+		});
+		const listed = await testRequest(`/api/dynamic_secret/engines/${engine.id}/leases`, {
+			surface: "management",
+			token: seed.masterUser.token,
+		});
+		expect(listed.status).toBe(200);
+		const rows = await listed.json<Array<{ id: string; credential_data: Record<string, unknown> }>>();
+		expect(rows.map(row => row.id)).toContain(lease.id);
+		for (const row of rows) {
+			expect(row.credential_data).toEqual({});
+		}
+	});
+});
+
+describe("agent vault: cleanup is org-scoped", () => {
+	test("http cleanup is limited to the caller org", async () => {
+		// The caller's org has one expired lease.
+		const { app, envType, engine } = await createTestEngine();
+		const lease = await DynamicSecretService.createLease({
+			engine_id: engine.id,
+			app_id: app.id,
+			env_type_id: envType.id,
+			variable_key: "DATABASE_URL",
+			org_id: seed.org.id,
+			subject: seed.masterUser.id,
+		});
+
+		// A second org has its own expired lease.
+		const other = await seedOrg({ orgSlug: `other-${crypto.randomUUID().slice(0, 8)}` });
+		const otherApp = await seedApp(other.org.id);
+		const otherEnv = await seedEnvType(other.org.id, otherApp.id);
+		const otherEngine = await DynamicSecretService.createEngine({
+			org_id: other.org.id,
+			engine_type: "postgres",
+			name: "primary",
+			config: engineConfig(ENGINE_PASSWORD),
+		});
+		for (const action of ["issue", "use", "revoke"] as const) {
+			await VaultPolicyService.createPolicy({
+				org_id: other.org.id,
+				subject: other.masterUser.id,
+				action,
+				resource: otherEngine.id,
+			});
+		}
+		const otherLease = await DynamicSecretService.createLease({
+			engine_id: otherEngine.id,
+			app_id: otherApp.id,
+			env_type_id: otherEnv.id,
+			variable_key: "DATABASE_URL",
+			org_id: other.org.id,
+			subject: other.masterUser.id,
+		});
+
+		const db = await getDB();
+		await db
+			.updateTable("dynamic_secret_leases")
+			.set({ expires_at: new Date(Date.now() - 1_000) })
+			.execute();
+
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+			have_api_access: true,
+		});
+		const res = await testRequest("/api/dynamic_secret/leases/cleanup", {
+			method: "POST",
+			surface: "management",
+			token: seed.masterUser.token,
+		});
+		expect(res.status).toBe(200);
+		const body = await res.json<{ cleaned: number }>();
+		expect(body.cleaned).toBe(1);
+
+		// Only the caller's org is counted and cleaned.
+		const row = await db
+			.selectFrom("dynamic_secret_leases")
+			.selectAll()
+			.where("id", "=", lease.id)
+			.executeTakeFirstOrThrow();
+		expect(row.revoked_at).toBeTruthy();
+		const otherRow = await db
+			.selectFrom("dynamic_secret_leases")
+			.selectAll()
+			.where("id", "=", otherLease.id)
+			.executeTakeFirstOrThrow();
+		expect(otherRow.revoked_at).toBeNull();
+
+		// The background worker may still scan every org.
+		const run = await DynamicLeaseExpiryWorker.runOnce();
+		expect(run.cleaned).toBe(1);
+		const swept = await db
+			.selectFrom("dynamic_secret_leases")
+			.selectAll()
+			.where("id", "=", otherLease.id)
+			.executeTakeFirstOrThrow();
+		expect(swept.revoked_at).toBeTruthy();
 	});
 });
