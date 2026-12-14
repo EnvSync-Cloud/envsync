@@ -578,11 +578,12 @@ export class SecretController {
 	public static readonly getSecret = async (c: Context) => {
 		const org_id = c.get("org_id");
 		const user_id = c.get("user_id");
-		const { app_id, env_type_id, key } = c.req.param();
-
-		if (!org_id || !app_id || !env_type_id || !key) {
-			return c.json({ error: "org_id, app_id, env_type_id, and key are required." }, 400);
+		const { key } = c.req.param();
+		const body = await c.req.json();
+		if (!key || !org_id) {
+			return c.json({ error: "key and org_id are required." }, 400);
 		}
+		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
 
 		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
 		if (!canView) {
