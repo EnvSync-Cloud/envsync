@@ -15,6 +15,8 @@ import { RotationService } from "envsync-enterprise/services/rotation.service.ts
 import { VaultPolicyService } from "envsync-enterprise/services/vault-policy.service.ts";
 
 import { generateKeyPair } from "@/helpers/key-store";
+import { invalidateCache } from "@/helpers/cache";
+import { CacheKeys } from "@/helpers/cache-keys";
 
 import { cleanupDB, getDB, seedApp, seedEnvType, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 
@@ -258,6 +260,51 @@ describe("agent vault: dynamic credential issue", () => {
 		expect(denials.length).toBeGreaterThanOrEqual(1);
 		expect(JSON.stringify(denials)).not.toContain(LEASE_PASSWORD);
 	});
+
+	test("refuses to attach a lease to another organization's application", async () => {
+		await allowAllActions();
+		const { engine } = await createTestEngine();
+		const other = await seedOrg({ orgSlug: `other-${crypto.randomUUID().slice(0, 8)}` });
+		const app = await seedApp(other.org.id);
+		const envType = await seedEnvType(other.org.id, app.id);
+		seenGenerate = null;
+
+		await expect(
+			DynamicSecretService.createLease({
+				engine_id: engine.id,
+				app_id: app.id,
+				env_type_id: envType.id,
+				variable_key: "DATABASE_URL",
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(seenGenerate).toBeNull();
+		const leases = await (await getDB()).selectFrom("dynamic_secret_leases").select("id").execute();
+		expect(leases).toHaveLength(0);
+	});
+
+	test("refuses to attach a lease to an environment from another application", async () => {
+		await allowAllActions();
+		const { app, engine } = await createTestEngine();
+		const otherApp = await seedApp(seed.org.id);
+		const otherEnv = await seedEnvType(seed.org.id, otherApp.id);
+		seenGenerate = null;
+
+		await expect(
+			DynamicSecretService.createLease({
+				engine_id: engine.id,
+				app_id: app.id,
+				env_type_id: otherEnv.id,
+				variable_key: "DATABASE_URL",
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		expect(seenGenerate).toBeNull();
+		const leases = await (await getDB()).selectFrom("dynamic_secret_leases").select("id").execute();
+		expect(leases).toHaveLength(0);
+	});
 });
 
 describe("agent vault: lease expiry and revocation", () => {
@@ -299,13 +346,60 @@ describe("agent vault: lease expiry and revocation", () => {
 		await DynamicSecretService.revokeLease(lease.id, seed.org.id, seed.masterUser.id);
 		expect(seenRevoke?.credential).toMatchObject({ password: LEASE_PASSWORD });
 	});
+
+	test("a failed revoke leaves the lease active and writes no success audit", async () => {
+		await allowAllActions();
+		const { lease } = await createTestLease();
+		PostgresEngine.prototype.revokeCredentials = async () => {
+			throw new Error("database unavailable");
+		};
+
+		await expect(
+			DynamicSecretService.revokeLease(lease.id, seed.org.id, seed.masterUser.id),
+		).rejects.toMatchObject({ code: "LEASE_REVOKE_FAILED", statusCode: 502 });
+
+		const db = await getDB();
+		const row = await db
+			.selectFrom("dynamic_secret_leases")
+			.selectAll()
+			.where("id", "=", lease.id)
+			.executeTakeFirstOrThrow();
+		expect(row.revoked_at).toBeNull();
+		const rows = await auditRows();
+		expect(rows.filter(entry => entry.action === "dynamic_secret_lease_revoked")).toHaveLength(0);
+	});
+
+	test("a failed expiry drop leaves the lease active and writes no expiry audit", async () => {
+		await allowAllActions();
+		const { lease } = await createTestLease();
+		const db = await getDB();
+		await db
+			.updateTable("dynamic_secret_leases")
+			.set({ expires_at: new Date(Date.now() - 1_000) })
+			.where("id", "=", lease.id)
+			.execute();
+		PostgresEngine.prototype.revokeCredentials = async () => {
+			throw new Error("database unavailable");
+		};
+
+		const result = await DynamicLeaseExpiryWorker.runOnce();
+		expect(result.cleaned).toBe(0);
+		const row = await db
+			.selectFrom("dynamic_secret_leases")
+			.selectAll()
+			.where("id", "=", lease.id)
+			.executeTakeFirstOrThrow();
+		expect(row.revoked_at).toBeNull();
+		const rows = await auditRows();
+		expect(rows.filter(entry => entry.action === "dynamic_secret_lease_expired")).toHaveLength(0);
+	});
 });
 
 describe("agent vault: rotation with versions", () => {
-	async function createRotationPolicy(cron = "0 2 * * *") {
+	async function createRotationPolicy(cron = "0 2 * * *", options?: { isProtected?: boolean }) {
 		const { publicKey, privateKey } = generateKeyPair();
 		const app = await seedApp(seed.org.id, { isManagedSecret: true, publicKey, privateKey });
-		const envType = await seedEnvType(seed.org.id, app.id);
+		const envType = await seedEnvType(seed.org.id, app.id, { isProtected: options?.isProtected });
 		const policy = await RotationService.createPolicy({
 			org_id: seed.org.id,
 			app_id: app.id,
@@ -431,5 +525,80 @@ describe("agent vault: rotation with versions", () => {
 		const states = await RotationService.getRotationStates(policy.id, seed.org.id);
 		expect(states.length).toBeGreaterThanOrEqual(2);
 		expect(JSON.stringify(states)).not.toContain(ROTATED_CREDENTIAL);
+	});
+
+	test("a null next_rotation_at is not due and does not mint a credential", async () => {
+		await allowAllActions();
+		const { policy } = await createRotationPolicy();
+		const db = await getDB();
+		await db
+			.updateTable("rotation_policies")
+			.set({ next_rotation_at: null })
+			.where("id", "=", policy.id as string)
+			.execute();
+
+		const run = await RotationSchedulerWorker.runOnce();
+		expect(run.rotated.some(row => row.policy_id === policy.id)).toBe(false);
+		expect(seenRotationConfig).toBeNull();
+		expect(seenRotationRevokes).toHaveLength(0);
+	});
+
+	test("a protected environment is not rotated and does not mint a credential", async () => {
+		await allowAllActions();
+		const { policy } = await createRotationPolicy("0 2 * * *", { isProtected: true });
+		const db = await getDB();
+		await db
+			.updateTable("rotation_policies")
+			.set({ next_rotation_at: new Date(Date.now() - 60_000) })
+			.where("id", "=", policy.id as string)
+			.execute();
+
+		const run = await RotationSchedulerWorker.runOnce();
+		expect(run.rotated.some(row => row.policy_id === policy.id)).toBe(false);
+		expect(seenRotationConfig).toBeNull();
+		expect(seenRotationRevokes).toHaveLength(0);
+		expect(await RotationService.getVersions(policy.id as string, seed.org.id)).toHaveLength(0);
+	});
+
+	test("a failed secret write drops the credential that rotation just minted", async () => {
+		await allowAllActions();
+		const { app, policy } = await createRotationPolicy();
+		const db = await getDB();
+		await db.updateTable("app").set({ public_key: "not-a-key" }).where("id", "=", app.id).execute();
+		await invalidateCache(CacheKeys.app(app.id));
+
+		await expect(
+			RotationService.rotatePolicy(policy.id as string, seed.org.id, seed.masterUser.id),
+		).rejects.toThrow();
+		expect(seenRotationRevokes).toContain(ROTATED_CREDENTIAL);
+		expect(await RotationService.getVersions(policy.id as string, seed.org.id)).toHaveLength(0);
+	});
+
+	test("createPolicy rejects an environment from another application", async () => {
+		const { publicKey, privateKey } = generateKeyPair();
+		const app = await seedApp(seed.org.id, { isManagedSecret: true, publicKey, privateKey });
+		const otherApp = await seedApp(seed.org.id);
+		const envType = await seedEnvType(seed.org.id, otherApp.id);
+		await expect(
+			RotationService.createPolicy({
+				org_id: seed.org.id,
+				app_id: app.id,
+				env_type_id: envType.id,
+				variable_key: "DB_PASSWORD",
+				engine_type: "postgres",
+				schedule_cron: "0 2 * * *",
+				dual_window_minutes: 60,
+				enabled: true,
+				connection_config: {
+					host: "db.internal",
+					database: "app",
+					admin_user: "admin",
+					admin_password: ADMIN_PASSWORD,
+				},
+			}),
+		).rejects.toMatchObject({ code: "NOT_FOUND" });
+		const rows = await (await getDB()).selectFrom("rotation_policies").select("id").execute();
+		expect(rows).toHaveLength(0);
+		expect(seenRotationConfig).toBeNull();
 	});
 });

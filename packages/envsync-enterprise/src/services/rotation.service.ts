@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 
 import { DB } from "envsync-api/ports/db";
-import { NotFoundError, ConflictError } from "envsync-api/ports/errors";
+import { BusinessRuleError, NotFoundError, ConflictError } from "envsync-api/ports/errors";
 import { rsaLayerDecrypt, smartEncrypt } from "envsync-api/ports/helpers";
 import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 import { AppService } from "envsync-api/ports/services";
@@ -74,6 +74,7 @@ export class RotationService {
 		const app = await AppService.getApp({ id: input.app_id });
 		if (!app) throw new NotFoundError("App", input.app_id);
 		if (app.org_id !== input.org_id) throw new NotFoundError("App", input.app_id);
+		await this.loadRotationTarget(input.org_id, input.app_id, input.env_type_id);
 
 		const id = uuidv4();
 		const sealedConfig = await sealJsonCredential(
@@ -254,10 +255,12 @@ export class RotationService {
 	 * Execute a rotation for the given policy.
 	 *
 	 * Implements the dual-credential window:
-	 * 1. Generate a new credential via the engine (connection config from miniKMS)
-	 * 2. Encrypt and store the new credential as the variable's value
-	 * 3. Store both old and new in rotation_state and record one version row
-	 * 4. After dual_window_minutes the old credential is revoked by the scheduler
+	 * 1. Refuse an environment outside this application, and a protected environment
+	 * 2. Generate a new credential via the engine (connection config from miniKMS)
+	 * 3. Encrypt and store the new credential as the variable's value
+	 * 4. Store both old and new in rotation_state and record one version row
+	 * 5. After dual_window_minutes the old credential is revoked by the scheduler
+	 * A failure after the credential is minted drops that credential and rethrows.
 	 */
 	public static async executeRotation(policyId: string, org_id: string, actor = "scheduler") {
 		const db = await DB.getInstance();
@@ -269,134 +272,136 @@ export class RotationService {
 
 		// Get the app for encryption context
 		const app = await AppService.getApp({ id: policy.app_id });
-		if (!app) throw new NotFoundError("App", policy.app_id);
+		if (!app || app.org_id !== org_id) throw new NotFoundError("App", policy.app_id);
 
-		// Get the engine
+		await this.loadRotationTarget(org_id, policy.app_id, policy.env_type_id, { rejectProtected: true });
+
 		const engine = getRotationEngine(policy.engine_type);
-
-		// The connection config is decrypted from miniKMS, never passed empty.
 		const connectionConfig = await this.connectionConfigForUse(policy);
-
-		// Generate new credential
 		const result = await engine.generateCredential({ connectionConfig });
 
-		// Encrypt the new credential for storage
-		const encryptedCredential = smartEncrypt(result.credential, app.public_key!);
+		try {
+			const encryptedCredential = smartEncrypt(result.credential, app.public_key!);
 
-		// Store the new credential as the variable value via SecretService
-		// This integrates with the existing secret management system
-		// SecretService lives in core — access via public ports only.
-		const { SecretService } = await import("envsync-api/ports/services");
+			// SecretService lives in core. Access via public ports only.
+			const { SecretService } = await import("envsync-api/ports/services");
 
-		// Check if the secret exists
-		const existingSecret = await SecretService.getSecret({
-			key: policy.variable_key,
-			app_id: policy.app_id,
-			env_type_id: policy.env_type_id,
-			org_id,
-			user_id: "system", // System-initiated rotation
-		});
-
-		if (existingSecret) {
-			await SecretService.updateSecret({
+			const existingSecret = await SecretService.getSecret({
 				key: policy.variable_key,
-				value: encryptedCredential,
 				app_id: policy.app_id,
 				env_type_id: policy.env_type_id,
 				org_id,
 				user_id: "system",
 			});
-		} else {
-			await SecretService.createSecret({
-				key: policy.variable_key,
-				value: encryptedCredential,
-				app_id: policy.app_id,
-				env_type_id: policy.env_type_id,
-				org_id,
-				user_id: "system",
-			});
+
+			if (existingSecret) {
+				await SecretService.updateSecret({
+					key: policy.variable_key,
+					value: encryptedCredential,
+					app_id: policy.app_id,
+					env_type_id: policy.env_type_id,
+					org_id,
+					user_id: "system",
+				});
+			} else {
+				await SecretService.createSecret({
+					key: policy.variable_key,
+					value: encryptedCredential,
+					app_id: policy.app_id,
+					env_type_id: policy.env_type_id,
+					org_id,
+					user_id: "system",
+				});
+			}
+
+			const now = new Date();
+			const oldExpiresAt = new Date(now.getTime() + policy.dual_window_minutes * 60 * 1000);
+
+			const previousState = await db
+				.selectFrom("rotation_state")
+				.selectAll()
+				.where("rotation_policy_id", "=", policyId)
+				.where("old_credential_revoked", "=", false)
+				.orderBy("rotated_at", "desc")
+				.executeTakeFirst();
+
+			// One version row per rotation. Metadata only: no value is ever stored.
+			const lastVersion = await db
+				.selectFrom("secret_rotation_versions")
+				.select(["id", "version"])
+				.where("rotation_policy_id", "=", policyId)
+				.orderBy("version", "desc")
+				.executeTakeFirst();
+			const versionNumber = (lastVersion?.version ?? 0) + 1;
+
+			const versionRow = await db
+				.insertInto("secret_rotation_versions")
+				.values({
+					id: uuidv4(),
+					org_id,
+					rotation_policy_id: policyId,
+					version: versionNumber,
+					actor,
+					status: "active",
+					created_at: now,
+					updated_at: now,
+				})
+				.returningAll()
+				.executeTakeFirstOrThrow();
+
+			const rotationState = await db
+				.insertInto("rotation_state")
+				.values({
+					rotation_policy_id: policyId,
+					old_credential_encrypted: previousState?.new_credential_encrypted ?? null,
+					new_credential_encrypted: encryptedCredential,
+					rotated_at: now,
+					old_credential_expires_at: oldExpiresAt,
+					old_credential_revoked: false,
+					old_version_id: lastVersion?.id ?? null,
+					created_at: now,
+					updated_at: now,
+				} as any)
+				.returningAll()
+				.executeTakeFirstOrThrow();
+
+			await db
+				.updateTable("rotation_policies")
+				.set({
+					last_rotated_at: now,
+					next_rotation_at: this.calculateNextRotation(policy.schedule_cron, now),
+					updated_at: now,
+				})
+				.where("id", "=", policyId)
+				.execute();
+
+			// User-driven rotations are audited by the caller (rotation_triggered).
+			// Scheduled runs are recorded on the version row because audit_log.user_id
+			// references users(id).
+			infoLogs(
+				`Rotated policy ${policyId} to version ${versionNumber} (actor ${actor})`,
+				LogTypes.LOGS,
+				"RotationService",
+			);
+
+			return {
+				rotation_state_id: rotationState.id,
+				version: versionRow.version,
+				new_credential_stored: true,
+				old_credential_expires_at: oldExpiresAt.toISOString(),
+			};
+		} catch (error) {
+			try {
+				await engine.revokeCredential({ connectionConfig }, result.credential);
+			} catch {
+				infoLogs(
+					`Could not drop the credential minted for policy ${policyId} after rotation failed`,
+					LogTypes.ERROR,
+					"RotationService",
+				);
+			}
+			throw error;
 		}
-
-		// Calculate when the old credential expires
-		const now = new Date();
-		const oldExpiresAt = new Date(now.getTime() + policy.dual_window_minutes * 60 * 1000);
-
-		// Get the previous rotation state to capture old credential
-		const previousState = await db
-			.selectFrom("rotation_state")
-			.selectAll()
-			.where("rotation_policy_id", "=", policyId)
-			.where("old_credential_revoked", "=", false)
-			.orderBy("rotated_at", "desc")
-			.executeTakeFirst();
-
-		// One version row per rotation. Metadata only: no value is ever stored.
-		const lastVersion = await db
-			.selectFrom("secret_rotation_versions")
-			.select(["id", "version"])
-			.where("rotation_policy_id", "=", policyId)
-			.orderBy("version", "desc")
-			.executeTakeFirst();
-		const versionNumber = (lastVersion?.version ?? 0) + 1;
-
-		const versionRow = await db
-			.insertInto("secret_rotation_versions")
-			.values({
-				id: uuidv4(),
-				org_id,
-				rotation_policy_id: policyId,
-				version: versionNumber,
-				actor,
-				status: "active",
-				created_at: now,
-				updated_at: now,
-			})
-			.returningAll()
-			.executeTakeFirstOrThrow();
-
-		// Create rotation state record
-		const rotationState = await db
-			.insertInto("rotation_state")
-			.values({
-				rotation_policy_id: policyId,
-				old_credential_encrypted: previousState?.new_credential_encrypted ?? null,
-				new_credential_encrypted: encryptedCredential,
-				rotated_at: now,
-				old_credential_expires_at: oldExpiresAt,
-				old_credential_revoked: false,
-				old_version_id: lastVersion?.id ?? null,
-				created_at: now,
-				updated_at: now,
-			} as any)
-			.returningAll()
-			.executeTakeFirstOrThrow();
-
-		// Update the policy's last_rotated_at and next_rotation_at
-		await db
-			.updateTable("rotation_policies")
-			.set({
-				last_rotated_at: now,
-				next_rotation_at: this.calculateNextRotation(policy.schedule_cron, now),
-				updated_at: now,
-			})
-			.where("id", "=", policyId)
-			.execute();
-
-		// User-driven rotations are audited by the caller (rotation_triggered).
-		// Scheduled runs are recorded in the version and rotation state rows
-		// because audit_log.user_id references users(id).
-		infoLogs(
-			`Rotated policy ${policyId} to version ${versionNumber} (actor ${actor})`,
-			LogTypes.LOGS,
-			"RotationService",
-		);
-
-		return {
-			rotation_state_id: rotationState.id,
-			version: versionRow.version,
-			new_credential_stored: true,
-			old_credential_expires_at: oldExpiresAt.toISOString(),
-		};
 	}
 
 	// ── Old Credential Revocation ────────────────────────────────────────
@@ -539,6 +544,35 @@ export class RotationService {
 	}
 
 	// ── Helpers ──────────────────────────────────────────────────────────
+
+	/**
+	 * The environment must belong to this org and this application.
+	 * Execution also refuses a protected environment before a role is minted.
+	 */
+	private static async loadRotationTarget(
+		orgId: string,
+		appId: string,
+		envTypeId: string,
+		options?: { rejectProtected?: boolean },
+	) {
+		const db = await DB.getInstance();
+		const envType = await db
+			.selectFrom("env_type")
+			.select(["id", "org_id", "app_id", "is_protected"])
+			.where("id", "=", envTypeId)
+			.executeTakeFirst();
+		if (!envType || envType.org_id !== orgId || envType.app_id !== appId) {
+			throw new NotFoundError("Environment type", envTypeId);
+		}
+		if (options?.rejectProtected && envType.is_protected) {
+			throw new BusinessRuleError(
+				"Protected environments require a change request.",
+				409,
+				"PROTECTED_ENV_REQUIRES_CHANGE_REQUEST",
+			);
+		}
+		return envType;
+	}
 
 	/**
 	 * Parse one cron field into (start, end, step) ranges. Returns null when the

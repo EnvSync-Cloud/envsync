@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 
 import { DB } from "envsync-api/ports/db";
-import { NotFoundError, ConflictError, ValidationError } from "envsync-api/ports/errors";
+import { AppError, NotFoundError, ConflictError, ValidationError } from "envsync-api/ports/errors";
 import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 import { AuditLogService } from "envsync-api/ports/services";
 
@@ -133,6 +133,32 @@ export class DynamicSecretService {
 
 		return record;
 	};
+
+	/**
+	 * The application and environment must belong to this org, and the
+	 * environment must belong to that application. Checked before a database
+	 * user is minted.
+	 */
+	private static async assertLeaseTarget(org_id: string, app_id: string, env_type_id: string) {
+		const db = await DB.getInstance();
+		const app = await db
+			.selectFrom("app")
+			.select(["id", "org_id"])
+			.where("id", "=", app_id)
+			.executeTakeFirst();
+		if (!app || app.org_id !== org_id) {
+			throw new NotFoundError("App", app_id);
+		}
+
+		const envType = await db
+			.selectFrom("env_type")
+			.select(["id", "org_id", "app_id"])
+			.where("id", "=", env_type_id)
+			.executeTakeFirst();
+		if (!envType || envType.org_id !== org_id || envType.app_id !== app_id) {
+			throw new NotFoundError("Environment type", env_type_id);
+		}
+	}
 
 	private static async persistEngineConfig(orgId: string, engineId: string, config: Record<string, unknown>) {
 		try {
@@ -331,6 +357,8 @@ export class DynamicSecretService {
 			throw new ValidationError("Engine is disabled");
 		}
 
+		await this.assertLeaseTarget(org_id, app_id, env_type_id);
+
 		const engineConfig = await this.engineConfigForUse(org_id, engineRecord.id, engineRecord.config);
 		const engineMaxTtl = Number(engineConfig.max_ttl_seconds);
 		const maxTtl =
@@ -502,8 +530,8 @@ export class DynamicSecretService {
 	};
 
 	/**
-	 * Drop the database credential behind a lease. Best-effort: a target system
-	 * that is unreachable is logged and the caller still revokes the lease row.
+	 * Drop the database credential behind a lease.
+	 * Throws when the credential cannot be dropped. Callers leave the lease active.
 	 */
 	private static async dropLeaseCredential(
 		lease: { id: string; engine_id: string; credential_data: unknown },
@@ -513,16 +541,7 @@ export class DynamicSecretService {
 		const credential = await this.leaseCredentialForUse(org_id, lease.id, lease.credential_data);
 		const config = await this.engineConfigForUse(org_id, engineRecord.id, engineRecord.config);
 		const engine = getEngine(engineRecord.engine_type);
-
-		try {
-			await engine.revokeCredentials(config, credential);
-		} catch (err) {
-			infoLogs(
-				`Failed to revoke credentials for lease ${lease.id}: ${err instanceof Error ? err.message : "unknown error"}`,
-				LogTypes.ERROR,
-				"DynamicSecretService",
-			);
-		}
+		await engine.revokeCredentials(config, credential);
 	}
 
 	public static revokeLease = async (id: string, org_id: string, subject: string) => {
@@ -539,7 +558,20 @@ export class DynamicSecretService {
 			throw new ConflictError("Lease is already revoked");
 		}
 
-		await this.dropLeaseCredential(lease, engineRecord, org_id);
+		try {
+			await this.dropLeaseCredential(lease, engineRecord, org_id);
+		} catch {
+			infoLogs(
+				`Failed to revoke credentials for lease ${id}`,
+				LogTypes.ERROR,
+				"DynamicSecretService",
+			);
+			throw new AppError(
+				"The database credential could not be revoked. The lease is still active.",
+				502,
+				"LEASE_REVOKE_FAILED",
+			);
+		}
 
 		await db
 			.updateTable("dynamic_secret_leases")
@@ -607,27 +639,35 @@ export class DynamicSecretService {
 		}[] = [];
 
 		for (const lease of leases) {
-			const engineRecord = await this.loadEngine(lease.engine_id, lease.org_id);
-			await this.dropLeaseCredential(lease, engineRecord, lease.org_id);
-			await db
-				.updateTable("dynamic_secret_leases")
-				.set({ revoked_at: now, updated_at: now })
-				.where("id", "=", lease.id)
-				.execute();
-			expired.push({
-				id: lease.id,
-				engine_id: lease.engine_id,
-				org_id: lease.org_id,
-				app_id: lease.app_id,
-				env_type_id: lease.env_type_id,
-				variable_key: lease.variable_key,
-				created_by: (lease.created_by as string | null) ?? null,
-			});
-			infoLogs(
-				`Dropped expired lease ${lease.id} for engine ${lease.engine_id}`,
-				LogTypes.LOGS,
-				"DynamicSecretService",
-			);
+			try {
+				const engineRecord = await this.loadEngine(lease.engine_id, lease.org_id);
+				await this.dropLeaseCredential(lease, engineRecord, lease.org_id);
+				await db
+					.updateTable("dynamic_secret_leases")
+					.set({ revoked_at: now, updated_at: now })
+					.where("id", "=", lease.id)
+					.execute();
+				expired.push({
+					id: lease.id,
+					engine_id: lease.engine_id,
+					org_id: lease.org_id,
+					app_id: lease.app_id,
+					env_type_id: lease.env_type_id,
+					variable_key: lease.variable_key,
+					created_by: (lease.created_by as string | null) ?? null,
+				});
+				infoLogs(
+					`Dropped expired lease ${lease.id} for engine ${lease.engine_id}`,
+					LogTypes.LOGS,
+					"DynamicSecretService",
+				);
+			} catch {
+				infoLogs(
+					`Failed to drop expired lease ${lease.id}; it stays active`,
+					LogTypes.ERROR,
+					"DynamicSecretService",
+				);
+			}
 		}
 
 		return { expired, cleaned: expired.length };

@@ -106,17 +106,14 @@ export class MySQLEngine implements DynamicSecretEngineInterface {
 		credentialData: Record<string, unknown>,
 	): Promise<void> {
 		const c = config as unknown as MysqlConfig;
-		const username = credentialData.username as string;
+		const username = typeof credentialData.username === "string" ? credentialData.username : "";
 
 		if (!username) {
-			infoLogs(
-				"MySQLEngine: no username in credential data, skipping revocation",
-				LogTypes.LOGS,
-				"DynamicSecretEngine:MySQL",
-			);
-			return;
+			infoLogs("MySQLEngine: revocation failed", LogTypes.ERROR, "DynamicSecretEngine:MySQL");
+			throw new Error("MySQLEngine: revocation failed");
 		}
 
+		const quoteLiteral = (value: string) => `'${value.replace(/'/g, "''")}'`;
 		const vars: TemplateVars = {
 			name: username,
 			password: "",
@@ -128,13 +125,11 @@ export class MySQLEngine implements DynamicSecretEngineInterface {
 		try {
 			connection = await this.createSuperuserConnection(c);
 
-			// Use custom revocation statements if configured, otherwise default
 			const revocationStmts = c.revocation_statements?.length
-				? c.revocation_statements
-				: [`DROP USER IF EXISTS '${username}'@'%'`];
+				? c.revocation_statements.map(stmt => applyTemplate(stmt, vars))
+				: [`DROP USER IF EXISTS ${quoteLiteral(username)}@'%'`];
 
-			for (const stmt of revocationStmts) {
-				const rendered = applyTemplate(stmt, vars);
+			for (const rendered of revocationStmts) {
 				await connection.execute(rendered);
 			}
 
@@ -143,14 +138,9 @@ export class MySQLEngine implements DynamicSecretEngineInterface {
 				LogTypes.LOGS,
 				"DynamicSecretEngine:MySQL",
 			);
-		} catch (err) {
-			// Best-effort revocation — log but don't throw
-			const message = err instanceof Error ? err.message : "unknown error";
-			infoLogs(
-				`MySQLEngine: failed to revoke user ${username}: ${message}`,
-				LogTypes.ERROR,
-				"DynamicSecretEngine:MySQL",
-			);
+		} catch {
+			infoLogs("MySQLEngine: revocation failed", LogTypes.ERROR, "DynamicSecretEngine:MySQL");
+			throw new Error("MySQLEngine: revocation failed");
 		} finally {
 			if (connection) await connection.end();
 		}

@@ -19,20 +19,12 @@ export class RotationSchedulerWorker {
 			return;
 		}
 		workerTimer = setInterval(() => {
-			void this.runOnce().catch(error => {
-				infoLogs(
-					`Rotation scheduler pass failed: ${error instanceof Error ? error.message : String(error)}`,
-					LogTypes.ERROR,
-					"RotationSchedulerWorker",
-				);
+			void this.runOnce().catch(() => {
+				infoLogs("Rotation scheduler pass failed", LogTypes.ERROR, "RotationSchedulerWorker");
 			});
 		}, WORKER_INTERVAL_MS);
-		void this.runOnce().catch(error => {
-			infoLogs(
-				`Initial rotation scheduler pass failed: ${error instanceof Error ? error.message : String(error)}`,
-				LogTypes.ERROR,
-				"RotationSchedulerWorker",
-			);
+		void this.runOnce().catch(() => {
+			infoLogs("Initial rotation scheduler pass failed", LogTypes.ERROR, "RotationSchedulerWorker");
 		});
 	}
 
@@ -65,7 +57,7 @@ export class RotationSchedulerWorker {
 			.selectFrom("rotation_policies")
 			.select(["id", "org_id", "variable_key"])
 			.where("enabled", "=", true)
-			.where(eb => eb.or([eb("next_rotation_at", "is", null), eb("next_rotation_at", "<=", now)]))
+			.where("next_rotation_at", "<=", now)
 			.limit(50)
 			.execute();
 
@@ -74,9 +66,9 @@ export class RotationSchedulerWorker {
 			try {
 				const result = await RotationService.executeRotation(policy.id, policy.org_id, "scheduler");
 				rotated.push({ policy_id: policy.id, version: result.version });
-			} catch (error) {
+			} catch {
 				infoLogs(
-					`Rotation for policy ${policy.id} failed: ${error instanceof Error ? error.message : String(error)}`,
+					`Rotation for policy ${policy.id} failed`,
 					LogTypes.ERROR,
 					"RotationSchedulerWorker",
 				);

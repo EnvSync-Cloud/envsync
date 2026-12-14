@@ -109,17 +109,14 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 		credentialData: Record<string, unknown>,
 	): Promise<void> {
 		const c = config as unknown as PostgresConfig;
-		const username = credentialData.username as string;
+		const username = typeof credentialData.username === "string" ? credentialData.username : "";
 
 		if (!username) {
-			infoLogs(
-				"PostgresEngine: no username in credential data, skipping revocation",
-				LogTypes.LOGS,
-				"DynamicSecretEngine:Postgres",
-			);
-			return;
+			infoLogs("PostgresEngine: revocation failed", LogTypes.ERROR, "DynamicSecretEngine:Postgres");
+			throw new Error("PostgresEngine: revocation failed");
 		}
 
+		const quoteIdent = (value: string) => `"${value.replace(/"/g, '""')}"`;
 		const vars: TemplateVars = {
 			name: username,
 			password: "",
@@ -131,17 +128,15 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 		try {
 			await client.connect();
 
-			// Use custom revocation statements if configured, otherwise default
 			const revocationStmts = c.revocation_statements?.length
-				? c.revocation_statements
+				? c.revocation_statements.map(stmt => applyTemplate(stmt, vars))
 				: [
-						`REASSIGN OWNED BY "${username}" TO "${c.superuser.username}"`,
-						`DROP OWNED BY "${username}"`,
-						`DROP ROLE IF EXISTS "${username}"`,
+						`REASSIGN OWNED BY ${quoteIdent(username)} TO ${quoteIdent(c.superuser.username)}`,
+						`DROP OWNED BY ${quoteIdent(username)}`,
+						`DROP ROLE IF EXISTS ${quoteIdent(username)}`,
 					];
 
-			for (const stmt of revocationStmts) {
-				const rendered = applyTemplate(stmt, vars);
+			for (const rendered of revocationStmts) {
 				await client.query(rendered);
 			}
 
@@ -150,14 +145,9 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 				LogTypes.LOGS,
 				"DynamicSecretEngine:Postgres",
 			);
-		} catch (err) {
-			// Best-effort revocation — log but don't throw
-			const message = err instanceof Error ? err.message : "unknown error";
-			infoLogs(
-				`PostgresEngine: failed to revoke user ${username}: ${message}`,
-				LogTypes.ERROR,
-				"DynamicSecretEngine:Postgres",
-			);
+		} catch {
+			infoLogs("PostgresEngine: revocation failed", LogTypes.ERROR, "DynamicSecretEngine:Postgres");
+			throw new Error("PostgresEngine: revocation failed");
 		} finally {
 			await client.end();
 		}
