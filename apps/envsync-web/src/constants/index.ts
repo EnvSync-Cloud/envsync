@@ -23,6 +23,9 @@ export enum API_KEYS {
   FEATURE_FLAGS = "feature-flags",
   FEATURE_FLAGS_ADMIN = "feature-flags/admin",
   PRODUCT_TOUR = "product-tour",
+  MACHINE_IDENTITIES = "machine-identities/all",
+  MACHINE_IDENTITY_POLICIES = "machine-identity-policies",
+  MACHINE_IDENTITY_AUDIT = "machine-identity-audit",
 }
 
 export const SCOPES = getRegisteredScopeIds();

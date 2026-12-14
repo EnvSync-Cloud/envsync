@@ -209,6 +209,14 @@ type TokenVaultAuditActions =
 	| "token_vault_collection_stored"
 	| "token_vault_request_authorized";
 
+type AgentVaultAuditActions =
+	| "machine_identity_created"
+	| "machine_identity_token_rotated"
+	| "machine_identity_revoked"
+	| "machine_identity_policy_changed"
+	| "machine_identity_read"
+	| "machine_identity_inject";
+
 type KmsAuditActions =
 	| "kms_source_changed"
 	| "kms_credential_created"
@@ -244,4 +252,5 @@ type AuditActions =
 	| RotationAuditActions
 	| DynamicSecretAuditActions
 	| KmsAuditActions
-	| TokenVaultAuditActions;
+	| TokenVaultAuditActions
+	| AgentVaultAuditActions;

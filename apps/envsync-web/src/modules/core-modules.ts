@@ -26,6 +26,7 @@ import {
   orgChangeRequestsPath,
   orgFeatureFlagsPath,
   orgAgentAccessPath,
+  orgAgentVaultPath,
   orgAgentWorkspacePath,
   orgPreferencesPath,
   orgSettingsPath,
@@ -220,6 +221,12 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/AgentWorkspace"),
       },
       {
+        id: "org-agent-vault",
+        layout: "root",
+        path: orgAgentVaultPath().slice(1),
+        loadComponent: () => import("@/pages/AgentVault"),
+      },
+      {
         id: "org-index",
         layout: "root",
         path: "org",
@@ -312,6 +319,7 @@ export const coreWebModules: WebModule[] = [
         label: "Agents",
         items: [
           { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: Bot },
+          { id: "agent-vault", name: "Agent Vault", href: orgAgentVaultPath(), icon: Bot },
         ],
       },
     ],
@@ -330,6 +338,7 @@ export const coreWebModules: WebModule[] = [
       "feature-flags": user => user.role.is_admin || user.role.is_master,
       preferences: user => user.role.is_admin || user.role.is_master,
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
+      "agent-vault": user => user.role.is_admin || user.role.is_master,
       audit: user => user.role.is_admin || user.role.is_master,
       settings: () => true,
       webhooks: () => true,

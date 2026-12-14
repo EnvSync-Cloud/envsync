@@ -376,11 +376,14 @@ export class AccessTreeService {
 		treeName: string,
 		input: { host: string; path?: string; query?: Record<string, string> },
 	) {
-		await assertAccessPrincipal(caller);
+		const machine = Boolean(caller.machineIdentityId);
+		if (!machine) {
+			await assertAccessPrincipal(caller);
+			await assertManagerRole(caller);
+		}
 		await TokenVaultService.assertEnabled(caller.orgId);
-		await assertManagerRole(caller);
 		const tree = await this.requireTree(caller.orgId, treeName);
-		assertElevated(caller, tree.step_up_required);
+		if (!machine) assertElevated(caller, tree.step_up_required);
 		const host = hostOf(input.host);
 		const path = input.path ?? "/";
 		const db = await DB.getInstance();
@@ -394,6 +397,8 @@ export class AccessTreeService {
 		const match = onHost.find(row => !row.path_prefix || path.startsWith(row.path_prefix));
 		if (!match) return { matched: false, mitm: true, headers: {}, query: {} };
 		if (match.kind === "oauth") {
+			// Machine identities never receive a human's OAuth user grant.
+			if (machine) return { matched: true, mitm: true, headers: {}, query: {} };
 			const grant = await db
 				.selectFrom("token_vault_user_credential")
 				.selectAll()
@@ -419,11 +424,14 @@ export class AccessTreeService {
 	}
 
 	public static async env(caller: TokenVaultCaller, treeName: string) {
-		await assertAccessPrincipal(caller);
+		const machine = Boolean(caller.machineIdentityId);
+		if (!machine) {
+			await assertAccessPrincipal(caller);
+			await assertManagerRole(caller);
+		}
 		await TokenVaultService.assertEnabled(caller.orgId);
-		await assertManagerRole(caller);
 		const tree = await this.requireTree(caller.orgId, treeName);
-		assertElevated(caller, tree.step_up_required);
+		if (!machine) assertElevated(caller, tree.step_up_required);
 		const db = await DB.getInstance();
 		const rows = await db
 			.selectFrom("token_vault_integration")
@@ -435,6 +443,8 @@ export class AccessTreeService {
 			if (!row.env_name) continue;
 			let secret = "";
 			if (row.kind === "oauth") {
+				// Machine identities never receive a human's OAuth user grant.
+				if (machine) continue;
 				const grant = await db
 					.selectFrom("token_vault_user_credential")
 					.selectAll()

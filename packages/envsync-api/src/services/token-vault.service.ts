@@ -47,6 +47,8 @@ export type TokenVaultCaller = {
 	consentSelected?: boolean;
 	/** Set when the Atrium token carries a live step-up elevation. */
 	elevatedUntil?: Date | null;
+	/** Set for Agent Vault machine callers; policy replaces role and step-up checks. */
+	machineIdentityId?: string;
 };
 
 export type TokenVaultFlags = {

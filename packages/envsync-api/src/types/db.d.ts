@@ -712,6 +712,65 @@ export interface AtriumOrgMemberLink {
 	updated_at: ColumnType<Date>;
 }
 
+export type MachineIdentityKind = "agent" | "ci";
+export type MachineIdentityStatus = "active" | "revoked";
+export type MachineIdentityPolicyAction = "read" | "inject";
+export type MachineIdentityAuditAction =
+	| "machine_identity_created"
+	| "machine_identity_token_rotated"
+	| "machine_identity_revoked"
+	| "machine_identity_policy_changed"
+	| "machine_identity_read"
+	| "machine_identity_inject";
+export type MachineIdentityAuditDecision = "allow" | "deny";
+
+export interface MachineIdentity {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	name: ColumnType<string>;
+	kind: ColumnType<MachineIdentityKind>;
+	client_id: ColumnType<string>;
+	device_key: ColumnType<string>;
+	device_key_hash: ColumnType<string>;
+	device_key_hint: ColumnType<string>;
+	token_hash: ColumnType<string>;
+	token_expires_at: ColumnType<Date>;
+	token_lifetime_seconds: ColumnType<number>;
+	status: ColumnType<MachineIdentityStatus>;
+	revoked_at: ColumnType<Date | null>;
+	revoked_by: ColumnType<string | null>;
+	created_by: ColumnType<string>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export interface MachineIdentityPolicy {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	identity_id: ColumnType<string>;
+	project_id: ColumnType<string>;
+	env_id: ColumnType<string>;
+	path_prefix: ColumnType<string>;
+	action: ColumnType<MachineIdentityPolicyAction>;
+	created_by: ColumnType<string>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export interface MachineIdentityAudit {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	identity_id: ColumnType<string | null>;
+	client_id: ColumnType<string>;
+	project_id: ColumnType<string>;
+	env_id: ColumnType<string>;
+	path: ColumnType<string>;
+	action: ColumnType<MachineIdentityAuditAction>;
+	decision: ColumnType<MachineIdentityAuditDecision>;
+	reason: ColumnType<string>;
+	created_at: ColumnType<Date>;
+}
+
 export interface BaseDatabase {
 	invite_org: InviteOrg;
 	invite_user: InviteUser;
@@ -766,6 +825,9 @@ export interface BaseDatabase {
 	token_vault_user_credential: TokenVaultUserCredential;
 	access_tree_oauth_state: AccessTreeOAuthState;
 	product_tour_state: ProductTourState;
+	machine_identity: MachineIdentity;
+	machine_identity_policy: MachineIdentityPolicy;
+	machine_identity_audit: MachineIdentityAudit;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;

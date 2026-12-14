@@ -2,6 +2,7 @@ import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
 
 import { AccessTreeController } from "@/controllers/access-tree.controller";
+import { AgentVaultController } from "@/controllers/agent_vault.controller";
 import { TokenVaultController } from "@/controllers/token_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
@@ -27,6 +28,11 @@ app.use("/mcp", async (ctx, next) => {
 });
 app.use("/mcp", atriumTokenVaultAlias);
 app.use("/mcp", mcpUnauthorizedChallenge("token_vault"));
+// Agent Vault: machine identity credentials on the direct inject API are fully
+// handled here (device proof, deny-by-default policy, audit); anything else
+// falls through to the user auth chain below.
+app.use("/access/:name/inject", AgentVaultController.machineGate("inject"));
+app.use("/access/:name/env", AgentVaultController.machineGate("read"));
 app.use(authMiddleware());
 app.use(cliMiddleware());
 
