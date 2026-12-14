@@ -99,9 +99,43 @@ export interface ResolvedTourStep {
   selector: string;
 }
 
+/** React Query key base for tour state. Keep in sync with API_KEYS.PRODUCT_TOUR. */
+export const PRODUCT_TOUR_QUERY_KEY = "product-tour";
+
 /**
- * Steps to run, in order: feature is available for the org and at least one
- * anchor is visible. Everything else is skipped.
+ * React Query key for tour state, scoped per user and per organization so a
+ * user switch or an org switch never reuses the other party's tour state.
+ */
+export function productTourQueryKey(
+  userId: string,
+  orgId: string,
+): [string, string, string] {
+  return [PRODUCT_TOUR_QUERY_KEY, userId, orgId];
+}
+
+/**
+ * `started` is recorded only after the Driver.js module has loaded. A failed
+ * import records nothing, so the saved status stays `none` and auto-start can
+ * try again later. Returns the loaded module, or `null` when loading failed.
+ */
+export async function recordStartAfterModuleLoad<T>(
+  loadModule: () => Promise<T>,
+  recordStarted: () => Promise<unknown>,
+): Promise<T | null> {
+  let loaded: T;
+  try {
+    loaded = await loadModule();
+  } catch {
+    return null;
+  }
+  await recordStarted();
+  return loaded;
+}
+
+/**
+ * Steps to run, in order: a server availability row exists and says the feature
+ * is available for the org, and at least one anchor is visible. A step id with
+ * no availability row is skipped. Everything else is skipped too.
  */
 export function resolveTourSteps(
   steps: readonly ProductTourStepDefinition[],
@@ -111,7 +145,7 @@ export function resolveTourSteps(
   const resolved: ResolvedTourStep[] = [];
   for (const step of steps) {
     const info = availability.find((item) => item.id === step.id);
-    if (info && !info.available) continue;
+    if (!info || !info.available) continue;
     const selector = step.selectors.find(isVisible);
     if (!selector) continue;
     resolved.push({ step, selector });
