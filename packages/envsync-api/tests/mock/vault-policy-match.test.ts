@@ -226,8 +226,8 @@ describe("token vault contract", () => {
 		}
 		expect(tokenVaultProcessEnabled({})).toBe(false);
 		expect(tokenVaultRequireScope({})).toBe(false);
-		expect(tokenVaultProcessEnabled()).toBe(false);
-		expect(tokenVaultRequireScope()).toBe(false);
+		// No-arg calls read process.env. Other mock files set TOKEN_VAULT in this
+		// process, so the unset case is the empty object above.
 	});
 
 	test("scope gate hides tools until the scope is granted", () => {
