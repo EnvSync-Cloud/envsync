@@ -190,6 +190,10 @@ export class GpgKeyService {
 		armored_private_key?: string;
 		passphrase?: string;
 	}) => {
+		if (!armored_private_key?.trim()) {
+			throw new BusinessRuleError("GPG key import requires private key material");
+		}
+
 		const parsedPublic = await openpgp.readKey({ armoredKey: armored_public_key });
 		const fingerprint = parsedPublic.getFingerprint().toUpperCase();
 		const keyId = fingerprint.slice(-16);
@@ -224,14 +228,21 @@ export class GpgKeyService {
 				name: "re-encrypt-key",
 				execute: async () => {
 					// Decrypt the original private key
+					let parsedPrivate: openpgp.PrivateKey;
+					try {
+						parsedPrivate = await openpgp.readPrivateKey({ armoredKey: armored_private_key });
+					} catch {
+						throw new BusinessRuleError("Import key contains no private key material");
+					}
+
 					let decryptedKey: openpgp.PrivateKey;
 					if (passphrase) {
 						decryptedKey = await openpgp.decryptKey({
-							privateKey: await openpgp.readPrivateKey({ armoredKey: armored_private_key }),
+							privateKey: parsedPrivate,
 							passphrase,
 						});
 					} else {
-						decryptedKey = await openpgp.readPrivateKey({ armoredKey: armored_private_key });
+						decryptedKey = parsedPrivate;
 					}
 
 					// Re-encrypt with new passphrase
