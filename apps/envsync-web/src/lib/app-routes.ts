@@ -32,6 +32,7 @@ export const orgWebhooksPath = () => "/org/webhooks";
 export const orgChangeRequestsPath = () => "/org/change-requests";
 export const orgFeatureFlagsPath = () => "/org/feature-flags";
 export const orgAgentAccessPath = () => "/org/agent-access";
+export const orgAgentVaultPath = () => "/org/agent-vault";
 export const orgPreferencesPath = () => "/org/preferences";
 export const orgAgentWorkspacePath = () => "/org/agent-workspace";
 export const orgSettingsPath = () => "/org";

@@ -1,0 +1,146 @@
+import { Hono } from "hono";
+import { describeRoute } from "hono-openapi";
+import { validator as zValidator } from "hono-openapi/zod";
+
+import { AgentVaultController } from "@/controllers/agent_vault.controller";
+import { authMiddleware } from "@/middlewares/auth.middleware";
+import { cliMiddleware } from "@/middlewares/cli.middleware";
+import {
+	createMachineIdentityRequestSchema,
+	machineAuditQuerySchema,
+	machineIdentityPolicyRequestSchema,
+} from "@/validators/agent_vault.validator";
+
+const app = new Hono();
+
+app.use(authMiddleware());
+app.use(cliMiddleware());
+
+app.post(
+	"/identities",
+	describeRoute({
+		operationId: "createMachineIdentity",
+		summary: "Create a machine identity",
+		description:
+			"Create a short-lived, device-bound machine identity for an agent or CI job. Requires Atrium step-up. The token is returned once and never again.",
+		tags: ["Agent Vault"],
+		responses: {
+			201: { description: "Identity created; token returned exactly once" },
+			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url, or role denied" },
+		},
+	}),
+	zValidator("json", createMachineIdentityRequestSchema),
+	AgentVaultController.createIdentity,
+);
+
+app.get(
+	"/identities",
+	describeRoute({
+		operationId: "listMachineIdentities",
+		summary: "List machine identities",
+		description: "Never returns token fields.",
+		tags: ["Agent Vault"],
+		responses: { 200: { description: "Machine identities" } },
+	}),
+	AgentVaultController.listIdentities,
+);
+
+app.get(
+	"/identities/:id",
+	describeRoute({
+		operationId: "getMachineIdentity",
+		summary: "Get a machine identity",
+		description: "Never returns token fields.",
+		tags: ["Agent Vault"],
+		responses: { 200: { description: "Machine identity" } },
+	}),
+	AgentVaultController.getIdentity,
+);
+
+app.post(
+	"/identities/:id/rotate",
+	describeRoute({
+		operationId: "rotateMachineIdentityToken",
+		summary: "Rotate a machine identity token",
+		description: "Requires Atrium step-up. The new token is returned once.",
+		tags: ["Agent Vault"],
+		responses: {
+			200: { description: "New token issued" },
+			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url" },
+		},
+	}),
+	AgentVaultController.rotateIdentity,
+);
+
+app.post(
+	"/identities/:id/revoke",
+	describeRoute({
+		operationId: "revokeMachineIdentity",
+		summary: "Revoke a machine identity",
+		description: "Requires Atrium step-up. The token fails on its next use.",
+		tags: ["Agent Vault"],
+		responses: {
+			200: { description: "Identity revoked" },
+			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url" },
+		},
+	}),
+	AgentVaultController.revokeIdentity,
+);
+
+app.get(
+	"/identities/:id/policies",
+	describeRoute({
+		operationId: "listMachineIdentityPolicies",
+		summary: "List access policies for a machine identity",
+		tags: ["Agent Vault"],
+		responses: { 200: { description: "Policies" } },
+	}),
+	AgentVaultController.listPolicies,
+);
+
+app.put(
+	"/identities/:id/policies",
+	describeRoute({
+		operationId: "upsertMachineIdentityPolicy",
+		summary: "Create or update an access policy",
+		description:
+			"Deny by default: only listed project/environment/path/action tuples are allowed. Requires Atrium step-up.",
+		tags: ["Agent Vault"],
+		responses: {
+			201: { description: "Policy stored" },
+			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url" },
+		},
+	}),
+	zValidator("json", machineIdentityPolicyRequestSchema),
+	AgentVaultController.upsertPolicy,
+);
+
+app.delete(
+	"/identities/:id/policies/:policyId",
+	describeRoute({
+		operationId: "deleteMachineIdentityPolicy",
+		summary: "Remove an access policy",
+		description: "Requires Atrium step-up.",
+		tags: ["Agent Vault"],
+		responses: {
+			200: { description: "Policy removed" },
+			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url" },
+		},
+	}),
+	AgentVaultController.removePolicy,
+);
+
+app.get(
+	"/audit",
+	describeRoute({
+		operationId: "listMachineIdentityAudit",
+		summary: "Agent Vault audit log",
+		description: "Every inject, read, denial, identity and policy change, with decision and reason. No secret values.",
+		tags: ["Agent Vault"],
+		responses: { 200: { description: "Audit entries" } },
+	}),
+	zValidator("query", machineAuditQuerySchema),
+	AgentVaultController.listAudit,
+);
+
+export default app;

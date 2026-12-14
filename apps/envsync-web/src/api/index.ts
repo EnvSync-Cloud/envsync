@@ -10,6 +10,7 @@ import { teams } from "./teams.api";
 import { permissions } from "./permissions.api";
 import { changeRequests } from "./change-requests.api";
 import { serviceTokens } from "./service-tokens.api";
+import { agentVault } from "./agent-vault.api";
 import { accountApi } from "./account.api";
 
 export const api = {
@@ -25,6 +26,7 @@ export const api = {
   permissions,
   changeRequests,
   serviceTokens,
+  agentVault,
   account: accountApi,
 };
 

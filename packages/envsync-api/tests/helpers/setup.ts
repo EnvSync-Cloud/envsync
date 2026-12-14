@@ -133,7 +133,7 @@ if (!isE2E) {
 			NODE_ENV: "development",
 			PORT: "0",
 			DB_LOGGING: "false",
-			DB_AUTO_MIGRATE: "true",
+			DB_AUTO_MIGRATE: process.env.DB_AUTO_MIGRATE ?? "true",
 			DATABASE_SSL: "false",
 			DATABASE_HOST: process.env.DATABASE_HOST ?? "127.0.0.1",
 			DATABASE_PORT: process.env.DATABASE_PORT ?? "5432",
