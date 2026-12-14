@@ -7,17 +7,16 @@
  * address from that same lookup: Bun's fetch has no undici dispatcher, so the
  * URL host is rewritten to the checked address while the Host header and TLS
  * server name stay on the original hostname. A second lookup cannot move the
- * socket onto a private address. Redirects are not followed by the client;
- * each hop this helper does take is checked and pinned the same way.
+ * socket onto a private address. Any redirect is a failure: the client is
+ * called with `redirect: "manual"` and a 3xx is not followed, so a token
+ * request body is never sent to another URL.
  */
 
 import { lookup } from "node:dns/promises";
 
-import { ForbiddenError } from "@/libs/errors";
+import { ForbiddenError, ValidationError } from "@/libs/errors";
 
 export type ProviderHostResolver = (hostname: string) => Promise<string[]>;
-
-export const MAX_PROVIDER_REDIRECTS = 3;
 
 let resolveHost: ProviderHostResolver = async (hostname) =>
 	(await lookup(hostname, { all: true })).map((entry) => entry.address);
@@ -254,9 +253,14 @@ async function fetchPinned(
 	});
 }
 
+function oauthRedirectFailed() {
+	return new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+}
+
 /**
  * POST to a provider. The socket uses the address vetting just returned.
- * Redirects are followed by hand so each hop is vetted and pinned before connect.
+ * A 3xx is never followed. A redirect to a blocked address is
+ * `ACCESS_URL_BLOCKED`; any other redirect is `ACCESS_OAUTH_FAILED`.
  */
 export async function safeProviderFetch(
 	fetchImpl: (url: string, init: ProviderFetchInit) => Promise<Response>,
@@ -264,15 +268,19 @@ export async function safeProviderFetch(
 	init: RequestInit,
 	field = "provider URL",
 ): Promise<Response> {
-	let raw = rawUrl;
-	for (let hop = 0; hop <= MAX_PROVIDER_REDIRECTS; hop++) {
-		const vetted = await vetProviderUrl(raw, field);
-		const response = await fetchPinned(fetchImpl, vetted, init, field);
-		const location = response.headers.get("location");
-		const redirected = response.status >= 300 && response.status < 400 && Boolean(location);
-		if (!redirected) return response;
-		if (hop === MAX_PROVIDER_REDIRECTS) break;
-		raw = new URL(location ?? "", vetted.url).toString();
+	const vetted = await vetProviderUrl(rawUrl, field);
+	const response = await fetchPinned(fetchImpl, vetted, init, field);
+	if (response.status < 300 || response.status >= 400) return response;
+	const location = response.headers.get("location");
+	if (location) {
+		let next = "";
+		try {
+			next = new URL(location, vetted.url).toString();
+		} catch {
+			throw blocked(field);
+		}
+		// Reject a blocked target without connecting to it. A safe target is still not followed.
+		await assertSafeProviderUrl(next, field);
 	}
-	throw blocked(field);
+	throw oauthRedirectFailed();
 }

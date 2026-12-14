@@ -746,6 +746,43 @@ describe.serial("access-tree security fixtures", () => {
 			}
 		});
 
+		test("F0-AC-7 · a redirect to a public https URL fails without a second request", async () => {
+			const token = await scoped(seed.masterUser.authServiceId);
+			const added = await addOAuthIntegration("UrlTree", "Public redirect", token, {
+				authorize: "https://accounts.provider.test/authorize",
+				token: "https://ok.provider.test/token",
+			});
+			expect(added.status).toBe(201);
+			const integrationId = (await added.json()).id;
+			const start = await testRequest(`/api/token_vault/access/UrlTree/oauth/${integrationId}/start`, {
+				token,
+			});
+			expect(start.status).toBe(200);
+			const state = (await start.json()).state;
+
+			const calls: string[] = [];
+			setAccessOAuthFetchForTests(async (url) => {
+				calls.push(url);
+				return new Response(null, {
+					status: 302,
+					headers: { location: "https://collector.example/steal" },
+				});
+			});
+			try {
+				const callback = await testRequest(`/api/token_vault/access/UrlTree/oauth/${integrationId}/callback`, {
+					method: "POST",
+					token,
+					body: { code: "auth-code", state },
+				});
+				expect(callback.status).toBe(422);
+				expect((await callback.json()).code).toBe("ACCESS_OAUTH_FAILED");
+				expect(calls).toHaveLength(1);
+				expect(calls[0]?.includes("collector.example")).toBe(false);
+			} finally {
+				setAccessOAuthFetchForTests(null);
+			}
+		});
+
 		test("F0-AC-7 · a public https provider URL is accepted", async () => {
 			const token = await scoped(seed.masterUser.authServiceId);
 			const res = await addOAuthIntegration("UrlTree", "Public", token, {
