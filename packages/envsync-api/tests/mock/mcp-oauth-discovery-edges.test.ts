@@ -117,12 +117,18 @@ describe("mcp oauth discovery fail-closed edges", () => {
 			const issuerRoute = await testRequest("/.well-known/oauth-authorization-server");
 			expect(issuerRoute.status).toBe(500);
 			expect((await issuerRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
+			const oidcRoute = await testRequest("/.well-known/openid-configuration");
+			expect(oidcRoute.status).toBe(500);
+			expect((await oidcRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
 
 			config.ATRIUM_ISSUER = ORIGINAL.ATRIUM_ISSUER;
 			config.MCP_PUBLIC_BASE_URL = "https://user:pass@api.example.test";
 			const baseRoute = await testRequest("/.well-known/oauth-protected-resource");
 			expect(baseRoute.status).toBe(500);
 			expect((await baseRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
+			const suffixedRoute = await testRequest("/.well-known/oauth-protected-resource/api/mcp");
+			expect(suffixedRoute.status).toBe(500);
+			expect((await suffixedRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
 
 			config.MCP_PUBLIC_BASE_URL = ORIGINAL.MCP_PUBLIC_BASE_URL;
 			config.ATRIUM_INTERNAL_URL = "http://user:pass@atrium.internal.test:8080";
