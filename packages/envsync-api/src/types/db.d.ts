@@ -445,6 +445,12 @@ export interface DynamicSecretEngine extends BaseTable {
 	enabled: ColumnType<boolean>;
 }
 
+export interface OrgEgressAllowlist extends BaseTable {
+	org_id: ColumnType<string>;
+	host: ColumnType<string>;
+	created_by?: ColumnType<string | null>;
+}
+
 export interface DynamicSecretLease extends BaseTable {
 	engine_id: ColumnType<string>;
 	app_id: ColumnType<string>;
@@ -898,6 +904,7 @@ export interface BaseDatabase {
 	saml_providers: SamlProvider;
 	dynamic_secret_engines: DynamicSecretEngine;
 	dynamic_secret_leases: DynamicSecretLease;
+	org_egress_allowlist: OrgEgressAllowlist;
 	rotation_policies: RotationPolicy;
 	rotation_state: RotationState;
 	secret_rotation_versions: SecretRotationVersion;

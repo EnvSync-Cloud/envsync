@@ -4,6 +4,7 @@ import { isCredentialEnvelope } from "envsync-enterprise/services/credential-env
 import { CmkCredentialService } from "envsync-enterprise/services/cmk-credential.service.ts";
 import { PostgresEngine } from "envsync-enterprise/services/dynamic-secret-engines/postgres.ts";
 import { DynamicSecretService } from "envsync-enterprise/services/dynamic_secret.service.ts";
+import { EgressAllowlistService } from "envsync-enterprise/services/egress.service.ts";
 import { EnterpriseIntegrationService } from "envsync-enterprise/services/enterprise-integration.service.ts";
 import { LogForwardingService } from "envsync-enterprise/services/log-forwarding.service.ts";
 import {
@@ -33,6 +34,9 @@ let seenRevoke: { config: Record<string, unknown>; credential: Record<string, un
 beforeEach(async () => {
 	await cleanupDB();
 	seed = await seedOrg();
+	// Grandfather the fixture dial host: the egress allowlist rejects
+	// unlisted hosts before any engine runs.
+	await EgressAllowlistService.grandfatherHost(seed.org.id, "db.internal");
 	seenGenerate = null;
 	seenRevoke = null;
 });

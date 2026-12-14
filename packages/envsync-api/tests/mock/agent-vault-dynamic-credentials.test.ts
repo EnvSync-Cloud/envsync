@@ -9,6 +9,7 @@ import {
 	DEFAULT_TTL_SECONDS,
 	MAX_TTL_SECONDS,
 } from "envsync-enterprise/services/dynamic_secret.service.ts";
+import { EgressAllowlistService } from "envsync-enterprise/services/egress.service.ts";
 import { getRotationEngine } from "envsync-enterprise/services/rotation-engines/index.ts";
 import { RotationSchedulerWorker } from "envsync-enterprise/services/rotation-scheduler.worker.ts";
 import { RotationService } from "envsync-enterprise/services/rotation.service.ts";
@@ -48,6 +49,9 @@ let seenRotationRevokes: string[] = [];
 beforeEach(async () => {
 	await cleanupDB();
 	seed = await seedOrg();
+	// Grandfather the fixture dial host: the egress allowlist rejects
+	// unlisted hosts before any engine runs.
+	await EgressAllowlistService.grandfatherHost(seed.org.id, "db.internal");
 	seenGenerate = null;
 	seenRevoke = null;
 	seenRotationConfig = null;

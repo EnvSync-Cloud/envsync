@@ -1,9 +1,21 @@
 import type { Context } from "hono";
 
-import { assertEntitled } from "envsync-api/ports/helpers";
+import { assertEntitled, stepUpAuthorizeUrl } from "envsync-api/ports/helpers";
+import { ForbiddenError } from "envsync-api/ports/errors";
 import { DynamicSecretService } from "../services/dynamic_secret.service";
+import { EgressAllowlistService } from "../services/egress.service";
 import { VaultPolicyService } from "../services/vault-policy.service";
 import { AuditLogService } from "envsync-api/ports/services";
+
+/** Atrium step-up claim: `elevated_until` seconds since the epoch. */
+function elevatedUntilOf(c: Context): Date | null {
+	const payload = c.get("verified_jwt");
+	if (payload && typeof payload === "object" && !Array.isArray(payload)) {
+		const claim = (payload as Record<string, unknown>).elevated_until;
+		if (typeof claim === "number") return new Date(claim * 1000);
+	}
+	return null;
+}
 
 export class DynamicSecretController {
 	// ── Engines ────────────────────────────────────────────────────────────
@@ -207,6 +219,68 @@ export class DynamicSecretController {
 			user_id,
 			details: { policy_id },
 			message: "Vault access policy deleted.",
+		});
+
+		return c.json(result);
+	};
+
+	// ── Egress allowlist ─────────────────────────────────────────────────
+
+	public static readonly listEgressHosts = async (c: Context) => {
+		await assertEntitled("dynamic_secrets");
+		const org_id = c.get("org_id");
+
+		const hosts = await EgressAllowlistService.listHosts(org_id);
+		return c.json(hosts);
+	};
+
+	public static readonly addEgressHost = async (c: Context) => {
+		await assertEntitled("dynamic_secrets");
+		const org_id = c.get("org_id");
+		const user_id = c.get("user_id");
+		const { host } = await c.req.json();
+
+		try {
+			const added = await EgressAllowlistService.addHost(
+				{ orgId: org_id, elevatedUntil: elevatedUntilOf(c) },
+				String(host ?? ""),
+				user_id,
+			);
+
+			await AuditLogService.notifyAuditSystem({
+				action: "egress_host_added",
+				org_id,
+				user_id,
+				details: { host: added.host },
+				message: `Egress host ${added.host} added to the organization allowlist.`,
+			});
+
+			return c.json(added, 201);
+		} catch (error) {
+			if (error instanceof ForbiddenError && error.code === "STEP_UP_REQUIRED") {
+				return c.json(
+					{ error: error.message, code: "STEP_UP_REQUIRED", authorize_url: stepUpAuthorizeUrl() },
+					403,
+				);
+			}
+			throw error;
+		}
+	};
+
+	public static readonly removeEgressHost = async (c: Context) => {
+		await assertEntitled("dynamic_secrets");
+		const org_id = c.get("org_id");
+		const user_id = c.get("user_id");
+		const host_id = c.req.param("hostId");
+
+		const result = await EgressAllowlistService.removeHost(org_id, host_id);
+
+		await AuditLogService.notifyAuditSystem({
+			action: "egress_host_removed",
+			org_id,
+			user_id,
+			details: { host_id },
+			message: "Egress host removed from the organization allowlist.",
 		});
 
 		return c.json(result);

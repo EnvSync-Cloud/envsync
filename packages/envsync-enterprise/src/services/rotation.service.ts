@@ -1,12 +1,13 @@
 import { v4 as uuidv4 } from "uuid";
 
 import { DB } from "envsync-api/ports/db";
-import { BusinessRuleError, NotFoundError, ConflictError } from "envsync-api/ports/errors";
+import { AppError, BusinessRuleError, NotFoundError, ConflictError } from "envsync-api/ports/errors";
 import { rsaLayerDecrypt, smartEncrypt } from "envsync-api/ports/helpers";
 import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 import { AppService } from "envsync-api/ports/services";
 
 import { asJsonRecord, isCredentialEnvelope, openJsonCredential, sealJsonCredential } from "./credential-envelope";
+import { EgressAllowlistService } from "./egress.service";
 import { getRotationEngine } from "./rotation-engines";
 import { VaultPolicyService } from "./vault-policy.service";
 
@@ -196,9 +197,9 @@ export class RotationService {
 	// ── Rotation Execution ───────────────────────────────────────────────
 
 	/**
-	 * Decrypt the stored connection config from miniKMS. Rows written before
-	 * the miniKMS envelope existed hold the app-layer ciphertext and are opened
-	 * with the managed app private key. Missing config reads as an empty record.
+	 * Decrypt the stored connection config from miniKMS. A missing config, and
+	 * a config that is not a miniKMS envelope, never dial: rotation refuses to
+	 * connect rather than falling back to a plaintext or unreadable config.
 	 */
 	private static async connectionConfigForUse(policy: {
 		id: string;
@@ -208,19 +209,21 @@ export class RotationService {
 	}): Promise<Record<string, unknown>> {
 		const raw = policy.connection_config_encrypted;
 		if (raw === null || raw === undefined || raw === "") {
-			return {};
+			throw new AppError("Stored credential is not in the encrypted envelope format.", 500, "CREDENTIAL_ENVELOPE_INVALID");
 		}
 		const stored = typeof raw === "string" ? this.parseStoredConfig(raw) : raw;
-		if (!stored) return {};
+		if (!isCredentialEnvelope(stored)) {
+			throw new AppError("Stored credential is not in the encrypted envelope format.", 500, "CREDENTIAL_ENVELOPE_INVALID");
+		}
 
-		if (isCredentialEnvelope(stored)) {
-			return asJsonRecord(await openJsonCredential(policy.org_id, rotationPolicyAad(policy.org_id, policy.id), stored));
-		}
-		if (typeof stored === "string" && (stored.startsWith("RSA:") || stored.startsWith("HYB:"))) {
-			const privateKey = await AppService.getManagedAppPrivateKey(policy.app_id);
-			return asJsonRecord(JSON.parse(rsaLayerDecrypt(stored, privateKey)));
-		}
-		return asJsonRecord(stored);
+		const connectionConfig = asJsonRecord(
+			await openJsonCredential(policy.org_id, rotationPolicyAad(policy.org_id, policy.id), stored),
+		);
+		// A dial runs only when the host is on this org's egress allowlist.
+		// Checked here, before any engine is called, so an unlisted, metadata
+		// or loopback host never connects and never mints a role.
+		await EgressAllowlistService.assertDialAllowed(policy.org_id, connectionConfig.host);
+		return connectionConfig;
 	}
 
 	private static parseStoredConfig(raw: string): unknown {
@@ -278,7 +281,7 @@ export class RotationService {
 
 		const engine = getRotationEngine(policy.engine_type);
 		const connectionConfig = await this.connectionConfigForUse(policy);
-		const result = await engine.generateCredential({ connectionConfig });
+		const result = await engine.generateCredential({ connectionConfig, orgId: org_id });
 
 		try {
 			const encryptedCredential = smartEncrypt(result.credential, app.public_key!);
@@ -392,7 +395,7 @@ export class RotationService {
 			};
 		} catch (error) {
 			try {
-				await engine.revokeCredential({ connectionConfig }, result.credential);
+				await engine.revokeCredential({ connectionConfig, orgId: org_id }, result.credential);
 			} catch {
 				infoLogs(
 					`Could not drop the credential minted for policy ${policyId} after rotation failed`,
@@ -455,7 +458,7 @@ export class RotationService {
 					// The old credential is stored under the app key layer; open it
 					// before the engine revokes it.
 					const oldCredential = await this.openStoredCredential(state.app_id, state.old_credential_encrypted ?? "");
-					await engine.revokeCredential({ connectionConfig }, oldCredential);
+					await engine.revokeCredential({ connectionConfig, orgId: state.org_id }, oldCredential);
 
 					// Mark as revoked
 					await db

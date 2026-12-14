@@ -2,6 +2,9 @@ import type { RotationEngine, EngineConfig, CredentialResult } from "./types";
 import crypto from "node:crypto";
 import mysql from "mysql2/promise";
 
+import { databaseTlsOptions } from "../database-tls";
+import { assertEngineDialAllowed } from "../egress.service";
+
 /**
  * MySQL rotation engine.
  *
@@ -16,7 +19,8 @@ import mysql from "mysql2/promise";
  *   admin_user: string
  *   admin_password: string (encrypted at rest)
  *   grant_template: string (SQL template for granting permissions)
- *   ssl: boolean (optional, default false)
+ *   ssl: boolean (optional; plaintext only when this is explicitly false)
+ *   ca_pem: string (optional PEM bundle, the trust root when ssl is not false)
  */
 export class MySQLEngine implements RotationEngine {
 	readonly engineType = "mysql";
@@ -41,10 +45,11 @@ export class MySQLEngine implements RotationEngine {
 		this.validateConfig(config);
 
 		const { connectionConfig } = config;
+		// No dial and no role for a host that is not on the org's allowlist.
+		await assertEngineDialAllowed(config.orgId, connectionConfig.host);
 		const username = `envsync_${crypto.randomBytes(8).toString("hex")}`;
 		const password = crypto.randomBytes(32).toString("base64url");
 		const port = (connectionConfig.port as number) || 3306;
-		const useSsl = connectionConfig.ssl === true;
 
 		let connection: mysql.Connection | undefined;
 		try {
@@ -55,7 +60,7 @@ export class MySQLEngine implements RotationEngine {
 				password: connectionConfig.admin_password as string,
 				database: connectionConfig.database as string,
 				connectTimeout: 10_000,
-				ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+				ssl: databaseTlsOptions(connectionConfig) || undefined,
 			});
 
 			// Create the user — mysql2.escapeId wraps identifiers in backticks
@@ -107,8 +112,8 @@ export class MySQLEngine implements RotationEngine {
 		}
 
 		const { connectionConfig } = config;
+		await assertEngineDialAllowed(config.orgId, connectionConfig.host);
 		const port = (connectionConfig.port as number) || 3306;
-		const useSsl = connectionConfig.ssl === true;
 
 		let connection: mysql.Connection | undefined;
 		try {
@@ -119,7 +124,7 @@ export class MySQLEngine implements RotationEngine {
 				password: connectionConfig.admin_password as string,
 				database: connectionConfig.database as string,
 				connectTimeout: 10_000,
-				ssl: useSsl ? { rejectUnauthorized: false } : undefined,
+				ssl: databaseTlsOptions(connectionConfig) || undefined,
 			});
 
 			await connection.query(`DROP USER IF EXISTS ${mysql.escapeId(username)}@'%'`);

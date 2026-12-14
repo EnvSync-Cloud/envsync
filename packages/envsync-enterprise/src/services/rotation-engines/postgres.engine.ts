@@ -2,6 +2,9 @@ import type { RotationEngine, EngineConfig, CredentialResult } from "./types";
 import crypto from "node:crypto";
 import { Client } from "pg";
 
+import { databaseTlsOptions } from "../database-tls";
+import { assertEngineDialAllowed } from "../egress.service";
+
 /**
  * PostgreSQL rotation engine.
  *
@@ -16,7 +19,8 @@ import { Client } from "pg";
  *   admin_user: string
  *   admin_password: string (encrypted at rest)
  *   role_template: string (SQL template for granting permissions)
- *   ssl: boolean (optional, default false)
+ *   ssl: boolean (optional; plaintext only when this is explicitly false)
+ *   ca_pem: string (optional PEM bundle, the trust root when ssl is not false)
  */
 export class PostgresEngine implements RotationEngine {
 	readonly engineType = "postgres";
@@ -41,10 +45,11 @@ export class PostgresEngine implements RotationEngine {
 		this.validateConfig(config);
 
 		const { connectionConfig } = config;
+		// No dial and no role for a host that is not on the org's allowlist.
+		await assertEngineDialAllowed(config.orgId, connectionConfig.host);
 		const username = `envsync_${crypto.randomBytes(8).toString("hex")}`;
 		const password = crypto.randomBytes(32).toString("base64url");
 		const port = (connectionConfig.port as number) || 5432;
-		const useSsl = connectionConfig.ssl === true;
 
 		const client = new Client({
 			host: connectionConfig.host as string,
@@ -53,7 +58,7 @@ export class PostgresEngine implements RotationEngine {
 			user: connectionConfig.admin_user as string,
 			password: connectionConfig.admin_password as string,
 			connectionTimeoutMillis: 10_000,
-			ssl: useSsl ? { rejectUnauthorized: false } : false,
+			ssl: databaseTlsOptions(connectionConfig) || false,
 		});
 
 		try {
@@ -104,8 +109,8 @@ export class PostgresEngine implements RotationEngine {
 		}
 
 		const { connectionConfig } = config;
+		await assertEngineDialAllowed(config.orgId, connectionConfig.host);
 		const port = (connectionConfig.port as number) || 5432;
-		const useSsl = connectionConfig.ssl === true;
 
 		const client = new Client({
 			host: connectionConfig.host as string,
@@ -114,7 +119,7 @@ export class PostgresEngine implements RotationEngine {
 			user: connectionConfig.admin_user as string,
 			password: connectionConfig.admin_password as string,
 			connectionTimeoutMillis: 10_000,
-			ssl: useSsl ? { rejectUnauthorized: false } : false,
+			ssl: databaseTlsOptions(connectionConfig) || false,
 		});
 
 		try {

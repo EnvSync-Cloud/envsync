@@ -43,6 +43,7 @@ const TABLES_IN_ORDER = [
 	"vault_access_policies",
 	"dynamic_secret_leases",
 	"dynamic_secret_engines",
+	"org_egress_allowlist",
 	"rotation_state",
 	"rotation_policies",
 	"session_devices",

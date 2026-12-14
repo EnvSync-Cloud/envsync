@@ -23,6 +23,11 @@ import {
 	vaultPoliciesResponseSchema,
 	vaultPolicyIdParamSchema,
 	deleteVaultPolicyResponseSchema,
+	addEgressHostRequestSchema,
+	egressHostResponseSchema,
+	egressHostsResponseSchema,
+	egressHostIdParamSchema,
+	deleteEgressHostResponseSchema,
 } from "../validators/dynamic_secret.validator";
 import { errorResponseSchema } from "envsync-api/ports/validators-common";
 
@@ -534,6 +539,117 @@ app.delete(
 	zValidator("param", vaultPolicyIdParamSchema),
 	requirePermission("can_manage_apps", "org"),
 	DynamicSecretController.deletePolicy,
+);
+
+// ── Egress allowlist ─────────────────────────────────────────────────────
+
+app.get(
+	"/egress_allowlist",
+	describeRoute({
+		operationId: "listEgressAllowlistHosts",
+		summary: "List Egress Allowlist Hosts",
+		description: "List the hosts this organization's dynamic and rotation engines may dial",
+		tags: ["Dynamic Secrets"],
+		responses: {
+			200: {
+				description: "Hosts retrieved successfully",
+				content: {
+					"application/json": {
+						schema: resolver(egressHostsResponseSchema),
+					},
+				},
+			},
+			500: {
+				description: "Internal server error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	requirePermission("can_view", "org"),
+	DynamicSecretController.listEgressHosts,
+);
+
+app.post(
+	"/egress_allowlist",
+	describeRoute({
+		operationId: "addEgressAllowlistHost",
+		summary: "Add Egress Allowlist Host",
+		description:
+			"Allowlist a host for dynamic and rotation dials. Requires Atrium step-up; metadata and loopback hosts are refused.",
+		tags: ["Dynamic Secrets"],
+		responses: {
+			201: {
+				description: "Host added successfully",
+				content: {
+					"application/json": {
+						schema: resolver(egressHostResponseSchema),
+					},
+				},
+			},
+			403: {
+				description: "STEP_UP_REQUIRED with the Atrium authorize_url, or the host is blocked",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+			422: {
+				description: "Validation error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+			500: {
+				description: "Internal server error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	zValidator("json", addEgressHostRequestSchema),
+	requirePermission("can_manage_apps", "org"),
+	DynamicSecretController.addEgressHost,
+);
+
+app.delete(
+	"/egress_allowlist/:hostId",
+	describeRoute({
+		operationId: "deleteEgressAllowlistHost",
+		summary: "Delete Egress Allowlist Host",
+		description: "Remove a host from the organization egress allowlist",
+		tags: ["Dynamic Secrets"],
+		responses: {
+			200: {
+				description: "Host removed successfully",
+				content: {
+					"application/json": {
+						schema: resolver(deleteEgressHostResponseSchema),
+					},
+				},
+			},
+			500: {
+				description: "Internal server error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	zValidator("param", egressHostIdParamSchema),
+	requirePermission("can_manage_apps", "org"),
+	DynamicSecretController.removeEgressHost,
 );
 
 export default app;

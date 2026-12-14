@@ -32,6 +32,8 @@ export interface EngineConfig {
 	readonly connectionConfig: Record<string, unknown>;
 	/** The current credential value (encrypted) for context during rotation. */
 	readonly currentCredential?: string;
+	/** Dialing organization: engines refuse hosts outside its egress allowlist. */
+	readonly orgId?: string;
 }
 
 export interface CredentialResult {

@@ -15,6 +15,7 @@ import {
 	sealPlaintextSecrets,
 } from "./credential-envelope";
 import { getEngine, listEngineTypes } from "./dynamic-secret-engines";
+import { EgressAllowlistService } from "./egress.service";
 import { VaultPolicyService } from "./vault-policy.service";
 
 const ENGINE_SECRET_KEYS = new Set(["password", "secret_access_key", "client_secret"]);
@@ -207,6 +208,10 @@ export class DynamicSecretService {
 			);
 			await this.persistEngineConfig(orgId, engineId, sealed.value);
 		}
+		// A dial runs only when the host is on this org's egress allowlist.
+		// Checked here, before any engine is called, so an unlisted, metadata
+		// or loopback host never connects and never mints a role.
+		await EgressAllowlistService.assertDialAllowed(orgId, asJsonRecord(revealed.value).host);
 		return revealed.value;
 	}
 
@@ -377,7 +382,7 @@ export class DynamicSecretService {
 
 		// Generate credentials through the engine
 		const engine = getEngine(engineRecord.engine_type);
-		const credentials = await engine.generateCredentials(engineConfig, resolvedTtl);
+		const credentials = await engine.generateCredentials(engineConfig, resolvedTtl, org_id);
 
 		const expiresAt = new Date(Date.now() + resolvedTtl * 1000);
 		const leaseId = uuidv4();
@@ -543,7 +548,7 @@ export class DynamicSecretService {
 		const credential = await this.leaseCredentialForUse(org_id, lease.id, lease.credential_data);
 		const config = await this.engineConfigForUse(org_id, engineRecord.id, engineRecord.config);
 		const engine = getEngine(engineRecord.engine_type);
-		await engine.revokeCredentials(config, credential);
+		await engine.revokeCredentials(config, credential, org_id);
 	}
 
 	public static revokeLease = async (id: string, org_id: string, subject: string) => {

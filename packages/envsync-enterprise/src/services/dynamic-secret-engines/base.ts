@@ -34,14 +34,22 @@ export interface DynamicSecretEngineInterface {
 
 	/**
 	 * Generate a new set of short-lived credentials.
+	 *
+	 * `orgId` is the dialing organization: engines refuse a host that is not
+	 * on that org's egress allowlist before they connect. The service layer
+	 * checks the same rule before the engine is called.
 	 */
-	generateCredentials(config: Record<string, unknown>, ttlSeconds: number): Promise<CredentialResult>;
+	generateCredentials(config: Record<string, unknown>, ttlSeconds: number, orgId?: string): Promise<CredentialResult>;
 
 	/**
 	 * Revoke previously generated credentials.
 	 * Throws when the credential cannot be dropped. Callers leave the lease active.
 	 */
-	revokeCredentials(config: Record<string, unknown>, credentialData: Record<string, unknown>): Promise<void>;
+	revokeCredentials(
+		config: Record<string, unknown>,
+		credentialData: Record<string, unknown>,
+		orgId?: string,
+	): Promise<void>;
 }
 
 /**
