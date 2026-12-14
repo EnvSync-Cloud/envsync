@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"io"
+	"net/url"
 	"os"
 	"os/exec"
 	"runtime"
@@ -18,6 +19,28 @@ type Session struct {
 	Token     string
 	Stdout    io.Writer
 	Stderr    io.Writer
+}
+
+// isHTTPSLoginURL reports whether a provider login link may be opened in a
+// browser. Only real https URLs qualify; javascript: and plain http never do.
+func isHTTPSLoginURL(link string) bool {
+	parsed, err := url.Parse(link)
+	return err == nil && parsed.Scheme == "https" && parsed.Host != ""
+}
+
+// loginOpener opens each provider login page at most once. The polling loop
+// asks for the same pending link every 2s; the browser must not follow along.
+type loginOpener struct {
+	opened map[string]bool
+	open   func(string) error
+}
+
+func (o *loginOpener) Open(link string) {
+	if !isHTTPSLoginURL(link) || o.opened[link] {
+		return
+	}
+	o.opened[link] = true
+	_ = o.open(link)
 }
 
 func (s Session) errf(format string, args ...any) {
@@ -55,17 +78,11 @@ func (s Session) Start(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	caFile, err := os.CreateTemp("", "envsync-broker-ca-*.pem")
+	caPath, err := WriteMergedCABundle(ca.PEM())
 	if err != nil {
 		return err
 	}
-	caPath := caFile.Name()
 	defer os.Remove(caPath)
-	if _, err := caFile.Write(ca.PEM()); err != nil {
-		caFile.Close()
-		return err
-	}
-	caFile.Close()
 	proxyCtx, cancel := context.WithCancel(ctx)
 	defer cancel()
 	addr, err := Listen(proxyCtx, s.ProxyAddr, &Proxy{
@@ -99,6 +116,15 @@ func (a accessInjector) Inject(ctx context.Context, host, path string, query map
 
 func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
 	deadline := time.Now().Add(2 * time.Minute)
+	opener := &loginOpener{
+		opened: map[string]bool{},
+		open: func(link string) error {
+			if runtime.GOOS != "darwin" {
+				return nil
+			}
+			return exec.Command("open", link).Start()
+		},
+	}
 	for {
 		tree, err := client.Tree(ctx, s.Access)
 		if err != nil {
@@ -119,9 +145,7 @@ func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
 			return err
 		}
 		s.errf("provider login required: %s", link)
-		if runtime.GOOS == "darwin" {
-			_ = exec.Command("open", link).Start()
-		}
+		opener.Open(link)
 		if time.Now().After(deadline) {
 			return fmt.Errorf("provider login was not completed")
 		}

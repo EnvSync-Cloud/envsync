@@ -11,6 +11,8 @@ import (
 
 // ChildEnv builds the child environment. Access-tree env names are included.
 // Proxy variables point only at the broker. The EnvSync access token is not copied.
+// The CA file is the system bundle with the broker CA appended, so the child
+// can reach both public https sites and the brokered host.
 func ChildEnv(base []string, values map[string]string, proxyURL, caFile string) []string {
 	skip := map[string]struct{}{}
 	for _, name := range []string{

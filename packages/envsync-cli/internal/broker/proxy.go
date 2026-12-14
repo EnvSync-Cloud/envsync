@@ -51,16 +51,36 @@ func hostOnly(value string) string {
 	return value
 }
 
+// injectedQuery keeps only the keys the API added or overrode. The API
+// response echoes the request's own query alongside its additions, and the
+// result is cached per host and path. Caching the echo would replay one
+// request's query onto the next request; cache only the injected header and
+// query keys instead.
+func injectedQuery(request, response map[string]string) map[string]string {
+	out := map[string]string{}
+	for name, value := range response {
+		if existing, ok := request[name]; !ok || existing != value {
+			out[name] = value
+		}
+	}
+	return out
+}
+
 func (p *Proxy) decide(ctx context.Context, host, path string, query url.Values) (InjectResult, error) {
 	key := hostOnly(host) + " " + path
-	return p.Creds.RememberInject(key, func() (InjectResult, error) {
-		flat := map[string]string{}
-		for name, values := range query {
-			if len(values) > 0 {
-				flat[name] = values[0]
-			}
+	flat := map[string]string{}
+	for name, values := range query {
+		if len(values) > 0 {
+			flat[name] = values[0]
 		}
-		return p.Injector.Inject(ctx, hostOnly(host), path, flat)
+	}
+	return p.Creds.RememberInject(key, func() (InjectResult, error) {
+		result, err := p.Injector.Inject(ctx, hostOnly(host), path, flat)
+		if err != nil {
+			return result, err
+		}
+		result.Query = injectedQuery(flat, result.Query)
+		return result, nil
 	})
 }
 
@@ -226,12 +246,52 @@ func (p *Proxy) mitm(client net.Conn, bufrw *bufio.ReadWriter, addr, host string
 	_ = resp.Write(tlsConn)
 }
 
+// checkLoopbackAddr rejects any proxy bind that is not loopback. The proxy
+// serves injected credentials, so a non-loopback address would hand them to
+// every other host on the network.
+func checkLoopbackAddr(addr string) error {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil || port == "" {
+		return fmt.Errorf("proxy listen address %q must be host:port", addr)
+	}
+	if host == "" {
+		return fmt.Errorf("proxy listen address %q must be loopback", addr)
+	}
+	if strings.EqualFold(host, "localhost") {
+		return nil
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("proxy listen address %q must be loopback", addr)
+	}
+	return nil
+}
+
+// checkBoundLoopback verifies the address the kernel actually bound, so a
+// hostname that resolves off-host cannot slip past checkLoopbackAddr.
+func checkBoundLoopback(bound net.Addr) error {
+	host, _, err := net.SplitHostPort(bound.String())
+	if err != nil {
+		return fmt.Errorf("proxy bound address %q must be loopback", bound)
+	}
+	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+		return fmt.Errorf("proxy bound address %q must be loopback", bound)
+	}
+	return nil
+}
+
 func Listen(ctx context.Context, addr string, proxy *Proxy) (string, error) {
 	if addr == "" {
 		addr = "127.0.0.1:0"
 	}
+	if err := checkLoopbackAddr(addr); err != nil {
+		return "", err
+	}
 	ln, err := net.Listen("tcp", addr)
 	if err != nil {
+		return "", err
+	}
+	if err := checkBoundLoopback(ln.Addr()); err != nil {
+		ln.Close()
 		return "", err
 	}
 	server := &http.Server{Handler: proxy, ReadHeaderTimeout: 10 * time.Second}
