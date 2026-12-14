@@ -470,7 +470,8 @@ async function verifyAssertionDigest(xml: string): Promise<void> {
 	const assertionId = referenceUri.startsWith("#") ? referenceUri.slice(1) : referenceUri;
 	const assertionXml = extractAssertionById(xml, assertionId);
 	if (!assertionXml) {
-		throw new Error(`SAML assertion with ID "${redactCertificateMaterial(assertionId)}" not found`);
+		// The reference is attacker-controlled. Never copy it into the failure.
+		throw new Error('SAML assertion with ID "[REDACTED]" not found');
 	}
 
 	// Canonicalize the assertion and compute its SHA-256 digest
@@ -508,19 +509,16 @@ function extractAssertionById(xml: string, assertionId: string): string | null {
 // Exclusive XML Canonicalization (C14N) — subset sufficient for SAML XML-DSIG
 // ---------------------------------------------------------------------------
 
-/** Marker written in place of certificate material in failure text. */
-const CERTIFICATE_REDACTED = "[REDACTED]";
+/** Deepest element nesting accepted by the signature canonicalizer. */
+const MAX_XML_DEPTH = 64;
 
 /**
- * Strip certificate material from untrusted text before it reaches a failure
- * message: PEM certificate blocks and bare base64 DER runs. The caller embeds
- * only redacted excerpts, so malformed SAML input can never echo certificate
- * bytes back to a client or into a log line.
+ * Failure text is a fixed reason plus a constant marker. Copying any window
+ * of the document would leak NameIDs, attributes, and certificates split into
+ * short tokens, so untrusted bytes are never interpolated.
  */
-function redactCertificateMaterial(text: string): string {
-	return text
-		.replace(/-----BEGIN CERTIFICATE-----[\s\S]*?-----END CERTIFICATE-----/g, CERTIFICATE_REDACTED)
-		.replace(/[A-Za-z0-9+/]{16,}={0,2}/g, CERTIFICATE_REDACTED);
+function xmlParseError(reason: string): Error {
+	return new Error(`XML parse error during canonicalization: ${reason} near "[REDACTED]"`);
 }
 
 type XmlAttr = { name: string; value: string };
@@ -538,21 +536,7 @@ function isXmlSpace(code: number): boolean {
 	return code === 32 || code === 9 || code === 10 || code === 13;
 }
 
-/** Untrusted excerpt for a parse failure, never wider than a bounded window. */
-function xmlExcerpt(xml: string, at: number): string {
-	let start = at;
-	while (start > 0 && at - start < 96 && !isXmlSpace(xml.charCodeAt(start - 1))) start--;
-	let end = at;
-	while (end < xml.length && end - at < 96 && !isXmlSpace(xml.charCodeAt(end))) end++;
-	return xml.slice(start, end);
-}
-
-function xmlParseError(reason: string, xml: string, at: number): Error {
-	const excerpt = redactCertificateMaterial(xmlExcerpt(xml, at));
-	return new Error(`XML parse error during canonicalization: ${reason} near "${excerpt}"`);
-}
-
-function decodeXmlEntities(raw: string, xml: string, at: number): string {
+function decodeXmlEntities(raw: string): string {
 	let out = "";
 	for (let i = 0; i < raw.length; i++) {
 		const ch = raw[i];
@@ -561,7 +545,7 @@ function decodeXmlEntities(raw: string, xml: string, at: number): string {
 			continue;
 		}
 		const end = raw.indexOf(";", i + 1);
-		if (end < 0) throw xmlParseError("unterminated entity reference", xml, at + i);
+		if (end < 0) throw xmlParseError("unterminated entity reference");
 		const entity = raw.slice(i + 1, end);
 		if (entity === "amp") out += "&";
 		else if (entity === "lt") out += "<";
@@ -570,18 +554,18 @@ function decodeXmlEntities(raw: string, xml: string, at: number): string {
 		else if (entity === "apos") out += "'";
 		else if (entity.startsWith("#x") || entity.startsWith("#X")) {
 			const code = Number.parseInt(entity.slice(2), 16);
-			if (!Number.isInteger(code) || code <= 0) {
-				throw xmlParseError("invalid character reference", xml, at + i);
+			if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+				throw xmlParseError("invalid character reference");
 			}
 			out += String.fromCodePoint(code);
 		} else if (entity.startsWith("#")) {
 			const code = Number.parseInt(entity.slice(1), 10);
-			if (!Number.isInteger(code) || code <= 0) {
-				throw xmlParseError("invalid character reference", xml, at + i);
+			if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+				throw xmlParseError("invalid character reference");
 			}
 			out += String.fromCodePoint(code);
 		} else {
-			throw xmlParseError("unsupported entity reference", xml, at + i);
+			throw xmlParseError("unsupported entity reference");
 		}
 		i = end;
 	}
@@ -595,24 +579,24 @@ function skipXmlMisc(xml: string, start: number): number {
 		while (i < xml.length && isXmlSpace(xml.charCodeAt(i))) i++;
 		if (xml.startsWith("<!--", i)) {
 			const end = xml.indexOf("-->", i + 4);
-			if (end < 0) throw xmlParseError("unterminated comment", xml, i);
+			if (end < 0) throw xmlParseError("unterminated comment");
 			i = end + 3;
 			continue;
 		}
 		if (xml.startsWith("<?", i)) {
 			const end = xml.indexOf("?>", i + 2);
-			if (end < 0) throw xmlParseError("unterminated processing instruction", xml, i);
+			if (end < 0) throw xmlParseError("unterminated processing instruction");
 			i = end + 2;
 			continue;
 		}
 		if (xml.startsWith("<!DOCTYPE", i) || xml.startsWith("<!doctype", i)) {
 			const gt = xml.indexOf(">", i);
-			if (gt < 0) throw xmlParseError("unterminated doctype", xml, i);
+			if (gt < 0) throw xmlParseError("unterminated doctype");
 			const bracket = xml.indexOf("[", i);
 			if (bracket >= 0 && bracket < gt) {
 				const closeBracket = xml.indexOf("]", bracket);
 				const end = closeBracket < 0 ? -1 : xml.indexOf(">", closeBracket);
-				if (end < 0) throw xmlParseError("unterminated doctype", xml, i);
+				if (end < 0) throw xmlParseError("unterminated doctype");
 				i = end + 1;
 			} else {
 				i = gt + 1;
@@ -623,19 +607,20 @@ function skipXmlMisc(xml: string, start: number): number {
 	}
 }
 
-function parseXmlElement(xml: string, start: number): { node: XmlElementNode; next: number } {
-	if (xml[start] !== "<") throw xmlParseError("expected an element", xml, start);
+function parseXmlElement(xml: string, start: number, depth: number): { node: XmlElementNode; next: number } {
+	if (depth > MAX_XML_DEPTH) throw xmlParseError("element nesting is too deep");
+	if (xml[start] !== "<") throw xmlParseError("expected an element");
 	let i = start + 1;
 	const nameStart = i;
 	while (i < xml.length && isNameChar(xml.charCodeAt(i))) i++;
 	const name = xml.slice(nameStart, i);
-	if (!name) throw xmlParseError("element name is missing", xml, start);
+	if (!name) throw xmlParseError("element name is missing");
 
 	const attrs: XmlAttr[] = [];
 	const seenAttrs = new Set<string>();
 	for (;;) {
 		while (i < xml.length && isXmlSpace(xml.charCodeAt(i))) i++;
-		if (i >= xml.length) throw xmlParseError("unterminated start tag", xml, start);
+		if (i >= xml.length) throw xmlParseError("unterminated start tag");
 		if (xml.startsWith("/>", i)) {
 			return { node: { kind: "element", name, attrs, children: [] }, next: i + 2 };
 		}
@@ -646,25 +631,25 @@ function parseXmlElement(xml: string, start: number): { node: XmlElementNode; ne
 		const attrStart = i;
 		while (i < xml.length && isNameChar(xml.charCodeAt(i))) i++;
 		const attrName = xml.slice(attrStart, i);
-		if (!attrName) throw xmlParseError("invalid attribute name", xml, attrStart);
+		if (!attrName) throw xmlParseError("invalid attribute name");
 		while (i < xml.length && isXmlSpace(xml.charCodeAt(i))) i++;
-		if (xml[i] !== "=") throw xmlParseError("attribute is missing a value", xml, attrStart);
+		if (xml[i] !== "=") throw xmlParseError("attribute is missing a value");
 		i++;
 		while (i < xml.length && isXmlSpace(xml.charCodeAt(i))) i++;
 		const quote = xml[i];
-		if (quote !== '"' && quote !== "'") throw xmlParseError("attribute value is not quoted", xml, i);
+		if (quote !== '"' && quote !== "'") throw xmlParseError("attribute value is not quoted");
 		i++;
 		const valueStart = i;
 		while (i < xml.length && xml[i] !== quote) {
-			if (xml[i] === "<") throw xmlParseError("attribute value contains '<'", xml, i);
+			if (xml[i] === "<") throw xmlParseError("attribute value contains '<'");
 			i++;
 		}
-		if (i >= xml.length) throw xmlParseError("unterminated attribute value", xml, valueStart);
+		if (i >= xml.length) throw xmlParseError("unterminated attribute value");
 		const rawValue = xml.slice(valueStart, i);
 		i++;
-		if (seenAttrs.has(attrName)) throw xmlParseError("duplicate attribute", xml, attrStart);
+		if (seenAttrs.has(attrName)) throw xmlParseError("duplicate attribute");
 		seenAttrs.add(attrName);
-		attrs.push({ name: attrName, value: decodeXmlEntities(rawValue, xml, valueStart) });
+		attrs.push({ name: attrName, value: decodeXmlEntities(rawValue) });
 	}
 
 	const children: XmlNode[] = [];
@@ -672,29 +657,29 @@ function parseXmlElement(xml: string, start: number): { node: XmlElementNode; ne
 		const textStart = i;
 		while (i < xml.length && xml[i] !== "<") i++;
 		if (i > textStart) {
-			children.push({ kind: "text", text: decodeXmlEntities(xml.slice(textStart, i), xml, textStart) });
+			children.push({ kind: "text", text: decodeXmlEntities(xml.slice(textStart, i)) });
 		}
-		if (i >= xml.length) throw xmlParseError("missing closing tag", xml, start);
+		if (i >= xml.length) throw xmlParseError("missing closing tag");
 		if (xml.startsWith("</", i)) {
 			const closeStart = i + 2;
 			let j = closeStart;
 			while (j < xml.length && isNameChar(xml.charCodeAt(j))) j++;
 			const closeName = xml.slice(closeStart, j);
 			while (j < xml.length && isXmlSpace(xml.charCodeAt(j))) j++;
-			if (xml[j] !== ">") throw xmlParseError("unterminated closing tag", xml, closeStart);
+			if (xml[j] !== ">") throw xmlParseError("unterminated closing tag");
 			j++;
-			if (closeName !== name) throw xmlParseError("mismatched closing tag", xml, closeStart);
+			if (closeName !== name) throw xmlParseError("mismatched closing tag");
 			return { node: { kind: "element", name, attrs, children }, next: j };
 		}
 		if (xml.startsWith("<!--", i)) {
 			const end = xml.indexOf("-->", i + 4);
-			if (end < 0) throw xmlParseError("unterminated comment", xml, i);
+			if (end < 0) throw xmlParseError("unterminated comment");
 			i = end + 3;
 			continue;
 		}
 		if (xml.startsWith("<![CDATA[", i)) {
 			const end = xml.indexOf("]]>", i + 9);
-			if (end < 0) throw xmlParseError("unterminated CDATA section", xml, i);
+			if (end < 0) throw xmlParseError("unterminated CDATA section");
 			const text = xml.slice(i + 9, end);
 			if (text) children.push({ kind: "text", text });
 			i = end + 3;
@@ -702,23 +687,23 @@ function parseXmlElement(xml: string, start: number): { node: XmlElementNode; ne
 		}
 		if (xml.startsWith("<?", i)) {
 			const end = xml.indexOf("?>", i + 2);
-			if (end < 0) throw xmlParseError("unterminated processing instruction", xml, i);
+			if (end < 0) throw xmlParseError("unterminated processing instruction");
 			i = end + 2;
 			continue;
 		}
 		if (xml.startsWith("<!", i)) {
-			throw xmlParseError("unexpected declaration", xml, i);
+			throw xmlParseError("unexpected declaration");
 		}
-		const child = parseXmlElement(xml, i);
+		const child = parseXmlElement(xml, i, depth + 1);
 		children.push(child.node);
 		i = child.next;
 	}
 }
 
 function parseXmlDocument(xml: string): XmlElementNode {
-	const root = parseXmlElement(xml, skipXmlMisc(xml, 0));
+	const root = parseXmlElement(xml, skipXmlMisc(xml, 0), 1);
 	const end = skipXmlMisc(xml, root.next);
-	if (end < xml.length) throw xmlParseError("junk after the document element", xml, end);
+	if (end < xml.length) throw xmlParseError("junk after the document element");
 	return root.node;
 }
 
@@ -733,9 +718,10 @@ function parseXmlDocument(xml: string): XmlElementNode {
  * - Normalize whitespace in text nodes
  *
  * Parsing is raw and DOM-free (like the rest of this module): the Bun runtime
- * has no DOMParser, and parser errors must not echo certificate bytes. XML
- * comments, processing instructions, and the prolog are dropped; CDATA
- * sections are canonicalized as text.
+ * has no DOMParser. Parser failures name a reason and "[REDACTED]" only.
+ * XML comments, processing instructions, and the prolog are dropped; CDATA
+ * sections are canonicalized as text. Nesting deeper than MAX_XML_DEPTH is
+ * refused before the call stack grows with the document.
  */
 export function canonicalizeForSignature(xml: string): string {
 	return canonicalizeElement(parseXmlDocument(xml), new Map());

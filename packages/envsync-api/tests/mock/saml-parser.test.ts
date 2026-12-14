@@ -41,14 +41,21 @@ const CERTIFICATE_BYTES = Buffer.from(
 ).toString("base64");
 
 /** Longest certificate-material fragment a failure message may retain. */
-const ECHO_WINDOW = 16;
+const ECHO_WINDOW = 8;
 
 function echoesCertificateBytes(message: string, certificateBytes: string): boolean {
 	if (message.includes(certificateBytes)) return true;
-	for (let i = 0; i + ECHO_WINDOW <= certificateBytes.length; i += ECHO_WINDOW) {
+	for (let i = 0; i + ECHO_WINDOW <= certificateBytes.length; i++) {
 		if (message.includes(certificateBytes.slice(i, i + ECHO_WINDOW))) return true;
 	}
 	return false;
+}
+
+function assertNoSecrets(message: string, secrets: string[]): void {
+	for (const secret of secrets) {
+		expect(message).not.toContain(secret);
+	}
+	expect(echoesCertificateBytes(message, CERTIFICATE_BYTES)).toBe(false);
 }
 
 function b64Text(xml: string): string {
@@ -599,6 +606,59 @@ describe("SAML certificate redaction in failures", () => {
 			for (const message of messages) {
 				expect(echoesCertificateBytes(message, CERTIFICATE_BYTES)).toBe(false);
 			}
+		}
+	});
+
+	test("saml failure does not echo assertion contents", async () => {
+		const nameId = "ada.secret.user@example.com";
+		const attribute = "super-secret-group-value";
+		const privateHeader = "-----BEGIN PRIVATE KEY-----";
+		const chunkedCert = CERTIFICATE_BYTES.match(/.{1,15}/g)?.join(".") ?? CERTIFICATE_BYTES;
+		const secrets = [nameId, attribute, privateHeader, chunkedCert];
+		const malformed = `<saml:Assertion ID="a"><saml:Subject><saml:NameID>${nameId}</saml:NameID></saml:Subject><saml:Attribute Name="groups"><saml:AttributeValue>${attribute}</saml:AttributeValue></saml:Attribute><ds:X509Certificate>${chunkedCert}</ds:X509Certificate>${privateHeader}</saml:Nope>`;
+		const messages = await collectFailureMessages(malformed);
+		expect(messages.length).toBeGreaterThan(0);
+		for (const message of messages) assertNoSecrets(message, secrets);
+
+		const sp = await getSpCertificate();
+		const certificate = stripCertificateArmor(sp.certPem);
+		const evilReference = await buildSignedSamlResponse({
+			acsUrl: ACS_URL,
+			spEntityId: SP_ENTITY_ID,
+			referenceId: nameId,
+			nameId,
+			attributes: [{ name: "groups", values: [attribute] }],
+			inlineAssertionSignature: true,
+		});
+		await expect(
+			validateSamlResponse(b64Text(evilReference), certificate, ACS_URL, SP_ENTITY_ID),
+		).rejects.toThrow('SAML assertion with ID "[REDACTED]" not found');
+		try {
+			await validateSamlResponse(b64Text(evilReference), certificate, ACS_URL, SP_ENTITY_ID);
+		} catch (err) {
+			assertNoSecrets((err as Error).message, secrets);
+		}
+
+		const illegal = `<a>${nameId}&#x110000;${attribute}</a>`;
+		expect(() => canonicalizeForSignature(illegal)).toThrow("invalid character reference");
+		try {
+			canonicalizeForSignature(illegal);
+		} catch (err) {
+			assertNoSecrets((err as Error).message, secrets);
+		}
+	});
+
+	test("canonicalization rejects excessive nesting", () => {
+		const secret = "nested-assertion-secret@example.com";
+		let xml = secret;
+		for (let i = 0; i < 80; i++) xml = `<n>${xml}</n>`;
+		expect(() => canonicalizeForSignature(xml)).toThrow("element nesting is too deep");
+		try {
+			canonicalizeForSignature(xml);
+		} catch (err) {
+			const message = (err as Error).message;
+			expect(message).toContain("[REDACTED]");
+			expect(message).not.toContain(secret);
 		}
 	});
 });
