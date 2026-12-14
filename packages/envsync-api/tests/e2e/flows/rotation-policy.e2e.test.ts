@@ -14,6 +14,7 @@ import {
 	seedE2EOrg,
 	type E2ESeed,
 } from "../helpers/real-auth";
+import { VaultPolicyService } from "envsync-enterprise/services/vault-policy.service.ts";
 
 let seed: E2ESeed;
 let appId: string;
@@ -22,6 +23,15 @@ let envTypeId: string;
 beforeAll(async () => {
 	await checkServiceHealth();
 	seed = await seedE2EOrg();
+
+	// Rotating a secret is deny-by-default: this flow's actor needs a matching
+	// vault policy (V1b-AC-3).
+	await VaultPolicyService.createPolicy({
+		org_id: seed.org.id,
+		subject: seed.masterUser.id,
+		action: "rotate",
+		resource: "*",
+	});
 
 	// Create prerequisite app
 	const appRes = await testRequest("/api/app", {

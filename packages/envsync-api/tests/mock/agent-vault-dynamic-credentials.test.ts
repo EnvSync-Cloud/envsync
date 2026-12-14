@@ -302,7 +302,7 @@ describe("agent vault: lease expiry and revocation", () => {
 });
 
 describe("agent vault: rotation with versions", () => {
-	async function createRotationPolicy() {
+	async function createRotationPolicy(cron = "0 2 * * *") {
 		const { publicKey, privateKey } = generateKeyPair();
 		const app = await seedApp(seed.org.id, { isManagedSecret: true, publicKey, privateKey });
 		const envType = await seedEnvType(seed.org.id, app.id);
@@ -312,7 +312,7 @@ describe("agent vault: rotation with versions", () => {
 			env_type_id: envType.id,
 			variable_key: "DB_PASSWORD",
 			engine_type: "postgres",
-			schedule_cron: "0 2 * * *",
+			schedule_cron: cron,
 			dual_window_minutes: 60,
 			enabled: true,
 			connection_config: {
@@ -324,6 +324,17 @@ describe("agent vault: rotation with versions", () => {
 		});
 		return { app, envType, policy };
 	}
+
+	test("a step schedule like 0 */6 * * * computes a valid next run time", async () => {
+		await allowAllActions();
+		const { policy } = await createRotationPolicy("0 */6 * * *");
+
+		const next = new Date(policy.next_rotation_at);
+		expect(Number.isNaN(next.getTime())).toBe(false);
+		expect(next.getTime()).toBeGreaterThan(Date.now() - 1_000);
+		expect(next.getMinutes()).toBe(0);
+		expect(next.getHours() % 6).toBe(0);
+	});
 
 	test("keeps the connection config sealed in miniKMS and opens it for the engine", async () => {
 		await allowAllActions();

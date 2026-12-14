@@ -540,30 +540,78 @@ export class RotationService {
 
 	// ── Helpers ──────────────────────────────────────────────────────────
 
+	/**
+	 * Parse one cron field into (start, end, step) ranges. Returns null when the
+	 * field is malformed, so a bad pattern can never yield a NaN date.
+	 */
+	private static parseCronField(field: string, min: number, max: number): Array<[number, number, number]> | null {
+		const ranges: Array<[number, number, number]> = [];
+		for (const raw of field.split(",")) {
+			const part = raw.trim();
+			if (part === "") return null;
+			const match = /^(\*|\d+(?:-\d+)?)(?:\/(\d+))?$/.exec(part);
+			if (!match) return null;
+			const step = match[2] === undefined ? 1 : Number(match[2]);
+			if (!Number.isInteger(step) || step < 1) return null;
+			let lo: number;
+			let hi: number;
+			if (match[1] === "*") {
+				lo = min;
+				hi = max;
+			} else if (match[1].includes("-")) {
+				const bounds = match[1].split("-").map(Number);
+				lo = bounds[0];
+				hi = bounds[1];
+			} else {
+				lo = Number(match[1]);
+				hi = lo;
+			}
+			if (!Number.isInteger(lo) || !Number.isInteger(hi) || lo < min || hi > max || lo > hi) return null;
+			ranges.push([lo, hi, step]);
+		}
+		return ranges.length > 0 ? ranges : null;
+	}
+
+	private static cronFieldMatches(ranges: Array<[number, number, number]>, value: number): boolean {
+		return ranges.some(([lo, hi, step]) => value >= lo && value <= hi && (value - lo) % step === 0);
+	}
+
+	/**
+	 * Next run time for a 5-field cron expression (minute hour dom month dow).
+	 * Supports wildcards, step values (star-slash-6, 10-30/5), ranges and
+	 * lists. Falls back to 24 hours when the pattern is unparseable or never
+	 * matches, and never returns an invalid date.
+	 */
 	private static calculateNextRotation(cron: string, from: Date): Date {
-		// Simple cron parsing for common patterns
-		// In production, use a proper cron parser library
-		const parts = cron.split(" ");
-		if (parts.length !== 5) {
-			// Default to 24 hours if cron is unparseable
-			return new Date(from.getTime() + 24 * 60 * 60 * 1000);
-		}
+		const fallback = () => new Date(from.getTime() + 24 * 60 * 60 * 1000);
+		const parts = (cron || "").trim().split(/\s+/);
+		if (parts.length !== 5) return fallback();
+		const minute = this.parseCronField(parts[0], 0, 59);
+		const hour = this.parseCronField(parts[1], 0, 23);
+		const dom = this.parseCronField(parts[2], 1, 31);
+		const month = this.parseCronField(parts[3], 1, 12);
+		const dow = this.parseCronField(parts[4], 0, 7);
+		if (!minute || !hour || !dom || !month || !dow) return fallback();
 
-		const [minute, hour] = parts;
 		const next = new Date(from);
-
-		if (minute !== "*") {
-			next.setMinutes(parseInt(minute, 10));
+		next.setSeconds(0, 0);
+		next.setMinutes(next.getMinutes() + 1);
+		const limit = from.getTime() + 366 * 24 * 60 * 60 * 1000;
+		while (next.getTime() <= limit) {
+			const day = next.getDay();
+			// Cron lets 7 mean Sunday as well as 0.
+			const dowOk = this.cronFieldMatches(dow, day) || this.cronFieldMatches(dow, day === 0 ? 7 : day);
+			if (
+				this.cronFieldMatches(minute, next.getMinutes()) &&
+				this.cronFieldMatches(hour, next.getHours()) &&
+				this.cronFieldMatches(dom, next.getDate()) &&
+				this.cronFieldMatches(month, next.getMonth() + 1) &&
+				dowOk
+			) {
+				return next;
+			}
+			next.setMinutes(next.getMinutes() + 1);
 		}
-		if (hour !== "*") {
-			next.setHours(parseInt(hour, 10));
-		}
-
-		// If the calculated time is in the past, add a day
-		if (next <= from) {
-			next.setDate(next.getDate() + 1);
-		}
-
-		return next;
+		return fallback();
 	}
 }

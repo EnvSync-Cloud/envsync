@@ -14,6 +14,7 @@ import {
 	seedE2EOrg,
 	type E2ESeed,
 } from "../helpers/real-auth";
+import { VaultPolicyService } from "envsync-enterprise/services/vault-policy.service.ts";
 
 let seed: E2ESeed;
 let appId: string;
@@ -22,6 +23,17 @@ let envTypeId: string;
 beforeAll(async () => {
 	await checkServiceHealth();
 	seed = await seedE2EOrg();
+
+	// Issuing, using and revoking a dynamic credential is deny-by-default:
+	// this flow's actor needs matching vault policies (V1b-AC-3).
+	for (const action of ["issue", "use", "revoke"] as const) {
+		await VaultPolicyService.createPolicy({
+			org_id: seed.org.id,
+			subject: seed.masterUser.id,
+			action,
+			resource: "*",
+		});
+	}
 
 	// Create prerequisite app
 	const appRes = await testRequest("/api/app", {
