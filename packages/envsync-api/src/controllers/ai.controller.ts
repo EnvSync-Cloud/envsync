@@ -149,12 +149,14 @@ export class AiController {
 	public static readonly listGateways = async (c: Context) => {
 		const caller = await callerOf(c);
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		await AiGatewayService.assertCanUse(caller);
 		return c.json({ gateways: await AiGatewayService.list(caller.orgId) });
 	};
 
 	public static readonly getGateway = async (c: Context) => {
 		const caller = await callerOf(c);
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		await AiGatewayService.assertCanUse(caller);
 		return c.json({ gateway: await AiGatewayService.get(caller.orgId, c.req.param("id")) });
 	};
 
@@ -189,6 +191,7 @@ export class AiController {
 	public static readonly listAllowlist = async (c: Context) => {
 		const caller = await callerOf(c);
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		await AiGatewayService.assertCanManage(caller);
 		return c.json({ hosts: await AiGatewayService.listAllowlistHosts(caller.orgId) });
 	};
 
@@ -210,6 +213,7 @@ export class AiController {
 	public static readonly usage = async (c: Context) => {
 		const caller = await callerOf(c);
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		await AiGatewayService.assertCanUse(caller);
 		const totals = await AiUsageService.totals(caller.orgId);
 		const rawGroupBy = c.req.query("group_by") ?? "";
 		const groupBy = (GROUP_BY.has(rawGroupBy) ? rawGroupBy : "model") as AiUsageGroupBy;
@@ -220,6 +224,7 @@ export class AiController {
 	public static readonly usageRecords = async (c: Context) => {
 		const caller = await callerOf(c);
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		await AiGatewayService.assertCanUse(caller);
 		const limit = Number(c.req.query("limit") ?? 200);
 		return c.json({ records: await AiUsageService.listRecords(caller.orgId, limit) });
 	};

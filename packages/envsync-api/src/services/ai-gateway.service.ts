@@ -168,11 +168,26 @@ export async function assertGatewayBaseUrlAllowed(orgId: string, raw: string): P
 	return url;
 }
 
-async function requireManage(caller: AiGatewayCaller): Promise<void> {
-	const allowed = await RoleService.checkPermission(caller.roleId, "manage_ai_gateway");
-	if (!allowed) {
-		throw new ForbiddenError("Only a manager can configure AI gateways.", "AI_GATEWAY_FORBIDDEN");
+async function hasAiPermission(
+	caller: AiGatewayCaller,
+	permission: "use_ai_gateway" | "manage_ai_gateway",
+): Promise<boolean> {
+	try {
+		return await RoleService.checkPermission(caller.roleId, permission);
+	} catch {
+		// A missing role or an unreadable grant is a denial, not a pass.
+		return false;
 	}
+}
+
+async function requireManage(caller: AiGatewayCaller): Promise<void> {
+	if (await hasAiPermission(caller, "manage_ai_gateway")) return;
+	throw new ForbiddenError("Only a manager can configure AI gateways.", "AI_GATEWAY_FORBIDDEN");
+}
+
+/** Call path and read APIs. False when the role cannot be read. */
+export async function callerCanUseAiGateway(caller: AiGatewayCaller): Promise<boolean> {
+	return hasAiPermission(caller, "use_ai_gateway");
 }
 
 function requireElevated(caller: AiGatewayCaller): void {
@@ -184,6 +199,15 @@ function requireElevated(caller: AiGatewayCaller): void {
 }
 
 export class AiGatewayService {
+	public static async assertCanUse(caller: AiGatewayCaller): Promise<void> {
+		if (await callerCanUseAiGateway(caller)) return;
+		throw new ForbiddenError("You do not have permission to use AI gateways.", "AI_GATEWAY_FORBIDDEN");
+	}
+
+	public static async assertCanManage(caller: AiGatewayCaller): Promise<void> {
+		await requireManage(caller);
+	}
+
 	public static async create(
 		caller: AiGatewayCaller,
 		input: AiGatewayCreateInput,

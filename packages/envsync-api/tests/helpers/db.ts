@@ -87,6 +87,8 @@ const DEFAULT_ROLES = [
 		is_master: true,
 		toggle_token_vault: true,
 		configure_token_vault: true,
+		use_ai_gateway: true,
+		manage_ai_gateway: true,
 		color: "#FF5733",
 	},
 	{
@@ -104,6 +106,8 @@ const DEFAULT_ROLES = [
 		is_master: false,
 		toggle_token_vault: false,
 		configure_token_vault: false,
+		use_ai_gateway: false,
+		manage_ai_gateway: false,
 		color: "#33FF57",
 	},
 	{
@@ -121,6 +125,8 @@ const DEFAULT_ROLES = [
 		is_master: false,
 		toggle_token_vault: false,
 		configure_token_vault: true,
+		use_ai_gateway: true,
+		manage_ai_gateway: false,
 		color: "#3357FF",
 	},
 	{
@@ -138,6 +144,8 @@ const DEFAULT_ROLES = [
 		is_master: false,
 		toggle_token_vault: false,
 		configure_token_vault: false,
+		use_ai_gateway: false,
+		manage_ai_gateway: false,
 		color: "#572F13",
 	},
 	{
@@ -155,6 +163,8 @@ const DEFAULT_ROLES = [
 		is_master: false,
 		toggle_token_vault: false,
 		configure_token_vault: false,
+		use_ai_gateway: false,
+		manage_ai_gateway: false,
 		color: "#FF33A1",
 	},
 ] as const;

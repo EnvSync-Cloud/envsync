@@ -3,6 +3,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import {
 	assertGatewayBaseUrlAllowed,
 	AiGatewayService,
+	callerCanUseAiGateway,
 	type AiGatewayCaller,
 } from "@/services/ai-gateway.service";
 import { AiUsageService, estimateCost, type AiUsageIdentity } from "@/services/ai-usage.service";
@@ -66,6 +67,36 @@ async function loadPrices(gatewayId: string) {
 		.execute();
 }
 
+function redactValue(value: unknown, needle: string): unknown {
+	if (typeof value === "string") {
+		return needle.length > 0 && value.includes(needle) ? value.split(needle).join("[redacted]") : value;
+	}
+	if (Array.isArray(value)) return value.map(item => redactValue(item, needle));
+	if (value && typeof value === "object") {
+		const out: Record<string, unknown> = {};
+		for (const [key, inner] of Object.entries(value as Record<string, unknown>)) {
+			const safeKey = needle.length > 0 && key.includes(needle) ? key.split(needle).join("[redacted]") : key;
+			out[safeKey] = redactValue(inner, needle);
+		}
+		return out;
+	}
+	return value;
+}
+
+/** Drop the provider key from an upstream JSON body. Fail closed if it is still present. */
+function responseWithoutProviderKey(payload: unknown, providerKey: string): Record<string, unknown> {
+	if (!payload || typeof payload !== "object") return {};
+	const needle = providerKey.trim();
+	try {
+		const redacted = redactValue(payload, needle);
+		if (!redacted || typeof redacted !== "object") return {};
+		if (needle.length >= 4 && JSON.stringify(redacted).includes(needle)) return {};
+		return redacted as Record<string, unknown>;
+	} catch {
+		return {};
+	}
+}
+
 function deny(
 	reason: string,
 	error: string,
@@ -110,6 +141,30 @@ export class AiProxyService {
 	): Promise<AiChatResult> {
 		const model = typeof body.model === "string" ? body.model.trim() : "";
 		const identity = caller.identity;
+
+		// Default-deny. A role without use_ai_gateway never reaches the provider.
+		if (!(await callerCanUseAiGateway(caller))) {
+			await AiUsageService.record({
+				orgId: caller.orgId,
+				gatewayId: null,
+				identity,
+				provider: "unknown",
+				model: model || "unknown",
+				inputTokens: 0,
+				outputTokens: 0,
+				latencyMs: 0,
+				status: "denied",
+				decisionReason: "permission_denied",
+				estimatedCost: "0.000000",
+			});
+			return {
+				status: 403,
+				body: {
+					error: "You do not have permission to use AI gateways.",
+					code: "ai_gateway_forbidden",
+				},
+			};
+		}
 
 		let gateway: Awaited<ReturnType<typeof AiProxyService.resolveGateway>> | null = null;
 		try {
@@ -252,10 +307,10 @@ export class AiProxyService {
 			estimatedCost,
 		});
 
-		// The upstream body is returned as-is. The provider key is never in it.
+		// The caller never receives the provider key, even when the upstream echoes it.
 		return {
 			status: upstreamStatus,
-			body: (payload && typeof payload === "object" ? payload : {}) as Record<string, unknown>,
+			body: responseWithoutProviderKey(payload, providerKey),
 		};
 	}
 

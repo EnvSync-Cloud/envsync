@@ -3,7 +3,7 @@ import { sql } from "kysely";
 
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { setAiProviderFetchForTests } from "@/services/ai-proxy.service";
-import { getDB, seedApp, seedEnvType, seedOrg, type SeedOrgResult } from "../helpers/db";
+import { getDB, seedApp, seedEnvType, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { MockFGAClient, setupUserOrgTuples } from "../helpers/fga";
 import { resetVaultStore } from "../helpers/kms";
 import { testRequest } from "../helpers/request";
@@ -435,5 +435,52 @@ describe("AI gateway", () => {
 		const modelGroup = report.groups.filter(group => group.key === "gpt-test");
 		expect(modelGroup.length).toBe(1);
 		expect(modelGroup[0]?.requests).toBeGreaterThanOrEqual(2);
+	});
+
+	test("use_ai_gateway is required to list or call, and an echoed provider key is not returned", async () => {
+		mockUpstream({
+			body: {
+				id: "chatcmpl-echo",
+				choices: [{ message: { role: "assistant", content: `prefix ${PROVIDER_KEY} suffix` } }],
+				usage: { prompt_tokens: 10, completion_tokens: 2 },
+			},
+		});
+		const created = await createGateway({ ...GATEWAY_BODY, name: "Permission Gateway" });
+		expect(created.status).toBe(201);
+		const gateway = (await created.json<{ gateway: { id: string } }>()).gateway;
+
+		const viewer = await seedUser(seed.org.id, seed.roles.viewer.id);
+		const listed = await testRequest("/api/ai/gateways", { token: viewer.token });
+		expect(listed.status).toBe(403);
+		expect((await listed.json<{ code: string }>()).code).toBe("AI_GATEWAY_FORBIDDEN");
+
+		const allowlist = await testRequest("/api/ai/gateways/allowlist", { token: viewer.token });
+		expect(allowlist.status).toBe(403);
+
+		const denied = await chatCall({ token: viewer.token, gateway: gateway.id });
+		expect(denied.status).toBe(403);
+		expect((await denied.json<{ code: string }>()).code).toBe("ai_gateway_forbidden");
+		expect(seen.length).toBe(0);
+
+		const manager = await seedUser(seed.org.id, seed.roles.manager.id);
+		const managerCreate = await createGateway(
+			{ ...GATEWAY_BODY, name: "Manager Must Not Configure" },
+			manager.token,
+		);
+		expect(managerCreate.status).toBe(403);
+
+		const allowed = await chatCall({ token: manager.token, gateway: gateway.id });
+		expect(allowed.status).toBe(200);
+		const completion = await allowed.json<{ id: string; choices: Array<{ message: { content: string } }> }>();
+		expect(completion.id).toBe("chatcmpl-echo");
+		expect(completion.choices[0]?.message.content).toBe("prefix [redacted] suffix");
+		expect(JSON.stringify(completion).includes(PROVIDER_KEY)).toBe(false);
+		expect(seen.length).toBe(1);
+		expect(seen[0]?.authorization).toBe(`Bearer ${PROVIDER_KEY}`);
+
+		const records = await usageRecords();
+		const deniedRow = records.find(row => row.decision_reason === "permission_denied");
+		expect(deniedRow?.status).toBe("denied");
+		expect(JSON.stringify(records).includes(PROVIDER_KEY)).toBe(false);
 	});
 });
