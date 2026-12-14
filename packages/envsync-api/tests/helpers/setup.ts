@@ -66,6 +66,24 @@ async function waitForPort(host: string, port: number, attempts = 30) {
 	throw new Error(`Postgres did not become reachable at ${host}:${port}`);
 }
 
+function resolveMockDatabaseName(): string {
+	const configured = process.env.DATABASE_NAME?.trim();
+	if (configured) return configured;
+	const databaseUrl = process.env.DATABASE_URL?.trim();
+	if (!databaseUrl) return "envsync_test";
+	let parsed: URL;
+	try {
+		parsed = new URL(databaseUrl);
+	} catch {
+		throw new Error("Mock tests refuse to ignore a DATABASE_URL that is not a valid URL");
+	}
+	const name = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
+	if (!name) {
+		throw new Error("Mock tests refuse to ignore a DATABASE_URL with no database name");
+	}
+	return name;
+}
+
 async function ensureMockPostgres() {
 	const host = process.env.DATABASE_HOST ?? "localhost";
 	const port = Number(process.env.DATABASE_PORT ?? "5432");
@@ -90,7 +108,7 @@ async function ensureMockPostgres() {
 	}
 
 	await waitForPort(host, port);
-	const dbName = process.env.DATABASE_NAME ?? "envsync_test";
+	const dbName = resolveMockDatabaseName();
 	const dbUser = process.env.DATABASE_USER ?? "postgres";
 	const dbPassword = process.env.DATABASE_PASSWORD ?? "postgres";
 	const adminDb = process.env.DATABASE_ADMIN_NAME ?? "postgres";
@@ -136,8 +154,7 @@ if (!isE2E) {
 			DATABASE_PORT: process.env.DATABASE_PORT ?? "5432",
 			DATABASE_USER: process.env.DATABASE_USER ?? "postgres",
 			DATABASE_PASSWORD: process.env.DATABASE_PASSWORD ?? "postgres",
-			// Overridable so concurrent test runs do not share (and truncate) one database.
-			DATABASE_NAME: process.env.DATABASE_NAME ?? "envsync_test",
+			DATABASE_NAME: resolveMockDatabaseName(),
 			// S3
 			S3_BUCKET: "test-bucket",
 			S3_REGION: "us-east-1",
