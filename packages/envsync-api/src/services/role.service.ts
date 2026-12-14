@@ -16,6 +16,16 @@ function tokenVaultRoleGrants(role: { name: string; is_admin?: boolean | null; i
 	};
 }
 
+/** Admins and masters configure and call gateways. Managers can call, not configure. */
+function aiGatewayRoleGrants(role: { name: string; is_admin?: boolean | null; is_master?: boolean | null }) {
+	const admin = Boolean(role.is_admin || role.is_master);
+	const manager = role.name.trim().toLowerCase() === "manager";
+	return {
+		use_ai_gateway: admin || manager,
+		manage_ai_gateway: admin,
+	};
+}
+
 export class RoleService {
 	public static createRole = async ({
 		name,
@@ -69,6 +79,7 @@ export class RoleService {
 				is_admin,
 				is_master,
 				...tokenVaultRoleGrants({ name, is_admin, is_master }),
+				...aiGatewayRoleGrants({ name, is_admin, is_master }),
 				created_at: new Date(),
 				updated_at: new Date(),
 			})
@@ -161,6 +172,7 @@ export class RoleService {
 			id: uuidv4(),
 			...role,
 			...tokenVaultRoleGrants(role),
+			...aiGatewayRoleGrants(role),
 			org_id,
 			created_at: new Date(),
 			updated_at: new Date(),
@@ -333,7 +345,9 @@ export class RoleService {
 			| "is_admin"
 			| "is_master"
 			| "toggle_token_vault"
-			| "configure_token_vault",
+			| "configure_token_vault"
+			| "use_ai_gateway"
+			| "manage_ai_gateway",
 	) => {
 		const role = await RoleService.getRole(role_id);
 
