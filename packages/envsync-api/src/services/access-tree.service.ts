@@ -549,6 +549,19 @@ export class AccessTreeService {
 	private static async createOAuthState(caller: TokenVaultCaller, accessId: string, integrationId: string) {
 		const db = await DB.getInstance();
 		const now = new Date();
+		// Prune spent and stale transactions for this caller and integration.
+		await db
+			.deleteFrom("access_tree_oauth_state")
+			.where("integration_id", "=", integrationId)
+			.where("user_id", "=", caller.userId)
+			.where("consumed_at", "is not", null)
+			.execute();
+		await db
+			.deleteFrom("access_tree_oauth_state")
+			.where("integration_id", "=", integrationId)
+			.where("user_id", "=", caller.userId)
+			.where("expires_at", "<=", now)
+			.execute();
 		const row: OAuthStateRow = {
 			id: randomUUID(),
 			org_id: caller.orgId,
