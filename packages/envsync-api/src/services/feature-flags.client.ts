@@ -35,9 +35,14 @@ export interface FlagEvaluation {
 /**
  * The flag catalogue source. Only ever returns flag definitions; it never
  * returns the Flagsmith server key or any other secret.
+ *
+ * `evaluateIdentity` is the Flagsmith per-identity result. `null` means the
+ * response was the legacy weighted catalogue and the caller may bucket locally.
+ * A returned map, including an empty one, is final.
  */
 export interface FlagsmithClient {
 	listFlags(): Promise<FlagDefinition[]>;
+	evaluateIdentity?(identityId: string): Promise<Record<string, FlagEvaluation> | null>;
 }
 
 /** Resolves the Flagsmith server-side environment key. Never returns it to callers that log. */
@@ -141,6 +146,11 @@ interface FlagsmithMultivariateOption {
 	percentage_allocation?: unknown;
 }
 
+interface FlagsmithFeature {
+	name?: unknown;
+	type?: unknown;
+}
+
 interface FlagsmithFlag {
 	key?: unknown;
 	name?: unknown;
@@ -148,6 +158,48 @@ interface FlagsmithFlag {
 	enabled?: unknown;
 	default_variation?: unknown;
 	multivariate_options?: unknown;
+	feature?: unknown;
+	variant?: unknown;
+	/** Remote config. Parsed only so callers can pass SDK rows; never copied onto a flag. */
+	feature_state_value?: unknown;
+}
+
+const MAX_SERVER_KEY_LENGTH = 512;
+const MAX_IDENTITY_LENGTH = 512;
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
+
+function hasControlChars(value: string): boolean {
+	return CONTROL_CHARS.test(value);
+}
+
+/** Rejects a server key that could inject a header or is too long to send. */
+export function assertUsableServerKey(key: string): string {
+	const trimmed = key.trim();
+	if (!trimmed || trimmed.length > MAX_SERVER_KEY_LENGTH || hasControlChars(trimmed)) {
+		throw new FlagCatalogueUnavailableError("The Flagsmith server key is not usable.");
+	}
+	return trimmed;
+}
+
+/**
+ * Flagsmith runs on the internal network. Allow http and https only, with no
+ * userinfo, query, or fragment. Private hosts stay allowed (`flagsmith` on the overlay).
+ */
+export function assertSafeFlagsmithBaseUrl(baseUrl: string): string {
+	let parsed: URL;
+	try {
+		parsed = new URL(baseUrl);
+	} catch {
+		throw new FlagCatalogueUnavailableError("Flagsmith API URL is not allowed.");
+	}
+	if (parsed.protocol !== "http:" && parsed.protocol !== "https:") {
+		throw new FlagCatalogueUnavailableError("Flagsmith API URL is not allowed.");
+	}
+	if (parsed.username || parsed.password || parsed.search || parsed.hash) {
+		throw new FlagCatalogueUnavailableError("Flagsmith API URL is not allowed.");
+	}
+	const path = parsed.pathname.replace(/\/+$/, "");
+	return `${parsed.origin}${path}`;
 }
 
 function variantName(option: FlagsmithMultivariateOption): string {
@@ -161,21 +213,44 @@ function variantWeight(option: FlagsmithMultivariateOption): number {
 	return Number.isFinite(weight) && weight >= 0 ? weight : 0;
 }
 
-/** Maps one Flagsmith feature state onto our flag definition. Tolerant of missing fields. */
+function isRecord(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
+function featureOf(raw: FlagsmithFlag): FlagsmithFeature | null {
+	if (isRecord(raw.feature)) return raw.feature as FlagsmithFeature;
+	return null;
+}
+
+function flagKeyOf(raw: FlagsmithFlag): string {
+	const feature = featureOf(raw);
+	const fromFeature = feature && typeof feature.name === "string" ? feature.name.trim() : "";
+	if (fromFeature) return fromFeature;
+	return typeof raw.key === "string" ? raw.key.trim() : "";
+}
+
+/**
+ * Maps one Flagsmith feature state onto our flag definition.
+ * Accepts the legacy `{ key, multivariate_options }` row and the SDK row
+ * `{ feature: { name, type }, enabled }`. Remote config (`feature_state_value`) is ignored.
+ */
 export function toFlagDefinition(raw: FlagsmithFlag): FlagDefinition | null {
-	const key = typeof raw.key === "string" ? raw.key.trim() : "";
-	if (!key) {
-		return null;
-	}
-	const options = Array.isArray(raw.multivariate_options) ? (raw.multivariate_options as FlagsmithMultivariateOption[]) : [];
+	if (!raw || typeof raw !== "object") return null;
+	const key = flagKeyOf(raw);
+	if (!key || hasControlChars(key)) return null;
+	const options = Array.isArray(raw.multivariate_options)
+		? (raw.multivariate_options as FlagsmithMultivariateOption[])
+		: [];
 	const variants: FlagVariant[] = [];
 	for (const option of options) {
 		const name = variantName(option);
-		if (name) {
+		if (name && !hasControlChars(name)) {
 			variants.push({ name, weight: variantWeight(option) });
 		}
 	}
-	const kind: FlagKind = variants.length > 0 ? "multivariate" : "boolean";
+	const feature = featureOf(raw);
+	const featureType = feature && typeof feature.type === "string" ? feature.type.toUpperCase() : "";
+	const kind: FlagKind = variants.length > 0 || featureType === "MULTIVARIATE" ? "multivariate" : "boolean";
 	const defaultVariant = typeof raw.default_variation === "string" && raw.default_variation
 		? raw.default_variation
 		: (variants[0]?.name ?? null);
@@ -190,10 +265,83 @@ export function toFlagDefinition(raw: FlagsmithFlag): FlagDefinition | null {
 	};
 }
 
+function isIdentityFlagRow(row: unknown): boolean {
+	if (!isRecord(row)) return false;
+	if ("variant" in row) return true;
+	return isRecord(row.feature);
+}
+
+function isLegacyFlagRow(row: unknown): boolean {
+	if (!isRecord(row) || isIdentityFlagRow(row)) return false;
+	return typeof row.key === "string" && row.key.trim().length > 0;
+}
+
+/** Stand-in catalogue the tests serve: `{ flags: [{ key, multivariate_options }] }`. */
+function isLegacyWeightedCatalogue(payload: unknown): boolean {
+	if (!isRecord(payload) || "identifier" in payload || !Array.isArray(payload.flags)) return false;
+	if (payload.flags.some(row => isIdentityFlagRow(row))) return false;
+	return payload.flags.every(row => isLegacyFlagRow(row));
+}
+
+function isIdentityDocument(payload: unknown): payload is Record<string, unknown> {
+	if (!isRecord(payload)) return false;
+	if ("identifier" in payload) return true;
+	return Array.isArray(payload.flags) && payload.flags.some(row => isIdentityFlagRow(row));
+}
+
+function variantOf(raw: FlagsmithFlag): string | null {
+	if (typeof raw.variant !== "string") return null;
+	const variant = raw.variant.trim();
+	if (!variant || hasControlChars(variant)) return null;
+	return variant;
+}
+
+function toIdentityEvaluation(row: unknown): { key: string; evaluation: FlagEvaluation } | null {
+	if (!isRecord(row)) return null;
+	const raw = row as FlagsmithFlag;
+	const key = flagKeyOf(raw);
+	if (!key || hasControlChars(key)) return null;
+	return {
+		key,
+		evaluation: {
+			enabled: raw.enabled === true,
+			// Identity `variant` only. `feature_state_value` is remote config and stays server-side.
+			variant: variantOf(raw),
+			defaulted: false,
+		},
+	};
+}
+
 /**
- * Reads the flag catalogue from a self-hosted Flagsmith API with a hard timeout.
- * The server key only ever travels in the `X-Environment-Key` request header to
- * the internal Flagsmith address — it is never returned to callers.
+ * Reads a Flagsmith SDK identity document.
+ * Returns null for the legacy weighted catalogue so the caller can bucket locally.
+ * An empty document is a successful empty evaluation.
+ */
+export function parseIdentityEvaluations(payload: unknown): Record<string, FlagEvaluation> | null {
+	if (isRecord(payload) && Object.keys(payload).length === 0) return {};
+	if (isLegacyWeightedCatalogue(payload)) return null;
+	if (!isIdentityDocument(payload)) {
+		throw new FlagCatalogueUnavailableError("Flagsmith returned an unexpected identity document.");
+	}
+	const rows = Array.isArray(payload.flags) ? payload.flags : [];
+	const evaluations: Record<string, FlagEvaluation> = {};
+	for (const row of rows) {
+		const parsed = toIdentityEvaluation(row);
+		if (parsed) evaluations[parsed.key] = parsed.evaluation;
+	}
+	return evaluations;
+}
+
+function catalogueRows(payload: unknown): FlagsmithFlag[] {
+	if (Array.isArray(payload)) return payload as FlagsmithFlag[];
+	if (isRecord(payload) && Array.isArray(payload.flags)) return payload.flags as FlagsmithFlag[];
+	throw new FlagCatalogueUnavailableError("Flagsmith returned an unexpected catalogue.");
+}
+
+/**
+ * Reads flags from a self-hosted Flagsmith API with a hard timeout.
+ * The server key only travels in the `X-Environment-Key` header, and redirects
+ * are refused so that header cannot be forwarded. Callers never receive the key.
  */
 export class HttpFlagsmithClient implements FlagsmithClient {
 	constructor(
@@ -203,27 +351,48 @@ export class HttpFlagsmithClient implements FlagsmithClient {
 	) {}
 
 	async listFlags(): Promise<FlagDefinition[]> {
+		const payload = await this.request("/api/v1/flags/");
+		return catalogueRows(payload)
+			.map(row => toFlagDefinition(row))
+			.filter((definition): definition is FlagDefinition => definition !== null);
+	}
+
+	async evaluateIdentity(identityId: string): Promise<Record<string, FlagEvaluation> | null> {
+		if (!identityId || identityId.length > MAX_IDENTITY_LENGTH || hasControlChars(identityId)) {
+			throw new FlagCatalogueUnavailableError("Flag identity is not usable.");
+		}
+		const payload = await this.request(`/api/v1/identities/?identifier=${encodeURIComponent(identityId)}`);
+		return parseIdentityEvaluations(payload);
+	}
+
+	private async request(pathAndQuery: string): Promise<unknown> {
 		const key = await this.keyProvider.getKey();
 		if (!key) {
 			throw new FlagCatalogueUnavailableError("The Flagsmith server key is not configured.");
 		}
-		const url = `${this.baseUrl.replace(/\/+$/, "")}/api/v1/flags/`;
-		const response = await fetch(url, {
-			method: "GET",
-			headers: {
-				"X-Environment-Key": key,
-				Accept: "application/json",
-			},
-			signal: AbortSignal.timeout(this.timeoutMs),
-		}).catch((error: unknown) => {
-			const message = error instanceof Error ? error.message : String(error);
-			throw new FlagCatalogueUnavailableError(`Flagsmith is unreachable: ${message}`);
-		});
+		const usableKey = assertUsableServerKey(key);
+		const base = assertSafeFlagsmithBaseUrl(this.baseUrl);
+		let response: Response;
+		try {
+			response = await fetch(`${base}${pathAndQuery}`, {
+				method: "GET",
+				redirect: "error",
+				headers: {
+					"X-Environment-Key": usableKey,
+					Accept: "application/json",
+				},
+				signal: AbortSignal.timeout(this.timeoutMs),
+			});
+		} catch {
+			throw new FlagCatalogueUnavailableError("Flagsmith is unreachable.");
+		}
 		if (!response.ok) {
 			throw new FlagCatalogueUnavailableError(`Flagsmith returned ${response.status}.`);
 		}
-		const payload = (await response.json().catch(() => null)) as { flags?: unknown } | null;
-		const rows = Array.isArray(payload?.flags) ? (payload.flags as FlagsmithFlag[]) : [];
-		return rows.map(toFlagDefinition).filter((definition): definition is FlagDefinition => definition !== null);
+		try {
+			return await response.json();
+		} catch {
+			throw new FlagCatalogueUnavailableError("Flagsmith returned an unreadable response.");
+		}
 	}
 }

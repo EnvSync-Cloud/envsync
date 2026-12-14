@@ -1,12 +1,15 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
+import { safeFlagsmithAdminUrl } from "@/controllers/feature_flag.controller";
 import {
 	FlagCatalogueUnavailableError,
 	HttpFlagsmithClient,
 	StaticServerKeyProvider,
+	parseIdentityEvaluations,
 	parseKeyEnvelope,
 	toFlagDefinition,
 	type FlagDefinition,
+	type FlagEvaluation,
 	type FlagIdentity,
 	type FlagsmithClient,
 } from "@/services/feature-flags.client";
@@ -168,6 +171,7 @@ describe("FeatureFlagsService (FLG-AC-3)", () => {
 	});
 
 	test("the same user always gets the same variant, and 1000 identities split within tolerance (FLG-AC-6)", async () => {
+		// Offline bucketing for the legacy weighted catalogue. Production uses Flagsmith's identity endpoint.
 		const service = new FeatureFlagsService(stubClient([MULTIVARIATE]));
 		const counts: Record<string, number> = {};
 
@@ -332,6 +336,7 @@ describe("GET /api/feature_flag (FLG-AC-4)", () => {
 
 		const first = await testRequest("/api/feature_flag", { token: seed.masterUser.token });
 		expect(first.status).toBe(200);
+		expect(first.headers.get("cache-control")).toBe("private, no-store");
 		const firstRaw = await first.text();
 		const firstBody = JSON.parse(firstRaw) as {
 			flags: Record<string, { enabled: boolean; variant: string | null; defaulted: boolean }>;
@@ -343,6 +348,7 @@ describe("GET /api/feature_flag (FLG-AC-4)", () => {
 		setupUserOrgTuples(secondUser.id, seed.org.id, { can_view: true });
 		const second = await testRequest("/api/feature_flag", { token: secondUser.token });
 		expect(second.status).toBe(200);
+		expect(second.headers.get("cache-control")).toBe("private, no-store");
 		const secondRaw = await second.text();
 		const secondBody = JSON.parse(secondRaw) as typeof firstBody;
 
@@ -371,6 +377,7 @@ describe("GET /api/feature_flag (FLG-AC-4)", () => {
 
 		const res = await testRequest("/api/feature_flag/admin", { token: seed.masterUser.token });
 		expect(res.status).toBe(200);
+		expect(res.headers.get("cache-control")).toBe("private, no-store");
 
 		const raw = await res.text();
 		const body = JSON.parse(raw) as {
@@ -482,5 +489,264 @@ describe("the server key is sealed, not stored (FLG-AC-2)", () => {
 		expect(serialized.includes("environment_key")).toBe(false);
 		expect(serialized.includes("server_key")).toBe(false);
 		expect(serialized.includes(SERVER_KEY)).toBe(false);
+	});
+});
+
+describe("Flagsmith 2.299 identity evaluation (FLG-AC-3)", () => {
+	function sdkClient(port: number | undefined) {
+		if (port === undefined) throw new Error("test server did not bind");
+		return new HttpFlagsmithClient(new StaticServerKeyProvider(SERVER_KEY), `http://127.0.0.1:${port}`, 1500);
+	}
+
+	test("uses the identity endpoint per org and does not return remote config", async () => {
+		const identifiers: string[] = [];
+		let hits = 0;
+		const server = Bun.serve({
+			port: 0,
+			fetch(request) {
+				hits += 1;
+				const url = new URL(request.url);
+				if (request.headers.get("x-environment-key") !== SERVER_KEY) {
+					return new Response("unauthorized", { status: 401 });
+				}
+				if (url.pathname.endsWith("/identities/")) {
+					const identifier = url.searchParams.get("identifier") ?? "";
+					identifiers.push(identifier);
+					const orgA = identifier.startsWith("org:org-a:");
+					return Response.json({
+						identifier,
+						flags: [
+							{
+								feature: { name: "ui.new-dashboard", type: "STANDARD" },
+								enabled: orgA,
+								feature_state_value: "do-not-leak-remote-config",
+								variant: null,
+							},
+							{
+								feature: { name: "experiment.onboarding-copy", type: "MULTIVARIATE" },
+								enabled: true,
+								feature_state_value: "control-value-secret",
+								variant: orgA ? "from-flagsmith" : "control",
+							},
+						],
+					});
+				}
+				if (url.pathname.endsWith("/flags/")) {
+					return Response.json([
+						{
+							feature: { name: "ui.new-dashboard", type: "STANDARD" },
+							enabled: false,
+							feature_state_value: "do-not-leak-remote-config",
+						},
+					]);
+				}
+				return Response.json({ detail: "unknown" }, { status: 404 });
+			},
+		});
+
+		const events: Array<{ properties?: Record<string, string | number | boolean | null> }> = [];
+		FeatureFlagsTestOverrides.capture = input => events.push(input);
+		try {
+			const client = sdkClient(server.port);
+			const definitions = await client.listFlags();
+			expect(definitions).toEqual([
+				expect.objectContaining({ key: "ui.new-dashboard", enabled: false, kind: "boolean", variants: [] }),
+			]);
+			expect(JSON.stringify(definitions).includes("do-not-leak-remote-config")).toBe(false);
+
+			const service = new FeatureFlagsService(client);
+			const orgA = await service.evaluateFlags({ orgId: "org-a", userId: "user-1" });
+			const orgAAgain = await service.evaluateFlags({ orgId: "org-a", userId: "user-1" });
+			const orgB = await service.evaluateFlags({ orgId: "org-b", userId: "user-1" });
+			await service.evaluateFlags({ orgId: "a&b=1", userId: "user-2" });
+
+			expect(orgA.degraded).toBe(false);
+			expect(orgA.flags["ui.new-dashboard"]).toEqual({ enabled: true, variant: null, defaulted: false });
+			expect(orgA.flags["experiment.onboarding-copy"]).toEqual({
+				enabled: true,
+				variant: "from-flagsmith",
+				defaulted: false,
+			});
+			expect(orgAAgain.flags["experiment.onboarding-copy"]?.variant).toBe("from-flagsmith");
+			expect(orgB.flags["ui.new-dashboard"]).toEqual({ enabled: false, variant: null, defaulted: false });
+			expect(orgB.flags["experiment.onboarding-copy"]?.variant).toBe("control");
+			expect(identifiers).toContain("org:org-a:user:user-1");
+			expect(identifiers).toContain("org:org-b:user:user-1");
+			expect(identifiers).toContain("org:a&b=1:user:user-2");
+			// The second org-a read is served from the identity cache.
+			expect(identifiers.filter(identifier => identifier === "org:org-a:user:user-1").length).toBe(1);
+
+			const serialized = JSON.stringify({ orgA, orgB, events });
+			expect(serialized.includes("do-not-leak-remote-config")).toBe(false);
+			expect(serialized.includes("control-value-secret")).toBe(false);
+			expect(serialized.toLowerCase().includes("email")).toBe(false);
+			expect(serialized.includes(SERVER_KEY)).toBe(false);
+			const variants = events.map(event => event.properties?.variant);
+			expect(variants.filter(variant => variant === "from-flagsmith").length).toBe(1);
+			expect(variants.filter(variant => variant === "control").length).toBe(2);
+			expect(hits).toBeGreaterThan(0);
+		} finally {
+			server.stop(true);
+		}
+	});
+
+	test("a redirect does not forward the server key and evaluation fails closed", async () => {
+		let hops = 0;
+		const upstream = Bun.serve({
+			port: 0,
+			fetch(request) {
+				hops += 1;
+				if (request.headers.get("x-environment-key")) hops += 10;
+				return Response.json([]);
+			},
+		});
+		const redirector = Bun.serve({
+			port: 0,
+			fetch() {
+				return new Response(null, {
+					status: 302,
+					headers: { Location: `http://127.0.0.1:${upstream.port}/api/v1/flags/` },
+				});
+			},
+		});
+		try {
+			const client = sdkClient(redirector.port);
+			const service = new FeatureFlagsService(client);
+			const result = await service.evaluateFlags(identity("org-redirect", "user-redirect"));
+			expect(result.degraded).toBe(true);
+			expect(result.flags).toEqual({});
+			expect(hops).toBe(0);
+		} finally {
+			redirector.stop(true);
+			upstream.stop(true);
+		}
+	});
+
+	test("a credentialed or non-http Flagsmith URL fails closed before any request", async () => {
+		let hits = 0;
+		const server = Bun.serve({
+			port: 0,
+			fetch() {
+				hits += 1;
+				return Response.json([]);
+			},
+		});
+		try {
+			const credentialed = new HttpFlagsmithClient(
+				new StaticServerKeyProvider(SERVER_KEY),
+				`http://user:pw@127.0.0.1:${server.port}`,
+				500,
+			);
+			const blocked = await new FeatureFlagsService(credentialed).evaluateFlags(identity("org", "user"));
+			expect(blocked.degraded).toBe(true);
+			expect(hits).toBe(0);
+
+			const fileUrl = new HttpFlagsmithClient(new StaticServerKeyProvider(SERVER_KEY), "file:///etc/passwd", 500);
+			const fileResult = await new FeatureFlagsService(fileUrl).evaluateFlags(identity("org", "user"));
+			expect(fileResult.degraded).toBe(true);
+			expect(hits).toBe(0);
+		} finally {
+			server.stop(true);
+		}
+	});
+
+	test("an unexpected payload fails closed instead of an empty healthy catalogue", async () => {
+		const server = Bun.serve({
+			port: 0,
+			fetch() {
+				return Response.json({ detail: "not-a-catalogue" });
+			},
+		});
+		try {
+			const service = new FeatureFlagsService(sdkClient(server.port));
+			const result = await service.evaluateFlags(identity("org-unexpected", "user-unexpected"));
+			expect(result.degraded).toBe(true);
+			expect(result.flags).toEqual({});
+		} finally {
+			server.stop(true);
+		}
+	});
+
+	test("an unusable server key is refused without echoing it", async () => {
+		const client = new HttpFlagsmithClient(new StaticServerKeyProvider("k".repeat(600)), "http://127.0.0.1:9", 200);
+		let message = "";
+		try {
+			await client.listFlags();
+		} catch (error) {
+			message = error instanceof Error ? error.message : String(error);
+		}
+		expect(message).toBe("The Flagsmith server key is not usable.");
+	});
+
+	test("a blank or control-character identity fails closed without calling Flagsmith", async () => {
+		let calls = 0;
+		const client: FlagsmithClient = {
+			listFlags: async () => {
+				calls += 1;
+				return CATALOGUE;
+			},
+			evaluateIdentity: async () => {
+				calls += 1;
+				return {};
+			},
+		};
+		const service = new FeatureFlagsService(client);
+		const blank = await service.evaluateFlags({ orgId: "", userId: "user" });
+		const control = await service.evaluateFlags({ orgId: "org\nid", userId: "user" });
+		const huge = await service.evaluateFlags({ orgId: "o".repeat(600), userId: "user" });
+		expect(blank).toEqual({ flags: {}, degraded: true });
+		expect(control.degraded).toBe(true);
+		expect(huge.degraded).toBe(true);
+		expect(calls).toBe(0);
+	});
+
+	test("an identity outage defaults previously seen flags off", async () => {
+		let calls = 0;
+		const client: FlagsmithClient = {
+			listFlags: async () => {
+				throw new FlagCatalogueUnavailableError("catalogue must not decide evaluation");
+			},
+			evaluateIdentity: async () => {
+				calls += 1;
+				if (calls === 1) {
+					const flags: Record<string, FlagEvaluation> = {
+						"ui.new-dashboard": { enabled: true, variant: null, defaulted: false },
+					};
+					return flags;
+				}
+				throw new FlagCatalogueUnavailableError("Flagsmith is unreachable.");
+			},
+		};
+		const service = new FeatureFlagsService(client);
+		const caller = identity("org-outage", "user-outage");
+		const first = await service.evaluateFlags(caller);
+		expect(first.flags["ui.new-dashboard"]?.enabled).toBe(true);
+		service.expireCatalogueForTests();
+		const second = await service.evaluateFlags(caller);
+		expect(second.degraded).toBe(true);
+		expect(second.flags["ui.new-dashboard"]).toEqual({ enabled: false, variant: null, defaulted: true });
+	});
+
+	test("the legacy weighted catalogue still buckets locally", () => {
+		expect(parseIdentityEvaluations({
+			flags: [{ key: "ui.new-dashboard", enabled: true, multivariate_options: [] }],
+		})).toBeNull();
+		expect(parseIdentityEvaluations({})).toEqual({});
+		const definition = toFlagDefinition({
+			feature: { name: "experiment.onboarding-copy", type: "MULTIVARIATE" },
+			enabled: true,
+			feature_state_value: "control-value-secret",
+		});
+		expect(definition?.kind).toBe("multivariate");
+		expect(definition?.key).toBe("experiment.onboarding-copy");
+		expect(JSON.stringify(definition).includes("control-value-secret")).toBe(false);
+	});
+
+	test("the admin link is an http(s) URL with no userinfo", () => {
+		expect(safeFlagsmithAdminUrl("")).toBe("");
+		expect(safeFlagsmithAdminUrl("http://flagsmith:8000/admin/")).toBe("http://flagsmith:8000/admin/");
+		expect(safeFlagsmithAdminUrl("javascript:alert(1)")).toBe("");
+		expect(safeFlagsmithAdminUrl("http://user:pw@flagsmith:8000/admin/")).toBe("");
+		expect(safeFlagsmithAdminUrl("not a url")).toBe("");
 	});
 });

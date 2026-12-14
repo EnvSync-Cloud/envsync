@@ -11,11 +11,16 @@ import {
 	type FlagsmithClient,
 } from "./feature-flags.client";
 
-/** How long a good catalogue is reused before Flagsmith is asked again. */
+/** How long a good catalogue or identity result is reused before Flagsmith is asked again. */
 const CATALOGUE_TTL_MS = 30_000;
 
 /** Exposure events are deduplicated per identity, flag and variant within this bound. */
 const EXPOSURE_DEDUP_LIMIT = 10_000;
+
+/** Bound on cached identity documents and on the identity string sent to Flagsmith. */
+const IDENTITY_CACHE_LIMIT = 1024;
+const MAX_IDENTITY_LENGTH = 512;
+const CONTROL_CHARS = /[\u0000-\u001F\u007F]/;
 
 export const FEATURE_FLAG_EXPOSURE_EVENT = "feature_flag_exposure";
 
@@ -75,6 +80,16 @@ export function identityIdFor(identity: FlagIdentity): string {
 	return `org:${identity.orgId}:user:${identity.userId}`;
 }
 
+/** Null when the identity must not be sent to Flagsmith. Callers then fail closed. */
+function usableIdentityId(identity: FlagIdentity): string | null {
+	if (typeof identity.orgId !== "string" || typeof identity.userId !== "string") return null;
+	if (!identity.orgId || !identity.userId) return null;
+	if (CONTROL_CHARS.test(identity.orgId) || CONTROL_CHARS.test(identity.userId)) return null;
+	const identityId = identityIdFor(identity);
+	if (identityId.length > MAX_IDENTITY_LENGTH || CONTROL_CHARS.test(identityId)) return null;
+	return identityId;
+}
+
 function defaultValue(): FlagEvaluation {
 	return { enabled: false, variant: null, defaulted: true };
 }
@@ -111,8 +126,11 @@ export class FeatureFlagsService {
 	private static instance: FeatureFlagsService | null = null;
 
 	private cached: { at: number; flags: FlagDefinition[] } | null = null;
-	/** Last catalogue that loaded. Used so a dead Flagsmith still lists flags (all off). */
+	/** Last catalogue that loaded. Evaluation does not reuse its enabled bits after an outage. */
 	private lastGood: FlagDefinition[] = [];
+	private identityCache = new Map<string, { at: number; flags: Record<string, FlagEvaluation> }>();
+	/** Flag keys seen on a resolved identity document. An outage defaults these off. */
+	private lastIdentityKeys: string[] = [];
 	private readonly exposures = new Set<string>();
 
 	constructor(private readonly client: FlagsmithClient = new HttpFlagsmithClient(new MiniKmsServerKeyProvider())) {}
@@ -127,9 +145,13 @@ export class FeatureFlagsService {
 		FeatureFlagsService.instance = null;
 	}
 
-	/** Test-only: make the next catalogue read hit the client again. */
+	/**
+	 * Test-only: make the next catalogue or identity read hit the client again.
+	 * Known flag keys are kept so an outage after the TTL still defaults those flags off.
+	 */
 	expireCatalogueForTests(): void {
 		this.cached = null;
+		this.identityCache.clear();
 	}
 
 	private resolveClient(): FlagsmithClient {
@@ -180,8 +202,30 @@ export class FeatureFlagsService {
 	}
 
 	async evaluateFlags(identity: FlagIdentity): Promise<FeatureFlagsResult> {
+		const identityId = usableIdentityId(identity);
+		if (!identityId) {
+			return { flags: {}, degraded: true };
+		}
+		const client = this.resolveClient();
+		if (client.evaluateIdentity) {
+			const now = Date.now();
+			const cached = this.identityCache.get(identityId);
+			if (cached && now - cached.at < CATALOGUE_TTL_MS) {
+				this.recordResolvedExposures(identity, cached.flags);
+				return { flags: cached.flags, degraded: false };
+			}
+			try {
+				const resolved = await this.withDeadline(client.evaluateIdentity(identityId));
+				if (resolved) {
+					this.rememberIdentity(identityId, resolved, now);
+					this.recordResolvedExposures(identity, resolved);
+					return { flags: resolved, degraded: false };
+				}
+			} catch {
+				return this.degradedEvaluations();
+			}
+		}
 		const { flags, degraded } = await this.catalogue();
-		const identityId = identityIdFor(identity);
 		const evaluations: Record<string, FlagEvaluation> = {};
 		for (const definition of flags) {
 			const evaluation = degraded ? defaultValue() : liveValue(definition, identityId);
@@ -191,6 +235,44 @@ export class FeatureFlagsService {
 			}
 		}
 		return { flags: evaluations, degraded };
+	}
+
+	/** Previously seen keys go to the default (off). Last enabled values are not reused. */
+	private degradedEvaluations(): FeatureFlagsResult {
+		const flags: Record<string, FlagEvaluation> = {};
+		const keys = new Set<string>(this.lastIdentityKeys);
+		for (const definition of this.lastGood) keys.add(definition.key);
+		for (const key of keys) flags[key] = defaultValue();
+		return { flags, degraded: true };
+	}
+
+	private rememberIdentity(identityId: string, flags: Record<string, FlagEvaluation>, at: number): void {
+		this.identityCache.delete(identityId);
+		this.identityCache.set(identityId, { at, flags });
+		while (this.identityCache.size > IDENTITY_CACHE_LIMIT) {
+			const oldest = this.identityCache.keys().next().value;
+			if (oldest === undefined) break;
+			this.identityCache.delete(oldest);
+		}
+		const keys = new Set<string>(this.lastIdentityKeys);
+		for (const key of Object.keys(flags)) keys.add(key);
+		this.lastIdentityKeys = [...keys];
+	}
+
+	/** Identity results have no weight table. A non-null variant is the multivariate assignment. */
+	private recordResolvedExposures(identity: FlagIdentity, flags: Record<string, FlagEvaluation>): void {
+		for (const [key, evaluation] of Object.entries(flags)) {
+			if (!evaluation.variant) continue;
+			this.recordExposure(identity, {
+				key,
+				name: key,
+				description: "",
+				enabled: evaluation.enabled,
+				kind: "multivariate",
+				variants: [],
+				default_variant: evaluation.variant,
+			}, evaluation);
+		}
 	}
 
 	async evaluateFlag(key: string, identity: FlagIdentity): Promise<FlagEvaluation & { degraded: boolean }> {
