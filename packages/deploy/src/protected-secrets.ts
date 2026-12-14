@@ -2,7 +2,7 @@ import fs from "node:fs";
 import path from "node:path";
 
 /** Env keys that must never be rendered into service environment or deploy.env. */
-export const PROTECTED_ENV_KEYS = ["MINIKMS_ROOT_KEY", "MINIKMS_SESSION_SIGNING_KEY"] as const;
+export const PROTECTED_ENV_KEYS = ["MINIKMS_ROOT_KEY", "MINIKMS_SESSION_SIGNING_KEY", "FLAGSMITH_SERVER_KEY"] as const;
 
 export const PROTECTED_SECRET_FILE_MODE = 0o600;
 export const PROTECTED_SECRET_DIR_MODE = 0o700;

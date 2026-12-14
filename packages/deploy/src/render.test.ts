@@ -34,9 +34,17 @@ import {
 	POSTGRES_IMAGE,
 	REDIS_IMAGE,
 	ROLLING_UPDATE_MONITOR,
+	flagsmithAdminUrl,
+	FLAGSMITH_ADMIN_PATH,
+	FLAGSMITH_IMAGE,
+	FLAGSMITH_PORT,
 	type DeployConfig,
 	type DeployGeneratedState,
 } from "./render";
+import { PROTECTED_ENV_KEYS, omitProtectedEnv } from "./protected-secrets";
+
+/** The plaintext Flagsmith server key. It must never reach a rendered artifact. */
+const FLAGSMITH_KEY_SENTINEL = "SENTINEL_FLAGSMITH_SERVER_KEY_DO_NOT_LEAK";
 
 const config: DeployConfig = {
 	source: {
@@ -179,6 +187,9 @@ const generated: DeployGeneratedState = {
 		minikms_session_signing_key: "SENTINEL_SESSION_SIGNING_KEY_DO_NOT_LEAK",
 		minikms_db_password: "minikms-db-pass",
 		saml_session_secret: "a".repeat(64),
+		flagsmith_db_password: "flagsmith-db-pass",
+		// A sealed miniKMS envelope — ciphertext only, never the key itself.
+		flagsmith_server_key_ref: "enc:v1:org-1:scope-1:key-version-1:U0VOVElORUxfRU5WRUxPUEU=",
 	},
 	bootstrap: {
 		completed_at: "2026-04-30T00:00:00.000Z",
@@ -1063,5 +1074,81 @@ describe("fixture: deploy-minikms-dpop-mode-off", () => {
 			MINIKMS_RATE_LIMIT_PER_SECOND: "400",
 			MINIKMS_RATE_LIMIT_BURST,
 		});
+	});
+});
+
+describe("self-hosted Flagsmith (DEV-160 feature flags)", () => {
+	test("fixture flagsmith-service-own-database: renders with its own database and a healthcheck", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		const stack = renderStack(config, runtimeEnv, generated, "full", paths);
+		const parsed = parse(stack) as {
+			services: Record<string, {
+				image?: string;
+				environment?: string[];
+				volumes?: string[];
+				healthcheck?: { test?: string[] };
+			}>;
+			volumes?: Record<string, unknown>;
+		};
+
+		const flagsmith = parsed.services.flagsmith;
+		expect(flagsmith).toBeDefined();
+		expect(flagsmith?.image).toBe(FLAGSMITH_IMAGE);
+		expect((flagsmith?.healthcheck?.test ?? []).join(" ")).toContain("8000");
+
+		// Its own database: a dedicated Postgres service and volume, never the EnvSync one.
+		const db = parsed.services.flagsmith_db;
+		const dbEnv = (db?.environment ?? []).join("\n");
+		expect(db?.image).toBe(POSTGRES_IMAGE);
+		expect(dbEnv).toContain("POSTGRES_USER=flagsmith");
+		expect(dbEnv).toContain("POSTGRES_DB=flagsmith");
+		expect(dbEnv).toContain("POSTGRES_PASSWORD=flagsmith-db-pass");
+		expect(db?.volumes?.[0] ?? "").toContain("flagsmith_db_data");
+		expect(db?.volumes?.[0] ?? "").not.toContain("postgres_data");
+		expect(parsed.volumes ? "flagsmith_db_data" in parsed.volumes : false).toBe(true);
+		const flagsmithEnv = (flagsmith?.environment ?? []).join("\n");
+		expect(flagsmithEnv).toContain("@flagsmith_db:5432/flagsmith");
+		expect(flagsmithEnv).not.toContain("@postgres:");
+
+		// The API reaches Flagsmith on the internal network, with a fail-safe timeout.
+		expect(runtimeEnv.FLAGSMITH_API_URL).toBe(`http://flagsmith:${FLAGSMITH_PORT}`);
+		expect(runtimeEnv.FLAGSMITH_TIMEOUT_MS).toBe("1500");
+	});
+
+	test("fixture flagsmith-admin-not-public: the admin is not exposed publicly by default", () => {
+		const defaultTraefik = renderTraefikDynamicConfig(config, generated);
+		expect(defaultTraefik).not.toContain("flagsmith-admin");
+		expect(defaultTraefik).not.toContain("flags.enterprise.example.com");
+		expect(flagsmithAdminUrl(config, { flagsmith: "flags.enterprise.example.com" })).toBe(
+			`http://flagsmith:${FLAGSMITH_PORT}${FLAGSMITH_ADMIN_PATH}`,
+		);
+
+		// Opting in publishes the admin path on its own host.
+		const exposedConfig = { ...config, flagsmith: { expose_admin: true } };
+		const exposedTraefik = renderTraefikDynamicConfig(exposedConfig, generated);
+		expect(exposedTraefik).toContain("flagsmith-admin-router:");
+		expect(exposedTraefik).toContain("Host(`flags.enterprise.example.com`)");
+		expect(exposedTraefik).toContain(`PathPrefix(\`${FLAGSMITH_ADMIN_PATH}\`)`);
+		expect(flagsmithAdminUrl(exposedConfig, { flagsmith: "flags.enterprise.example.com" })).toBe(
+			`https://flags.enterprise.example.com${FLAGSMITH_ADMIN_PATH}`,
+		);
+	});
+
+	test("fixture flagsmith-server-key-sealed: only the miniKMS envelope is rendered", () => {
+		expect(PROTECTED_ENV_KEYS).toContain("FLAGSMITH_SERVER_KEY");
+		const scrubbed = omitProtectedEnv({
+			FLAGSMITH_SERVER_KEY: FLAGSMITH_KEY_SENTINEL,
+			FLAGSMITH_SERVER_KEY_REF: generated.secrets.flagsmith_server_key_ref ?? "",
+		});
+		expect(scrubbed.FLAGSMITH_SERVER_KEY).toBeUndefined();
+		expect(scrubbed.FLAGSMITH_SERVER_KEY_REF).toStartWith("enc:v1:");
+
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		const stack = renderStack(config, runtimeEnv, generated, "full", paths);
+		// The key itself never reaches deploy env or the rendered stack.
+		expect(runtimeEnv.FLAGSMITH_SERVER_KEY_REF).toStartWith("enc:v1:");
+		expect(JSON.stringify(runtimeEnv)).not.toContain(FLAGSMITH_KEY_SENTINEL);
+		expect(stack).not.toContain(FLAGSMITH_KEY_SENTINEL);
+		expect(stack).not.toContain("FLAGSMITH_SERVER_KEY:");
 	});
 });

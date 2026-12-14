@@ -32,6 +32,7 @@ export interface DeployConfig {
 		clickstack: string;
 		traefik: string;
 		otel_agent: string;
+		flagsmith?: string;
 	};
 	services: {
 		stack_name: string;
@@ -114,6 +115,11 @@ export interface DeployConfig {
 		posthog_host?: string;
 		disabled?: boolean;
 	};
+	/** Self-hosted Flagsmith. Sits beside plan/entitlement gating and never replaces it. */
+	flagsmith?: {
+		/** The Flagsmith admin is internal-only unless an operator opts in. */
+		expose_admin?: boolean;
+	};
 }
 
 export type ApiSlot = "blue" | "green";
@@ -153,6 +159,12 @@ export interface DeployGeneratedState {
 		minikms_session_signing_key: string;
 		minikms_db_password: string;
 		saml_session_secret: string;
+		/**
+		 * Flagsmith server key envelope (`enc:v1:<orgId>:<scopeId>:<keyVersionId>:<ciphertext>`),
+		 * sealed in miniKMS. The plaintext key is never rendered, stored or logged.
+		 */
+		flagsmith_db_password?: string;
+		flagsmith_server_key_ref?: string;
 		/** Secret names and paths only. Raw root and session-signing keys are not persisted. */
 		protected_secrets?: Array<{ id: string; file: string; secret?: string }>;
 	};
@@ -204,6 +216,7 @@ function domainMap(rootDomain: string) {
 		mail: `mail.${rootDomain}`,
 		s3: `s3.${rootDomain}`,
 		s3Console: `console.s3.${rootDomain}`,
+		flagsmith: `flags.${rootDomain}`,
 	};
 }
 
@@ -213,6 +226,22 @@ function publicHttpsOrigin(config: DeployConfig, host: string) {
 
 function publicHttpsUrl(config: DeployConfig, host: string, urlPath = "") {
 	return `${publicHttpsOrigin(config, host)}${urlPath}`;
+}
+
+/**
+ * Where the dashboard's "Open Flagsmith admin" link points. The admin is
+ * internal by default and only gets a public origin when an operator opts in.
+ */
+export function flagsmithAdminUrl(config: DeployConfig, hosts: { flagsmith: string }) {
+	const base = config.flagsmith?.expose_admin
+		? publicHttpsOrigin(config, hosts.flagsmith)
+		: `http://flagsmith:${FLAGSMITH_PORT}`;
+	return `${base}${FLAGSMITH_ADMIN_PATH}`;
+}
+
+/** Flagsmith's own database password. Same posture as the main Postgres password in this file. */
+function flagsmithDbPassword(generated: DeployGeneratedState): string {
+	return generated.secrets.flagsmith_db_password ?? "flagsmith-postgres";
 }
 
 function publicBucketUrl(config: DeployConfig, host: string, bucket: string) {
@@ -243,6 +272,15 @@ export const POSTGRES_IMAGE_DIGEST = "sha256:223efeb196329b55b3b9a13db144956411d
 export const REDIS_IMAGE = "redis:7.4.12";
 /** RepoDigest from `docker image inspect` of REDIS_IMAGE. */
 export const REDIS_IMAGE_DIGEST = "sha256:2e3eb11462c4e3759e6972678dd051d150ff54b1e60714b3c33b701260172a90";
+
+/**
+ * Self-hosted Flagsmith (feature flags and A/B tests). Pinned patch tag.
+ * It gets its own Postgres database and its admin stays internal by default.
+ */
+export const FLAGSMITH_IMAGE = "flagsmith/flagsmith:2.299.0";
+export const FLAGSMITH_PORT = 8000;
+/** Flagsmith console/admin path. Not routed publicly unless expose_admin is on. */
+export const FLAGSMITH_ADMIN_PATH = "/admin/";
 
 /** Gives a failing healthcheck time to mark the new task unhealthy before Swarm accepts it. */
 export const ROLLING_UPDATE_MONITOR = "90s";
@@ -307,6 +345,14 @@ export function minikmsDpopEnvironment(runtimeEnv: RuntimeEnv): Record<string, s
 export const ATRIUM_REPLICAS = 1;
 export const MINIKMS_STOP_GRACE_PERIOD = "30s";
 export const MINIKMS_HEALTHCHECK_TEST = ["CMD-SHELL", "nc -z 127.0.0.1 50051"] as const;
+/**
+ * Flagsmith healthcheck: the console must accept TCP connections. Written as a
+ * python one-liner because the Flagsmith image ships python and not nc/curl.
+ */
+export const FLAGSMITH_HEALTHCHECK_TEST = [
+	"CMD-SHELL",
+	`python -c "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"`,
+] as const;
 export const ATRIUM_HEALTHCHECK_TEST = [
 	"CMD",
 	"/busybox",
@@ -507,6 +553,12 @@ export function buildRuntimeEnv(
 		MINIKMS_TLS_CLIENT_KEY_FILE: "/run/secrets/minikms-grpc-client-key",
 		MINIKMS_DB_USER: "postgres",
 		MINIKMS_DB_PASSWORD: generated.secrets.minikms_db_password,
+		// Self-hosted Flagsmith. The server key is sealed in miniKMS — only the
+		// envelope reference is rendered here, never the key itself.
+		FLAGSMITH_API_URL: `http://flagsmith:${FLAGSMITH_PORT}`,
+		FLAGSMITH_ADMIN_URL: flagsmithAdminUrl(config, hosts),
+		FLAGSMITH_SERVER_KEY_REF: generated.secrets.flagsmith_server_key_ref ?? "",
+		FLAGSMITH_TIMEOUT_MS: "1500",
 		OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-agent:4318",
 		OTEL_SERVICE_NAME: "envsync-api",
 		OTEL_SDK_DISABLED: "false",
@@ -785,6 +837,7 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 	// Landing is Hosted-only; self-host Swarm omits landing routers (Phase 2).
 	const landingEnabled = false;
 	const managementEnabled = !isOssConfig(config);
+	const flagsmithAdminPublic = config.flagsmith?.expose_admin === true;
 	const otelAllowedOrigins = [
 		...publicHttpsOriginVariants(config, hosts.landing),
 		...publicHttpsOriginVariants(config, hosts.app),
@@ -872,6 +925,13 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"      loadBalancer:",
 		"        servers:",
 		`          - url: http://clickstack:${config.services.clickstack_otlp_http_port}`,
+		// The Flagsmith admin is not routed publicly by default (FLG-AC-1).
+		...(flagsmithAdminPublic ? [
+			"    flagsmith-admin:",
+			"      loadBalancer:",
+			"        servers:",
+			`          - url: http://flagsmith:${FLAGSMITH_PORT}`,
+		] : []),
 		"  routers:",
 		...(landingEnabled ? [
 			"    landing-router:",
@@ -927,6 +987,14 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"      entryPoints: [websecure]",
 		"      tls:",
 		"        certResolver: letsencrypt",
+		...(flagsmithAdminPublic ? [
+			"    flagsmith-admin-router:",
+			`      rule: Host(\`${hosts.flagsmith}\`) && PathPrefix(\`${FLAGSMITH_ADMIN_PATH}\`)`,
+			"      service: flagsmith-admin",
+			"      entryPoints: [websecure]",
+			"      tls:",
+			"        certResolver: letsencrypt",
+		] : []),
 	].join("\n") + "\n";
 }
 
@@ -1605,6 +1673,42 @@ ${renderServiceSecretBlock("minikms")}
     deploy:
 ${renderStartFirstDeploy(MINIKMS_REPLICAS)}` : ""}
 
+  flagsmith_db:
+    image: ${POSTGRES_IMAGE}
+${swarmLogging}
+    environment:
+${renderEnvList({
+		POSTGRES_USER: "flagsmith",
+		POSTGRES_PASSWORD: flagsmithDbPassword(generated),
+		POSTGRES_DB: "flagsmith",
+	})}
+    volumes:
+      - flagsmith_db_data:/var/lib/postgresql/data
+${swarmPgHealthcheck("flagsmith", "flagsmith")}
+    networks: [envsync]
+${includeRuntimeInfra ? `
+  flagsmith:
+    image: ${config.images.flagsmith ?? FLAGSMITH_IMAGE}
+${swarmLogging}
+    environment:
+${renderEnvList({
+		// Flagsmith's own database — never the EnvSync Postgres.
+		DATABASE_URL: `postgres://flagsmith:${encodeURIComponent(flagsmithDbPassword(generated))}@flagsmith_db:5432/flagsmith?sslmode=disable`,
+		DJANGO_ALLOWED_HOSTS: "*",
+		ENV: "production",
+		ENABLE_ADMIN: "true",
+	})}
+    healthcheck:
+      test: ${JSON.stringify(FLAGSMITH_HEALTHCHECK_TEST)}
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks: [envsync]
+    deploy:
+      restart_policy:
+        condition: any` : ""}
+
   clickstack:
     image: ${config.images.clickstack}
 ${swarmLogging}
@@ -1729,6 +1833,7 @@ volumes:
   atrium_db_data:
   openfga_db_data:
   minikms_db_data:
+  flagsmith_db_data:
   clickstack_data:
   clickstack_ch_data:
   clickstack_ch_logs:

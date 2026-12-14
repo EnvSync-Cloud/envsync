@@ -79,6 +79,13 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/env.route")).default,
 	},
 	{
+		// Self-hosted Flagsmith feature flags and A/B evaluation. Sits beside
+		// plan/entitlement gating and never replaces it.
+		name: "feature_flag",
+		mountPath: "/feature_flag",
+		createRouter: async () => (await import("@/routes/feature_flag.route")).default,
+	},
+	{
 		name: "role",
 		mountPath: "/role",
 		createRouter: async () => (await import("@/routes/role.route")).default,
