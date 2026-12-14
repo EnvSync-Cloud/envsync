@@ -45,6 +45,7 @@ const TABLES_IN_ORDER = [
 	"org_certificates",
 	"gpg_keys",
 	"settings",
+	"product_tour_state",
 	"env_type",
 	"app",
 	"users",

@@ -3,15 +3,19 @@ import { Header } from "@/components/Header";
 import { KeyboardShortcutsDialog } from "@/components/KeyboardShortcutsDialog";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { Sidebar } from "@/components/Sidebar";
+import { useProductTour } from "@/components/product-tour/use-product-tour";
 import { useAuthContext } from "@/contexts/auth";
 import { useSidebar } from "@/hooks/useSidebar";
 import { redirectToLogin } from "@/api";
-import { Outlet } from "react-router-dom";
+import { Outlet, useLocation } from "react-router-dom";
 import { useEffect } from "react";
 
 export const RootLayout = () => {
   const { user, isAuthenticated, isLoading, authError } = useAuthContext();
   const { sidebarExpanded, toggleSidebar } = useSidebar();
+  const { pathname } = useLocation();
+  const isDashboard = pathname === "/" || pathname.startsWith("/dashboard");
+  useProductTour({ autoStart: isAuthenticated && isDashboard, enabled: isAuthenticated });
 
   // Save sidebar state to localStorage whenever it changes
   useEffect(() => {

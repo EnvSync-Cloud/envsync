@@ -569,6 +569,21 @@ export interface TokenVaultUserCredential {
 	updated_at: ColumnType<Date>;
 }
 
+export type ProductTourStatus = "none" | "started" | "completed" | "skipped" | "dismissed";
+
+/** Per-user product tour progress. Terminal states are never downgraded, so the tour is not re-shown by accident. */
+export interface ProductTourState {
+	user_id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	status: ColumnType<ProductTourStatus, ProductTourStatus | undefined, ProductTourStatus>;
+	started_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	completed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	skipped_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	dismissed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	created_at: ColumnType<Date, Date | undefined, Date>;
+	updated_at: ColumnType<Date, Date | undefined, Date>;
+}
+
 /** Server-side OAuth transaction for an access tree: single use, bound to user and tree, expiring. */
 export interface AccessTreeOAuthState {
 	id: ColumnType<string>;
@@ -750,6 +765,7 @@ export interface BaseDatabase {
 	token_vault_integration: TokenVaultIntegration;
 	token_vault_user_credential: TokenVaultUserCredential;
 	access_tree_oauth_state: AccessTreeOAuthState;
+	product_tour_state: ProductTourState;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;

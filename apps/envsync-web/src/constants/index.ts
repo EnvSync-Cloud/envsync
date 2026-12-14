@@ -22,6 +22,7 @@ export enum API_KEYS {
   ALL_SERVICE_TOKENS = "service-tokens/all",
   FEATURE_FLAGS = "feature-flags",
   FEATURE_FLAGS_ADMIN = "feature-flags/admin",
+  PRODUCT_TOUR = "product-tour",
 }
 
 export const SCOPES = getRegisteredScopeIds();
