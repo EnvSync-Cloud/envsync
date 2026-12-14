@@ -229,14 +229,14 @@ function publicHttpsUrl(config: DeployConfig, host: string, urlPath = "") {
 }
 
 /**
- * Where the dashboard's "Open Flagsmith admin" link points. The admin is
- * internal by default and only gets a public origin when an operator opts in.
+ * Where the dashboard's "Open Flagsmith admin" link points, or null when the
+ * admin is hidden. The admin is internal by default and only gets a public
+ * origin when an operator opts in, so the URL handed to the browser is never an
+ * internal hostname.
  */
-export function flagsmithAdminUrl(config: DeployConfig, hosts: { flagsmith: string }) {
-	const base = config.flagsmith?.expose_admin
-		? publicHttpsOrigin(config, hosts.flagsmith)
-		: `http://flagsmith:${FLAGSMITH_PORT}`;
-	return `${base}${FLAGSMITH_ADMIN_PATH}`;
+export function flagsmithAdminUrl(config: DeployConfig, hosts: { flagsmith: string }): string | null {
+	if (!config.flagsmith?.expose_admin) return null;
+	return `${publicHttpsOrigin(config, hosts.flagsmith)}${FLAGSMITH_ADMIN_PATH}`;
 }
 
 /** Placeholder this renderer used to emit. It is refused, never written into a stack. */
@@ -615,7 +615,9 @@ export function buildRuntimeEnv(
 		// Self-hosted Flagsmith. The server key is sealed in miniKMS — only the
 		// envelope reference is rendered here, never the key itself.
 		FLAGSMITH_API_URL: `http://flagsmith:${FLAGSMITH_PORT}`,
-		FLAGSMITH_ADMIN_URL: flagsmithAdminUrl(config, hosts),
+		// Empty when the admin is hidden (expose_admin off): the browser then gets
+		// no admin link at all, never the internal flagsmith host.
+		FLAGSMITH_ADMIN_URL: flagsmithAdminUrl(config, hosts) ?? "",
 		FLAGSMITH_SERVER_KEY_REF: sealedFlagsmithKeyRef(generated.secrets.flagsmith_server_key_ref),
 		FLAGSMITH_TIMEOUT_MS: "1500",
 		OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-agent:4318",

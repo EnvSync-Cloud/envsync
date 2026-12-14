@@ -281,10 +281,17 @@ export class FeatureFlagsService {
 		return { ...evaluation, degraded };
 	}
 
-	/** Read-only flag list for the admin page. No key material, ever. */
+	/**
+	 * Read-only flag list for the admin page. No key material, ever. While the
+	 * catalogue is degraded every known flag reads as off, so the list never
+	 * shows a stale `enabled` bit as if it were live.
+	 */
 	async listFlagDefinitions(): Promise<FlagDefinitionsResult> {
 		const { flags, degraded } = await this.catalogue();
-		return { flags, degraded };
+		if (!degraded) {
+			return { flags, degraded: false };
+		}
+		return { flags: flags.map(definition => ({ ...definition, enabled: false })), degraded: true };
 	}
 
 	/**

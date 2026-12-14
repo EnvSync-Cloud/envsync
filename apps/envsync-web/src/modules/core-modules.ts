@@ -44,6 +44,12 @@ function planAllows(user: WhoAmIResponse, flag: "change_requests" | "point_in_ti
   return limits[flag] !== false;
 }
 
+/**
+ * One gate for the feature-flags nav id ("feature-flags") and its route id
+ * ("org-feature-flags"), which differ. Both are admin-only (DEV-168).
+ */
+const featureFlagsAdminOnly = (user: WhoAmIResponse) => user.role.is_admin || user.role.is_master;
+
 const legacyRedirectRoutes: WebRouteDefinition[] = LEGACY_REDIRECTS.map((redirect) => ({
   id: redirect.id,
   layout: "root",
@@ -335,7 +341,8 @@ export const coreWebModules: WebModule[] = [
         (user.role.can_edit || user.role.is_admin || user.role.is_master)
         && planAllows(user, "change_requests"),
       organisation: user => user.role.is_admin || user.role.is_master,
-      "feature-flags": user => user.role.is_admin || user.role.is_master,
+      "feature-flags": featureFlagsAdminOnly,
+      "org-feature-flags": featureFlagsAdminOnly,
       preferences: user => user.role.is_admin || user.role.is_master,
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
       "agent-vault": user => user.role.is_admin || user.role.is_master,
