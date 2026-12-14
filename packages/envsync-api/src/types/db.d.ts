@@ -796,6 +796,9 @@ export interface MachineIdentityAudit {
 	decision: ColumnType<MachineIdentityAuditDecision>;
 	reason: ColumnType<string>;
 	created_at: ColumnType<Date>;
+	/** Per-org hash chain; null on rows written before the chain existed. */
+	previous_hash?: ColumnType<string | null>;
+	entry_hash?: ColumnType<string | null>;
 }
 
 export interface AiGateway extends BaseTable {

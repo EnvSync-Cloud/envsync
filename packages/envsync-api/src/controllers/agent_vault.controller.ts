@@ -2,6 +2,7 @@ import type { Context, Next } from "hono";
 
 import { confirmationThumbprint } from "@/helpers/dpop";
 import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import infoLogs, { LogTypes } from "@/libs/logger";
 import { AccessTreeService, stepUpAuthorizeUrl } from "@/services/access-tree.service";
 import {
 	canonicalizePath,
@@ -396,11 +397,29 @@ export class AgentVaultController {
 		};
 	}
 
-	private static async decideAndAudit(
+	/**
+	 * The policy decision writes its audit row immediately only when the
+	 * decision is a deny. An allow row is written by auditDecision strictly
+	 * after the secret read has returned, so a vault or KMS throw can never
+	 * leave an allow row behind.
+	 */
+	private static async decide(
 		identity: MachineIdentityRow,
 		target: PolicyTarget,
 	) {
 		const decision = await MachinePolicyService.evaluate(identity, target);
+		if (!decision.allowed) {
+			await AgentVaultController.auditDecision(identity, target, "deny", decision.reason);
+		}
+		return decision;
+	}
+
+	private static async auditDecision(
+		identity: MachineIdentityRow,
+		target: PolicyTarget,
+		decision: MachineIdentityAuditDecision,
+		reason: string,
+	) {
 		await MachineIdentityService.writeAudit({
 			org_id: identity.org_id,
 			identity_id: identity.id,
@@ -409,10 +428,9 @@ export class AgentVaultController {
 			env_id: target.env_id,
 			path: target.path,
 			action: target.action === "inject" ? "machine_identity_inject" : "machine_identity_read",
-			decision: decision.allowed ? "allow" : "deny",
-			reason: decision.reason,
+			decision,
+			reason,
 		});
-		return decision;
 	}
 
 	public static readonly machineInject = async (c: Context) => {
@@ -426,18 +444,29 @@ export class AgentVaultController {
 		const authz = await AgentVaultController.authorizeResource(c, identity, "inject", body);
 		if (!authz.ok) return c.json(authz.body, authz.status);
 		identity = await MachineIdentityService.assertCurrent(identity, proof, "inject");
-		const decision = await AgentVaultController.decideAndAudit(identity, authz.target);
+		const decision = await AgentVaultController.decide(identity, authz.target);
 		if (!decision.allowed) {
 			return c.json(
 				{ error: "This machine identity may not inject here.", code: "MACHINE_POLICY_DENIED", reason: decision.reason },
 				403,
 			);
 		}
-		const result = await AccessTreeService.inject(AgentVaultController.machineCaller(identity), c.req.param("name"), {
-			host,
-			path: authz.target.path,
-			query: AgentVaultController.queryRecordOf(body.query),
-		});
+		let result: Awaited<ReturnType<typeof AccessTreeService.inject>>;
+		try {
+			result = await AccessTreeService.inject(AgentVaultController.machineCaller(identity), c.req.param("name"), {
+				host,
+				path: authz.target.path,
+				query: AgentVaultController.queryRecordOf(body.query),
+			});
+		} catch (error) {
+			// A vault or KMS throw is a failed read: one deny row, never an allow.
+			await AgentVaultController.auditDecision(identity, authz.target, "deny", "secret_read_failed").catch(() => {
+				infoLogs("machine identity audit write failed", LogTypes.ERROR, "AgentVaultController");
+			});
+			throw error;
+		}
+		// The allow row is written only after the secret read has returned.
+		await AgentVaultController.auditDecision(identity, authz.target, "allow", decision.reason);
 		return c.json(result);
 	};
 
@@ -448,20 +477,30 @@ export class AgentVaultController {
 		const authz = await AgentVaultController.authorizeResource(c, identity, "read", {});
 		if (!authz.ok) return c.json(authz.body, authz.status);
 		identity = await MachineIdentityService.assertCurrent(identity, proof, "read");
-		const decision = await AgentVaultController.decideAndAudit(identity, authz.target);
+		const decision = await AgentVaultController.decide(identity, authz.target);
 		if (!decision.allowed) {
 			return c.json(
 				{ error: "This machine identity may not read here.", code: "MACHINE_POLICY_DENIED", reason: decision.reason },
 				403,
 			);
 		}
-		return c.json(
-			await AccessTreeService.env(
+		let result: Awaited<ReturnType<typeof AccessTreeService.env>>;
+		try {
+			result = await AccessTreeService.env(
 				AgentVaultController.machineCaller(identity),
 				c.req.param("name"),
 				authz.target.path,
-			),
-		);
+			);
+		} catch (error) {
+			// A vault or KMS throw is a failed read: one deny row, never an allow.
+			await AgentVaultController.auditDecision(identity, authz.target, "deny", "secret_read_failed").catch(() => {
+				infoLogs("machine identity audit write failed", LogTypes.ERROR, "AgentVaultController");
+			});
+			throw error;
+		}
+		// The allow row is written only after the secret read has returned.
+		await AgentVaultController.auditDecision(identity, authz.target, "allow", decision.reason);
+		return c.json(result);
 	};
 
 	private static queryRecordOf(value: unknown): Record<string, string> {

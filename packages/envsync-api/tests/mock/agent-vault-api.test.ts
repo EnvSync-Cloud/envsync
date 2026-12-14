@@ -1,8 +1,9 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 
-import { beforeAll, describe, expect, mock, test } from "bun:test";
+import { beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 
 import { DB } from "@/libs/db";
+import { AccessTreeService } from "@/services/access-tree.service";
 import {
 	deviceProofPayload,
 	type DeviceProof,
@@ -557,5 +558,96 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 			.where("id", "=", created.identity.id)
 			.executeTakeFirstOrThrow();
 		expect(after.token_hash).toBe(before.token_hash);
+	});
+
+	test("allow is written only after a successful secret read", async () => {
+		const fresh = deviceKeyPair();
+		const created = await createIdentity(fresh, "audit-order-agent");
+		for (const action of ["inject", "read"] as const) {
+			const policy = await testRequest(`/api/machine_vault/identities/${created.identity.id}/policies`, {
+				method: "PUT",
+				token: await adminToken(true),
+				body: { project_id: appId, env_id: "*", path_prefix: "/svc", action },
+			});
+			expect(policy.status).toBe(201);
+		}
+
+		const db = await DB.getInstance();
+		const callRows = async () =>
+			(await db
+				.selectFrom("machine_identity_audit")
+				.selectAll()
+				.where("identity_id", "=", created.identity.id)
+				.execute()).filter(
+				row => row.action === "machine_identity_inject" || row.action === "machine_identity_read",
+			);
+		const allows = async (action: "machine_identity_inject" | "machine_identity_read") =>
+			(await callRows()).filter(row => row.decision === "allow" && row.action === action);
+
+		const injectTarget = "/api/token_vault/access/Research/inject";
+		const injectRequest = { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId };
+
+		// A vault or KMS throw leaves no allow row: one deny row, never an allow.
+		const brokenRead = spyOn(AccessTreeService, "inject").mockImplementation(async () => {
+			throw new Error("vault unavailable");
+		});
+		try {
+			const failed = await testRequest(injectTarget, {
+				method: "POST",
+				headers: machineHeaders(fresh, created.token, { target: injectTarget, body: injectRequest }),
+				body: injectRequest,
+			});
+			expect(failed.status).toBe(500);
+		} finally {
+			brokenRead.mockRestore();
+		}
+		expect((await allows("machine_identity_inject")).length).toBe(0);
+		const afterFailure = await callRows();
+		expect(afterFailure.length).toBe(1);
+		expect(afterFailure[0]?.decision).toBe("deny");
+
+		// The allow row appears only after the secret read has returned.
+		const realInject = AccessTreeService.inject;
+		let allowsDuringInject = -1;
+		const injectOrder = spyOn(AccessTreeService, "inject").mockImplementation(async (...args) => {
+			allowsDuringInject = (await allows("machine_identity_inject")).length;
+			return realInject.apply(AccessTreeService, args);
+		});
+		try {
+			const inject = await testRequest(injectTarget, {
+				method: "POST",
+				headers: machineHeaders(fresh, created.token, { target: injectTarget, body: injectRequest }),
+				body: injectRequest,
+			});
+			expect(inject.status).toBe(200);
+		} finally {
+			injectOrder.mockRestore();
+		}
+		expect(allowsDuringInject).toBe(0);
+		expect((await allows("machine_identity_inject")).length).toBe(1);
+
+		// The same holds for the env read.
+		const realEnv = AccessTreeService.env;
+		let allowsDuringEnv = -1;
+		const envOrder = spyOn(AccessTreeService, "env").mockImplementation(async (...args) => {
+			allowsDuringEnv = (await allows("machine_identity_read")).length;
+			return realEnv.apply(AccessTreeService, args);
+		});
+		try {
+			const envTarget = `/api/token_vault/access/Research/env?project_id=${appId}&env_id=${envTypeId}&path=/svc/token`;
+			const env = await testRequest(envTarget, {
+				headers: machineHeaders(fresh, created.token, { method: "GET", target: envTarget }),
+			});
+			expect(env.status).toBe(200);
+		} finally {
+			envOrder.mockRestore();
+		}
+		expect(allowsDuringEnv).toBe(0);
+		expect((await allows("machine_identity_read")).length).toBe(1);
+
+		// The rows hold no secret bytes.
+		const serialized = JSON.stringify(await callRows());
+		expect(serialized.includes(SECRET)).toBe(false);
+		expect(serialized.includes(created.token)).toBe(false);
 	});
 });
