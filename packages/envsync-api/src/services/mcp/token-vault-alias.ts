@@ -1,7 +1,7 @@
 import type { Context, MiddlewareHandler } from "hono";
 
 import { DB } from "@/libs/db";
-import { ForbiddenError, ValidationError } from "@/libs/errors";
+import { ForbiddenError } from "@/libs/errors";
 import {
 	resolveAtriumMcpMembership,
 	resolveLinkedEnvSyncOrgId,
@@ -22,7 +22,7 @@ import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault
 
 type VerifiedAtrium = Extract<AtriumMcpAccessToken, { ok: true }>;
 
-function jsonError(c: Context, status: 403, error: string, code: string) {
+function jsonError(c: Context, status: 400 | 403, error: string, code: string) {
 	return c.json({ error, code }, status);
 }
 
@@ -83,7 +83,7 @@ async function respondAtriumTokenVaultAlias(c: Context, atrium: VerifiedAtrium):
 
 	const body = readObject(await c.req.json().catch(() => null));
 	if (!body || typeof body.method !== "string") {
-		throw new ValidationError("A method is required.", "VALIDATION_ERROR");
+		return jsonError(c, 400, "A method is required.", "VALIDATION_ERROR");
 	}
 	if (requestTargetsOtherOrg(linkedOrgId, c.req.header("X-EnvSync-Org-Id"), body)) {
 		return jsonError(c, 403, "Token is bound to a different organization", "MCP_ORG_FORBIDDEN");
