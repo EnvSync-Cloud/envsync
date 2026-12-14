@@ -114,7 +114,9 @@ describe("AI gateway", () => {
 		const body = await created.json<{ gateway: Record<string, unknown> }>();
 		const gateway = body.gateway;
 		expect(gateway.id).toBeDefined();
-		expect(gateway.key_hint).toBe("158");
+		// The hint is only the key's last 4 characters ("sk-provider-secret-158" -> "-158"):
+		// a short tail for recognition, never key material.
+		expect(gateway.key_hint).toBe(PROVIDER_KEY.slice(-4));
 		const asText = JSON.stringify(gateway);
 		expect(asText.includes(PROVIDER_KEY)).toBe(false);
 		expect("provider_key" in gateway).toBe(false);
