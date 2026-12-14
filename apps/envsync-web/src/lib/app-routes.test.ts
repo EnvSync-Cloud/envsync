@@ -21,6 +21,7 @@ import {
   orgLogForwardingPath,
   orgDynamicSecretsPath,
   orgOidcPath,
+  orgFeatureFlagsPath,
   orgSettingsPath,
   orgTeamsPath,
   orgUsersPath,
@@ -47,6 +48,7 @@ describe("app routes", () => {
     expect(isOrgAccessTab("users")).toBe(true);
     expect(isOrgAccessTab("billing")).toBe(false);
     expect(orgCertificatesPath()).toBe("/org/certificates");
+    expect(orgFeatureFlagsPath()).toBe("/org/feature-flags");
     expect(orgSettingsPath()).toBe("/org");
     expect(Object.fromEntries(PALETTE_ORG_LINKS.map((link) => [link.id, link.href]))).toEqual({
       users: "/org/access/users",

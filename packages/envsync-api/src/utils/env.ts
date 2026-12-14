@@ -158,6 +158,14 @@ export const BaseEnvSchema = z.object({
 	MINIKMS_TLS_CLIENT_CERT_FILE: z.string().optional(),
 	MINIKMS_TLS_CLIENT_KEY: z.string().optional(),
 	MINIKMS_TLS_CLIENT_KEY_FILE: z.string().optional(),
+	// Self-hosted Flagsmith. The server key is sealed in miniKMS and referenced
+	// here as an envelope (`enc:v1:<orgId>:<scopeId>:<keyVersionId>:<ciphertext>`),
+	// never as the key itself.
+	FLAGSMITH_API_URL: z.string().default("http://flagsmith:8000"),
+	FLAGSMITH_ADMIN_URL: z.string().default(""),
+	FLAGSMITH_SERVER_KEY_REF: z.string().default(""),
+	// Fail safe: flags resolve to their defaults well inside two seconds.
+	FLAGSMITH_TIMEOUT_MS: z.coerce.number().int().min(100).max(2000).default(1500),
 	// OpenTelemetry configuration
 	OTEL_EXPORTER_OTLP_ENDPOINT: z.string().default("http://localhost:14318"),
 	OTEL_SERVICE_NAME: z.string().default("envsync-api"),
