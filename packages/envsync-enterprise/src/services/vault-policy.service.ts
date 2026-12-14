@@ -11,23 +11,32 @@ export const VAULT_POLICY_ACTIONS: VaultPolicyAction[] = ["issue", "use", "revok
 
 const WILDCARD = "*";
 
+/** Why a call was denied: an explicit deny row, or no matching row at all. */
+type DenyReason = "explicit_deny" | "no_matching_policy";
+
 /**
  * Deny-by-default access policy for Agent Vault operations (issue, use,
  * revoke, rotate, inject).
  *
  * A call is allowed only when an `allow` row matches the subject, the action
- * and the resource exactly (or through `*`). An explicit `deny` row wins over
- * an allow, and a call with no matching row at all is denied.
+ * and the resource exactly. A stored `*` in any of the three fields matches
+ * nothing (wildcards fail closed). An explicit `deny` row wins over an allow,
+ * and a call with no matching row at all is denied.
  */
 export class VaultPolicyService {
 	private static matches(row: { subject: string; action: string; resource: string }, subject: string, action: string, resource: string) {
-		const subjectMatch = row.subject === WILDCARD || row.subject === subject;
-		const actionMatch = row.action === WILDCARD || row.action === action;
-		const resourceMatch = row.resource === WILDCARD || row.resource === resource;
+		// A stored "*" fails closed: it matches no call at all, so a legacy
+		// wildcard row can never widen access again.
+		if (row.subject === WILDCARD || row.action === WILDCARD || row.resource === WILDCARD) {
+			return false;
+		}
+		const subjectMatch = row.subject === subject;
+		const actionMatch = row.action === action;
+		const resourceMatch = row.resource === resource;
 		return subjectMatch && actionMatch && resourceMatch;
 	}
 
-	public static async isAllowed({
+	private static async evaluate({
 		org_id,
 		subject,
 		action,
@@ -37,7 +46,7 @@ export class VaultPolicyService {
 		subject: string;
 		action: VaultPolicyAction;
 		resource: string;
-	}) {
+	}): Promise<"allow" | DenyReason> {
 		if (!VAULT_POLICY_ACTIONS.includes(action)) {
 			throw new ValidationError(`Invalid policy action: ${action}`);
 		}
@@ -52,15 +61,32 @@ export class VaultPolicyService {
 		for (const row of rows) {
 			if (!this.matches(row, subject, action, resource)) continue;
 			// An explicit deny wins over any allow.
-			if (row.effect === "deny") return false;
+			if (row.effect === "deny") return "explicit_deny";
 			allowed = true;
 		}
-		return allowed;
+		return allowed ? "allow" : "no_matching_policy";
+	}
+
+	public static async isAllowed({
+		org_id,
+		subject,
+		action,
+		resource,
+	}: {
+		org_id: string;
+		subject: string;
+		action: VaultPolicyAction;
+		resource: string;
+	}) {
+		const decision = await this.evaluate({ org_id, subject, action, resource });
+		return decision === "allow";
 	}
 
 	/**
 	 * Throws 403 when the subject has no matching allow policy for this action
-	 * on this resource. Deny by default. Every denial writes one audit row.
+	 * on this resource. Deny by default. Every denial writes one audit row
+	 * with the reason: `explicit_deny` for a matching deny row, and
+	 * `no_matching_policy` when no row matched.
 	 */
 	public static async assertAllowed({
 		org_id,
@@ -73,16 +99,21 @@ export class VaultPolicyService {
 		action: VaultPolicyAction;
 		resource: string;
 	}) {
-		const allowed = await this.isAllowed({ org_id, subject, action, resource });
-		if (allowed) return;
+		const decision = await this.evaluate({ org_id, subject, action, resource });
+		if (decision === "allow") return;
+
+		const message =
+			decision === "explicit_deny"
+				? `Denied ${action} on "${resource}": explicit deny policy.`
+				: `Denied ${action} on "${resource}": no matching allow policy.`;
 
 		try {
 			await AuditLogService.notifyAuditSystem({
 				action: "dynamic_secret_access_denied",
 				org_id,
 				user_id: subject,
-				details: { subject, action, resource, decision: "deny", reason: "no_matching_policy" },
-				message: `Denied ${action} on "${resource}": no matching allow policy.`,
+				details: { subject, action, resource, decision: "deny", reason: decision },
+				message,
 			});
 		} catch (error) {
 			// A deny must stay a clean 403 even if the audit row cannot be written
@@ -120,6 +151,12 @@ export class VaultPolicyService {
 		}
 		if (!subject || !resource) {
 			throw new ValidationError("Policy subject and resource are required");
+		}
+		// A stored "*" matches nothing, so a new wildcard row is refused outright.
+		if (subject === WILDCARD || resource === WILDCARD) {
+			throw new ValidationError(
+				'Policy subject and resource cannot be "*": a stored "*" matches nothing',
+			);
 		}
 
 		const db = await DB.getInstance();

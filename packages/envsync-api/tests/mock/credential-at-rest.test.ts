@@ -6,7 +6,10 @@ import { PostgresEngine } from "envsync-enterprise/services/dynamic-secret-engin
 import { DynamicSecretService } from "envsync-enterprise/services/dynamic_secret.service.ts";
 import { EnterpriseIntegrationService } from "envsync-enterprise/services/enterprise-integration.service.ts";
 import { LogForwardingService } from "envsync-enterprise/services/log-forwarding.service.ts";
-import { VaultPolicyService } from "envsync-enterprise/services/vault-policy.service.ts";
+import {
+	VaultPolicyService,
+	type VaultPolicyAction,
+} from "envsync-enterprise/services/vault-policy.service.ts";
 
 import { JsonValue } from "@/libs/db";
 
@@ -131,17 +134,23 @@ describe("integration org secrets at rest", () => {
 describe("dynamic secret credentials at rest", () => {
 	beforeEach(async () => {
 		installEngineSpy();
-		// Deny by default: the seeded master user gets an allow policy for
-		// every action this suite exercises.
-		for (const action of ["issue", "use", "revoke"] as const) {
+	});
+
+	// Deny by default: the seeded master user gets allow policies per engine
+	// (a stored "*" matches nothing).
+	async function allowEngineActions(
+		resource: string,
+		actions: readonly VaultPolicyAction[] = ["issue", "use", "revoke"],
+	) {
+		for (const action of actions) {
 			await VaultPolicyService.createPolicy({
 				org_id: seed.org.id,
 				subject: seed.masterUser.id,
 				action,
-				resource: "*",
+				resource,
 			});
 		}
-	});
+	}
 
 	test("seals engine and lease credentials and still passes plaintext to the engine", async () => {
 		const app = await seedApp(seed.org.id);
@@ -152,6 +161,7 @@ describe("dynamic secret credentials at rest", () => {
 			name: "primary",
 			config: engineConfig(ENGINE_PASSWORD),
 		});
+		await allowEngineActions(created.id);
 		expect(JSON.stringify(created.config)).not.toContain(ENGINE_PASSWORD);
 
 		const db = await getDB();
@@ -208,6 +218,7 @@ describe("dynamic secret credentials at rest", () => {
 			created_at: new Date(),
 			updated_at: new Date(),
 		}).execute();
+		await allowEngineActions(engineId, ["revoke"]);
 
 		const leaseId = crypto.randomUUID();
 		await db.insertInto("dynamic_secret_leases").values({
