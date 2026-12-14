@@ -1,20 +1,14 @@
 import { beforeAll, describe, expect, mock, test } from "bun:test";
-import { decodeJwt, SignJWT } from "jose";
 
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { setAccessOAuthFetchForTests } from "@/services/access-tree.service";
 import { getDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 import { testRequest } from "../helpers/request";
+import { signTestJwt, verifySignedTestJwt } from "../helpers/signed-jwt";
 
 mock.module("@/helpers/jwt", () => ({
-	verifyJWTToken: async (token: string) => {
-		if (token.startsWith("test-token-")) {
-			const sub = token.slice("test-token-".length);
-			return { sub, iss: "http://localhost:8080", aud: "test" };
-		}
-		return decodeJwt(token);
-	},
+	verifyJWTToken: verifySignedTestJwt,
 }));
 
 const SECRET = "fc-live-secret-91ab";
@@ -37,10 +31,8 @@ async function enable(token: string) {
 	}
 }
 
-async function sign(sub: string, claims: Record<string, unknown>) {
-	return new SignJWT({ sub, ...claims })
-		.setProtectedHeader({ alg: "HS256" })
-		.sign(new TextEncoder().encode("access-tree-test"));
+function sign(sub: string, claims: Record<string, unknown>) {
+	return signTestJwt(sub, claims);
 }
 
 /** Access-tree routes need a string scope claim with token_vault. */

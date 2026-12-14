@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 
-import { beforeAll, describe, expect, mock, test } from "bun:test";
+import { beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 import {
 	calculateJwkThumbprint,
-	decodeJwt,
 	exportJWK,
 	generateKeyPair,
 	SignJWT,
@@ -11,21 +10,17 @@ import {
 	type JWTHeaderParameters,
 } from "jose";
 
+import * as identity from "@/helpers/identity";
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { setAccessOAuthFetchForTests } from "@/services/access-tree.service";
 import { config } from "@/utils/env";
 import { getDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 import { testRequest } from "../helpers/request";
+import { signTestJwt, verifySignedTestJwt } from "../helpers/signed-jwt";
 
 mock.module("@/helpers/jwt", () => ({
-	verifyJWTToken: async (token: string) => {
-		if (token.startsWith("test-token-")) {
-			const sub = token.slice("test-token-".length);
-			return { sub, iss: "http://localhost:8080", aud: "test" };
-		}
-		return decodeJwt(token);
-	},
+	verifyJWTToken: verifySignedTestJwt,
 }));
 
 const SECRET = "role-fixture-secret-51c9";
@@ -48,10 +43,8 @@ async function enable(token: string) {
 	}
 }
 
-async function sign(sub: string, claims: Record<string, unknown>) {
-	return new SignJWT({ sub, ...claims })
-		.setProtectedHeader({ alg: "HS256" })
-		.sign(new TextEncoder().encode("access-tree-security-test"));
+function sign(sub: string, claims: Record<string, unknown> = {}) {
+	return signTestJwt(sub, claims);
 }
 
 function scoped(sub: string, claims: Record<string, unknown> = {}) {
@@ -93,18 +86,12 @@ async function dpopProof(input: { key: CryptoKey; jwk: JWK; method: string; url:
 }
 
 /** A CLI session token: the device key thumbprint rides in `cnf`, the client in `client_id`. */
-function cliToken(sub: string, input: { key: CryptoKey; jkt?: string; clientId?: string; scope?: string }) {
-	return new SignJWT({
+function cliToken(sub: string, input: { jkt?: string; clientId?: string; scope?: string }) {
+	return sign(sub, {
 		scope: input.scope ?? "token_vault",
 		...(input.clientId ? { client_id: input.clientId } : {}),
 		...(input.jkt ? { cnf: { jkt: input.jkt } } : {}),
-	})
-		.setProtectedHeader({ alg: "ES256" })
-		.setIssuer(config.ATRIUM_ISSUER)
-		.setSubject(sub)
-		.setIssuedAt()
-		.setExpirationTime("15m")
-		.sign(input.key);
+	});
 }
 
 async function insertDevice(input: {
@@ -320,14 +307,52 @@ describe.serial("access-tree security fixtures", () => {
 				expect(res.status).toBe(method === "POST" ? 201 : 200);
 			}
 		});
+
+		test("a token with a broken signature is rejected", async () => {
+			const token = await sign(seed.masterUser.authServiceId, { scope: "token_vault" });
+			const [header, payload, signature] = token.split(".");
+			if (!header || !payload || !signature) throw new Error("token was not a compact JWT");
+			const flipped = signature.startsWith("A") ? `B${signature.slice(1)}` : `A${signature.slice(1)}`;
+			const res = await testRequest("/api/token_vault/access", {
+				token: `${header}.${payload}.${flipped}`,
+			});
+			expect(res.status).toBe(401);
+		});
+
+		test("a refreshed cookie session uses the verified replacement token", async () => {
+			// The cookie itself has no token_vault scope and is expired. Trusting its
+			// payload would deny; trusting an unverified decode of a refreshed token
+			// would not see this scope either. Only the verified replacement allows the call.
+			const expired = await signTestJwt(
+				seed.masterUser.authServiceId,
+				{ scope: "openid" },
+				{ exp: Math.floor(Date.now() / 1000) - 60 },
+			);
+			const fresh = await sign(seed.masterUser.authServiceId, { scope: "token_vault" });
+			const refresh = spyOn(identity, "refreshDirectoryToken").mockImplementation(async () => ({
+				access_token: fresh,
+				refresh_token: "refresh-abc",
+				expires_in: 900,
+				refresh_expires_in: 86400,
+			}));
+			try {
+				const res = await testRequest("/api/token_vault/access", {
+					headers: {
+						Cookie: `access_token=${expired}; refresh_token=refresh-abc`,
+					},
+				});
+				expect(res.status).toBe(200);
+				expect((await res.json()).access_trees).toBeTruthy();
+			} finally {
+				refresh.mockRestore();
+			}
+		});
 	});
 
 	// ── F0-AC-4 ───────────────────────────────────────────────────────────
 	describe("fixture: access-device", () => {
 		test("F0-AC-4 · a CLI call without a device key thumbprint is rejected", async () => {
-			const key = await deviceKey();
 			const token = await cliToken(seed.masterUser.authServiceId, {
-				key: key.privateKey,
 				clientId: config.ATRIUM_CLI_CLIENT_ID,
 			});
 			const res = await testRequest("/api/token_vault/access", { token });
@@ -344,7 +369,6 @@ describe.serial("access-tree security fixtures", () => {
 				approvalStatus: "pending",
 			});
 			const token = await cliToken(seed.masterUser.authServiceId, {
-				key: key.privateKey,
 				jkt: key.jkt,
 				clientId: config.ATRIUM_CLI_CLIENT_ID,
 			});
@@ -364,7 +388,6 @@ describe.serial("access-tree security fixtures", () => {
 		test("F0-AC-4 · a device key without its client id is rejected", async () => {
 			const key = await deviceKey();
 			const token = await cliToken(seed.masterUser.authServiceId, {
-				key: key.privateKey,
 				jkt: key.jkt,
 			});
 			const res = await testRequest("/api/token_vault/access", { token });
@@ -381,7 +404,6 @@ describe.serial("access-tree security fixtures", () => {
 				approvalStatus: "active",
 			});
 			const token = await cliToken(seed.masterUser.authServiceId, {
-				key: key.privateKey,
 				jkt: key.jkt,
 				clientId: config.ATRIUM_CLI_CLIENT_ID,
 			});

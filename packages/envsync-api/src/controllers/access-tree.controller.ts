@@ -1,7 +1,6 @@
 import type { Context } from "hono";
-import { getCookie } from "hono/cookie";
 
-import { confirmationThumbprint, readUnverifiedClientId } from "@/helpers/dpop";
+import { confirmationThumbprint } from "@/helpers/dpop";
 import { ForbiddenError, ValidationError } from "@/libs/errors";
 import {
 	StepUpRequiredError,
@@ -14,21 +13,15 @@ function text(value: unknown) {
 	return typeof value === "string" ? value : "";
 }
 
-/** Bearer, DPoP, and cookie sessions all present a credential. */
-function presentedToken(c: Context) {
-	const header = (c.req.header("Authorization") ?? "").replace(/^(?:Bearer|DPoP)\s+/i, "").trim();
-	if (header) return header;
-	return getCookie(c, "access_token") ?? "";
-}
-
-function tokenPayload(c: Context): Record<string, unknown> | null {
-	const parts = presentedToken(c).split(".");
-	if (parts.length !== 3) return null;
-	try {
-		return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
-	} catch {
-		return null;
-	}
+/**
+ * Claims from the JWT `verifyJWTToken` accepted, including a cookie-refresh
+ * replacement. A missing payload (opaque credential, or a token the middleware
+ * did not verify) has no scope and is denied.
+ */
+function verifiedClaims(c: Context): Record<string, unknown> | null {
+	const payload = c.get("verified_jwt");
+	if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+	return payload as Record<string, unknown>;
 }
 
 /**
@@ -41,16 +34,15 @@ function scopeGrantOf(payload: Record<string, unknown> | null): string[] | null 
 }
 
 function assertVaultScope(c: Context) {
-	const scopes = scopeGrantOf(tokenPayload(c));
+	const scopes = scopeGrantOf(verifiedClaims(c));
 	if (!scopes || !scopes.includes("token_vault")) {
 		throw new ForbiddenError("This call requires the token_vault scope.", "TOKEN_VAULT_SCOPE_REQUIRED");
 	}
 }
 
 function callerFrom(c: Context): TokenVaultCaller {
-	const token = presentedToken(c);
-	const payload = tokenPayload(c);
-	const clientId = readUnverifiedClientId(token);
+	const payload = verifiedClaims(c);
+	const clientId = typeof payload?.client_id === "string" ? payload.client_id : "";
 	let deviceJkt = text(c.get("dpop_jkt"));
 	if (!deviceJkt && payload) deviceJkt = confirmationThumbprint(payload);
 	let elevatedUntil: Date | null = null;
