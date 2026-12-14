@@ -36,31 +36,240 @@ const darwinOpenBin = "/usr/bin/open"
 var errUnsafeLoginLink = errors.New("provider login link is not a safe https URL")
 
 // unsafeLoginHosts are hostnames a provider login link must never target:
-// loopback names and the cloud instance-metadata services.
+// loopback names and the cloud instance-metadata services. Metadata addresses
+// are compared as IPs so every textual form matches, not only these names.
 var unsafeLoginHosts = map[string]bool{
 	"instance-data":            true,
 	"metadata":                 true,
 	"metadata.google.internal": true,
 	"metadata.goog":            true,
-	"100.100.100.200":          true,
-	"fd00:ec2::254":            true,
+}
+
+// metadataLoginIPs are cloud instance-metadata addresses that are not already
+// loopback or link-local. ip.Equal covers every spelling ParseIP accepts,
+// including IPv4-mapped IPv6.
+var metadataLoginIPs = []net.IP{
+	net.ParseIP("100.100.100.200"), // Alibaba
+	net.ParseIP("fd00:ec2::254"),   // AWS IPv6
 }
 
 // isUnsafeLoginHost reports whether a host is loopback, link-local or a cloud
 // metadata endpoint — the SSRF target set a login link must never open.
+// The check uses the address the browser will open, not only the spelling
+// net.ParseIP accepts: an IPv6 zone, an embedded IPv4, and the short, decimal,
+// octal and hex IPv4 forms the URL standard still parses.
 func isUnsafeLoginHost(host string) bool {
-	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	host = strings.TrimSpace(host)
+	host = strings.Trim(host, "[]")
+	// Fold before ToLower: fullwidth letters become ASCII capitals.
+	host = strings.ToLower(foldLoginHost(host))
+	host = strings.TrimRight(host, ".")
 	if host == "" {
 		return true
 	}
 	if host == "localhost" || strings.HasSuffix(host, ".localhost") || unsafeLoginHosts[host] {
 		return true
 	}
-	ip := net.ParseIP(strings.Trim(host, "[]"))
-	if ip == nil {
+	if ip := parseLoginIP(host); ip != nil {
+		return loginIPUnsafe(ip)
+	}
+	if strings.Contains(host, ":") {
 		return false
 	}
-	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
+	if ip := parseBrowserIPv4(host); ip != nil {
+		return loginIPUnsafe(ip)
+	}
+	return false
+}
+
+// foldLoginHost maps the compatibility characters browsers fold into ASCII
+// before they parse a host as an IPv4 address.
+func foldLoginHost(host string) string {
+	var b strings.Builder
+	b.Grow(len(host))
+	for _, r := range host {
+		if r >= 0xFF01 && r <= 0xFF5E {
+			r -= 0xFEE0
+		}
+		switch r {
+		case 0x3002, 0xFF61: // ideographic full stop, halfwidth ideographic full stop
+			b.WriteByte('.')
+		case 0x24EA, 0x2070: // circled 0, superscript 0
+			b.WriteByte('0')
+		case 0x00B9: // superscript 1
+			b.WriteByte('1')
+		case 0x00B2: // superscript 2
+			b.WriteByte('2')
+		case 0x00B3: // superscript 3
+			b.WriteByte('3')
+		default:
+			switch {
+			case r >= 0x2460 && r <= 0x2468: // circled 1–9
+				b.WriteByte(byte('1' + (r - 0x2460)))
+			case r >= 0x2074 && r <= 0x2079: // superscript 4–9
+				b.WriteByte(byte('4' + (r - 0x2074)))
+			default:
+				b.WriteRune(r)
+			}
+		}
+	}
+	return b.String()
+}
+
+// parseLoginIP parses a host as an IP. An IPv6 zone id is stripped first:
+// net.ParseIP rejects fe80::1%lo0, and that address is still link-local.
+func parseLoginIP(host string) net.IP {
+	if i := strings.IndexByte(host, '%'); i >= 0 {
+		host = host[:i]
+	}
+	return net.ParseIP(host)
+}
+
+func loginIPUnsafe(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	// To4 succeeds for IPv4 and for IPv4-mapped IPv6, so ::ffff:127.0.0.1 and
+	// ::ffff:100.100.100.200 take the same path as the dotted form.
+	if v4 := ip.To4(); v4 != nil {
+		return loginV4Unsafe(v4)
+	}
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	for _, meta := range metadataLoginIPs {
+		if ip.Equal(meta) {
+			return true
+		}
+	}
+	if embedded := embeddedLoginV4(ip); embedded != nil {
+		return loginV4Unsafe(embedded)
+	}
+	return false
+}
+
+func loginV4Unsafe(ip net.IP) bool {
+	if ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	for _, meta := range metadataLoginIPs {
+		if ip.Equal(meta) {
+			return true
+		}
+	}
+	return false
+}
+
+// embeddedLoginV4 returns the IPv4 address carried inside an IPv6 form that
+// net.IP.To4 does not unwrap: IPv4-compatible ::/96, NAT64 64:ff9b::/96, and
+// 6to4 2002::/16. The caller has already handled IPv4-mapped addresses.
+func embeddedLoginV4(ip net.IP) net.IP {
+	ip = ip.To16()
+	if ip == nil {
+		return nil
+	}
+	zeros := func(from, to int) bool {
+		for i := from; i < to; i++ {
+			if ip[i] != 0 {
+				return false
+			}
+		}
+		return true
+	}
+	v4 := func(a, b, c, d byte) net.IP {
+		return net.IPv4(a, b, c, d).To4()
+	}
+	if zeros(0, 12) {
+		return v4(ip[12], ip[13], ip[14], ip[15])
+	}
+	if ip[0] == 0x00 && ip[1] == 0x64 && ip[2] == 0xff && ip[3] == 0x9b && zeros(4, 12) {
+		return v4(ip[12], ip[13], ip[14], ip[15])
+	}
+	if ip[0] == 0x20 && ip[1] == 0x02 {
+		return v4(ip[2], ip[3], ip[4], ip[5])
+	}
+	return nil
+}
+
+// parseBrowserIPv4 parses the IPv4 forms the URL standard accepts and
+// net.ParseIP does not: one to four parts, a trailing dot, and a decimal,
+// octal (leading 0) or hex (0x) part. A hostname returns nil.
+func parseBrowserIPv4(host string) net.IP {
+	parts := strings.Split(host, ".")
+	if len(parts) > 0 && parts[len(parts)-1] == "" {
+		parts = parts[:len(parts)-1]
+	}
+	if len(parts) == 0 || len(parts) > 4 {
+		return nil
+	}
+	nums := make([]uint64, 0, len(parts))
+	for _, part := range parts {
+		n, ok := parseBrowserIPv4Number(part)
+		if !ok {
+			return nil
+		}
+		nums = append(nums, n)
+	}
+	for i := 0; i < len(nums)-1; i++ {
+		if nums[i] > 255 {
+			return nil
+		}
+	}
+	// The last part fills every octet that was not written out.
+	shift := 8 * uint(5-len(nums))
+	if shift >= 64 || nums[len(nums)-1] >= uint64(1)<<shift {
+		return nil
+	}
+	value := nums[len(nums)-1]
+	nums = nums[:len(nums)-1]
+	for i, n := range nums {
+		value += n << (8 * uint(3-i))
+	}
+	if value > 0xffffffff {
+		return nil
+	}
+	return net.IPv4(byte(value>>24), byte(value>>16), byte(value>>8), byte(value)).To4()
+}
+
+func parseBrowserIPv4Number(s string) (uint64, bool) {
+	if s == "" {
+		return 0, false
+	}
+	base := 10
+	rest := s
+	switch {
+	case len(rest) >= 2 && rest[0] == '0' && (rest[1] == 'x' || rest[1] == 'X'):
+		base = 16
+		rest = rest[2:]
+	case len(rest) >= 2 && rest[0] == '0':
+		base = 8
+		rest = rest[1:]
+	}
+	if rest == "" {
+		return 0, true
+	}
+	var n uint64
+	for _, c := range rest {
+		var d uint64
+		switch {
+		case c >= '0' && c <= '9':
+			d = uint64(c - '0')
+		case c >= 'a' && c <= 'f':
+			d = uint64(c-'a') + 10
+		case c >= 'A' && c <= 'F':
+			d = uint64(c-'A') + 10
+		default:
+			return 0, false
+		}
+		if d >= uint64(base) {
+			return 0, false
+		}
+		if n > (0xffffffff-d)/uint64(base) {
+			return 0, false
+		}
+		n = n*uint64(base) + d
+	}
+	return n, true
 }
 
 // isHTTPSLoginURL reports whether a provider login link may be opened in a

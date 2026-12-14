@@ -295,6 +295,28 @@ func TestLoginOpenerRejectsUnsafeHTTPS(t *testing.T) {
 		"https://instance-data/latest/meta-data/",
 		"https://100.100.100.200/latest/meta-data/",
 		"https://[fd00:ec2::254]/latest/meta-data/",
+		// Same addresses, written the way a browser still parses them.
+		"https://[fe80::1%25lo0]/login",
+		"https://[fd00:ec2:0:0:0:0:0:254]/latest/meta-data/",
+		"https://[::ffff:100.100.100.200]/latest/meta-data/",
+		"https://[::127.0.0.1]/login",
+		"https://[::7f00:1]/login",
+		"https://[64:ff9b::7f00:1]/login",
+		"https://[2002:7f00:1::]/login",
+		"https://2130706433/login",
+		"https://127.1/login",
+		"https://127.0.1/login",
+		"https://0177.0.0.1/login",
+		"https://0x7f000001/login",
+		"https://0x7f.0.0.1/login",
+		"https://0/login",
+		"https://2852039166/latest/meta-data/",
+		"https://1684301000/latest/meta-data/",
+		"https://127。0。0。1/login",
+		"https://１２７．０．０．１/login",
+		"https://¹²⁷.⁰.⁰.¹/login",
+		"https://①②⑦.⓪.⓪.①/login",
+		"https://metadata。google。internal/login",
 	}
 	for _, link := range unsafe {
 		if isHTTPSLoginURL(link) {
@@ -307,8 +329,20 @@ func TestLoginOpenerRejectsUnsafeHTTPS(t *testing.T) {
 	if len(opened) != 0 {
 		t.Fatalf("opened %v, want nothing", opened)
 	}
-	if !isHTTPSLoginURL("https://accounts.example.com/login") {
-		t.Fatal("a real https provider link was refused")
+	// A public provider, a public address, and an on-prem private address stay
+	// openable. NAT64 and 6to4 of a public address are not loopback.
+	allowed := []string{
+		"https://accounts.example.com/login",
+		"https://1.1.1.1/login",
+		"https://10.1.2.3/login",
+		"https://[2001:db8::1]/login",
+		"https://[64:ff9b::8.8.8.8]/login",
+		"https://[2002:0808:0808::]/login",
+	}
+	for _, link := range allowed {
+		if !isHTTPSLoginURL(link) {
+			t.Errorf("isHTTPSLoginURL(%q) = false, want true", link)
+		}
 	}
 }
 
