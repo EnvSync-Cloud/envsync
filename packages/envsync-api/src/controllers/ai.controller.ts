@@ -138,6 +138,7 @@ export class AiController {
 				app_id: (body.app_id ?? null) as string | null,
 				allowed_models: (body.allowed_models ?? []) as string[],
 				provider_key: String(body.provider_key ?? ""),
+				daily_spend_cap: body.daily_spend_cap as number | string,
 				prices: (body.prices ?? []) as never,
 			});
 			return c.json({ gateway }, 201);

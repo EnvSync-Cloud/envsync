@@ -110,6 +110,25 @@ export class AiUsageService {
 		return id;
 	}
 
+	/**
+	 * Sum of estimated_cost for one gateway on one UTC day. The spend ceiling
+	 * is compared against this sum before any upstream call.
+	 */
+	public static async dailySpend(gatewayId: string, day: Date): Promise<string> {
+		const start = new Date(Date.UTC(day.getUTCFullYear(), day.getUTCMonth(), day.getUTCDate()));
+		const end = new Date(start.getTime() + 24 * 60 * 60 * 1000);
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("ai_gateway_usage")
+			.select(({ fn }) => fn.sum("estimated_cost").as("spent"))
+			.where("gateway_id", "=", gatewayId)
+			.where("created_at", ">=", start)
+			.where("created_at", "<", end)
+			.executeTakeFirst();
+		const spent = Number(row?.spent ?? 0);
+		return money(Number.isFinite(spent) && spent > 0 ? spent : 0);
+	}
+
 	public static async listRecords(
 		orgId: string,
 		limit = 200,
