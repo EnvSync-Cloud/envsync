@@ -11,6 +11,7 @@ import {
 } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
+import { firstVisitGate } from "@/lib/first-visit-gate";
 import { runtimeConfig } from "@/utils/runtime-config";
 
 const SETUP_TOKEN_HEADER = "X-EnvSync-Setup-Token";
@@ -88,16 +89,38 @@ export default function FirstVisitPage() {
 
   const fieldErrors = validateSetupForm(draft);
 
-  async function loadStatus(setupToken: string): Promise<FirstVisitStatus | null> {
+  async function readStatus(setupToken: string) {
     const response = await fetch(`${apiBase()}/api/setup/first-visit`, {
       headers: setupToken ? { [SETUP_TOKEN_HEADER]: setupToken } : undefined,
     });
-    if (response.status === 401) {
-      setNeedsToken(true);
-      return null;
+    const body = (await response.json().catch(() => null)) as
+      | (FirstVisitStatus & { code?: string })
+      | null;
+    return {
+      status: response.status,
+      gate: firstVisitGate({
+        status: response.status,
+        code: body?.code ?? null,
+        firstVisit: body?.first_visit,
+      }),
+    };
+  }
+
+  function applyStatus(result: Awaited<ReturnType<typeof readStatus>>) {
+    if (result.gate === "login") {
+      navigate("/login", { replace: true });
+      return "login" as const;
     }
-    if (!response.ok) return null;
-    return (await response.json()) as FirstVisitStatus;
+    if (result.status === 401) {
+      setNeedsToken(true);
+      return "token" as const;
+    }
+    if (result.gate === "setup") {
+      setNeedsToken(false);
+      setReady(true);
+      return "ready" as const;
+    }
+    return "stay" as const;
   }
 
   useEffect(() => {
@@ -106,14 +129,9 @@ export default function FirstVisitPage() {
       return;
     }
     let cancelled = false;
-    loadStatus("")
-      .then((status) => {
-        if (cancelled || !status) return;
-        if (!status.first_visit) {
-          navigate("/login", { replace: true });
-          return;
-        }
-        setReady(true);
+    readStatus("")
+      .then((result) => {
+        if (!cancelled) applyStatus(result);
       })
       .catch(() => undefined);
     return () => {
@@ -126,16 +144,10 @@ export default function FirstVisitPage() {
     event.preventDefault();
     setTokenError("");
     try {
-      const status = await loadStatus(token);
-      if (!status) {
+      const result = applyStatus(await readStatus(token));
+      if (result === "token") {
         setTokenError("That setup token was not accepted.");
-        return;
       }
-      if (!status.first_visit) {
-        navigate("/login", { replace: true });
-        return;
-      }
-      setReady(true);
     } catch {
       setTokenError("That setup token was not accepted.");
     }
@@ -166,8 +178,10 @@ export default function FirstVisitPage() {
         error?: string;
         code?: string;
       } | null;
-      if (response.status === 409 && body?.code === "FIRST_VISIT_COMPLETE") {
-        setDone(true);
+      if (
+        firstVisitGate({ status: response.status, code: body?.code ?? null }) === "login"
+      ) {
+        navigate("/login", { replace: true });
         return;
       }
       if (!response.ok) {

@@ -15,6 +15,7 @@ import {
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { useAuthContext } from "@/contexts/auth";
+import { firstVisitGate } from "@/lib/first-visit-gate";
 import {
   rememberLoginMethod,
   requestSsoRedirectUrl,
@@ -64,6 +65,7 @@ const Login = () => {
   const [signInError, setSignInError] = useState<string | null>(null);
   const [signInPending, setSignInPending] = useState(false);
   const [ssoPending, setSsoPending] = useState(false);
+  const [showSetupLink, setShowSetupLink] = useState(false);
   const actionsDisabled = isLoading || signInPending || ssoPending;
   const reportedSsoReturn = useRef(false);
 
@@ -79,9 +81,23 @@ const Login = () => {
     let cancelled = false;
     const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
     fetch(`${base}/api/setup/first-visit`)
-      .then((response) => (response.ok ? response.json() : null))
-      .then((body: { first_visit?: boolean } | null) => {
-        if (!cancelled && body?.first_visit) navigate("/setup", { replace: true });
+      .then(async (response) => {
+        const body = (await response.json().catch(() => null)) as {
+          first_visit?: boolean;
+          code?: string;
+        } | null;
+        return { response, body };
+      })
+      .then(({ response, body }) => {
+        if (cancelled) return;
+        const gate = firstVisitGate({
+          status: response.status,
+          code: body?.code ?? null,
+          firstVisit: body?.first_visit,
+        });
+        if (gate !== "setup") return;
+        setShowSetupLink(true);
+        navigate("/setup", { replace: true });
       })
       .catch(() => undefined);
     return () => {
@@ -249,7 +265,7 @@ const Login = () => {
                 </form>
               </>
             )}
-            {runtimeConfig.deploymentMode === "selfhosted" ? (
+            {runtimeConfig.deploymentMode === "selfhosted" && showSetupLink ? (
               <p className="mt-4 text-center text-sm text-muted-foreground">
                 <a className="underline" href="/setup" data-testid="login-first-visit">
                   Set up this install

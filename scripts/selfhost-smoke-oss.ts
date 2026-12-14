@@ -229,7 +229,7 @@ function assertFirstOrgViaSetup() {
 		ENVSYNC_ORG_SLUG: "selfhost-smoke",
 		ENVSYNC_ADMIN_NAME: "Smoke Admin",
 		ENVSYNC_ADMIN_EMAIL: "smoke-admin@127.0.0.1.sslip.io",
-		ENVSYNC_ADMIN_PASSWORD: "envsync-smoke-admin",
+		ENVSYNC_ADMIN_PASSWORD: "Smoke-Admin-1!",
 		...(setupToken ? { ENVSYNC_SETUP_TOKEN: setupToken } : {}),
 	};
 	// The first org comes from the /setup path (the same endpoint the guided

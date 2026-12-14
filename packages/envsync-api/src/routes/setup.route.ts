@@ -3,7 +3,7 @@ import { describeRoute } from "hono-openapi";
 import { resolver, validator as zValidator } from "hono-openapi/zod";
 import { z } from "zod";
 
-import { SetupController } from "@/controllers/setup.controller";
+import { firstVisitClosedResponse, SetupController } from "@/controllers/setup.controller";
 import { setupTokenMiddleware } from "@/middlewares/setup-token.middleware";
 import { errorResponseSchema } from "@/validators/common";
 
@@ -60,6 +60,11 @@ const firstVisitCreateResponseSchema = z.object({
 
 const app = new Hono();
 
+app.use("/first-visit", async (c, next) => {
+	const closed = await firstVisitClosedResponse(c);
+	if (closed) return closed;
+	await next();
+});
 app.use("/first-visit", setupTokenMiddleware({ requireToken: false }));
 app.use("/status", setupTokenMiddleware());
 app.use("/org", setupTokenMiddleware());
@@ -70,7 +75,7 @@ app.get(
 		operationId: "getFirstVisitStatus",
 		summary: "First-visit setup status (self-host)",
 		description:
-			"Reports whether this install still needs its first organization. Requires the setup token only when ENVSYNC_SETUP_TOKEN is configured.",
+			"Reports whether this install still needs its first organization. Once any organization exists, returns 409 without a setup token. While the install is empty, requires the setup token only when ENVSYNC_SETUP_TOKEN is configured.",
 		tags: ["Setup"],
 		responses: {
 			200: {
@@ -79,6 +84,10 @@ app.get(
 			},
 			401: {
 				description: "Invalid setup token",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			409: {
+				description: "Install already has an organization",
 				content: { "application/json": { schema: resolver(errorResponseSchema) } },
 			},
 		},

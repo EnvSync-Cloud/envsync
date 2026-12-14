@@ -1,60 +1,103 @@
+import { randomUUID } from "node:crypto";
+
 import type { Context } from "hono";
+import { sql, type Kysely } from "kysely";
 
 import { DB } from "@/libs/db";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { OrgProvisioningService } from "@/services/org-provisioning.service";
 import { SystemStateService } from "@/services/system-state.service";
+import type { Database } from "@/types/db";
 import { config } from "@/utils/env";
 import { isPasswordStrong } from "@/utils/password";
 
-const FIRST_VISIT_CLAIM_MS = 2 * 60 * 1000;
+/**
+ * Session advisory lock for first-visit create. try_lock, not a blocking
+ * lock: waiters must not pin pool connections while the winner provisions.
+ */
+const FIRST_VISIT_LOCK_KEY = 481590159;
 
-async function claimFirstVisit(db: Awaited<ReturnType<typeof DB.getInstance>>) {
-	const inserted = await db
-		.insertInto("first_visit_claim")
-		.values({ id: "first", created_at: new Date() })
-		.onConflict(conflict => conflict.column("id").doNothing())
-		.returning("id")
-		.execute();
-	if (inserted.length > 0) return { ok: true as const };
+const FIRST_VISIT_COMPLETE = {
+	error: "This install already has an organization.",
+	code: "FIRST_VISIT_COMPLETE" as const,
+};
 
-	const claim = await db
-		.selectFrom("first_visit_claim")
-		.select(["created_at"])
-		.where("id", "=", "first")
-		.executeTakeFirst();
-	const age = claim ? Date.now() - claim.created_at.getTime() : 0;
-	if ((await getOrgCount()) > 0 || age < FIRST_VISIT_CLAIM_MS) {
-		return (await getOrgCount()) > 0
-			? { ok: false as const, status: 409 as const, error: "This install already has an organization.", code: "FIRST_VISIT_COMPLETE" }
-			: { ok: false as const, status: 409 as const, error: "First-visit setup is already in progress.", code: "FIRST_VISIT_IN_PROGRESS" };
-	}
+const FIRST_VISIT_IN_PROGRESS = {
+	error: "First-visit setup is already in progress.",
+	code: "FIRST_VISIT_IN_PROGRESS" as const,
+};
 
-	await db.deleteFrom("first_visit_claim").where("id", "=", "first").execute();
-	const retry = await db
-		.insertInto("first_visit_claim")
-		.values({ id: "first", created_at: new Date() })
-		.onConflict(conflict => conflict.column("id").doNothing())
-		.returning("id")
-		.execute();
-	if (retry.length === 0) {
-		return {
-			ok: false as const,
-			status: 409 as const,
-			error: "First-visit setup is already in progress.",
-			code: "FIRST_VISIT_IN_PROGRESS",
-		};
-	}
-	return { ok: true as const };
-}
+type SetupDb = Kysely<Database>;
 
-async function getOrgCount() {
-	const db = await DB.getInstance();
-	const row = await db
+type ClaimResult =
+	| { ok: true; owner: string }
+	| {
+			ok: false;
+			status: 409;
+			error: string;
+			code: "FIRST_VISIT_COMPLETE" | "FIRST_VISIT_IN_PROGRESS";
+	  };
+
+async function getOrgCount(db?: SetupDb) {
+	const executor = db ?? (await DB.getInstance());
+	const row = await executor
 		.selectFrom("orgs")
 		.select(({ fn }) => fn.count<string>("id").as("count"))
 		.executeTakeFirstOrThrow();
 	return Number(row.count);
+}
+
+/** Closed installs answer 409 before the setup-token check. */
+export async function firstVisitClosedResponse(c: Context): Promise<Response | null> {
+	if ((await getOrgCount()) === 0) return null;
+	return c.json(FIRST_VISIT_COMPLETE, 409);
+}
+
+async function claimFirstVisit(db: SetupDb, owner: string): Promise<ClaimResult> {
+	const inserted = await db
+		.insertInto("first_visit_claim")
+		.values({ id: "first", owner, created_at: new Date() })
+		.onConflict(conflict => conflict.column("id").doNothing())
+		.returning("id")
+		.execute();
+	if (inserted.length > 0) return { ok: true, owner };
+
+	// Single conditional update. A live creator holds the advisory lock, so
+	// this only reclaims a claim whose process died and left no organization.
+	const stolen = await sql<{ owner: string }>`
+		UPDATE first_visit_claim
+		SET owner = ${owner}, created_at = now()
+		WHERE id = 'first'
+			AND created_at < now() - interval '2 minutes'
+			AND NOT EXISTS (SELECT 1 FROM orgs)
+		RETURNING owner
+	`.execute(db);
+	if (stolen.rows.length > 0) return { ok: true, owner };
+
+	if ((await getOrgCount(db)) > 0) {
+		return { ok: false, status: 409, ...FIRST_VISIT_COMPLETE };
+	}
+	return { ok: false, status: 409, ...FIRST_VISIT_IN_PROGRESS };
+}
+
+async function releaseOwnClaim(db: SetupDb, owner: string) {
+	if ((await getOrgCount(db)) > 0) return;
+	await db
+		.deleteFrom("first_visit_claim")
+		.where("id", "=", "first")
+		.where("owner", "=", owner)
+		.execute();
+}
+
+async function tryFirstVisitLock(db: SetupDb) {
+	const result = await sql<{ locked: boolean }>`
+		SELECT pg_try_advisory_lock(${FIRST_VISIT_LOCK_KEY}::bigint) AS locked
+	`.execute(db);
+	return result.rows[0]?.locked === true;
+}
+
+async function unlockFirstVisit(db: SetupDb) {
+	await sql`SELECT pg_advisory_unlock(${FIRST_VISIT_LOCK_KEY}::bigint)`.execute(db);
 }
 
 export class SetupController {
@@ -77,9 +120,12 @@ export class SetupController {
 
 	public static readonly firstVisitStatus = async (c: Context) => {
 		const orgCount = await getOrgCount();
+		if (orgCount > 0) {
+			return c.json(FIRST_VISIT_COMPLETE, 409);
+		}
 		const policy = EditionPolicyService.getPolicySnapshot();
 		return c.json({
-			first_visit: policy.deployment_mode === "selfhosted" && orgCount === 0,
+			first_visit: policy.deployment_mode === "selfhosted",
 			deployment_mode: policy.deployment_mode,
 			edition: policy.edition,
 			setup_token_required: Boolean(config.ENVSYNC_SETUP_TOKEN?.trim()),
@@ -128,43 +174,51 @@ export class SetupController {
 			);
 		}
 
-		const orgCount = await getOrgCount();
-		if (orgCount > 0) {
-			return c.json(
-				{ error: "This install already has an organization.", code: "FIRST_VISIT_COMPLETE" },
-				409,
-			);
-		}
-
 		const db = await DB.getInstance();
-		const claimed = await claimFirstVisit(db);
-		if (!claimed.ok) {
-			return c.json({ error: claimed.error, code: claimed.code }, claimed.status);
-		}
-
-		try {
-			const provisioned = await OrgProvisioningService.provisionOrganization({
-				org: { name: orgName, slug: body.org_slug?.trim() || undefined },
-				adminUser: { email: adminEmail, full_name: adminFullName, password: adminPassword },
-				source: "selfhost_first_visit",
-			});
-			await SystemStateService.markBootstrapCompleted();
-			return c.json(
-				{
-					message: "Organization created successfully.",
-					org_id: provisioned.org_id,
-					admin_user_id: provisioned.user_id,
-					source: "selfhost_first_visit",
-					first_org: true,
-				},
-				201,
-			);
-		} catch (error) {
-			if ((await getOrgCount()) === 0) {
-				await db.deleteFrom("first_visit_claim").where("id", "=", "first").execute();
+		const owner = randomUUID();
+		return db.connection().execute(async conn => {
+			const locked = await tryFirstVisitLock(conn);
+			if (!locked) {
+				if ((await getOrgCount(conn)) > 0) {
+					return c.json(FIRST_VISIT_COMPLETE, 409);
+				}
+				return c.json(FIRST_VISIT_IN_PROGRESS, 409);
 			}
-			throw error;
-		}
+
+			try {
+				if ((await getOrgCount(conn)) > 0) {
+					return c.json(FIRST_VISIT_COMPLETE, 409);
+				}
+				const claimed = await claimFirstVisit(conn, owner);
+				if (!claimed.ok) {
+					return c.json({ error: claimed.error, code: claimed.code }, claimed.status);
+				}
+
+				try {
+					const provisioned = await OrgProvisioningService.provisionOrganization({
+						org: { name: orgName, slug: body.org_slug?.trim() || undefined },
+						adminUser: { email: adminEmail, full_name: adminFullName, password: adminPassword },
+						source: "selfhost_first_visit",
+					});
+					await SystemStateService.markBootstrapCompleted();
+					return c.json(
+						{
+							message: "Organization created successfully.",
+							org_id: provisioned.org_id,
+							admin_user_id: provisioned.user_id,
+							source: "selfhost_first_visit",
+							first_org: true,
+						},
+						201,
+					);
+				} catch (error) {
+					await releaseOwnClaim(conn, owner);
+					throw error;
+				}
+			} finally {
+				await unlockFirstVisit(conn);
+			}
+		});
 	};
 
 	public static readonly createOrg = async (c: Context) => {

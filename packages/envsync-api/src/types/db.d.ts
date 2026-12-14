@@ -853,6 +853,7 @@ export interface AiGatewayHostAllowlist extends BaseTable {
 /** Single-row claim table: exactly one first-visit setup can be in flight per install. */
 export interface FirstVisitClaim {
 	id: ColumnType<string>;
+	owner: ColumnType<string>;
 	created_at: ColumnType<Date>;
 }
 
