@@ -553,6 +553,75 @@ describe.serial("access-tree security fixtures", () => {
 			}
 		});
 
+		test("F0-AC-7 · IPv4 embedded in IPv6 is blocked on save and as a redirect", async () => {
+			const token = await scoped(seed.masterUser.authServiceId);
+			// Forms URL canonicalisation actually produces, plus the dotted literals callers submit.
+			const embedded = [
+				"https://[::ffff:127.0.0.1]/",
+				"https://[::ffff:7f00:1]/",
+				"https://[::ffff:a9fe:a9fe]/",
+				"https://[::ffff:10.0.0.1]/",
+				"https://[::ffff:a00:1]/",
+				"https://[64:ff9b::a9fe:a9fe]/",
+				"https://[64:ff9b::7f00:1]/",
+				"https://[2002:a9fe:a9fe::]/",
+				"https://[2002:7f00:1::]/",
+				"https://[::7f00:1]/",
+			];
+			for (const [index, url] of embedded.entries()) {
+				const asAuthorize = await addOAuthIntegration("UrlTree", `Embedded auth ${index}`, token, {
+					authorize: url,
+					token: "https://accounts.provider.test/token",
+				});
+				expect(asAuthorize.status).toBe(403);
+				expect((await asAuthorize.json()).code).toBe("ACCESS_URL_BLOCKED");
+				const asToken = await addOAuthIntegration("UrlTree", `Embedded token ${index}`, token, {
+					authorize: "https://accounts.provider.test/authorize",
+					token: url,
+				});
+				expect(asToken.status).toBe(403);
+				expect((await asToken.json()).code).toBe("ACCESS_URL_BLOCKED");
+			}
+
+			const redirects = [
+				"https://[::ffff:127.0.0.1]/",
+				"https://[::ffff:a9fe:a9fe]/latest/meta-data/",
+				"https://[::ffff:10.0.0.1]/",
+				"https://[64:ff9b::a9fe:a9fe]/",
+				"https://[2002:a9fe:a9fe::]/",
+			];
+			for (const [index, location] of redirects.entries()) {
+				const added = await addOAuthIntegration("UrlTree", `Embedded hop ${index}`, token, {
+					authorize: "https://accounts.provider.test/authorize",
+					token: `https://embedded-${index}.provider.test/token`,
+				});
+				expect(added.status).toBe(201);
+				const integrationId = (await added.json()).id;
+				const start = await testRequest(`/api/token_vault/access/UrlTree/oauth/${integrationId}/start`, {
+					token,
+				});
+				expect(start.status).toBe(200);
+				const state = (await start.json()).state;
+				const calls: string[] = [];
+				setAccessOAuthFetchForTests(async (url) => {
+					calls.push(url);
+					return new Response(null, { status: 302, headers: { location } });
+				});
+				try {
+					const callback = await testRequest(
+						`/api/token_vault/access/UrlTree/oauth/${integrationId}/callback`,
+						{ method: "POST", token, body: { code: "auth-code", state } },
+					);
+					expect(callback.status).toBe(403);
+					expect((await callback.json()).code).toBe("ACCESS_URL_BLOCKED");
+					expect(calls.some(url => url.includes(new URL(location).hostname))).toBe(false);
+					expect(calls.length).toBe(1);
+				} finally {
+					setAccessOAuthFetchForTests(null);
+				}
+			}
+		});
+
 		test("F0-AC-7 · a host that resolves to a private address is rejected before any outbound request", async () => {
 			const token = await scoped(seed.masterUser.authServiceId);
 			setProviderHostResolverForTests(async () => [PUBLIC_IP]);

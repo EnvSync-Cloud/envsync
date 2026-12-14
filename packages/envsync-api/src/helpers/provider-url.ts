@@ -58,6 +58,78 @@ function parseV4(value: string): number | null {
 function blockedV4(value: string): boolean {
 	const parsed = parseV4(value);
 	if (parsed === null) return true; // unparseable fails closed
+	return blockedV4Number(parsed);
+}
+
+/**
+ * Expand an IPv6 literal to eight 16-bit groups.
+ * Accepts `::` compression and a dotted IPv4 tail (`::ffff:127.0.0.1`).
+ * Returns null when the text is not an IPv6 address.
+ */
+function parseIPv6(raw: string): number[] | null {
+	let ip = raw.trim().toLowerCase();
+	if (ip.startsWith("[")) {
+		if (!ip.endsWith("]")) return null;
+		ip = ip.slice(1, -1);
+	}
+	if (!ip || ip.includes("%")) return null;
+
+	if (ip.includes(".")) {
+		const lastColon = ip.lastIndexOf(":");
+		const tail = lastColon === -1 ? ip : ip.slice(lastColon + 1);
+		const v4 = parseV4(tail);
+		if (v4 === null || lastColon === -1) return null;
+		const hi = (v4 >>> 16).toString(16);
+		const lo = (v4 & 0xffff).toString(16);
+		ip = `${ip.slice(0, lastColon + 1)}${hi}:${lo}`;
+	}
+
+	if (!/^[0-9a-f:]+$/.test(ip) || !ip.includes(":") || ip.includes(":::")) return null;
+	const halves = ip.split("::");
+	if (halves.length > 2) return null;
+
+	const parseSide = (side: string): number[] | null => {
+		if (side === "") return [];
+		const parts = side.split(":");
+		const groups: number[] = [];
+		for (const part of parts) {
+			if (!/^[0-9a-f]{1,4}$/.test(part)) return null;
+			groups.push(parseInt(part, 16));
+		}
+		return groups;
+	};
+
+	if (halves.length === 1) {
+		const groups = parseSide(ip);
+		if (!groups || groups.length !== 8) return null;
+		return groups;
+	}
+	const left = parseSide(halves[0] ?? "");
+	const right = parseSide(halves[1] ?? "");
+	if (!left || !right) return null;
+	const missing = 8 - left.length - right.length;
+	if (missing < 1) return null;
+	return [...left, ...Array<number>(missing).fill(0), ...right];
+}
+
+function embeddedV4(groups: number[]): number | null {
+	const zero = (from: number, to: number) => {
+		for (let i = from; i < to; i++) if (groups[i] !== 0) return false;
+		return true;
+	};
+	const pack = (hi: number, lo: number) => ((hi << 16) | lo) >>> 0;
+	// IPv4-mapped ::ffff:0:0/96
+	if (zero(0, 5) && groups[5] === 0xffff) return pack(groups[6] ?? 0, groups[7] ?? 0);
+	// IPv4-compatible ::/96, including :: and ::1
+	if (zero(0, 6)) return pack(groups[6] ?? 0, groups[7] ?? 0);
+	// NAT64 well-known prefix 64:ff9b::/96
+	if (groups[0] === 0x64 && groups[1] === 0xff9b && zero(2, 6)) return pack(groups[6] ?? 0, groups[7] ?? 0);
+	// 6to4 2002::/16 — the IPv4 address is the next 32 bits
+	if (groups[0] === 0x2002) return pack(groups[1] ?? 0, groups[2] ?? 0);
+	return null;
+}
+
+function blockedV4Number(parsed: number): boolean {
 	return BLOCKED_V4.some(({ base, bits }) => {
 		const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
 		return (parsed & mask) === (base & mask);
@@ -65,17 +137,12 @@ function blockedV4(value: string): boolean {
 }
 
 function blockedV6(value: string): boolean {
-	const ip = value.trim().toLowerCase().replace(/^\[|\]$/g, "");
-	if (!ip) return true;
-	if (ip === "::" || ip === "::1") return true;
-	// IPv4 embedded in IPv6 (::ffff:127.0.0.1, ::127.0.0.1, 64:ff9b::127.0.0.1).
-	const embedded = ip.match(/(?:^|:)(\d{1,3}(?:\.\d{1,3}){3})$/);
-	if (embedded) return blockedV4(embedded[1]);
-	if (!/^[0-9a-f:]+$/.test(ip) || !ip.includes(":")) return true;
-	const head = ip.split(":")[0] || "0";
-	const first = parseInt(head.slice(0, 2) || "0", 16);
-	if (Number.isNaN(first)) return true;
-	if (first >= 0xfc && first <= 0xfd) return true; // fc00::/7 unique local
+	const groups = parseIPv6(value);
+	if (!groups) return true; // unparseable fails closed
+	const embedded = embeddedV4(groups);
+	if (embedded !== null) return blockedV4Number(embedded);
+	const first = (groups[0] ?? 0) >>> 8;
+	if (first === 0xfc || first === 0xfd) return true; // fc00::/7 unique local
 	if (first === 0xfe) return true; // fe80::/10 link-local, fec0::/10 site-local
 	if (first === 0xff) return true; // ff00::/8 multicast
 	return false;
