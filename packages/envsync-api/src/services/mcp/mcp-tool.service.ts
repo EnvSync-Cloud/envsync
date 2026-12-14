@@ -12,7 +12,7 @@ import {
 	updateEnvironment,
 	updateProject,
 } from "@/services/mcp/mcp-platform.service";
-import { tokenHasMcpScope } from "@/services/mcp/mcp-scopes";
+import { isKnownScope, stepUpAuthorizeUrl, tokenHasMcpScope } from "@/services/mcp/mcp-scopes";
 import { stageMcpChange } from "@/services/mcp/mcp-stage.service";
 import {
 	getSecretRef,
@@ -272,20 +272,42 @@ function boolArg(args: Record<string, unknown>, key: string) {
 	return args[key] === true;
 }
 
-function scopeDenied(name: string, grant: McpGrant | undefined): ToolResponse | null {
-	const meta = TOOL_META[name];
-	if (!meta || !grant || !tokenHasMcpScope(grant.scopes)) return null;
-	if (grant.scopes.includes(meta.scope)) return null;
+function insufficientScope(scope: string): ToolResponse {
 	return {
 		status: 403,
-		body: { error: "insufficient_scope", code: "insufficient_scope", scope: meta.scope },
+		body: { error: "insufficient_scope", code: "insufficient_scope", scope },
 	};
 }
 
+/** A usable grant carries at least one known scope and nothing else. */
+function usableScopes(scopes: readonly unknown[] | undefined): scopes is readonly string[] {
+	return Boolean(scopes && scopes.length > 0 && scopes.every(entry => isKnownScope(entry)));
+}
+
+/**
+ * Fail closed. A missing, unknown or non-string scope is denied on every
+ * tool, and a tool that declares no usable scope is never run.
+ */
+function scopeDenied(name: string, grant: McpGrant | undefined): ToolResponse | null {
+	const required = TOOL_META[name]?.scope ?? "";
+	if (!usableScopes(grant?.scopes)) return insufficientScope(required);
+	if (!isKnownScope(required)) return insufficientScope(required);
+	if (!grant?.scopes.includes(required)) return insufficientScope(required);
+	return null;
+}
+
+/** Deletes and secret modify run only with a live elevation from the token. */
 function stepUpDenied(name: string, grant: McpGrant | undefined): ToolResponse | null {
 	const meta = TOOL_META[name];
 	if (!meta?.stepUp) return null;
-	if (grant?.elevatedUntil && grant.elevatedUntil.getTime() > Date.now()) return null;
+	const elevated = grant?.elevatedUntil;
+	if (
+		elevated instanceof Date
+		&& Number.isFinite(elevated.getTime())
+		&& elevated.getTime() > Date.now()
+	) {
+		return null;
+	}
 	return {
 		status: 403,
 		body: {

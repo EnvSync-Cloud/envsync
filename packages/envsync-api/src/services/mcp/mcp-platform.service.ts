@@ -53,15 +53,39 @@ async function namesFor(orgId: string, appId: string, envTypeId: string) {
 	return { appName: app.name, envName: env.name };
 }
 
-async function readerId(orgId: string) {
+export type LinkedMember = { ok: true; userId: string } | { ok: false; status: 403; error: string; code: string };
+
+/**
+ * The member a call is tied to. There is no fallback to another org user:
+ * a call that cannot be tied to a member is refused.
+ */
+export async function linkedMember(agent: AgentRecord): Promise<LinkedMember> {
+	const sub = agent.atrium?.sub.trim() ?? "";
+	if (!sub) {
+		return {
+			ok: false,
+			status: 403,
+			error: "This call is not tied to an organization member",
+			code: "MCP_MEMBER_REQUIRED",
+		};
+	}
 	const db = await DB.getInstance();
 	const user = await db
 		.selectFrom("users")
 		.select("id")
-		.where("org_id", "=", orgId)
-		.orderBy("created_at", "asc")
+		.where("org_id", "=", agent.org_id)
+		.where("auth_service_id", "=", sub)
+		.where("is_active", "=", true)
 		.executeTakeFirst();
-	return user?.id ?? null;
+	if (!user) {
+		return {
+			ok: false,
+			status: 403,
+			error: "You are not a member of this organization",
+			code: "MCP_NOT_A_MEMBER",
+		};
+	}
+	return { ok: true, userId: user.id };
 }
 
 function isVaultMissing(error: unknown) {
@@ -110,22 +134,22 @@ async function currentKeys(kind: ChangeKind, orgId: string, appId: string, envTy
 
 export async function readProductEntries(
 	kind: ChangeKind,
-	orgId: string,
+	agent: AgentRecord,
 	appId: string,
 	envTypeId: string,
 	key: string | null,
 	plaintext: boolean,
 ) {
-	const names = await namesFor(orgId, appId, envTypeId);
+	const names = await namesFor(agent.org_id, appId, envTypeId);
 	if (!names) return { missingProject: true as const };
-	const keys = key ? [key] : await currentKeys(kind, orgId, appId, envTypeId);
+	const member = await linkedMember(agent);
+	if (!member.ok) return { refused: true as const, error: member.error, code: member.code };
+	const keys = key ? [key] : await currentKeys(kind, agent.org_id, appId, envTypeId);
 	if (keys.length === 0) return { missingProject: false as const, entries: [] as ReturnType<typeof entryView>[] };
-	const userId = await readerId(orgId);
-	if (!userId) return { missingProject: false as const, entries: [] as ReturnType<typeof entryView>[] };
 	const entries = [];
 	for (const itemKey of keys) {
 		try {
-			const ciphertext = await vaultCipher(orgId, userId, kind === "variable" ? "env" : "secret", appId, envTypeId, itemKey);
+			const ciphertext = await vaultCipher(agent.org_id, member.userId, kind === "variable" ? "env" : "secret", appId, envTypeId, itemKey);
 			entries.push(entryView(kind, itemKey, ciphertext, names.appName, names.envName, plaintext));
 		} catch (error) {
 			if (isVaultMissing(error)) continue;
@@ -135,21 +159,21 @@ export async function readProductEntries(
 	return { missingProject: false as const, entries };
 }
 
-async function requesterId(agent: AgentRecord) {
-	const db = await DB.getInstance();
-	if (agent.atrium?.sub) {
-		const linked = await db
-			.selectFrom("users")
-			.select("id")
-			.where("org_id", "=", agent.org_id)
-			.where("auth_service_id", "=", agent.atrium.sub)
-			.executeTakeFirst();
-		if (linked) return linked.id;
-	}
-	const userId = await readerId(agent.org_id);
-	if (!userId) throw new ForbiddenError("No organization member can own this change request.", "MCP_REQUESTER_MISSING");
-	return userId;
-}
+/** One pending product change request, authored by the named agent client. Nothing is applied. */
+export async function openModifyRequest(
+	agent: AgentRecord,
+	author: { agentClientId: string; clientName: string; metadata?: Record<string, unknown> },
+	appId: string,
+	envTypeId: string,
+	changes: unknown,
+) {
+	const parsed = parseChanges(changes);
+	const names = await namesFor(agent.org_id, appId, envTypeId);
+	if (!names) throw new NotFoundError("Project", appId);
+	await PlanLimitService.assertFeature(agent.org_id, "change_requests");
+	const member = await linkedMember(agent);
+	if (!member.ok) throw new ForbiddenError(member.error, member.code);
+	const userId = member.userId;
 
 function parseChanges(value: unknown): ChangeInput[] {
 	if (!Array.isArray(value) || value.length === 0 || value.length > 50) {
