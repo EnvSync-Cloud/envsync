@@ -20,6 +20,8 @@ export enum API_KEYS {
   APP_EFFECTIVE_ACCESS = "permissions/app/effective-access",
   CHANGE_REQUESTS = "change-requests/all",
   ALL_SERVICE_TOKENS = "service-tokens/all",
+  FEATURE_FLAGS = "feature-flags",
+  FEATURE_FLAGS_ADMIN = "feature-flags/admin",
 }
 
 export const SCOPES = getRegisteredScopeIds();

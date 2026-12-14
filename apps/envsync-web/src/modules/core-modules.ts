@@ -3,6 +3,7 @@ import {
   Anchor,
   Bot,
   Database,
+  Flag,
   Globe,
   Key,
   KeyRound,
@@ -23,6 +24,7 @@ import {
   orgTeamsPath,
   orgUsersPath,
   orgChangeRequestsPath,
+  orgFeatureFlagsPath,
   orgAgentAccessPath,
   orgAgentWorkspacePath,
   orgPreferencesPath,
@@ -205,6 +207,13 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/Preferences"),
       },
       {
+        // Read-only view of the self-hosted Flagsmith flags (DEV-160).
+        id: "org-feature-flags",
+        layout: "root",
+        path: orgFeatureFlagsPath().slice(1),
+        loadComponent: () => import("@/pages/FeatureFlags"),
+      },
+      {
         id: "org-agent-workspace",
         layout: "root",
         path: orgAgentWorkspacePath().slice(1),
@@ -295,6 +304,7 @@ export const coreWebModules: WebModule[] = [
           { id: "audit", name: "Activity", href: "/audit", icon: Activity },
           { id: "settings", name: "Account", href: "/settings", icon: Settings },
           { id: "organisation", name: "Organization", href: orgSettingsPath(), icon: Globe },
+          { id: "feature-flags", name: "Feature flags", href: orgFeatureFlagsPath(), icon: Flag },
           { id: "preferences", name: "Preferences", href: orgPreferencesPath(), icon: SlidersHorizontal },
         ],
       },
@@ -317,6 +327,7 @@ export const coreWebModules: WebModule[] = [
         (user.role.can_edit || user.role.is_admin || user.role.is_master)
         && planAllows(user, "change_requests"),
       organisation: user => user.role.is_admin || user.role.is_master,
+      "feature-flags": user => user.role.is_admin || user.role.is_master,
       preferences: user => user.role.is_admin || user.role.is_master,
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
       audit: user => user.role.is_admin || user.role.is_master,

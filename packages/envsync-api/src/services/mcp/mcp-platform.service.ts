@@ -53,15 +53,39 @@ async function namesFor(orgId: string, appId: string, envTypeId: string) {
 	return { appName: app.name, envName: env.name };
 }
 
-async function readerId(orgId: string) {
+export type LinkedMember = { ok: true; userId: string } | { ok: false; status: 403; error: string; code: string };
+
+/**
+ * The member a call is tied to. There is no fallback to another org user:
+ * a call that cannot be tied to a member is refused.
+ */
+export async function linkedMember(agent: AgentRecord): Promise<LinkedMember> {
+	const sub = agent.atrium?.sub.trim() ?? "";
+	if (!sub) {
+		return {
+			ok: false,
+			status: 403,
+			error: "This call is not tied to an organization member",
+			code: "MCP_MEMBER_REQUIRED",
+		};
+	}
 	const db = await DB.getInstance();
 	const user = await db
 		.selectFrom("users")
 		.select("id")
-		.where("org_id", "=", orgId)
-		.orderBy("created_at", "asc")
+		.where("org_id", "=", agent.org_id)
+		.where("auth_service_id", "=", sub)
+		.where("is_active", "=", true)
 		.executeTakeFirst();
-	return user?.id ?? null;
+	if (!user) {
+		return {
+			ok: false,
+			status: 403,
+			error: "You are not a member of this organization",
+			code: "MCP_NOT_A_MEMBER",
+		};
+	}
+	return { ok: true, userId: user.id };
 }
 
 function isVaultMissing(error: unknown) {
@@ -108,24 +132,67 @@ async function currentKeys(kind: ChangeKind, orgId: string, appId: string, envTy
 	return rows.map(row => row.key);
 }
 
+const OWNER_REQUIRED: LinkedMember = {
+	ok: false,
+	status: 403,
+	error: "This call has no explicit owner",
+	code: "MCP_OWNER_REQUIRED",
+};
+
+/**
+ * The member a write may attribute. An explicit owner is an active member
+ * bound to the token subject. A registered agent client is a service identity,
+ * not a member, and is never replaced with the earliest org user.
+ */
+async function actingMember(agent: AgentRecord): Promise<LinkedMember> {
+	if (agent.atrium) return linkedMember(agent);
+	return OWNER_REQUIRED;
+}
+
+/** Active or pending agent client row. Revoked clients are not an identity. */
+async function registeredService(agent: AgentRecord): Promise<boolean> {
+	if (!agent.id || agent.id.startsWith("atrium:")) return false;
+	const db = await DB.getInstance();
+	const row = await db
+		.selectFrom("mcp_agent_client")
+		.select("id")
+		.where("id", "=", agent.id)
+		.where("org_id", "=", agent.org_id)
+		.where("approval_status", "!=", "revoked")
+		.executeTakeFirst();
+	return Boolean(row);
+}
+
+/** Same rule as {@link actingMember}, for the tool boundary. */
+export async function explicitOwner(agent: AgentRecord): Promise<LinkedMember> {
+	return actingMember(agent);
+}
+
 export async function readProductEntries(
 	kind: ChangeKind,
-	orgId: string,
+	agent: AgentRecord,
 	appId: string,
 	envTypeId: string,
 	key: string | null,
 	plaintext: boolean,
 ) {
-	const names = await namesFor(orgId, appId, envTypeId);
+	const names = await namesFor(agent.org_id, appId, envTypeId);
 	if (!names) return { missingProject: true as const };
-	const keys = key ? [key] : await currentKeys(kind, orgId, appId, envTypeId);
+	const member = await actingMember(agent);
+	if (!member.ok) {
+		// A registered agent may list its own catalog. It does not open the
+		// vault as some other member.
+		if (await registeredService(agent)) {
+			return { missingProject: false as const, entries: [] as ReturnType<typeof entryView>[] };
+		}
+		return { refused: true as const, error: member.error, code: member.code };
+	}
+	const keys = key ? [key] : await currentKeys(kind, agent.org_id, appId, envTypeId);
 	if (keys.length === 0) return { missingProject: false as const, entries: [] as ReturnType<typeof entryView>[] };
-	const userId = await readerId(orgId);
-	if (!userId) return { missingProject: false as const, entries: [] as ReturnType<typeof entryView>[] };
 	const entries = [];
 	for (const itemKey of keys) {
 		try {
-			const ciphertext = await vaultCipher(orgId, userId, kind === "variable" ? "env" : "secret", appId, envTypeId, itemKey);
+			const ciphertext = await vaultCipher(agent.org_id, member.userId, kind === "variable" ? "env" : "secret", appId, envTypeId, itemKey);
 			entries.push(entryView(kind, itemKey, ciphertext, names.appName, names.envName, plaintext));
 		} catch (error) {
 			if (isVaultMissing(error)) continue;
@@ -133,22 +200,6 @@ export async function readProductEntries(
 		}
 	}
 	return { missingProject: false as const, entries };
-}
-
-async function requesterId(agent: AgentRecord) {
-	const db = await DB.getInstance();
-	if (agent.atrium?.sub) {
-		const linked = await db
-			.selectFrom("users")
-			.select("id")
-			.where("org_id", "=", agent.org_id)
-			.where("auth_service_id", "=", agent.atrium.sub)
-			.executeTakeFirst();
-		if (linked) return linked.id;
-	}
-	const userId = await readerId(agent.org_id);
-	if (!userId) throw new ForbiddenError("No organization member can own this change request.", "MCP_REQUESTER_MISSING");
-	return userId;
 }
 
 function parseChanges(value: unknown): ChangeInput[] {
@@ -174,21 +225,42 @@ function parseChanges(value: unknown): ChangeInput[] {
 	});
 }
 
-/** One pending product change request. Nothing is applied. */
-export async function openModifyRequest(agent: AgentRecord, appId: string, envTypeId: string, changes: unknown) {
+/** One pending product change request, authored by the named agent client. Nothing is applied. */
+export async function openModifyRequest(
+	agent: AgentRecord,
+	author: { agentClientId: string; clientName: string; metadata?: Record<string, unknown> },
+	appId: string,
+	envTypeId: string,
+	changes: unknown,
+) {
 	const parsed = parseChanges(changes);
 	const names = await namesFor(agent.org_id, appId, envTypeId);
 	if (!names) throw new NotFoundError("Project", appId);
 	await PlanLimitService.assertFeature(agent.org_id, "change_requests");
-	const userId = await requesterId(agent);
+	const member = await actingMember(agent);
+	if (!member.ok) throw new ForbiddenError(member.error, member.code);
+	if (!author.agentClientId.trim() || !author.clientName.trim()) {
+		throw new ValidationError("Change request author is missing.", "MCP_AUTHOR_REQUIRED");
+	}
+	const userId = member.userId;
 	const app = await AppService.getApp({ id: appId });
 	const secretCount = parsed.filter(item => item.kind === "secret" && item.op !== "delete").length;
 	const publicKey = secretCount > 0 ? await AppService.ensureEncryptionKey(app) : "";
 	const db = await DB.getInstance();
 	const now = new Date();
 	const changeRequestId = randomUUID();
-	const envItems = [];
-	const secretItems = [];
+	type ItemRow = {
+		id: string;
+		change_request_id: string;
+		key: string;
+		previous_value: string | null;
+		proposed_value: string | null;
+		operation: (typeof OPS)[ChangeOp];
+		created_at: Date;
+		updated_at: Date;
+	};
+	const envItems: ItemRow[] = [];
+	const secretItems: ItemRow[] = [];
 	for (const change of parsed) {
 		const operation = OPS[change.op];
 		const existing = change.kind === "variable"
@@ -231,7 +303,7 @@ export async function openModifyRequest(agent: AgentRecord, appId: string, envTy
 			target_env_type_id: envTypeId,
 			status: "pending",
 			title: "Agent change request",
-			message: "Opened by an MCP agent. Approve it on the dashboard.",
+			message: `Opened by ${author.clientName}. Approve it on the dashboard.`,
 			requested_by_user_id: userId,
 			reviewed_by_user_id: null,
 			reviewed_at: null,
@@ -252,6 +324,9 @@ export async function openModifyRequest(agent: AgentRecord, appId: string, envTy
 			change_request_id: changeRequestId,
 			app_id: appId,
 			env_type_id: envTypeId,
+			agent_client_id: author.agentClientId,
+			agent_client_name: author.clientName,
+			...(author.metadata ? { author_metadata: author.metadata } : {}),
 			items: parsed.map(item => ({ kind: item.kind, op: item.op, key: item.key })),
 		},
 	});
