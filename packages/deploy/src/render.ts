@@ -634,12 +634,17 @@ export function buildRuntimeEnv(
 	};
 }
 
-/** Keys that must follow the generated template (stack/API TLS must stay in lockstep). */
+/**
+ * Keys that must follow the generated template. Local deploy.env must not override them.
+ * miniKMS TLS stays in lockstep with the stack. FLAGSMITH_ADMIN_URL follows expose_admin,
+ * so a previous http://flagsmith:8000/admin/ line cannot outlive a hidden admin (DEV-168).
+ */
 export const RUNTIME_ENV_FORCE_FROM_TEMPLATE = new Set([
 	"MINIKMS_TLS_ENABLED",
 	"MINIKMS_TLS_CA_CERT_FILE",
 	"MINIKMS_TLS_CLIENT_CERT_FILE",
 	"MINIKMS_TLS_CLIENT_KEY_FILE",
+	"FLAGSMITH_ADMIN_URL",
 ]);
 
 export function mergeRuntimeEnvLocalFirst(generated: RuntimeEnv, local: RuntimeEnv): {

@@ -1147,6 +1147,28 @@ describe("self-hosted Flagsmith (DEV-160 feature flags)", () => {
 		const adminUrl = runtimeEnv.FLAGSMITH_ADMIN_URL ?? "";
 		expect(adminUrl).toBe("");
 		expect(adminUrl).not.toContain(`http://flagsmith:${FLAGSMITH_PORT}`);
+
+		// A previous render wrote the internal host into deploy.env. The next
+		// render must keep the template value, which is empty while the admin is hidden.
+		const staleInternal = `http://flagsmith:${FLAGSMITH_PORT}${FLAGSMITH_ADMIN_PATH}`;
+		const merged = mergeRuntimeEnvLocalFirst(runtimeEnv, {
+			...runtimeEnv,
+			FLAGSMITH_ADMIN_URL: staleInternal,
+		});
+		expect(merged.env.FLAGSMITH_ADMIN_URL).toBe("");
+		expect(merged.forced).toContain("FLAGSMITH_ADMIN_URL");
+		expect(merged.kept).not.toContain("FLAGSMITH_ADMIN_URL");
+		expect(buildApiServiceEnvironment(merged.env).FLAGSMITH_ADMIN_URL).toBe("");
+
+		const exposed = buildRuntimeEnv({ ...config, flagsmith: { expose_admin: true } }, generated);
+		const mergedExposed = mergeRuntimeEnvLocalFirst(exposed, {
+			...exposed,
+			FLAGSMITH_ADMIN_URL: staleInternal,
+		});
+		expect(mergedExposed.env.FLAGSMITH_ADMIN_URL).toBe(
+			`https://flags.enterprise.example.com${FLAGSMITH_ADMIN_PATH}`,
+		);
+		expect(mergedExposed.env.FLAGSMITH_ADMIN_URL ?? "").not.toContain(`http://flagsmith:${FLAGSMITH_PORT}`);
 	});
 
 	test("fixture flagsmith-server-key-sealed: only the miniKMS envelope is rendered", () => {
