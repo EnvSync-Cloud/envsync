@@ -4,6 +4,7 @@ import type { Selectable } from "kysely";
 
 import { DB } from "@/libs/db";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import infoLogs, { LogTypes } from "@/libs/logger";
 import { AuditLogService } from "@/services/audit_log.service";
 import type { TokenVaultCaller } from "@/services/token-vault.service";
 import type {
@@ -48,6 +49,78 @@ export type DeviceProof = {
 
 export function sha256Hex(value: string) {
 	return createHash("sha256").update(value).digest("hex");
+}
+
+/** Genesis previous hash for the first entry of the machine audit chain. */
+export const MACHINE_AUDIT_GENESIS_HASH = "0".repeat(64);
+
+/** The audited fields a chain hash covers. Never any secret material. */
+export type MachineAuditHashFields = {
+	id: string;
+	org_id: string;
+	identity_id: string | null;
+	client_id: string;
+	project_id: string;
+	env_id: string;
+	path: string;
+	action: string;
+	decision: string;
+	reason: string;
+	previous_hash?: string | null;
+	entry_hash?: string | null;
+};
+
+/**
+ * Chain hash for one machine identity audit row. The input is exactly the
+ * ids, path, action, decision, reason, and the previous hash, mirroring the
+ * AuditLogService pattern:
+ * hash = SHA256(previous_hash + id + org_id + identity_id + client_id + project_id + env_id + path + action + decision + reason)
+ */
+export function computeMachineAuditEntryHash(
+	previousHash: string,
+	entry: MachineAuditHashFields,
+): string {
+	const data = previousHash +
+		entry.id +
+		entry.org_id +
+		(entry.identity_id ?? "") +
+		entry.client_id +
+		entry.project_id +
+		entry.env_id +
+		entry.path +
+		entry.action +
+		entry.decision +
+		entry.reason;
+	return createHash("sha256").update(data).digest("hex");
+}
+
+/**
+ * Verify one org's audit chain by following the hash links from the genesis
+ * hash. Every hashed row must carry the previous row's entry hash and its own
+ * recomputed hash, so a tampered row — any changed id, path, action, decision,
+ * or reason — fails. Rows written before the chain existed have no entry hash
+ * and are not part of it.
+ */
+export function verifyMachineAuditChain(rows: MachineAuditHashFields[]): boolean {
+	const byPrevious = new Map<string, MachineAuditHashFields>();
+	for (const row of rows) {
+		if (!row.entry_hash) continue;
+		const previous = row.previous_hash || MACHINE_AUDIT_GENESIS_HASH;
+		// Two rows claiming the same previous hash is a forked chain.
+		if (byPrevious.has(previous)) return false;
+		byPrevious.set(previous, row);
+	}
+	let previous = MACHINE_AUDIT_GENESIS_HASH;
+	let walked = 0;
+	for (;;) {
+		const row = byPrevious.get(previous);
+		if (!row) break;
+		if (computeMachineAuditEntryHash(previous, row) !== row.entry_hash) return false;
+		walked++;
+		previous = row.entry_hash as string;
+	}
+	// Anything not reachable from genesis is an inserted or spliced row.
+	return walked === byPrevious.size;
 }
 
 /**
@@ -264,7 +337,11 @@ export class MachineIdentityService {
 			user_id: caller.userId,
 			details: { identity_id: id, client_id: clientId, name, kind: input.kind, lifetime_seconds: lifetime },
 			message: `Machine identity ${name} created`,
-		}).catch(() => {});
+		}).catch(() => {
+			// The audit row is already in the database; a failed external notify
+			// is logged as a static line, so no secret, token, or client id can leak.
+			infoLogs("machine identity audit notify failed", LogTypes.ERROR, "MachineIdentityService");
+		});
 
 		return { identity: sanitizeIdentity(row), token, client_id: clientId, expires_at: expiresAt };
 	};
@@ -319,7 +396,11 @@ export class MachineIdentityService {
 			user_id: caller.userId,
 			details: { identity_id: row.id, client_id: row.client_id },
 			message: `Machine identity ${row.name} token rotated`,
-		}).catch(() => {});
+		}).catch(() => {
+			// The audit row is already in the database; a failed external notify
+			// is logged as a static line, so no secret, token, or client id can leak.
+			infoLogs("machine identity audit notify failed", LogTypes.ERROR, "MachineIdentityService");
+		});
 
 		return { identity: sanitizeIdentity(row), token, client_id: row.client_id, expires_at: expiresAt };
 	};
@@ -354,7 +435,11 @@ export class MachineIdentityService {
 			user_id: caller.userId,
 			details: { identity_id: row.id, client_id: row.client_id },
 			message: `Machine identity ${row.name} revoked`,
-		}).catch(() => {});
+		}).catch(() => {
+			// The audit row is already in the database; a failed external notify
+			// is logged as a static line, so no secret, token, or client id can leak.
+			infoLogs("machine identity audit notify failed", LogTypes.ERROR, "MachineIdentityService");
+		});
 
 		return sanitizeIdentity(row);
 	};
@@ -488,23 +573,53 @@ export class MachineIdentityService {
 		decision: MachineIdentityAuditDecision;
 		reason?: string;
 	}) => {
+		const entry: MachineAuditHashFields = {
+			id: randomUUID(),
+			org_id: input.org_id,
+			identity_id: input.identity_id ?? null,
+			client_id: input.client_id ?? "",
+			project_id: input.project_id ?? "",
+			env_id: input.env_id ?? "",
+			path: input.path ?? "",
+			action: input.action,
+			decision: input.decision,
+			reason: input.reason ?? "",
+		};
 		const db = await DB.getInstance();
-		await db
-			.insertInto("machine_identity_audit")
-			.values({
-				id: randomUUID(),
-				org_id: input.org_id,
-				identity_id: input.identity_id ?? null,
-				client_id: input.client_id ?? "",
-				project_id: input.project_id ?? "",
-				env_id: input.env_id ?? "",
-				path: input.path ?? "",
-				action: input.action,
-				decision: input.decision,
-				reason: input.reason ?? "",
-				created_at: new Date(),
-			})
+		await db.transaction().execute(async (trx) => {
+			// Lock the latest hashed entry for this org so concurrent writers
+			// cannot fork the chain (the AuditLogService row-lock idea).
+			const latest = await trx
+				.selectFrom("machine_identity_audit")
+				.select("entry_hash")
+				.where("org_id", "=", entry.org_id)
+				.where("entry_hash", "is not", null)
+				.orderBy("created_at", "desc")
+				.limit(1)
+				.forUpdate()
+				.executeTakeFirst();
+			const previousHash = latest?.entry_hash || MACHINE_AUDIT_GENESIS_HASH;
+			await trx
+				.insertInto("machine_identity_audit")
+				.values({
+					...entry,
+					previous_hash: previousHash,
+					entry_hash: computeMachineAuditEntryHash(previousHash, entry),
+					created_at: new Date(),
+				})
+				.execute();
+		});
+	};
+
+	/** Verify one org's machine identity audit chain in the database. */
+	public static verifyAuditChain = async (orgId: string): Promise<boolean> => {
+		const db = await DB.getInstance();
+		const rows = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("org_id", "=", orgId)
 			.execute();
+		return verifyMachineAuditChain(rows);
 	};
 
 	private static resolveLifetime(lifetimeSeconds?: number): number {

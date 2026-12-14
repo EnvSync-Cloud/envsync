@@ -1,12 +1,14 @@
 import { generateKeyPairSync, sign } from "node:crypto";
 
-import { beforeAll, describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, spyOn, test } from "bun:test";
 
 import { DB } from "@/libs/db";
+import { AuditLogService } from "@/services/audit_log.service";
 import {
 	MachineIdentityService,
 	deviceProofPayload,
 	integrationCoversPath,
+	verifyMachineAuditChain,
 	type DeviceProof,
 } from "@/services/machine-identity.service";
 import { MachinePolicyService, evaluatePolicies } from "@/services/machine-policy.service";
@@ -620,5 +622,128 @@ describe("agent audit rows", () => {
 			.executeTakeFirst();
 		expect(row?.reason).toBe("no_matching_policy");
 		expect(row?.action).toBe("machine_identity_inject");
+	});
+
+	test("machine audit chain detects a tampered row", async () => {
+		const device = deviceKeyPair();
+		const created = await MachineIdentityService.create(elevated, {
+			name: "chained",
+			kind: "agent",
+			device_key: device.spki,
+		});
+		await MachineIdentityService.writeAudit({
+			org_id: seed.org.id,
+			identity_id: created.identity.id,
+			client_id: created.client_id,
+			project_id: "project-1",
+			env_id: "dev",
+			path: "/svc/token",
+			action: "machine_identity_read",
+			decision: "deny",
+			reason: "no_matching_policy",
+		});
+
+		const db = await DB.getInstance();
+		const rows = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("org_id", "=", seed.org.id)
+			.execute();
+		expect(rows.length).toBeGreaterThan(1);
+		for (const row of rows) {
+			expect(row.previous_hash).toHaveLength(64);
+			expect(row.entry_hash).toHaveLength(64);
+		}
+		expect(await MachineIdentityService.verifyAuditChain(seed.org.id)).toBe(true);
+		expect(verifyMachineAuditChain(rows)).toBe(true);
+
+		const target = rows[rows.length - 1] as (typeof rows)[number];
+		// A rewritten reason breaks the recomputed hash.
+		const rewritten = rows.map(row =>
+			row.id === target.id ? { ...row, reason: "tampered" } : row,
+		);
+		expect(verifyMachineAuditChain(rewritten)).toBe(false);
+		// A flipped decision breaks it too.
+		const redecided = rows.map(row =>
+			row.id === target.id ? { ...row, decision: row.decision === "allow" ? "deny" : "allow" } : row,
+		);
+		expect(verifyMachineAuditChain(redecided)).toBe(false);
+	});
+
+	test("machine audit rows are immutable", async () => {
+		const device = deviceKeyPair();
+		const created = await MachineIdentityService.create(elevated, {
+			name: "immutable",
+			kind: "agent",
+			device_key: device.spki,
+		});
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("identity_id", "=", created.identity.id)
+			.executeTakeFirstOrThrow();
+
+		await expect(
+			db
+				.updateTable("machine_identity_audit")
+				.set({ reason: "edited" })
+				.where("id", "=", row.id)
+				.execute(),
+		).rejects.toThrow();
+		await expect(
+			db.deleteFrom("machine_identity_audit").where("id", "=", row.id).execute(),
+		).rejects.toThrow();
+
+		const after = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("id", "=", row.id)
+			.executeTakeFirstOrThrow();
+		expect(after.reason).toBe(row.reason);
+		expect(after.entry_hash).toBe(row.entry_hash);
+
+		// Removing the org still cascades: only direct edits are refused.
+		const doomed = await seedOrg();
+		await MachineIdentityService.writeAudit({
+			org_id: doomed.org.id,
+			identity_id: null,
+			client_id: "cascade-check",
+			action: "machine_identity_read",
+			decision: "deny",
+			reason: "no_matching_policy",
+		});
+		await db.deleteFrom("orgs").where("id", "=", doomed.org.id).execute();
+	});
+
+	test("notify failure keeps the audit row", async () => {
+		const device = deviceKeyPair();
+		const notify = spyOn(AuditLogService, "notifyAuditSystem").mockImplementation(async () => {
+			throw new Error("audit system unreachable");
+		});
+		try {
+			const created = await MachineIdentityService.create(elevated, {
+				name: "notify-fails",
+				kind: "agent",
+				device_key: device.spki,
+			});
+			const db = await DB.getInstance();
+			const row = await db
+				.selectFrom("machine_identity_audit")
+				.selectAll()
+				.where("identity_id", "=", created.identity.id)
+				.where("action", "=", "machine_identity_created")
+				.executeTakeFirstOrThrow();
+			expect(row.decision).toBe("allow");
+
+			const still = await db
+				.selectFrom("machine_identity_audit")
+				.selectAll()
+				.where("id", "=", row.id)
+				.executeTakeFirstOrThrow();
+			expect(still.entry_hash).toBe(row.entry_hash);
+		} finally {
+			notify.mockRestore();
+		}
 	});
 });
