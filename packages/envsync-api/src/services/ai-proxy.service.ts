@@ -8,7 +8,7 @@ import {
 } from "@/services/ai-gateway.service";
 import { AiUsageService, estimateCost, type AiUsageIdentity } from "@/services/ai-usage.service";
 import { RoleService } from "@/services/role.service";
-import { safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
+import { pinnedProviderFetch, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
 import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
 
 /**
@@ -19,6 +19,10 @@ import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
  * project scope, auth group, step-up, allowed model, safe base URL — run
  * before any outbound request, and every call (allowed or denied) writes one
  * metadata-only usage row. No prompt or response content is ever stored.
+ *
+ * Cut 15 Dec, Item 6: `stream: true` is rejected, an upstream body over 1 MiB
+ * is dropped, an upstream 3xx fails closed (never followed), and a missing
+ * price or a reached daily spend cap denies before any outbound request.
  */
 
 export type AiChatCaller = AiGatewayCaller & {
@@ -40,6 +44,49 @@ export function setAiProviderFetchForTests(next: ProviderFetch | null) {
 }
 
 const CHAT_TAIL = "/chat/completions";
+
+/** Upstream bodies over 1 MiB are dropped and replaced with an empty body. */
+const MAX_UPSTREAM_BODY_BYTES = 1024 * 1024;
+
+/**
+ * Read an upstream body with a hard cap. Returns null when the body is larger
+ * than `cap` (the caller replaces it with an empty body), so a huge upstream
+ * body is never buffered whole.
+ */
+async function readBodyCapped(
+	response: Response,
+	cap = MAX_UPSTREAM_BODY_BYTES,
+): Promise<string | null> {
+	const declared = Number(response.headers.get("content-length") ?? "");
+	if (Number.isFinite(declared) && declared > cap) return null;
+	const stream = response.body;
+	if (!stream) return "";
+	const reader = stream.getReader();
+	const chunks: Uint8Array[] = [];
+	let total = 0;
+	try {
+		for (;;) {
+			const { done, value } = await reader.read();
+			if (done) break;
+			if (!value) continue;
+			total += value.byteLength;
+			if (total > cap) {
+				await reader.cancel().catch(() => undefined);
+				return null;
+			}
+			chunks.push(value);
+		}
+	} finally {
+		reader.releaseLock();
+	}
+	const merged = new Uint8Array(total);
+	let offset = 0;
+	for (const chunk of chunks) {
+		merged.set(chunk, offset);
+		offset += chunk.byteLength;
+	}
+	return new TextDecoder().decode(merged);
+}
 
 function completionsUrl(baseUrl: string): string {
 	const trimmed = baseUrl.trim().replace(/\/+$/, "");
@@ -142,6 +189,31 @@ export class AiProxyService {
 		const model = typeof body.model === "string" ? body.model.trim() : "";
 		const identity = caller.identity;
 
+		// Streaming is never supported (Cut 15 Dec, Item 6): reject before any
+		// policy path or outbound request. Zero upstream calls.
+		if (body.stream) {
+			await AiUsageService.record({
+				orgId: caller.orgId,
+				gatewayId: null,
+				identity,
+				provider: "unknown",
+				model: model || "unknown",
+				inputTokens: 0,
+				outputTokens: 0,
+				latencyMs: 0,
+				status: "denied",
+				decisionReason: "stream_not_supported",
+				estimatedCost: "0.000000",
+			});
+			return {
+				status: 400,
+				body: {
+					error: "Streaming responses are not supported.",
+					code: "stream_not_supported",
+				},
+			};
+		}
+
 		// Default-deny. A role without use_ai_gateway never reaches the provider.
 		if (!(await callerCanUseAiGateway(caller))) {
 			await AiUsageService.record({
@@ -215,11 +287,14 @@ export class AiProxyService {
 		}
 
 		// Auth group gate: managers and admins pass; otherwise the role must match.
+		// The match ignores case (Cut 15 Dec, Item 6).
 		if (gateway.auth_group) {
 			const manages = await RoleService.checkPermission(caller.roleId, "manage_ai_gateway").catch(
 				() => false,
 			);
-			if (!manages && caller.roleName !== gateway.auth_group) {
+			const role = caller.roleName.trim().toLowerCase();
+			const group = gateway.auth_group.trim().toLowerCase();
+			if (!manages && role !== group) {
 				return denied(deny("auth_group_denied", "Your auth group may not use this gateway.", "ai_gateway_forbidden"));
 			}
 		}
@@ -242,6 +317,29 @@ export class AiProxyService {
 			return denied(deny("model_not_allowed", "The requested model is not allowed.", "model_not_allowed"));
 		}
 
+		// Price policy (Cut 15 Dec, Item 6): no price row means no call, so
+		// every call can be priced and counted against the spend ceiling.
+		const prices = await loadPrices(gateway.id);
+		if (!prices.some(price => price.model === model)) {
+			return denied(deny("price_missing", "No price is configured for this model.", "model_price_missing"));
+		}
+
+		// Hard spend ceiling (Cut 15 Dec, Item 6): per gateway per UTC day, the
+		// sum of estimated_cost. A null cap denies; crossing the cap denies.
+		// Both fail before any outbound request.
+		const capRaw = gateway.daily_spend_cap;
+		if (capRaw === null || capRaw === undefined) {
+			return denied(
+				deny("spend_cap_missing", "This gateway has no daily spend cap.", "daily_spend_cap_required"),
+			);
+		}
+		const spentToday = await AiUsageService.dailySpend(gateway.id, new Date());
+		if (Number(spentToday) >= Number(capRaw)) {
+			return denied(
+				deny("spend_cap_exceeded", "The daily spend cap has been reached.", "daily_spend_cap_exceeded"),
+			);
+		}
+
 		// Base URL safety runs again before any outbound request.
 		let target: URL;
 		try {
@@ -262,6 +360,7 @@ export class AiProxyService {
 		const started = Date.now();
 		let upstreamStatus = 502;
 		let payload: unknown = null;
+		let redirectBlocked = false;
 		try {
 			const url = completionsUrl(target.toString());
 			const init: RequestInit = {
@@ -274,22 +373,62 @@ export class AiProxyService {
 				redirect: "manual",
 			};
 			const allowlisted = await AiProxyService.hostAllowlisted(caller.orgId, target.hostname);
+			// Both paths connect to the address that was checked and send one
+			// request. A 3xx is never followed.
 			const response = allowlisted
-				? await providerFetch(url, { ...init, redirect: "manual" })
+				? await pinnedProviderFetch(providerFetch, url, init, "base URL")
 				: await safeProviderFetch(providerFetch, url, init, "base URL");
 			upstreamStatus = response.status;
-			const text = await response.text();
-			try {
-				payload = text ? JSON.parse(text) : {};
-			} catch {
+			if (upstreamStatus >= 300 && upstreamStatus < 400) {
+				// Fail closed (Cut 15 Dec, Item 6): no redirect is followed.
+				redirectBlocked = true;
 				payload = {};
+			} else {
+				const text = await readBodyCapped(response);
+				if (text === null) {
+					// Over the cap: the body is dropped and replaced with an empty body.
+					payload = {};
+				} else {
+					try {
+						payload = text ? JSON.parse(text) : {};
+					} catch {
+						payload = {};
+					}
+				}
 			}
-		} catch {
-			payload = null;
+		} catch (error) {
+			// safeProviderFetch only raises ACCESS_OAUTH_FAILED after a 3xx: the
+			// same fail-closed answer as the allowlisted path, no second request.
+			redirectBlocked =
+				error instanceof ValidationError && error.code === "ACCESS_OAUTH_FAILED";
+			payload = redirectBlocked ? {} : null;
 		}
 		const latencyMs = Date.now() - started;
+
+		if (redirectBlocked) {
+			await AiUsageService.record({
+				orgId: caller.orgId,
+				gatewayId: gateway.id,
+				identity,
+				provider: gateway.provider,
+				model,
+				inputTokens: 0,
+				outputTokens: 0,
+				latencyMs,
+				status: "denied",
+				decisionReason: "redirect_blocked",
+				estimatedCost: "0.000000",
+			});
+			return {
+				status: 403,
+				body: {
+					error: "The upstream attempted a redirect.",
+					code: "ai_gateway_redirect_blocked",
+				},
+			};
+		}
+
 		const tokens = readTokenUsage(payload);
-		const prices = await loadPrices(gateway.id);
 		const estimatedCost = estimateCost(prices, model, tokens.input, tokens.output);
 		const status = upstreamStatus >= 200 && upstreamStatus < 300 ? "ok" : "error";
 

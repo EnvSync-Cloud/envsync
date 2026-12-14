@@ -4,6 +4,7 @@ import { DB, JsonValue } from "@/libs/db";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { KMSClient } from "@/libs/kms/client";
 import { assertSafeProviderUrl } from "@/helpers/provider-url";
+import { AuditLogService } from "@/services/audit_log.service";
 import { RoleService } from "@/services/role.service";
 import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
 
@@ -51,6 +52,7 @@ export type AiGatewayPublic = {
 	step_up_required: boolean;
 	allowed_models: string[];
 	key_hint: string | null;
+	daily_spend_cap: string | null;
 	prices: AiGatewayPricePublic[];
 	created_by: string;
 	created_at: string;
@@ -66,6 +68,7 @@ export type AiGatewayCreateInput = {
 	app_id?: string | null;
 	allowed_models: string[];
 	provider_key: string;
+	daily_spend_cap: number | string;
 	prices?: AiGatewayPriceInput[];
 };
 
@@ -124,6 +127,23 @@ function cleanPrices(value: unknown): AiGatewayPriceInput[] {
 
 function keyHint(key: string): string | null {
 	return key.length >= 4 ? key.slice(-4) : null;
+}
+
+/** A spend cap must be a non-negative number; it is stored as numeric(18, 6). */
+function cleanSpendCap(value: unknown): string {
+	const num = typeof value === "string" && value.trim() !== "" ? Number(value) : value;
+	if (typeof num !== "number" || !Number.isFinite(num) || num < 0) {
+		throw new ValidationError("daily_spend_cap must be a non-negative number.");
+	}
+	return num.toFixed(6);
+}
+
+/** Create requires a cap. A missing cap is a 422, never an unlimited gateway. */
+function requiredSpendCap(value: unknown): string {
+	if (value === undefined || value === null || value === "") {
+		throw new ValidationError("daily_spend_cap is required.");
+	}
+	return cleanSpendCap(value);
 }
 
 function hostOfUrl(url: URL): string {
@@ -218,6 +238,7 @@ export class AiGatewayService {
 		const authGroup = cleanOptional(input.auth_group, "auth_group");
 		const models = cleanModels(input.allowed_models);
 		const prices = cleanPrices(input.prices);
+		const spendCap = requiredSpendCap(input.daily_spend_cap);
 		const providerKey = typeof input.provider_key === "string" ? input.provider_key.trim() : "";
 		if (!providerKey) throw new ValidationError("provider_key is required.");
 
@@ -252,26 +273,45 @@ export class AiGatewayService {
 		const db = await DB.getInstance();
 		const now = new Date();
 		try {
-			await db
-				.insertInto("ai_gateway")
-				.values({
-					id,
-					org_id: caller.orgId,
-					app_id: appId,
-					name,
-					provider,
-					base_url: baseUrl,
-					auth_group: authGroup,
-					step_up_required: input.step_up_required === true,
-					allowed_models: new JsonValue(models) as unknown as string[],
-					key_ciphertext: sealed.ciphertext,
-					key_version_id: sealed.keyVersionId,
-					key_hint: keyHint(providerKey),
-					created_by: caller.userId,
-					created_at: now,
-					updated_at: now,
-				})
-				.execute();
+			// The gateway row and its price rows commit in one transaction.
+			await db.transaction().execute(async trx => {
+				await trx
+					.insertInto("ai_gateway")
+					.values({
+						id,
+						org_id: caller.orgId,
+						app_id: appId,
+						name,
+						provider,
+						base_url: baseUrl,
+						auth_group: authGroup,
+						step_up_required: input.step_up_required === true,
+						allowed_models: new JsonValue(models) as unknown as string[],
+						key_ciphertext: sealed.ciphertext,
+						key_version_id: sealed.keyVersionId,
+						key_hint: keyHint(providerKey),
+						daily_spend_cap: spendCap,
+						created_by: caller.userId,
+						created_at: now,
+						updated_at: now,
+					})
+					.execute();
+
+				for (const price of prices) {
+					await trx
+						.insertInto("ai_gateway_price")
+						.values({
+							id: randomUUID(),
+							gateway_id: id,
+							model: price.model,
+							input_per_million: price.input_per_million.toFixed(6),
+							output_per_million: price.output_per_million.toFixed(6),
+							created_at: now,
+							updated_at: now,
+						})
+						.execute();
+				}
+			});
 		} catch (error) {
 			if (error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "23505") {
 				throw new ConflictError("A gateway with this name already exists.");
@@ -279,20 +319,14 @@ export class AiGatewayService {
 			throw error;
 		}
 
-		for (const price of prices) {
-			await db
-				.insertInto("ai_gateway_price")
-				.values({
-					id: randomUUID(),
-					gateway_id: id,
-					model: price.model,
-					input_per_million: price.input_per_million.toFixed(6),
-					output_per_million: price.output_per_million.toFixed(6),
-					created_at: now,
-					updated_at: now,
-				})
-				.execute();
-		}
+		await AuditLogService.notifyAuditSystem({
+			action: "ai_gateway_created",
+			org_id: caller.orgId,
+			user_id: caller.userId,
+			message: `AI gateway created: ${name}`,
+			// Metadata only: ids, names and prices. Never key material of any kind.
+			details: { gateway_id: id, name, provider, daily_spend_cap: spendCap },
+		});
 
 		return this.get(caller.orgId, id);
 	}
@@ -352,6 +386,9 @@ export class AiGatewayService {
 				patch.app_id = app.id;
 			}
 		}
+		if (input.daily_spend_cap !== undefined) {
+			patch.daily_spend_cap = cleanSpendCap(input.daily_spend_cap);
+		}
 		if (typeof input.provider_key === "string" && input.provider_key.trim()) {
 			const kms = await KMSClient.getInstance();
 			const sealed = await kms.encrypt(
@@ -365,37 +402,57 @@ export class AiGatewayService {
 			patch.key_hint = keyHint(input.provider_key.trim());
 		}
 
-		await db.updateTable("ai_gateway").set(patch).where("id", "=", id).execute();
+		// The gateway row and its price rows commit in one transaction.
+		await db.transaction().execute(async trx => {
+			await trx.updateTable("ai_gateway").set(patch).where("id", "=", id).execute();
 
-		if (input.prices !== undefined) {
-			const prices = cleanPrices(input.prices);
-			await db.deleteFrom("ai_gateway_price").where("gateway_id", "=", id).execute();
-			const now = new Date();
-			for (const price of prices) {
-				await db
-					.insertInto("ai_gateway_price")
-					.values({
-						id: randomUUID(),
-						gateway_id: id,
-						model: price.model,
-						input_per_million: price.input_per_million.toFixed(6),
-						output_per_million: price.output_per_million.toFixed(6),
-						created_at: now,
-						updated_at: now,
-					})
-					.execute();
+			if (input.prices !== undefined) {
+				const prices = cleanPrices(input.prices);
+				await trx.deleteFrom("ai_gateway_price").where("gateway_id", "=", id).execute();
+				const now = new Date();
+				for (const price of prices) {
+					await trx
+						.insertInto("ai_gateway_price")
+						.values({
+							id: randomUUID(),
+							gateway_id: id,
+							model: price.model,
+							input_per_million: price.input_per_million.toFixed(6),
+							output_per_million: price.output_per_million.toFixed(6),
+							created_at: now,
+							updated_at: now,
+						})
+						.execute();
+				}
 			}
-		}
+		});
+
+		await AuditLogService.notifyAuditSystem({
+			action: "ai_gateway_updated",
+			org_id: orgId,
+			user_id: caller.userId,
+			message: `AI gateway updated: ${row.name}`,
+			// Metadata only: ids and names. Never key material of any kind.
+			details: { gateway_id: id, name: row.name },
+		});
 
 		return this.get(orgId, id);
 	}
 
 	public static async remove(caller: AiGatewayCaller, orgId: string, id: string): Promise<void> {
 		await requireManage(caller);
-		await this.getRow(orgId, id);
+		const row = await this.getRow(orgId, id);
 		const db = await DB.getInstance();
 		await db.deleteFrom("ai_gateway_price").where("gateway_id", "=", id).execute();
 		await db.deleteFrom("ai_gateway").where("id", "=", id).execute();
+		await AuditLogService.notifyAuditSystem({
+			action: "ai_gateway_deleted",
+			org_id: orgId,
+			user_id: caller.userId,
+			message: `AI gateway deleted: ${row.name}`,
+			// Metadata only: ids and names. Never key material of any kind.
+			details: { gateway_id: id, name: row.name },
+		});
 	}
 
 	/**
@@ -426,6 +483,14 @@ export class AiGatewayService {
 				})
 				.execute();
 		}
+		await AuditLogService.notifyAuditSystem({
+			action: "ai_gateway_allowlist_host_added",
+			org_id: caller.orgId,
+			user_id: caller.userId,
+			message: `AI gateway host allowlisted: ${host}`,
+			// Metadata only: the host name. Never key material of any kind.
+			details: { host },
+		});
 		return { host };
 	}
 
@@ -477,6 +542,7 @@ export class AiGatewayService {
 		step_up_required: boolean;
 		allowed_models: unknown;
 		key_hint: string | null;
+		daily_spend_cap: string | null;
 		created_by: string;
 		created_at: Date;
 		updated_at: Date;
@@ -509,6 +575,9 @@ export class AiGatewayService {
 			step_up_required: row.step_up_required === true,
 			allowed_models: models,
 			key_hint: row.key_hint,
+			daily_spend_cap: row.daily_spend_cap === null || row.daily_spend_cap === undefined
+				? null
+				: String(row.daily_spend_cap),
 			prices: prices.map(price => ({
 				model: price.model,
 				input_per_million: String(price.input_per_million),

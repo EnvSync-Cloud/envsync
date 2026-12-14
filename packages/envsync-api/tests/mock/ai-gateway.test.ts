@@ -67,6 +67,7 @@ beforeAll(async () => {
 
 afterEach(() => {
 	setAiProviderFetchForTests(null);
+	setProviderHostResolverForTests(null);
 	resetVaultStore();
 	seen = [];
 });
@@ -84,7 +85,11 @@ const GATEWAY_BODY = {
 	step_up_required: false,
 	app_id: null,
 	provider_key: PROVIDER_KEY,
-	prices: [{ model: "gpt-test", input_per_million: 5, output_per_million: 15 }],
+	daily_spend_cap: 100,
+	prices: [
+		{ model: "gpt-test", input_per_million: 5, output_per_million: 15 },
+		{ model: "gpt-mini", input_per_million: 1, output_per_million: 2 },
+	],
 };
 
 async function chatCall(options: {
@@ -482,5 +487,247 @@ describe("AI gateway", () => {
 		const deniedRow = records.find(row => row.decision_reason === "permission_denied");
 		expect(deniedRow?.status).toBe("denied");
 		expect(JSON.stringify(records).includes(PROVIDER_KEY)).toBe(false);
+	});
+
+	test("stream true is rejected", async () => {
+		mockUpstream();
+		const created = await createGateway({ ...GATEWAY_BODY, name: "Stream Gateway" });
+		expect(created.status).toBe(201);
+		const gateway = (await created.json<{ gateway: { id: string } }>()).gateway;
+
+		const call = await testRequest("/api/ai/v1/chat/completions", {
+			method: "POST",
+			token: seed.masterUser.token,
+			headers: { "x-envsync-gateway": gateway.id },
+			body: { model: "gpt-test", messages: [{ role: "user", content: PROMPT }], stream: true },
+		});
+		expect(call.status).toBe(400);
+		expect((await call.json<{ code: string }>()).code).toBe("stream_not_supported");
+		// Zero upstream calls.
+		expect(seen.length).toBe(0);
+
+		const records = await usageRecords();
+		const row = records.find(item => item.decision_reason === "stream_not_supported");
+		expect(row?.status).toBe("denied");
+	});
+
+	test("oversized upstream body is dropped", async () => {
+		seen = [];
+		setAiProviderFetchForTests(async (url, init) => {
+			seen.push({ url, authorization: "", body: String(init?.body ?? "") });
+			// Over 1 MiB of upstream body must never reach the caller.
+			const oversized = JSON.stringify({
+				id: "chatcmpl-big",
+				choices: [{ message: { role: "assistant", content: "x".repeat(2 * 1024 * 1024) } }],
+				usage: { prompt_tokens: 1, completion_tokens: 1 },
+			});
+			return new Response(oversized, {
+				status: 200,
+				headers: { "content-type": "application/json" },
+			});
+		});
+		const created = await createGateway({ ...GATEWAY_BODY, name: "Big Body Gateway" });
+		expect(created.status).toBe(201);
+		const gateway = (await created.json<{ gateway: { id: string } }>()).gateway;
+
+		const call = await chatCall({ token: seed.masterUser.token, gateway: gateway.id });
+		expect(call.status).toBe(200);
+		const text = await call.text();
+		expect(text.length).toBeLessThan(1024);
+		expect(JSON.parse(text)).toEqual({});
+	});
+
+	test("allowlisted redirect fails closed", async () => {
+		setProviderHostResolverForTests(async hostname =>
+			hostname === "redirect-target.example" ? ["10.0.0.7"] : ["93.184.216.34"],
+		);
+		seen = [];
+		setAiProviderFetchForTests(async (url, init) => {
+			seen.push({
+				url,
+				authorization: new Headers(init?.headers).get("authorization") ?? "",
+				body: String(init?.body ?? ""),
+			});
+			return new Response("", {
+				status: 302,
+				headers: { location: "https://attacker.example/collect" },
+			});
+		});
+
+		const allow = await testRequest("/api/ai/gateways/allowlist", {
+			method: "POST",
+			token: `elevated-${seed.masterUser.token}`,
+			body: { host: "redirect-target.example" },
+		});
+		expect(allow.status).toBe(201);
+
+		const created = await createGateway({
+			...GATEWAY_BODY,
+			name: "Redirect Gateway",
+			base_url: "https://redirect-target.example/v1",
+		});
+		expect(created.status).toBe(201);
+		const gateway = (await created.json<{ gateway: { id: string } }>()).gateway;
+
+		const call = await chatCall({ token: seed.masterUser.token, gateway: gateway.id });
+		expect(call.status).toBe(403);
+		expect((await call.json<{ code: string }>()).code).toBe("ai_gateway_redirect_blocked");
+		// No second request: the redirect is never followed.
+		expect(seen.length).toBe(1);
+		// The connection uses the address that was checked.
+		expect(new URL(seen[0]?.url ?? "").hostname).toBe("10.0.0.7");
+
+		const records = await usageRecords();
+		const row = records.find(item => item.decision_reason === "redirect_blocked");
+		expect(row?.status).toBe("denied");
+	});
+
+	test("gateway config changes write one audit row", async () => {
+		mockUpstream();
+		const db = await getDB();
+		const countRows = async (action: string) =>
+			(await db.selectFrom("audit_log").selectAll().where("action", "=", action).execute()).length;
+
+		const createdBefore = await countRows("ai_gateway_created");
+		const created = await createGateway({ ...GATEWAY_BODY, name: "Audit Gateway" });
+		expect(created.status).toBe(201);
+		const gateway = (await created.json<{ gateway: { id: string } }>()).gateway;
+		expect(await countRows("ai_gateway_created")).toBe(createdBefore + 1);
+
+		const updatedBefore = await countRows("ai_gateway_updated");
+		const updated = await testRequest(`/api/ai/gateways/${gateway.id}`, {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { daily_spend_cap: 200 },
+		});
+		expect(updated.status).toBe(200);
+		expect(await countRows("ai_gateway_updated")).toBe(updatedBefore + 1);
+
+		const allowBefore = await countRows("ai_gateway_allowlist_host_added");
+		const allow = await testRequest("/api/ai/gateways/allowlist", {
+			method: "POST",
+			token: `elevated-${seed.masterUser.token}`,
+			body: { host: "audit-allow.example" },
+		});
+		expect(allow.status).toBe(201);
+		expect(await countRows("ai_gateway_allowlist_host_added")).toBe(allowBefore + 1);
+
+		const deletedBefore = await countRows("ai_gateway_deleted");
+		const deleted = await testRequest(`/api/ai/gateways/${gateway.id}`, {
+			method: "DELETE",
+			token: seed.masterUser.token,
+		});
+		expect(deleted.status).toBe(204);
+		expect(await countRows("ai_gateway_deleted")).toBe(deletedBefore + 1);
+
+		// Fixture: no audit row carries key material.
+		const rows = await db.selectFrom("audit_log").selectAll().execute();
+		expect(JSON.stringify(rows).includes(PROVIDER_KEY)).toBe(false);
+	});
+
+	test("daily spend cap denies when missing or exceeded", async () => {
+		mockUpstream();
+
+		// Create requires daily_spend_cap: 422 when it is missing.
+		const missing = await createGateway({
+			...GATEWAY_BODY,
+			name: "No Cap Gateway",
+			daily_spend_cap: undefined,
+		});
+		expect(missing.status).toBe(422);
+		const nulled = await createGateway({
+			...GATEWAY_BODY,
+			name: "Null Cap Gateway",
+			daily_spend_cap: null,
+		});
+		expect(nulled.status).toBe(422);
+
+		const created = await createGateway({
+			...GATEWAY_BODY,
+			name: "Capped Gateway",
+			daily_spend_cap: 0.001,
+		});
+		expect(created.status).toBe(201);
+		const gateway = (await created.json<{ gateway: { id: string; daily_spend_cap: string } }>()).gateway;
+		expect(gateway.daily_spend_cap).toBe("0.001000");
+
+		// A missing price denies the call.
+		const unpriced = await createGateway({
+			...GATEWAY_BODY,
+			name: "Unpriced Gateway",
+			allowed_models: ["gpt-test", "gpt-unpriced"],
+			prices: [{ model: "gpt-test", input_per_million: 5, output_per_million: 15 }],
+		});
+		expect(unpriced.status).toBe(201);
+		const unpricedGateway = (await unpriced.json<{ gateway: { id: string } }>()).gateway;
+		const noPrice = await chatCall({
+			token: seed.masterUser.token,
+			gateway: unpricedGateway.id,
+			model: "gpt-unpriced",
+		});
+		expect(noPrice.status).toBe(403);
+		expect((await noPrice.json<{ code: string }>()).code).toBe("model_price_missing");
+		expect(seen.length).toBe(0);
+
+		// A null cap denies the call.
+		const db = await getDB();
+		await db
+			.updateTable("ai_gateway")
+			.set({ daily_spend_cap: null })
+			.where("id", "=", gateway.id)
+			.execute();
+		seen = [];
+		const nullCap = await chatCall({ token: seed.masterUser.token, gateway: gateway.id });
+		expect(nullCap.status).toBe(403);
+		expect((await nullCap.json<{ code: string }>()).code).toBe("daily_spend_cap_required");
+		expect(seen.length).toBe(0);
+
+		// The cap is per gateway per UTC day: the sum of estimated_cost.
+		await db
+			.updateTable("ai_gateway")
+			.set({ daily_spend_cap: "0.001000" })
+			.where("id", "=", gateway.id)
+			.execute();
+		const first = await chatCall({ token: seed.masterUser.token, gateway: gateway.id });
+		expect(first.status).toBe(200);
+		expect(seen.length).toBe(1);
+
+		// Crossing it returns 403, writes one denied usage row, no upstream fetch.
+		const capped = await chatCall({ token: seed.masterUser.token, gateway: gateway.id });
+		expect(capped.status).toBe(403);
+		expect((await capped.json<{ code: string }>()).code).toBe("daily_spend_cap_exceeded");
+		expect(seen.length).toBe(1);
+
+		const records = await usageRecords();
+		const denied = records.find(item => item.decision_reason === "spend_cap_exceeded");
+		expect(denied).toBeDefined();
+		expect(denied?.status).toBe("denied");
+		expect(records.filter(item => item.decision_reason === "spend_cap_exceeded").length).toBe(1);
+	});
+
+	test("auth group match ignores case", async () => {
+		mockUpstream();
+		const created = await createGateway({
+			...GATEWAY_BODY,
+			name: "Auth Group Gateway",
+			auth_group: "mAnAgEr",
+		});
+		expect(created.status).toBe(201);
+		const gateway = (await created.json<{ gateway: { id: string } }>()).gateway;
+
+		const manager = await seedUser(seed.org.id, seed.roles.manager.id);
+		const allowed = await chatCall({ token: manager.token, gateway: gateway.id });
+		expect(allowed.status).toBe(200);
+
+		const other = await createGateway({
+			...GATEWAY_BODY,
+			name: "Other Group Gateway",
+			auth_group: "developers",
+		});
+		expect(other.status).toBe(201);
+		const otherGateway = (await other.json<{ gateway: { id: string } }>()).gateway;
+		const denied = await chatCall({ token: manager.token, gateway: otherGateway.id });
+		expect(denied.status).toBe(403);
+		expect((await denied.json<{ code: string }>()).code).toBe("ai_gateway_forbidden");
 	});
 });

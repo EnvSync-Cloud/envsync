@@ -812,6 +812,8 @@ export interface AiGateway extends BaseTable {
 	key_version_id: ColumnType<string>;
 	/** Non-secret display hint (last characters). Never the full key or the hash. */
 	key_hint: ColumnType<string | null>;
+	/** Hard spend ceiling per UTC day (sum of estimated_cost). A null cap denies every call. */
+	daily_spend_cap: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 	created_by: ColumnType<string>;
 }
 

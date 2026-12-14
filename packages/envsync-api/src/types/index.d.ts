@@ -224,6 +224,12 @@ type AgentVaultAuditActions =
 	| "machine_identity_read"
 	| "machine_identity_inject";
 
+type AiGatewayAuditActions =
+	| "ai_gateway_created"
+	| "ai_gateway_updated"
+	| "ai_gateway_deleted"
+	| "ai_gateway_allowlist_host_added";
+
 type KmsAuditActions =
 	| "kms_source_changed"
 	| "kms_credential_created"
@@ -261,4 +267,5 @@ type AuditActions =
 	| VaultPolicyAuditActions
 	| KmsAuditActions
 	| TokenVaultAuditActions
-	| AgentVaultAuditActions;
+	| AgentVaultAuditActions
+	| AiGatewayAuditActions;

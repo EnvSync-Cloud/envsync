@@ -284,3 +284,46 @@ export async function safeProviderFetch(
 	}
 	throw oauthRedirectFailed();
 }
+
+/**
+ * POST to a host an admin allowlisted with Atrium step-up (self-hosted models
+ * on private networks). Private and loopback addresses are permitted by that
+ * policy, but the connection still uses the address this lookup just returned,
+ * exactly like {@link safeProviderFetch}: a second lookup cannot move the
+ * socket. A 3xx is never followed here; the caller must fail closed on it.
+ */
+export async function pinnedProviderFetch(
+	fetchImpl: (url: string, init: ProviderFetchInit) => Promise<Response>,
+	rawUrl: string,
+	init: RequestInit,
+	field = "base URL",
+): Promise<Response> {
+	let url: URL;
+	try {
+		url = new URL(rawUrl);
+	} catch {
+		throw blocked(field);
+	}
+	if (url.protocol !== "https:") throw blocked(field);
+	if (url.username || url.password) throw blocked(field);
+	const hostname = url.hostname.replace(/^\[|\]$/g, "");
+	if (!hostname) throw blocked(field);
+	let address: string;
+	if (hostname.includes(":") || parseV4(hostname) !== null) {
+		address = hostname;
+	} else {
+		let addresses: string[] = [];
+		try {
+			addresses = await resolveHost(hostname);
+		} catch {
+			addresses = [];
+		}
+		// Fail closed when the allowlisted host cannot be resolved to a checked address.
+		if (addresses.length === 0) throw blocked(field);
+		const first = addresses[0];
+		if (!first) throw blocked(field);
+		address = first;
+	}
+	const vetted: VettedUrl = { url, address, hostname };
+	return fetchPinned(fetchImpl, vetted, init, field);
+}
