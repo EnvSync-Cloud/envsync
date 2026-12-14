@@ -45,6 +45,22 @@ oidc:
     - phone
     - offline_access
     - token_vault
+    - step_up
+    - mcp:access.read
+    - mcp:guide.read
+    - mcp:projects.read
+    - mcp:projects.write
+    - mcp:projects.delete
+    - mcp:environments.read
+    - mcp:environments.write
+    - mcp:environments.delete
+    - mcp:secrets.read
+    - mcp:variables.read
+    - mcp:changes.write
+    - mcp:changes.read
+    - mcp:members.read
+    - mcp:audit.read
+    - mcp:agents.read
 
 smtp:
   enabled: true
