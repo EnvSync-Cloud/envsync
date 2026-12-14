@@ -13,7 +13,7 @@ import {
 	updateEnvironment,
 	updateProject,
 } from "@/services/mcp/mcp-platform.service";
-import { isKnownScope, stepUpAuthorizeUrl, tokenHasMcpScope } from "@/services/mcp/mcp-scopes";
+import { isKnownScope, stepUpAuthorizeUrl, STEP_UP_SCOPE } from "@/services/mcp/mcp-scopes";
 import { stageMcpChange } from "@/services/mcp/mcp-stage.service";
 import {
 	getSecretRef,
@@ -107,7 +107,14 @@ const TOOL_META: Record<string, { scope: string; stepUp?: boolean; example?: unk
 };
 
 export type McpGrant = {
-	scopes: readonly string[];
+	/**
+	 * Public scopes from the token's `scope` claim. An empty list is the
+	 * opaque-agent path: the agent's approved tools run without scope checks.
+	 * `null` marks a claim that was present but unusable, for example a
+	 * non-string `scope`: every tool is denied and the claim is never read as
+	 * an empty list.
+	 */
+	scopes: readonly string[] | null;
 	elevatedUntil: Date | null;
 };
 
@@ -285,34 +292,40 @@ function usableScopes(scopes: readonly unknown[] | undefined): scopes is readonl
 }
 
 /**
- * Fail closed when a scope claim is unusable.
+ * Fail closed when the scope claim is unusable.
  * An empty claim is an opaque agent token, or an Atrium token with no scope
- * claim, and MCP tool scopes are not enforced. A non-string or unknown scope
- * denies every tool. A claim that includes an `mcp:` scope must include the
- * tool's scope.
+ * claim, and MCP tool scopes are not enforced. A claim that is present but
+ * unusable denies every tool and is never treated as an empty list. A
+ * non-empty claim must carry the tool's own scope: a list with no `mcp:`
+ * scope is denied on every tool.
  */
 function scopeDenied(name: string, grant: McpGrant | undefined): ToolResponse | null {
 	const required = TOOL_META[name]?.scope ?? "";
 	const scopes = grant?.scopes;
-	if (!scopes || scopes.length === 0) return null;
+	if (scopes === undefined) return null;
+	if (scopes === null) return insufficientScope(required);
+	if (scopes.length === 0) return null;
 	if (!usableScopes(scopes)) return insufficientScope(required);
-	if (!tokenHasMcpScope(scopes)) return null;
 	if (!isKnownScope(required) || !scopes.includes(required)) return insufficientScope(required);
 	return null;
 }
 
-/** Deletes and secret modify run only with a live elevation from the token. */
+/**
+ * Deletes and secret modify run only with a live elevation from the token.
+ * Step-up needs the `step_up` scope and a future `elevatedUntil` together:
+ * a future `elevatedUntil` alone is refused.
+ */
 function stepUpDenied(name: string, grant: McpGrant | undefined): ToolResponse | null {
 	const meta = TOOL_META[name];
 	if (!meta?.stepUp) return null;
+	const scopes = grant?.scopes;
+	const hasStepUp = scopes !== undefined && scopes !== null && scopes.includes(STEP_UP_SCOPE);
 	const elevated = grant?.elevatedUntil;
-	if (
+	const live =
 		elevated instanceof Date
 		&& Number.isFinite(elevated.getTime())
-		&& elevated.getTime() > Date.now()
-	) {
-		return null;
-	}
+		&& elevated.getTime() > Date.now();
+	if (hasStepUp && live) return null;
 	return {
 		status: 403,
 		body: {
@@ -333,6 +346,9 @@ export async function callMcpTool(
 		return { status: 403, body: { error: "Agent access was revoked", code: "AGENT_REVOKED" } };
 	}
 
+	const denied = scopeDenied(name, grant) ?? stepUpDenied(name, grant);
+	if (denied) return denied;
+
 	if (name === "check_access") {
 		const text = agent.approval_status === "approved" ? "authentication successful" : pendingCheckAccessText();
 		return {
@@ -344,9 +360,6 @@ export async function callMcpTool(
 	if (agent.approval_status !== "approved") {
 		return { status: 403, body: { error: "Approval required", code: "AGENT_NOT_APPROVED" } };
 	}
-
-	const denied = scopeDenied(name, grant) ?? stepUpDenied(name, grant);
-	if (denied) return denied;
 
 	if (name === "get_agent_guide") {
 		const page = readAgentGuide(MCP_TOOLS, `envsync://agent-guide/tools/${textArg(args, "name")}`);

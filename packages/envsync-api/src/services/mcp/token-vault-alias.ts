@@ -90,7 +90,7 @@ async function respondAtriumTokenVaultAlias(c: Context, atrium: VerifiedAtrium):
 	}
 
 	const method = body.method;
-	const hasScope = atrium.scopes.includes(TOKEN_VAULT_OAUTH_SCOPE);
+	const hasScope = atrium.scopes?.includes(TOKEN_VAULT_OAUTH_SCOPE) === true;
 	if ((method === "tools/list" || method === "tools/call") && !hasScope) {
 		return tokenVaultScopeDenied(c, "token_vault");
 	}
@@ -111,7 +111,7 @@ async function respondAtriumTokenVaultAlias(c: Context, atrium: VerifiedAtrium):
 			orgId: linkedOrgId,
 			directoryUserId: atrium.sub,
 			clientId: atrium.oauthClientId,
-			scopes: atrium.scopes,
+			scopes: atrium.scopes ?? [],
 		});
 	} else {
 		const userId = await activeMemberUserId(linkedOrgId, atrium.sub);

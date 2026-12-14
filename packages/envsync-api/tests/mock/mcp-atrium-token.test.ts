@@ -7,6 +7,7 @@ import { createMcpApp } from "@/app/mcp";
 import { resetAtriumManagementTokenForTests } from "@/helpers/atrium-management";
 import { AgentClientService } from "@/services/mcp/agent-client.service";
 import { MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
+import { MCP_OAUTH_SCOPES } from "@/services/mcp/mcp-scopes";
 import { OrgService } from "@/services/org.service";
 import { TOKEN_VAULT_TOOL_NAMES } from "@/services/token-vault.mcp";
 import {
@@ -2471,8 +2472,11 @@ describe.serial("mcp atrium access token", () => {
 				claims: { org_id: seed.org.id, scope: "openid profile" },
 				sub,
 			});
+			// Main tools are scope-guarded on every tool (DEV-165), so the token
+			// that probes them carries the main MCP scopes alongside token_vault.
+			const mainScopes = MCP_OAUTH_SCOPES.filter(scope => scope.startsWith("mcp:")).join(" ");
 			const withScope = await signAccessToken({
-				claims: { org_id: seed.org.id, scope: "openid profile token_vault" },
+				claims: { org_id: seed.org.id, scope: `openid profile token_vault ${mainScopes}` },
 				sub,
 			});
 

@@ -2,7 +2,8 @@ import { randomUUID } from "node:crypto";
 
 import { beforeAll, describe, expect, test } from "bun:test";
 
-import { callMcpTool } from "@/services/mcp/mcp-tool.service";
+import { callMcpTool, MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
+import { readScopes } from "@/services/mcp/atrium-access-token";
 import type { AgentRecord } from "@/services/mcp/agent-client.service";
 import { getDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
@@ -268,5 +269,100 @@ describe.serial("mcp platform tools", () => {
 		expect(row?.status).toBe("pending");
 		expect(row?.requested_by_user_id).toBe(seed.masterUser.id);
 		expect(row?.requested_by_user_id).not.toBe(older.id);
+	});
+
+	test("oidc scopes without mcp are insufficient", async () => {
+		const grant = { scopes: ["openid", "profile", "email"], elevatedUntil: null };
+		for (const name of MCP_TOOL_NAMES) {
+			const denied = await callMcpTool(ownedAgent(), name, {}, grant);
+			expect(denied.status).toBe(403);
+			expect((denied.body as { code?: string }).code).toBe("insufficient_scope");
+		}
+	});
+
+	test("non-string scope claim is denied", async () => {
+		expect(readScopes({ scope: 42 })).toBeNull();
+		expect(readScopes({ scope: ["mcp:projects.read"] })).toBeNull();
+		for (const name of ["check_access", "list_projects", "modify_secret"]) {
+			const denied = await callMcpTool(ownedAgent(), name, {}, {
+				scopes: readScopes({ scope: 42 }),
+				elevatedUntil: null,
+			});
+			expect(denied.status).toBe(403);
+			expect((denied.body as { code?: string }).code).toBe("insufficient_scope");
+		}
+	});
+
+	test("opaque agent with empty scopes still runs approved tools", async () => {
+		const grant = { scopes: [], elevatedUntil: null };
+		expect(readScopes({})).toEqual([]);
+		const checked = await callMcpTool(agent(), "check_access", {}, grant);
+		expect(checked.status).toBe(200);
+		const projects = await callMcpTool(agent(), "list_projects", {}, grant);
+		expect(projects.status).toBe(200);
+		const created = await callMcpTool(agent(), "create_project", { name: "Opaque" }, grant);
+		expect(created.status).toBe(200);
+	});
+
+	test("elevatedUntil without step_up scope is refused", async () => {
+		const denied = await callMcpTool(ownedAgent(), "delete_environment", { env_type_id: "env" }, {
+			scopes: ["mcp:environments.delete"],
+			elevatedUntil: new Date(Date.now() + 60_000),
+		});
+		expect(denied.status).toBe(403);
+		expect((denied.body as { code?: string }).code).toBe("STEP_UP_REQUIRED");
+	});
+
+	test("missing atrium sub is 403", async () => {
+		const orphan = {
+			...agent(),
+			atrium: { oauthClientId: "orphan-client", oauthClientName: "Orphan" },
+		} as unknown as AgentRecord;
+		const opened = await callMcpTool(orphan, "modify_secret", {
+			app_id: "app",
+			env_type_id: "env",
+			changes: [{ kind: "variable", op: "create", key: "APP_URL", value: "https://example.test/orphan" }],
+		}, {
+			scopes: ["mcp:changes.write", "step_up"],
+			elevatedUntil: new Date(Date.now() + 60_000),
+		});
+		expect(opened.status).toBe(403);
+		expect((opened.body as { code?: string }).code).toBe("MCP_OWNER_REQUIRED");
+
+		const app = await callMcpTool(agent(), "create_project", { name: "OrphanRead" });
+		const project = payload(app.body);
+		const env = await callMcpTool(agent(), "create_environment", { app_id: project.id, name: "dev" });
+		const environment = payload(env.body);
+		const read = await callMcpTool(orphan, "list_secrets", {
+			app_id: project.id,
+			env_type_id: environment.id,
+		}, { scopes: ["mcp:secrets.read"], elevatedUntil: null });
+		expect(read.status).toBe(403);
+		expect((read.body as { code?: string }).code).toBe("MCP_OWNER_REQUIRED");
+	});
+
+	test("the change-request message omits the client name", async () => {
+		const created = await callMcpTool(ownedAgent(), "create_project", { name: "Messaged" });
+		const project = payload(created.body);
+		const env = await callMcpTool(ownedAgent(), "create_environment", { app_id: project.id, name: "dev" });
+		const environment = payload(env.body);
+		const opened = await callMcpTool(ownedAgent(), "modify_secret", {
+			app_id: project.id,
+			env_type_id: environment.id,
+			changes: [{ kind: "variable", op: "create", key: "APP_URL", value: "https://example.test/messaged" }],
+		}, {
+			scopes: ["mcp:changes.write", "step_up"],
+			elevatedUntil: new Date(Date.now() + 60_000),
+		});
+		expect(opened.status).toBe(200);
+		const change = payload(opened.body);
+		const db = await getDB();
+		const row = await db
+			.selectFrom("change_request")
+			.select("message")
+			.where("id", "=", String(change.change_request_id))
+			.executeTakeFirst();
+		expect(String(row?.message)).not.toContain("Owned Agent");
+		expect(String(row?.message)).toContain("Approve it on the dashboard");
 	});
 });

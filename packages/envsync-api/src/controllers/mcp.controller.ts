@@ -87,7 +87,7 @@ function mainToolsFor(scopes: readonly string[]) {
 	return MCP_TOOLS.filter(tool => "scope" in tool && scopes.includes(String(tool.scope)));
 }
 
-function grantFor(scopes: readonly string[], token: string): McpGrant {
+function grantFor(scopes: readonly string[] | null, token: string): McpGrant {
 	return { scopes, elevatedUntil: elevatedUntilFrom(token) };
 }
 
@@ -111,7 +111,7 @@ async function callTokenVaultTool(
 	if (agent.approval_status !== "approved") {
 		return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
 	}
-	if (!atrium || !atrium.scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) {
+	if (!atrium || !atrium.scopes?.includes(TOKEN_VAULT_OAUTH_SCOPE)) {
 		return tokenVaultScopeDenied(c, "mcp");
 	}
 	const caller = await tokenVaultCallerForAtriumMember({
@@ -327,7 +327,7 @@ export class McpController {
 			return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
 		}
 		if (body.method === "tools/list") {
-			const tools = await toolsFor(agent.org_id, atrium?.ok ? atrium.scopes : []);
+			const tools = await toolsFor(agent.org_id, atrium?.ok ? atrium.scopes ?? [] : []);
 			return c.json(jsonRpcResult(id, { tools }));
 		}
 		return c.json(jsonRpcMethodNotFound(id));

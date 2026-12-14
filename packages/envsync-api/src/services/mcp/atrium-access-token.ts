@@ -80,8 +80,10 @@ export type AtriumMcpAccessToken =
 			 * Public scopes from the `scope` claim. Atrium sends one space-separated
 			 * string. A missing claim is an empty list and still verifies.
 			 * `token_vault` is present only when that optional consent was granted.
+			 * A claim that is present but not a usable string is `null`: it verifies
+			 * but is never read as an empty list.
 			 */
-			scopes: string[];
+			scopes: string[] | null;
 	  }
 	| { ok: false };
 
@@ -296,10 +298,14 @@ function readOAuthClientName(payload: JWTPayload): string | null {
 
 const SCOPE_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
 
-/** Space-separated public scopes. Non-strings and unknown shapes contribute nothing. */
-function readScopes(payload: JWTPayload): string[] {
+/** Space-separated public scopes. A claim that is present but not a usable
+ * string is `null`: it denies every tool and is never read as an empty list.
+ * A missing claim is the empty list. Unknown shapes inside a string claim
+ * contribute nothing. */
+export function readScopes(payload: JWTPayload): string[] | null {
 	const value = (payload as Record<string, unknown>).scope;
-	if (typeof value !== "string") return [];
+	if (value === undefined || value === null) return [];
+	if (typeof value !== "string") return null;
 	const out: string[] = [];
 	const seen = new Set<string>();
 	for (const part of value.split(/[ \t]+/)) {

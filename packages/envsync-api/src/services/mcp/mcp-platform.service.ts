@@ -55,19 +55,23 @@ async function namesFor(orgId: string, appId: string, envTypeId: string) {
 
 export type LinkedMember = { ok: true; userId: string } | { ok: false; status: 403; error: string; code: string };
 
+const OWNER_REQUIRED: LinkedMember = {
+	ok: false,
+	status: 403,
+	error: "This call has no explicit owner",
+	code: "MCP_OWNER_REQUIRED",
+};
+
 /**
  * The member a call is tied to. There is no fallback to another org user:
- * a call that cannot be tied to a member is refused.
+ * a call that cannot be tied to a member is refused. A defined Atrium session
+ * with no `sub` has no member and is refused here: the missing claim is never
+ * read as a name.
  */
 export async function linkedMember(agent: AgentRecord): Promise<LinkedMember> {
-	const sub = agent.atrium?.sub.trim() ?? "";
+	const sub = (agent.atrium?.sub ?? "").trim();
 	if (!sub) {
-		return {
-			ok: false,
-			status: 403,
-			error: "This call is not tied to an organization member",
-			code: "MCP_MEMBER_REQUIRED",
-		};
+		return OWNER_REQUIRED;
 	}
 	const db = await DB.getInstance();
 	const user = await db
@@ -132,13 +136,6 @@ async function currentKeys(kind: ChangeKind, orgId: string, appId: string, envTy
 	return rows.map(row => row.key);
 }
 
-const OWNER_REQUIRED: LinkedMember = {
-	ok: false,
-	status: 403,
-	error: "This call has no explicit owner",
-	code: "MCP_OWNER_REQUIRED",
-};
-
 /**
  * The member a write may attribute. An explicit owner is an active member
  * bound to the token subject. A registered agent client is a service identity,
@@ -196,7 +193,9 @@ export async function readProductEntries(
 			entries.push(entryView(kind, itemKey, ciphertext, names.appName, names.envName, plaintext));
 		} catch (error) {
 			if (isVaultMissing(error)) continue;
-			if (key) throw error;
+			// A vault error is returned to the caller. A list never swallows it
+			// into a shorter list that hides the failure.
+			throw error;
 		}
 	}
 	return { missingProject: false as const, entries };
@@ -303,7 +302,7 @@ export async function openModifyRequest(
 			target_env_type_id: envTypeId,
 			status: "pending",
 			title: "Agent change request",
-			message: `Opened by ${author.clientName}. Approve it on the dashboard.`,
+			message: "Opened by an agent client. Approve it on the dashboard.",
 			requested_by_user_id: userId,
 			reviewed_by_user_id: null,
 			reviewed_at: null,
