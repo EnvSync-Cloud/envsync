@@ -12,6 +12,7 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { mock } from "bun:test";
+import { assertLocalMockDatabaseHost } from "./mock-database-host";
 import { resolveMockDatabaseName } from "./mock-database-name";
 
 const isE2E = process.env.TEST_MODE === "e2e";
@@ -68,7 +69,8 @@ async function waitForPort(host: string, port: number, attempts = 30) {
 }
 
 async function ensureMockPostgres() {
-	const host = process.env.DATABASE_HOST ?? "localhost";
+	const host = (process.env.DATABASE_HOST ?? "localhost").trim();
+	assertLocalMockDatabaseHost(host);
 	const port = Number(process.env.DATABASE_PORT ?? "5432");
 	if (!(await canConnect(host, port))) {
 		const dockerInfo = spawnSync("docker", ["info"], {
