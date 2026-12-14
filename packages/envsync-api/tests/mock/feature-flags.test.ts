@@ -285,6 +285,31 @@ describe("fail safe (FLG-AC-5)", () => {
 		expect(flags["experiment.onboarding-copy"]).toEqual({ enabled: false, variant: null, defaulted: true });
 	});
 
+	test("degraded admin list shows flags disabled", async () => {
+		let calls = 0;
+		const flaky: FlagsmithClient = {
+			listFlags: async () => {
+				calls += 1;
+				if (calls === 1) {
+					return CATALOGUE;
+				}
+				throw new FlagCatalogueUnavailableError("Flagsmith is unreachable.");
+			},
+		};
+		const service = new FeatureFlagsService(flaky);
+		await service.listFlagDefinitions();
+
+		// Past the cache TTL the fetch fails: the known flags stay listed, all off.
+		service.expireCatalogueForTests();
+		const { flags, degraded } = await service.listFlagDefinitions();
+
+		expect(degraded).toBe(true);
+		expect(flags.map(flag => flag.key).sort()).toEqual(CATALOGUE.map(flag => flag.key).sort());
+		for (const flag of flags) {
+			expect(flag.enabled).toBe(false);
+		}
+	});
+
 	test("the real HTTP client fails safe against an unreachable address", async () => {
 		const client = new HttpFlagsmithClient(new StaticServerKeyProvider(SERVER_KEY), "http://127.0.0.1:9", 500);
 		const service = new FeatureFlagsService(client);
