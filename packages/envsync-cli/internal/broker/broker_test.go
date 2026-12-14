@@ -5,6 +5,7 @@ import (
 	"crypto/tls"
 	"crypto/x509"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"net"
@@ -12,9 +13,12 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"path/filepath"
+	"strconv"
 	"strings"
 	"sync"
 	"testing"
+	"time"
 )
 
 type countingInjector struct {
@@ -214,7 +218,9 @@ func TestListenRejectsNonLoopbackBind(t *testing.T) {
 	}
 }
 
-// AC3: only https login URLs may be opened, and only once per URL.
+// AC3: only https login URLs may be opened, and only once per URL. On darwin
+// the launcher is an absolute path, and a failed open is returned and retried
+// rather than marked opened.
 func TestLoginOpenerOpensOnlyHTTPSOnce(t *testing.T) {
 	var opened []string
 	opener := &loginOpener{
@@ -224,13 +230,131 @@ func TestLoginOpenerOpensOnlyHTTPSOnce(t *testing.T) {
 			return nil
 		},
 	}
-	opener.Open("http://accounts.example.com/login")
-	opener.Open("javascript:alert(1)")
-	opener.Open("https://")
-	opener.Open("https://accounts.example.com/login")
-	opener.Open("https://accounts.example.com/login")
+	_ = opener.Open("http://accounts.example.com/login")
+	_ = opener.Open("javascript:alert(1)")
+	_ = opener.Open("https://")
+	_ = opener.Open("https://accounts.example.com/login")
+	_ = opener.Open("https://accounts.example.com/login")
 	if len(opened) != 1 || opened[0] != "https://accounts.example.com/login" {
 		t.Fatalf("opened = %v, want exactly one https open", opened)
+	}
+
+	// A failed open is returned and is not marked opened, so every following
+	// poll retries it instead of treating it as done.
+	attempts := 0
+	failed := &loginOpener{
+		opened: map[string]bool{},
+		open: func(string) error {
+			attempts++
+			return errors.New("launch failed")
+		},
+	}
+	for i := 0; i < 3; i++ {
+		if err := failed.Open("https://accounts.example.com/login"); err == nil {
+			t.Fatal("a failed open must be returned")
+		}
+	}
+	if attempts != 3 {
+		t.Fatalf("failed open attempts = %d, want 3 (retried every poll)", attempts)
+	}
+	if failed.opened["https://accounts.example.com/login"] {
+		t.Fatal("a failed open must not be marked opened")
+	}
+
+	// The darwin launcher runs from an absolute path, never a PATH lookup.
+	cmd := openBrowserCommand("https://accounts.example.com/login")
+	if cmd.Path != darwinOpenBin || !filepath.IsAbs(cmd.Path) {
+		t.Fatalf("open path = %q, want the absolute %q", cmd.Path, darwinOpenBin)
+	}
+	if len(cmd.Args) != 2 || cmd.Args[0] != darwinOpenBin || cmd.Args[1] != "https://accounts.example.com/login" {
+		t.Fatalf("open args = %q, want %q followed by the link", cmd.Args, darwinOpenBin)
+	}
+}
+
+// AC2: an https URL with userinfo, or a loopback, link-local or metadata
+// host, must never be opened.
+func TestLoginOpenerRejectsUnsafeHTTPS(t *testing.T) {
+	var opened []string
+	opener := &loginOpener{
+		opened: map[string]bool{},
+		open: func(link string) error {
+			opened = append(opened, link)
+			return nil
+		},
+	}
+	unsafe := []string{
+		"https://user:pass@accounts.example.com/login",
+		"https://alice@accounts.example.com/login",
+		"https://127.0.0.1/login",
+		"https://[::1]/login",
+		"https://localhost:8443/login",
+		"https://app.localhost/login",
+		"https://169.254.169.254/latest/meta-data/",
+		"https://[fe80::1]/login",
+		"https://metadata.google.internal/computeMetadata/v1/",
+		"https://instance-data/latest/meta-data/",
+		"https://100.100.100.200/latest/meta-data/",
+		"https://[fd00:ec2::254]/latest/meta-data/",
+	}
+	for _, link := range unsafe {
+		if isHTTPSLoginURL(link) {
+			t.Errorf("isHTTPSLoginURL(%q) = true, want false", link)
+		}
+		if err := opener.Open(link); err == nil {
+			t.Errorf("Open(%q) was accepted, want a refusal", link)
+		}
+	}
+	if len(opened) != 0 {
+		t.Fatalf("opened %v, want nothing", opened)
+	}
+	if !isHTTPSLoginURL("https://accounts.example.com/login") {
+		t.Fatal("a real https provider link was refused")
+	}
+}
+
+// AC1: the login log line carries the host only — never the link, its query
+// string or the OAuth state.
+func TestLoginLogHasHostOnly(t *testing.T) {
+	const state = "oauth-state-7f3d"
+	link := "https://accounts.example.com/o/oauth2/auth?client_id=app&state=" + state + "&redirect_uri=https%3A%2F%2Fapp.example.com%2Fcb"
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/start") {
+			_, _ = w.Write([]byte(`{"authorize_url":` + strconv.Quote(link) + `}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"integrations":[{"id":"int-1","name":"GitHub","status":"pending_auth"}]}`))
+	}))
+	defer api.Close()
+
+	var opened []string
+	var stderr strings.Builder
+	s := Session{
+		Access:  "research-tooling",
+		BaseURL: api.URL,
+		Token:   "session-token",
+		Stderr:  &stderr,
+		openLink: func(link string) error {
+			opened = append(opened, link)
+			return nil
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 300*time.Millisecond)
+	defer cancel()
+	client := &Client{BaseURL: api.URL, Token: "session-token"}
+	if err := s.waitForOAuth(ctx, client); err == nil {
+		t.Fatal("the wait must end on the context deadline")
+	}
+	if len(opened) == 0 {
+		t.Fatal("the login page was never opened")
+	}
+	out := stderr.String()
+	if !strings.Contains(out, "accounts.example.com") {
+		t.Fatalf("log line dropped the host: %q", out)
+	}
+	for _, leaked := range []string{"https://", "://", "?", "state", state, "client_id", "redirect_uri", "/o/oauth2"} {
+		if strings.Contains(out, leaked) {
+			t.Fatalf("log line leaked %q: %q", leaked, out)
+		}
 	}
 }
 
@@ -244,11 +368,31 @@ func (echoQueryInjector) Inject(_ context.Context, host, path string, query map[
 	}
 	next["api_key"] = "injected-secret"
 	return InjectResult{
-		Matched:     true,
-		MITM:        true,
-		Integration: "Pinger",
-		Headers:     map[string]string{"X-Token": "hdr-secret"},
-		Query:       next,
+		Matched:           true,
+		MITM:              true,
+		Integration:       "Pinger",
+		Headers:           map[string]string{"X-Token": "hdr-secret"},
+		Query:             next,
+		InjectedQueryKeys: []string{"api_key"},
+	}, nil
+}
+
+// equalValueInjector injects a query key whose value equals the request's own
+// value for that key — the case where an echo diff would drop the injected key.
+type equalValueInjector struct{}
+
+func (equalValueInjector) Inject(_ context.Context, host, path string, query map[string]string) (InjectResult, error) {
+	next := map[string]string{}
+	for name, value := range query {
+		next[name] = value
+	}
+	next["api_key"] = query["api_key"]
+	return InjectResult{
+		Matched:           true,
+		MITM:              true,
+		Integration:       "Pinger",
+		Query:             next,
+		InjectedQueryKeys: []string{"api_key"},
 	}, nil
 }
 
@@ -259,12 +403,13 @@ func (f roundTripFunc) RoundTrip(req *http.Request) (*http.Response, error) {
 }
 
 // AC5: two requests with different queries must not leak each other's query
-// through the cached inject result.
+// through the cached inject result, and an injected key whose value equals the
+// request's own value is still cached — it is the API's key, not the caller's.
 func TestCachedInjectDoesNotReplayPreviousQuery(t *testing.T) {
 	var mu sync.Mutex
 	var queries []url.Values
 	proxy := &Proxy{
-		Injector: echoQueryInjector{},
+		Injector: equalValueInjector{},
 		Creds:    NewHostCredManager(NewMemoryStore()),
 		Transport: roundTripFunc(func(req *http.Request) (*http.Response, error) {
 			mu.Lock()
@@ -280,7 +425,9 @@ func TestCachedInjectDoesNotReplayPreviousQuery(t *testing.T) {
 	server := httptest.NewServer(proxy)
 	defer server.Close()
 
-	for _, target := range []string{"/data?first=1", "/data?second=2"} {
+	// The first request carries the injected key itself, with the same value
+	// the API hands back for it.
+	for _, target := range []string{"/data?first=1&api_key=echo-me", "/data?second=2"} {
 		res, err := http.Get(server.URL + target)
 		if err != nil {
 			t.Fatal(err)
@@ -293,7 +440,7 @@ func TestCachedInjectDoesNotReplayPreviousQuery(t *testing.T) {
 	if len(queries) != 2 {
 		t.Fatalf("upstream saw %d requests, want 2", len(queries))
 	}
-	if queries[0].Get("first") != "1" || queries[0].Get("api_key") != "injected-secret" {
+	if queries[0].Get("first") != "1" || queries[0].Get("api_key") != "echo-me" {
 		t.Fatalf("first upstream query = %v", queries[0])
 	}
 	if queries[1].Get("second") != "2" {
@@ -302,8 +449,8 @@ func TestCachedInjectDoesNotReplayPreviousQuery(t *testing.T) {
 	if queries[1].Get("first") != "" {
 		t.Fatalf("cached inject replayed the first query: %v", queries[1])
 	}
-	if queries[1].Get("api_key") != "injected-secret" {
-		t.Fatalf("cached inject dropped the injected key: %v", queries[1])
+	if queries[1].Get("api_key") != "echo-me" {
+		t.Fatalf("cached inject dropped the injected key it shares with the request value: %v", queries[1])
 	}
 }
 

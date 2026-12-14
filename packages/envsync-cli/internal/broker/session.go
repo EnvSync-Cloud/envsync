@@ -2,8 +2,10 @@ package broker
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/url"
 	"os"
 	"os/exec"
@@ -20,28 +22,104 @@ type Session struct {
 	Token     string
 	Stdout    io.Writer
 	Stderr    io.Writer
+	// openLink opens a provider login page in the browser. Tests replace it;
+	// nil means the platform launcher.
+	openLink func(string) error
+}
+
+// darwinOpenBin is the macOS launcher as an absolute path, so a poisoned PATH
+// cannot substitute another program for open(1).
+const darwinOpenBin = "/usr/bin/open"
+
+// errUnsafeLoginLink is returned for any login link that must not be opened.
+// It never carries the link itself: the caller logs the host only.
+var errUnsafeLoginLink = errors.New("provider login link is not a safe https URL")
+
+// unsafeLoginHosts are hostnames a provider login link must never target:
+// loopback names and the cloud instance-metadata services.
+var unsafeLoginHosts = map[string]bool{
+	"instance-data":            true,
+	"metadata":                 true,
+	"metadata.google.internal": true,
+	"metadata.goog":            true,
+	"100.100.100.200":          true,
+	"fd00:ec2::254":            true,
+}
+
+// isUnsafeLoginHost reports whether a host is loopback, link-local or a cloud
+// metadata endpoint — the SSRF target set a login link must never open.
+func isUnsafeLoginHost(host string) bool {
+	host = strings.ToLower(strings.TrimSuffix(strings.TrimSpace(host), "."))
+	if host == "" {
+		return true
+	}
+	if host == "localhost" || strings.HasSuffix(host, ".localhost") || unsafeLoginHosts[host] {
+		return true
+	}
+	ip := net.ParseIP(strings.Trim(host, "[]"))
+	if ip == nil {
+		return false
+	}
+	return ip.IsLoopback() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified()
 }
 
 // isHTTPSLoginURL reports whether a provider login link may be opened in a
-// browser. Only real https URLs qualify; javascript: and plain http never do.
+// browser. Only real https URLs qualify: no javascript:, no plain http, no
+// userinfo, and no loopback, link-local or metadata host.
 func isHTTPSLoginURL(link string) bool {
 	parsed, err := url.Parse(link)
-	return err == nil && parsed.Scheme == "https" && parsed.Host != ""
+	if err != nil || parsed.Scheme != "https" || parsed.Host == "" {
+		return false
+	}
+	if parsed.User != nil {
+		return false
+	}
+	return !isUnsafeLoginHost(parsed.Hostname())
+}
+
+// loginHost is the only part of a login link that may reach a log line: the
+// full link carries the query string and the OAuth state.
+func loginHost(link string) string {
+	parsed, err := url.Parse(link)
+	if err != nil {
+		return ""
+	}
+	return parsed.Hostname()
+}
+
+// openBrowserCommand builds the launcher for a login link on darwin. The
+// binary is an absolute path, never a PATH lookup.
+func openBrowserCommand(link string) *exec.Cmd {
+	return exec.Command(darwinOpenBin, link)
+}
+
+func openLoginLink(link string) error {
+	if runtime.GOOS != "darwin" {
+		return nil
+	}
+	return openBrowserCommand(link).Start()
 }
 
 // loginOpener opens each provider login page at most once. The polling loop
 // asks for the same pending link every 2s; the browser must not follow along.
+// A failed open is not marked opened, so the next poll retries it.
 type loginOpener struct {
 	opened map[string]bool
 	open   func(string) error
 }
 
-func (o *loginOpener) Open(link string) {
-	if !isHTTPSLoginURL(link) || o.opened[link] {
-		return
+func (o *loginOpener) Open(link string) error {
+	if !isHTTPSLoginURL(link) {
+		return errUnsafeLoginLink
+	}
+	if o.opened[link] {
+		return nil
+	}
+	if err := o.open(link); err != nil {
+		return err
 	}
 	o.opened[link] = true
-	_ = o.open(link)
+	return nil
 }
 
 func (s Session) errf(format string, args ...any) {
@@ -126,14 +204,13 @@ func (a accessInjector) Inject(ctx context.Context, host, path string, query map
 
 func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
 	deadline := time.Now().Add(2 * time.Minute)
+	open := s.openLink
+	if open == nil {
+		open = openLoginLink
+	}
 	opener := &loginOpener{
 		opened: map[string]bool{},
-		open: func(link string) error {
-			if runtime.GOOS != "darwin" {
-				return nil
-			}
-			return exec.Command("open", link).Start()
-		},
+		open:   open,
 	}
 	for {
 		tree, err := client.Tree(ctx, s.Access)
@@ -154,8 +231,13 @@ func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
 		if err != nil {
 			return err
 		}
-		s.errf("provider login required: %s", link)
-		opener.Open(link)
+		// Only the host may be logged: the link carries the query string and
+		// the OAuth state.
+		host := loginHost(link)
+		s.errf("provider login required: %s", host)
+		if err := opener.Open(link); err != nil {
+			s.errf("could not open the provider login page for %s: %v", host, err)
+		}
 		if time.Now().After(deadline) {
 			return fmt.Errorf("provider login was not completed")
 		}
