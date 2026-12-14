@@ -12,6 +12,8 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { mock } from "bun:test";
+import { assertLocalMockDatabaseHost } from "./mock-database-host";
+import { resolveMockDatabaseName } from "./mock-database-name";
 
 const isE2E = process.env.TEST_MODE === "e2e";
 
@@ -66,26 +68,9 @@ async function waitForPort(host: string, port: number, attempts = 30) {
 	throw new Error(`Postgres did not become reachable at ${host}:${port}`);
 }
 
-function resolveMockDatabaseName(): string {
-	const configured = process.env.DATABASE_NAME?.trim();
-	if (configured) return configured;
-	const databaseUrl = process.env.DATABASE_URL?.trim();
-	if (!databaseUrl) return "envsync_test";
-	let parsed: URL;
-	try {
-		parsed = new URL(databaseUrl);
-	} catch {
-		throw new Error("Mock tests refuse to ignore a DATABASE_URL that is not a valid URL");
-	}
-	const name = decodeURIComponent(parsed.pathname.replace(/^\//, ""));
-	if (!name) {
-		throw new Error("Mock tests refuse to ignore a DATABASE_URL with no database name");
-	}
-	return name;
-}
-
 async function ensureMockPostgres() {
-	const host = process.env.DATABASE_HOST ?? "localhost";
+	const host = (process.env.DATABASE_HOST ?? "localhost").trim();
+	assertLocalMockDatabaseHost(host);
 	const port = Number(process.env.DATABASE_PORT ?? "5432");
 	if (!(await canConnect(host, port))) {
 		const dockerInfo = spawnSync("docker", ["info"], {
