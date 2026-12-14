@@ -274,11 +274,18 @@ test("gitlab sync redacts the token", async () => {
 });
 
 test("provider failure redacts credentials", async () => {
+	const githubFetch = stubFetch(() => json({ message: "Bad credentials" }, 401));
 	const githubFailure = await captureFailure(
 		context("github", { token: GITHUB_TOKEN }, { target: "envsync-cloud/envsync" }),
 	);
 	expect(githubFailure.code).toBe("ENTERPRISE_PROVIDER_SYNC_FAILED");
+	expect(githubFailure.message).toBe("Provider request failed: Bad credentials");
 	expectNoSecrets(`${githubFailure.message} ${String(githubFailure)}`);
+	expect(githubFetch).toHaveBeenCalled();
+	const githubUrl = String(githubFetch.mock.calls[0]?.[0]);
+	expect(githubUrl).toContain("https://api.github.com/");
+	expect(githubUrl).not.toContain(GITHUB_TOKEN);
+	githubFetch.mockRestore();
 
 	const serviceAccount = await serviceAccountJson();
 	const credentials = JSON.parse(serviceAccount) as { private_key: string };
