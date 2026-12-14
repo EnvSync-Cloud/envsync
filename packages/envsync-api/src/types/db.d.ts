@@ -569,6 +569,19 @@ export interface TokenVaultUserCredential {
 	updated_at: ColumnType<Date>;
 }
 
+/** Server-side OAuth transaction for an access tree: single use, bound to user and tree, expiring. */
+export interface AccessTreeOAuthState {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	access_id: ColumnType<string>;
+	integration_id: ColumnType<string>;
+	user_id: ColumnType<string>;
+	code_verifier: ColumnType<string>;
+	created_at: ColumnType<Date, Date | undefined, Date>;
+	expires_at: ColumnType<Date>;
+	consumed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+
 export interface TokenVaultReference extends BaseTable {
 	org_id: ColumnType<string>;
 	kind: ColumnType<"standing" | "session" | "llm_request">;
@@ -736,6 +749,7 @@ export interface BaseDatabase {
 	token_vault_access: TokenVaultAccess;
 	token_vault_integration: TokenVaultIntegration;
 	token_vault_user_credential: TokenVaultUserCredential;
+	access_tree_oauth_state: AccessTreeOAuthState;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;

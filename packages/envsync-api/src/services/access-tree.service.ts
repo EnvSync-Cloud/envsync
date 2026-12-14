@@ -1,19 +1,34 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomBytes, randomUUID } from "node:crypto";
 
+import { assertSafeProviderUrl, safeProviderFetch } from "@/helpers/provider-url";
 import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
 import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
 import { TOKEN_VAULT_SCOPE_ID } from "@/services/token-vault.contract";
 import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
-import type { TokenVaultIntegration, TokenVaultIntegrationKind } from "@/types/db";
+import type { AccessTreeOAuthState, TokenVaultIntegration, TokenVaultIntegrationKind } from "@/types/db";
 import type { Selectable } from "kysely";
 import { config } from "@/utils/env";
 
 const ENTRY_TYPE = "integration";
 const STEP_UP_URL_SCOPE = "step_up";
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
 
 type IntegrationRow = Selectable<TokenVaultIntegration>;
+type OAuthStateRow = Selectable<AccessTreeOAuthState>;
+
+/** Step-up with the pending OAuth transaction so the caller can resume it after re-login. */
+export class StepUpRequiredError extends ForbiddenError {
+	readonly state: string;
+	readonly integrationId: string;
+
+	constructor(state: string, integrationId: string) {
+		super("Step-up authentication is required.", "STEP_UP_REQUIRED");
+		this.state = state;
+		this.integrationId = integrationId;
+	}
+}
 
 type StoredSecret = {
 	secret?: string;
@@ -59,8 +74,68 @@ export function stepUpAuthorizeUrl() {
 
 function assertElevated(caller: TokenVaultCaller, required: boolean) {
 	if (!required) return;
-	if (caller.elevatedUntil && caller.elevatedUntil.getTime() > Date.now()) return;
+	if (isElevated(caller)) return;
 	throw new ForbiddenError("Step-up authentication is required.", "STEP_UP_REQUIRED");
+}
+
+function isElevated(caller: TokenVaultCaller) {
+	return Boolean(caller.elevatedUntil && caller.elevatedUntil.getTime() > Date.now());
+}
+
+/**
+ * Inject and env read hand out integration secrets, so they need a
+ * manager-level role. `configure_token_vault` is the manager-level grant
+ * (org admins and the Manager role); viewers and developers do not have it.
+ */
+async function assertManagerRole(caller: TokenVaultCaller) {
+	const allowed = await TokenVaultService.userHasPermission(
+		caller.userId,
+		caller.orgId,
+		"configure_token_vault",
+	);
+	if (!allowed) {
+		throw new ForbiddenError(
+			"Reading integration secrets requires a manager-level role.",
+			"ACCESS_MANAGER_ROLE_REQUIRED",
+		);
+	}
+}
+
+function pkceChallenge(verifier: string) {
+	return createHash("sha256").update(verifier).digest("base64url");
+}
+
+/**
+ * Every access-tree route runs the principal check and, for device-bound
+ * sessions, the device approval check. A device key without its client id is
+ * not a verifiable binding and is refused; a CLI session must show an approved,
+ * unrevoked device row (client id and device key thumbprint both present).
+ */
+async function assertAccessPrincipal(caller: TokenVaultCaller) {
+	await assertDeviceApproved(caller);
+	await TokenVaultService.assertPrincipal(caller);
+}
+
+async function assertDeviceApproved(caller: TokenVaultCaller) {
+	const cliClient = config.ATRIUM_CLI_CLIENT_ID;
+	const deviceBound = Boolean(caller.deviceJkt) || caller.clientId === cliClient;
+	if (!deviceBound) return;
+	if (!caller.clientId || !caller.directoryUserId || !caller.deviceJkt) {
+		throw new ForbiddenError("This call requires an approved device.", "ACCESS_DEVICE_REQUIRED");
+	}
+	if (caller.clientId !== cliClient) return;
+	const db = await DB.getInstance();
+	const row = await db
+		.selectFrom("session_devices")
+		.select(["approval_status"])
+		.where("directory_user_id", "=", caller.directoryUserId)
+		.where("jkt", "=", caller.deviceJkt)
+		.where("client_id", "=", cliClient)
+		.where("revoked_at", "is", null)
+		.executeTakeFirst();
+	if (!row || (row.approval_status !== "active" && row.approval_status !== "approved")) {
+		throw new ForbiddenError("This call requires an approved device.", "ACCESS_DEVICE_REQUIRED");
+	}
 }
 
 async function writeSecret(caller: TokenVaultCaller, key: string, payload: StoredSecret) {
@@ -119,7 +194,7 @@ function publicIntegration(row: IntegrationRow, userStatus?: string) {
 
 export class AccessTreeService {
 	public static async create(caller: TokenVaultCaller, body: Record<string, unknown>) {
-		await TokenVaultService.assertPrincipal(caller);
+		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
 		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
 			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
@@ -149,7 +224,7 @@ export class AccessTreeService {
 	}
 
 	public static async list(caller: TokenVaultCaller, q?: string) {
-		await TokenVaultService.assertPrincipal(caller);
+		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
 		const db = await DB.getInstance();
 		const needle = q?.trim().toLowerCase() ?? "";
@@ -177,7 +252,7 @@ export class AccessTreeService {
 	}
 
 	public static async get(caller: TokenVaultCaller, treeName: string) {
-		await TokenVaultService.assertPrincipal(caller);
+		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
 		const tree = await this.requireTree(caller.orgId, treeName);
 		const integrations = await this.visibleIntegrations(caller, tree.id);
@@ -190,7 +265,7 @@ export class AccessTreeService {
 	}
 
 	public static async addIntegration(caller: TokenVaultCaller, treeName: string, body: Record<string, unknown>) {
-		await TokenVaultService.assertPrincipal(caller);
+		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
 		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
 			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
@@ -206,11 +281,21 @@ export class AccessTreeService {
 		if (kind !== "oauth" && secret.length < 1) {
 			throw new ValidationError("A secret is required.", "ACCESS_INTEGRATION_INVALID");
 		}
+		// The OAuth client secret is sealed in miniKMS like any other credential.
+		const clientSecret = typeof body.oauth_client_secret === "string" ? body.oauth_client_secret : "";
+		if (kind === "oauth" && clientSecret.length < 1) {
+			throw new ValidationError("An OAuth client secret is required.", "ACCESS_INTEGRATION_INVALID");
+		}
+		const authorizeUrl = clean(body.oauth_authorize_url, 500);
+		const tokenUrl = clean(body.oauth_token_url, 500);
+		if (kind === "oauth" && (!authorizeUrl || !tokenUrl)) {
+			throw new ValidationError("OAuth authorize and token URLs are required.", "ACCESS_INTEGRATION_INVALID");
+		}
+		if (authorizeUrl) await assertSafeProviderUrl(authorizeUrl, "oauth_authorize_url");
+		if (tokenUrl) await assertSafeProviderUrl(tokenUrl, "oauth_token_url");
 		const id = randomUUID();
 		const key = vaultKeyFor(id);
-		if (kind !== "oauth") {
-			await writeSecret(caller, key, { secret });
-		}
+		await writeSecret(caller, key, kind === "oauth" ? { secret: clientSecret } : { secret });
 		const now = new Date();
 		const db = await DB.getInstance();
 		await db.insertInto("token_vault_integration").values({
@@ -225,11 +310,11 @@ export class AccessTreeService {
 			query_param: clean(body.query_param, 80),
 			env_name: clean(body.env_name, 80),
 			path_prefix: clean(body.path_prefix, 200),
-			oauth_authorize_url: clean(body.oauth_authorize_url, 500),
-			oauth_token_url: clean(body.oauth_token_url, 500),
+			oauth_authorize_url: authorizeUrl,
+			oauth_token_url: tokenUrl,
 			oauth_scopes: typeof body.oauth_scopes === "string" ? body.oauth_scopes.slice(0, 500) : "",
 			oauth_client_id: clean(body.oauth_client_id, 200),
-			vault_key: kind === "oauth" ? null : key,
+			vault_key: key,
 			credential_hint: kind === "oauth" ? null : hint(secret),
 			status: kind === "oauth" ? "pending_auth" : "active",
 			created_at: now,
@@ -244,8 +329,9 @@ export class AccessTreeService {
 		treeName: string,
 		input: { host: string; path?: string; query?: Record<string, string> },
 	) {
-		await TokenVaultService.assertPrincipal(caller);
+		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
+		await assertManagerRole(caller);
 		const tree = await this.requireTree(caller.orgId, treeName);
 		assertElevated(caller, tree.step_up_required);
 		const host = hostOf(input.host);
@@ -286,8 +372,9 @@ export class AccessTreeService {
 	}
 
 	public static async env(caller: TokenVaultCaller, treeName: string) {
-		await TokenVaultService.assertPrincipal(caller);
+		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
+		await assertManagerRole(caller);
 		const tree = await this.requireTree(caller.orgId, treeName);
 		assertElevated(caller, tree.step_up_required);
 		const db = await DB.getInstance();
@@ -318,8 +405,15 @@ export class AccessTreeService {
 		return { env: values };
 	}
 
+	/**
+	 * Starts (or resumes) an OAuth transaction. The state is created server-side,
+	 * bound to this user and tree, single use, and expiring. A repeat start for
+	 * the same user and integration reuses the pending transaction so a step-up
+	 * re-login can finish it after the round trip to Atrium.
+	 */
 	public static async oauthStart(caller: TokenVaultCaller, treeName: string, integrationId: string) {
-		await TokenVaultService.assertPrincipal(caller);
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
 		const tree = await this.requireTree(caller.orgId, treeName);
 		const db = await DB.getInstance();
 		const row = await db
@@ -328,24 +422,32 @@ export class AccessTreeService {
 			.where("id", "=", integrationId)
 			.where("access_id", "=", tree.id)
 			.executeTakeFirst();
-		if (!row || row.kind !== "oauth" || !row.oauth_authorize_url) {
+		if (!row || row.kind !== "oauth" || !row.oauth_authorize_url || !row.oauth_token_url) {
 			throw new NotFoundError("OAuth integration", integrationId);
 		}
-		const state = randomUUID();
+		await assertSafeProviderUrl(row.oauth_authorize_url, "oauth_authorize_url");
+		await assertSafeProviderUrl(row.oauth_token_url, "oauth_token_url");
+		const pending = (await this.pendingOAuthState(caller, row.id)) ?? (await this.createOAuthState(caller, tree.id, row.id));
+		if (tree.step_up_required && !isElevated(caller)) {
+			throw new StepUpRequiredError(pending.id, row.id);
+		}
 		const url = new URL(row.oauth_authorize_url);
 		if (row.oauth_client_id) url.searchParams.set("client_id", row.oauth_client_id);
-		url.searchParams.set("state", state);
+		url.searchParams.set("state", pending.id);
 		if (row.oauth_scopes) url.searchParams.set("scope", row.oauth_scopes);
-		return { integration_id: row.id, status: "pending_auth" as const, authorize_url: url.toString(), state };
+		url.searchParams.set("code_challenge", pkceChallenge(pending.code_verifier));
+		url.searchParams.set("code_challenge_method", "S256");
+		return { integration_id: row.id, status: "pending_auth" as const, authorize_url: url.toString(), state: pending.id };
 	}
 
 	public static async oauthCallback(
 		caller: TokenVaultCaller,
 		treeName: string,
 		integrationId: string,
-		body: { code?: string; redirect_uri?: string },
+		body: { code?: string; redirect_uri?: string; state?: string },
 	) {
-		await TokenVaultService.assertPrincipal(caller);
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
 		const tree = await this.requireTree(caller.orgId, treeName);
 		const db = await DB.getInstance();
 		const row = await db
@@ -354,17 +456,53 @@ export class AccessTreeService {
 			.where("id", "=", integrationId)
 			.where("access_id", "=", tree.id)
 			.executeTakeFirst();
-		if (!row || !row.oauth_token_url) throw new NotFoundError("OAuth integration", integrationId);
-		const response = await oauthFetch(row.oauth_token_url, {
-			method: "POST",
-			headers: { "content-type": "application/x-www-form-urlencoded" },
-			body: new URLSearchParams({
-				code: body.code ?? "",
-				redirect_uri: body.redirect_uri ?? "",
-				grant_type: "authorization_code",
-				client_id: row.oauth_client_id ?? "",
-			}),
-		});
+		if (!row || row.kind !== "oauth" || !row.oauth_token_url) throw new NotFoundError("OAuth integration", integrationId);
+		const stateId = clean(body.state, 200);
+		if (!stateId) throw new ForbiddenError("The OAuth state is missing.", "ACCESS_OAUTH_STATE_INVALID");
+		const pending = await db
+			.selectFrom("access_tree_oauth_state")
+			.selectAll()
+			.where("id", "=", stateId)
+			.executeTakeFirst();
+		if (!pending) throw new ForbiddenError("The OAuth state is not valid.", "ACCESS_OAUTH_STATE_INVALID");
+		if (pending.user_id !== caller.userId || pending.access_id !== tree.id || pending.integration_id !== row.id) {
+			throw new ForbiddenError("The OAuth state is not valid for this request.", "ACCESS_OAUTH_STATE_FORBIDDEN");
+		}
+		if (pending.consumed_at) throw new ForbiddenError("The OAuth state was already used.", "ACCESS_OAUTH_STATE_CONSUMED");
+		if (pending.expires_at.getTime() <= Date.now()) {
+			throw new ForbiddenError("The OAuth state has expired.", "ACCESS_OAUTH_STATE_EXPIRED");
+		}
+		if (tree.step_up_required && !isElevated(caller)) {
+			throw new ForbiddenError("Step-up authentication is required.", "STEP_UP_REQUIRED");
+		}
+		// Single use: the state is burned before any outbound request goes out.
+		const consumed = await db
+			.updateTable("access_tree_oauth_state")
+			.set({ consumed_at: new Date() })
+			.where("id", "=", stateId)
+			.where("consumed_at", "is", null)
+			.executeTakeFirst();
+		if (!consumed || Number(consumed.numUpdatedRows ?? 0n) === 0) {
+			throw new ForbiddenError("The OAuth state was already used.", "ACCESS_OAUTH_STATE_CONSUMED");
+		}
+		const clientSecret = row.vault_key ? (await readSecret(caller, row.vault_key))?.secret ?? "" : "";
+		const response = await safeProviderFetch(
+			oauthFetch,
+			row.oauth_token_url,
+			{
+				method: "POST",
+				headers: { "content-type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					code: body.code ?? "",
+					redirect_uri: body.redirect_uri ?? "",
+					grant_type: "authorization_code",
+					client_id: row.oauth_client_id ?? "",
+					code_verifier: pending.code_verifier,
+					client_secret: clientSecret,
+				}),
+			},
+			"oauth_token_url",
+		);
 		if (!response.ok) {
 			throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
 		}
@@ -393,6 +531,37 @@ export class AccessTreeService {
 			}))
 			.execute();
 		return { integration_id: row.id, status: "active" as const };
+	}
+
+	private static async pendingOAuthState(caller: TokenVaultCaller, integrationId: string) {
+		const db = await DB.getInstance();
+		return db
+			.selectFrom("access_tree_oauth_state")
+			.selectAll()
+			.where("integration_id", "=", integrationId)
+			.where("user_id", "=", caller.userId)
+			.where("consumed_at", "is", null)
+			.where("expires_at", ">", new Date())
+			.orderBy("created_at", "desc")
+			.executeTakeFirst();
+	}
+
+	private static async createOAuthState(caller: TokenVaultCaller, accessId: string, integrationId: string) {
+		const db = await DB.getInstance();
+		const now = new Date();
+		const row: OAuthStateRow = {
+			id: randomUUID(),
+			org_id: caller.orgId,
+			access_id: accessId,
+			integration_id: integrationId,
+			user_id: caller.userId,
+			code_verifier: randomBytes(32).toString("base64url"),
+			created_at: now,
+			expires_at: new Date(now.getTime() + OAUTH_STATE_TTL_MS),
+			consumed_at: null,
+		};
+		await db.insertInto("access_tree_oauth_state").values(row).execute();
+		return row;
 	}
 
 	private static async visibleIntegrations(caller: TokenVaultCaller, accessId?: string) {
