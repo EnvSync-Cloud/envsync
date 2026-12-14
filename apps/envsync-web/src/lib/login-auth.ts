@@ -24,6 +24,7 @@ export function readLoginMethod(): LoginMethod | "unknown" {
 export function isPublicAuthPath(pathname: string) {
   return (
     pathname === "/login" ||
+    pathname === "/setup" ||
     pathname === "/auth/callback" ||
     pathname.startsWith("/onboarding/accept-user-invite")
   );

@@ -278,6 +278,7 @@ export async function createApiApp(surface: ApiSurface) {
 				"/api/system/status",
 				"/api/setup/status",
 				"/api/setup/org",
+				"/api/setup/first-visit",
 				"/api/platform/organizations",
 			];
 	const publicSamlAllow = manageMounted

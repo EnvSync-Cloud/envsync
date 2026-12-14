@@ -551,6 +551,40 @@ function cleanup() {
 	removeDir(tmpRoot);
 }
 
+function assertFirstOrgViaSetup() {
+	const apiHost = `api.${rootDomain}`;
+	const apiBase = publicHttpsUrl(apiHost);
+	const setupTokenPath = path.join(etcRoot, "setup.token");
+	const setupToken = fs.existsSync(setupTokenPath) ? fs.readFileSync(setupTokenPath, "utf8").trim() : "";
+	const env = {
+		...envForSmoke(),
+		ENVSYNC_API_URL: apiBase,
+		ENVSYNC_API_INSECURE: "1",
+		ENVSYNC_ORG_NAME: "Selfhost Smoke",
+		ENVSYNC_ORG_SLUG: "selfhost-smoke",
+		ENVSYNC_ADMIN_NAME: "Smoke Admin",
+		ENVSYNC_ADMIN_EMAIL: "smoke-admin@127.0.0.1.sslip.io",
+		ENVSYNC_ADMIN_PASSWORD: "envsync-smoke-admin",
+		...(setupToken ? { ENVSYNC_SETUP_TOKEN: setupToken } : {}),
+	};
+	// The first org comes from the /setup path (the same endpoint the guided
+	// page uses) — never from a deploy CLI org-setup call.
+	console.log("Creating the first organization through the /setup path");
+	run("bun", ["run", "scripts/bootstrap-first-org.ts"], { stdio: "inherit", env });
+	const second = spawnSync("bun", ["run", "scripts/bootstrap-first-org.ts"], {
+		cwd: rootDir,
+		stdio: "pipe",
+		encoding: "utf8",
+		env: { ...process.env, ...env },
+	});
+	assert(second.status !== 0, "second bootstrap-first-org run unexpectedly succeeded");
+	const secondOutput = `${second.stdout ?? ""}\n${second.stderr ?? ""}`;
+	assert(
+		secondOutput.includes("already has an organization"),
+		`second bootstrap-first-org run did not report the 409 message\n${secondOutput}`,
+	);
+}
+
 async function main() {
 	console.log("Self-host smoke test\n");
 	ensureSwarmManager();
@@ -571,6 +605,7 @@ async function main() {
 		assertObservabilityHealth();
 		assertObsRouting();
 		assertApiAuthAndOtel();
+		assertFirstOrgViaSetup();
 		assertDeploymentSlots({
 			active: "blue",
 			previous: "",

@@ -850,6 +850,12 @@ export interface AiGatewayHostAllowlist extends BaseTable {
 	created_by: ColumnType<string>;
 }
 
+/** Single-row claim table: exactly one first-visit setup can be in flight per install. */
+export interface FirstVisitClaim {
+	id: ColumnType<string>;
+	created_at: ColumnType<Date>;
+}
+
 export interface BaseDatabase {
 	invite_org: InviteOrg;
 	invite_user: InviteUser;
@@ -920,6 +926,7 @@ export interface BaseDatabase {
 	atrium_audit_event: AtriumAuditEvent;
 	atrium_org_link: AtriumOrgLink;
 	atrium_org_member_link: AtriumOrgMemberLink;
+	first_visit_claim: FirstVisitClaim;
 }
 
 /**

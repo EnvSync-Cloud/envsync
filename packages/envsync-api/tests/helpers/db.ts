@@ -67,6 +67,7 @@ const TABLES_IN_ORDER = [
 	"org_feature_grant",
 	"atrium_org_member_link",
 	"atrium_org_link",
+	"first_visit_claim",
 	"orgs",
 ] as const;
 
