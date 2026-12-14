@@ -630,6 +630,16 @@ describe("agent vault: vault policy wildcards fail closed", () => {
 			}),
 		).rejects.toMatchObject({ statusCode: 422 });
 
+		// Creating an action "*" is refused outright as well.
+		await expect(
+			VaultPolicyService.createPolicy({
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+				action: "*" as unknown as VaultPolicyAction,
+				resource: engine.id,
+			}),
+		).rejects.toMatchObject({ statusCode: 422 });
+
 		// The same 422 on create over HTTP.
 		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
 			is_master: true,
@@ -648,7 +658,6 @@ describe("agent vault: vault policy wildcards fail closed", () => {
 
 		// A stored "*" (planted before the rule existed) allows nothing.
 		const db = await getDB();
-		const wild = "*" as unknown as VaultPolicyAction;
 		await db
 			.insertInto("vault_access_policies")
 			.values([
@@ -666,16 +675,6 @@ describe("agent vault: vault policy wildcards fail closed", () => {
 					id: crypto.randomUUID(),
 					org_id: seed.org.id,
 					subject: seed.masterUser.id,
-					action: wild,
-					resource: engine.id,
-					effect: "allow",
-					created_at: new Date(),
-					updated_at: new Date(),
-				},
-				{
-					id: crypto.randomUUID(),
-					org_id: seed.org.id,
-					subject: seed.masterUser.id,
 					action: "issue" as VaultPolicyAction,
 					resource: "*",
 					effect: "allow",
@@ -684,6 +683,24 @@ describe("agent vault: vault policy wildcards fail closed", () => {
 				},
 			])
 			.execute();
+		// A stored action "*" cannot even exist (the column check refuses it),
+		// and the matcher fails closed for a stored "*" in any of the three
+		// fields, so no legacy row can ever widen access again.
+		const matches = (
+			VaultPolicyService as unknown as {
+				matches: (
+					row: { subject: string; action: string; resource: string },
+					subject: string,
+					action: string,
+					resource: string,
+				) => boolean;
+			}
+		).matches.bind(VaultPolicyService);
+		const call = [seed.masterUser.id, "issue", engine.id] as const;
+		expect(matches({ subject: "*", action: "issue", resource: engine.id }, ...call)).toBe(false);
+		expect(matches({ subject: seed.masterUser.id, action: "*", resource: engine.id }, ...call)).toBe(false);
+		expect(matches({ subject: seed.masterUser.id, action: "issue", resource: "*" }, ...call)).toBe(false);
+		expect(matches({ subject: seed.masterUser.id, action: "issue", resource: engine.id }, ...call)).toBe(true);
 
 		await expect(
 			DynamicSecretService.createLease({
