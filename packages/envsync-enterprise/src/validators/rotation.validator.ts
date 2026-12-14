@@ -68,10 +68,25 @@ export const rotationStatesResponseSchema = z
 	.array(rotationStateResponseSchema)
 	.openapi({ ref: "RotationStatesResponse" });
 
+/** Version history: number, time, actor and status. Never a value. */
+export const rotationVersionResponseSchema = z
+	.object({
+		version: z.number(),
+		created_at: z.string(),
+		actor: z.string(),
+		status: z.enum(["active", "revoked", "expired"]),
+	})
+	.openapi({ ref: "RotationVersionResponse" });
+
+export const rotationVersionsResponseSchema = z
+	.array(rotationVersionResponseSchema)
+	.openapi({ ref: "RotationVersionsResponse" });
+
 export const triggerRotationResponseSchema = z
 	.object({
 		message: z.string(),
 		rotation_state_id: z.string().uuid(),
+		version: z.number(),
 		new_credential_stored: z.boolean(),
 		old_credential_expires_at: z.string(),
 	})

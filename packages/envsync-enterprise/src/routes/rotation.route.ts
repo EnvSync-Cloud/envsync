@@ -13,6 +13,7 @@ import {
 	rotationPolicyResponseSchema,
 	rotationPoliciesResponseSchema,
 	rotationStatesResponseSchema,
+	rotationVersionsResponseSchema,
 	triggerRotationResponseSchema,
 	revokeOldCredentialResponseSchema,
 	rotationIdParamSchema,
@@ -240,6 +241,35 @@ app.get(
 	zValidator("param", rotationIdParamSchema),
 	requirePermission("can_view", "org"),
 	RotationController.getRotationStates,
+);
+
+// ── Rotation Versions ────────────────────────────────────────────────────
+
+app.get(
+	"/:id/versions",
+	describeRoute({
+		operationId: "getRotationVersions",
+		summary: "Get Rotation Versions",
+		description: "List the credential versions created by rotations for a policy (metadata only, no values)",
+		tags: ["Rotation"],
+		responses: {
+			200: {
+				description: "Rotation versions retrieved successfully",
+				content: { "application/json": { schema: resolver(rotationVersionsResponseSchema) } },
+			},
+			404: {
+				description: "Not found",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", rotationIdParamSchema),
+	requirePermission("can_view", "org"),
+	RotationController.getVersions,
 );
 
 // ── Expired Credential Revocation ───────────────────────────────────────

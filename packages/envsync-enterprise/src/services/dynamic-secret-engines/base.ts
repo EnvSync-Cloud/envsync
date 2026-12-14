@@ -39,7 +39,7 @@ export interface DynamicSecretEngineInterface {
 
 	/**
 	 * Revoke previously generated credentials.
-	 * Best-effort — engines should log but not throw on revocation failures.
+	 * Throws when the credential cannot be dropped. Callers leave the lease active.
 	 */
 	revokeCredentials(config: Record<string, unknown>, credentialData: Record<string, unknown>): Promise<void>;
 }

@@ -1,6 +1,9 @@
 package broker
 
-import "sync"
+import (
+	"sort"
+	"sync"
+)
 
 // CredStore is the durable copy for one broker process.
 // The macOS implementation is the login keychain. Tests use a memory store.
@@ -46,13 +49,26 @@ func (s *MemoryStore) Len() int {
 	return len(s.items)
 }
 
+// injectKeys is the cached decision for one host and path. It keeps only the
+// injected header and query parameter names plus non-secret metadata. The
+// values live in the durable store and are read back per request. Nothing from
+// a request's own query string is cached, so a later request can never replay
+// it.
+type injectKeys struct {
+	Matched     bool
+	MITM        bool
+	Integration string
+	Headers     []string
+	Query       []string
+}
+
 // HostCredManager keeps a hot cache in front of the store.
 // Close deletes every item this process wrote.
 type HostCredManager struct {
 	store    CredStore
 	mu       sync.Mutex
 	hot      map[string]string
-	injects  map[string]InjectResult
+	injects  map[string]injectKeys
 	accounts []string
 }
 
@@ -60,7 +76,7 @@ func NewHostCredManager(store CredStore) *HostCredManager {
 	return &HostCredManager{
 		store:   store,
 		hot:     map[string]string{},
-		injects: map[string]InjectResult{},
+		injects: map[string]injectKeys{},
 	}
 }
 
@@ -98,23 +114,84 @@ func (m *HostCredManager) Get(account string) (string, bool, error) {
 	return value, true, nil
 }
 
+func sortedNames(values map[string]string) []string {
+	names := make([]string, 0, len(values))
+	for name := range values {
+		names = append(names, name)
+	}
+	sort.Strings(names)
+	return names
+}
+
+// rebuild materialises a cached decision from the durable store. A missing
+// value is a cache miss: the caller refetches and re-stores.
+func (m *HostCredManager) rebuild(key string, entry injectKeys) (InjectResult, bool, error) {
+	result := InjectResult{
+		Matched:     entry.Matched,
+		MITM:        entry.MITM,
+		Integration: entry.Integration,
+		Headers:     map[string]string{},
+		Query:       map[string]string{},
+	}
+	for _, name := range entry.Headers {
+		value, ok, err := m.store.Get("hdr:" + key + ":" + name)
+		if err != nil {
+			return InjectResult{}, false, err
+		}
+		if !ok {
+			return InjectResult{}, false, nil
+		}
+		result.Headers[name] = value
+	}
+	for _, name := range entry.Query {
+		value, ok, err := m.store.Get("qry:" + key + ":" + name)
+		if err != nil {
+			return InjectResult{}, false, err
+		}
+		if !ok {
+			return InjectResult{}, false, nil
+		}
+		result.Query[name] = value
+	}
+	return result, true, nil
+}
+
 // RememberInject caches a matched decision so a later request for the same
-// host and path does not call the API again.
+// host and path does not call the API again. The cache holds the injected
+// header and query parameter names only; values stay in the durable store.
 func (m *HostCredManager) RememberInject(key string, fetch func() (InjectResult, error)) (InjectResult, error) {
 	m.mu.Lock()
-	if cached, ok := m.injects[key]; ok {
-		m.mu.Unlock()
-		return cached, nil
-	}
+	entry, cached := m.injects[key]
 	m.mu.Unlock()
+	if cached {
+		result, ok, err := m.rebuild(key, entry)
+		if err != nil {
+			return InjectResult{}, err
+		}
+		if ok {
+			return result, nil
+		}
+		m.mu.Lock()
+		delete(m.injects, key)
+		m.mu.Unlock()
+	}
 	result, err := fetch()
 	if err != nil || result.PendingAuth {
 		return result, err
 	}
+	next := injectKeys{
+		Matched:     result.Matched,
+		MITM:        result.MITM,
+		Integration: result.Integration,
+		Headers:     sortedNames(result.Headers),
+		Query:       sortedNames(result.Query),
+	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
-	if cached, ok := m.injects[key]; ok {
-		return cached, nil
+	if existing, ok := m.injects[key]; ok {
+		if rebuilt, found, err := m.rebuild(key, existing); err == nil && found {
+			return rebuilt, nil
+		}
 	}
 	for name, value := range result.Headers {
 		account := "hdr:" + key + ":" + name
@@ -124,7 +201,15 @@ func (m *HostCredManager) RememberInject(key string, fetch func() (InjectResult,
 		m.accounts = append(m.accounts, account)
 		m.hot[account] = value
 	}
-	m.injects[key] = result
+	for name, value := range result.Query {
+		account := "qry:" + key + ":" + name
+		if err := m.store.Put(account, value); err != nil {
+			return InjectResult{}, err
+		}
+		m.accounts = append(m.accounts, account)
+		m.hot[account] = value
+	}
+	m.injects[key] = next
 	return result, nil
 }
 
@@ -154,6 +239,6 @@ func (m *HostCredManager) Close() error {
 	}
 	m.accounts = nil
 	m.hot = map[string]string{}
-	m.injects = map[string]InjectResult{}
+	m.injects = map[string]injectKeys{}
 	return first
 }

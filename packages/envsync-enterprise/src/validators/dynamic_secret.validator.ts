@@ -119,3 +119,39 @@ export const cleanupResponseSchema = z
 		cleaned: z.number().int().openapi({ example: 5 }),
 	})
 	.openapi({ ref: "CleanupResponse" });
+
+export const createVaultPolicyRequestSchema = z
+	.object({
+		subject: z.string().openapi({ example: "user_abc" }),
+		action: z.enum(["issue", "use", "revoke", "rotate", "inject"]).openapi({ example: "issue" }),
+		resource: z.string().openapi({ example: "engine-uuid" }),
+		effect: z.enum(["allow", "deny"]).optional().openapi({ example: "allow" }),
+	})
+	.openapi({ ref: "CreateVaultPolicyRequest" });
+
+export const vaultPolicyResponseSchema = z
+	.object({
+		id: z.string().openapi({ example: "policy-uuid" }),
+		org_id: z.string().openapi({ example: "org-uuid" }),
+		subject: z.string().openapi({ example: "user_abc" }),
+		action: z.enum(["issue", "use", "revoke", "rotate", "inject"]).openapi({ example: "issue" }),
+		resource: z.string().openapi({ example: "engine-uuid" }),
+		effect: z.enum(["allow", "deny"]).openapi({ example: "allow" }),
+		created_at: z.string().openapi({ example: "2024-01-01T00:00:00Z" }),
+	})
+	.openapi({ ref: "VaultPolicyResponse" });
+
+export const vaultPoliciesResponseSchema = z
+	.array(vaultPolicyResponseSchema)
+	.openapi({ ref: "VaultPoliciesResponse" });
+
+export const vaultPolicyIdParamSchema = z.object({
+	policyId: z.string().uuid(),
+});
+
+export const deleteVaultPolicyResponseSchema = z
+	.object({
+		id: z.string().openapi({ example: "policy-uuid" }),
+		message: z.string().openapi({ example: "Policy deleted successfully" }),
+	})
+	.openapi({ ref: "DeleteVaultPolicyResponse" });

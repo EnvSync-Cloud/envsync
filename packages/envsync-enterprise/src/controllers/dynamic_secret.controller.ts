@@ -2,6 +2,7 @@ import type { Context } from "hono";
 
 import { assertEntitled } from "envsync-api/ports/helpers";
 import { DynamicSecretService } from "../services/dynamic_secret.service";
+import { VaultPolicyService } from "../services/vault-policy.service";
 import { AuditLogService } from "envsync-api/ports/services";
 
 export class DynamicSecretController {
@@ -109,14 +110,7 @@ export class DynamicSecretController {
 			variable_key,
 			ttl_seconds,
 			org_id,
-		});
-
-		await AuditLogService.notifyAuditSystem({
-			action: "dynamic_secret_lease_created",
-			org_id,
-			user_id,
-			details: { lease_id: lease.id, engine_id, app_id, env_type_id, variable_key },
-			message: `Dynamic secret lease created for variable "${variable_key}".`,
+			subject: user_id,
 		});
 
 		return c.json(lease, 201);
@@ -125,9 +119,10 @@ export class DynamicSecretController {
 	public static readonly getLease = async (c: Context) => {
 		await assertEntitled("dynamic_secrets");
 		const org_id = c.get("org_id");
+		const user_id = c.get("user_id");
 		const id = c.req.param("leaseId");
 
-		const lease = await DynamicSecretService.getLease(id, org_id);
+		const lease = await DynamicSecretService.getLease(id, org_id, user_id);
 		return c.json(lease);
 	};
 
@@ -146,15 +141,7 @@ export class DynamicSecretController {
 		const user_id = c.get("user_id");
 		const lease_id = c.req.param("leaseId");
 
-		const result = await DynamicSecretService.revokeLease(lease_id, org_id);
-
-		await AuditLogService.notifyAuditSystem({
-			action: "dynamic_secret_lease_revoked",
-			org_id,
-			user_id,
-			details: { lease_id },
-			message: `Dynamic secret lease revoked.`,
-		});
+		const result = await DynamicSecretService.revokeLease(lease_id, org_id, user_id);
 
 		return c.json(result);
 	};
@@ -164,6 +151,61 @@ export class DynamicSecretController {
 		const org_id = c.get("org_id");
 
 		const result = await DynamicSecretService.cleanupExpiredLeases();
+		return c.json(result);
+	};
+
+	// ── Access policies ──────────────────────────────────────────────────
+
+	public static readonly listPolicies = async (c: Context) => {
+		await assertEntitled("dynamic_secrets");
+		const org_id = c.get("org_id");
+
+		const policies = await VaultPolicyService.listPolicies(org_id);
+		return c.json(policies);
+	};
+
+	public static readonly createPolicy = async (c: Context) => {
+		await assertEntitled("dynamic_secrets");
+		const org_id = c.get("org_id");
+		const user_id = c.get("user_id");
+		const { subject, action, resource, effect } = await c.req.json();
+
+		const policy = await VaultPolicyService.createPolicy({
+			org_id,
+			subject,
+			action,
+			resource,
+			effect,
+			created_by: user_id,
+		});
+
+		await AuditLogService.notifyAuditSystem({
+			action: "vault_policy_created",
+			org_id,
+			user_id,
+			details: { policy_id: policy.id, subject, action, resource, effect: effect ?? "allow" },
+			message: `Vault access policy created (${action} on ${resource}).`,
+		});
+
+		return c.json(policy, 201);
+	};
+
+	public static readonly deletePolicy = async (c: Context) => {
+		await assertEntitled("dynamic_secrets");
+		const org_id = c.get("org_id");
+		const user_id = c.get("user_id");
+		const policy_id = c.req.param("policyId");
+
+		const result = await VaultPolicyService.deletePolicy(policy_id, org_id);
+
+		await AuditLogService.notifyAuditSystem({
+			action: "vault_policy_deleted",
+			org_id,
+			user_id,
+			details: { policy_id },
+			message: "Vault access policy deleted.",
+		});
+
 		return c.json(result);
 	};
 }
