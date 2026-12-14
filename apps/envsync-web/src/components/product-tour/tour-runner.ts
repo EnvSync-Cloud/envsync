@@ -48,6 +48,7 @@ export async function runProductTour(
   const [{ driver }] = await Promise.all([
     import("driver.js"),
     import("driver.js/dist/driver.css"),
+    import("./product-tour.css"),
   ]);
 
   return new Promise<void>((resolve) => {
