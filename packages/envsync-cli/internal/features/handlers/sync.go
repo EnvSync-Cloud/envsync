@@ -2,6 +2,7 @@ package handlers
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"os"
 
@@ -31,13 +32,16 @@ func NewSyncHandler(
 }
 
 func (h *SyncHandler) Pull(ctx context.Context, cmd *cli.Command) error {
-	config := cmd.String("config")
+	opts := sync.SyncOptions{
+		ConfigPath: cmd.String("config"),
+		EnvName:    cmd.String("env"),
+	}
 
 	s := spinner.New("Fetching variables...", true, os.Stdout)
 	if !cmd.Bool("json") {
 		s.Start()
 	}
-	diff, err := h.pullUseCase.Execute(ctx, config)
+	diff, err := h.pullUseCase.Execute(ctx, opts)
 	if !cmd.Bool("json") {
 		s.Stop()
 	}
@@ -59,11 +63,14 @@ func (h *SyncHandler) Pull(ctx context.Context, cmd *cli.Command) error {
 }
 
 func (h *SyncHandler) Push(ctx context.Context, cmd *cli.Command) error {
-	config := cmd.String("config")
+	opts := sync.SyncOptions{
+		ConfigPath: cmd.String("config"),
+		EnvName:    cmd.String("env"),
+	}
 
-	diff, err := h.pushUseCase.Execute(ctx, config)
+	diff, err := h.pushUseCase.Execute(ctx, opts)
 	if err != nil {
-		return err
+		return h.formatUseCaseError(cmd, err)
 	}
 
 	if len(diff.Warnings) > 0 {
@@ -85,30 +92,38 @@ func (h *SyncHandler) Push(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
+// formatUseCaseError renders a use case failure. The text is built from the
+// structured error's message only, so error text never carries a secret value
+// out of a wrapped cause.
 func (h *SyncHandler) formatUseCaseError(cmd *cli.Command, err error) error {
+	message := describeUseCaseError(err)
 	if cmd.Bool("json") {
-		return h.formatter.FormatJSONError(cmd.Writer, err)
+		return h.formatter.FormatJSONError(cmd.Writer, errors.New(message))
 	}
-	// Handle different types of use case errors
+	return h.formatter.FormatError(cmd.ErrWriter, message)
+}
+
+// describeUseCaseError maps a use case error onto the user-facing message.
+func describeUseCaseError(err error) string {
 	switch e := err.(type) {
 	case *sync.SyncError:
 		switch e.Code {
 		case sync.SyncErrorCodeValidation:
-			return h.formatter.FormatError(cmd.ErrWriter, "Validation error: "+e.Message)
+			return "Validation error: " + e.Message
 		case sync.SyncErrorCodeFileSystem:
-			return h.formatter.FormatError(cmd.ErrWriter, "File system error: "+e.Message)
+			return "File system error: " + e.Message
 		case sync.SyncErrorCodePermission:
-			return h.formatter.FormatError(cmd.ErrWriter, "Permission error: "+e.Message)
+			return "Permission error: " + e.Message
 		case sync.SyncErrorCodeNotFound:
-			return h.formatter.FormatError(cmd.ErrWriter, "Not found error: "+e.Message)
+			return "Not found error: " + e.Message
 		case sync.SyncErrorCodeCorrupted:
-			return h.formatter.FormatError(cmd.ErrWriter, "Corrupted file error: "+e.Message)
+			return "Corrupted file error: " + e.Message
 		case sync.SyncErrorCodeServiceError:
-			return h.formatter.FormatError(cmd.ErrWriter, "Service error: "+e.Message)
+			return "Service error: " + e.Message
 		default:
-			return h.formatter.FormatError(cmd.ErrWriter, "Service error: "+e.Message)
+			return "Service error: " + e.Message
 		}
 	default:
-		return h.formatter.FormatError(cmd.ErrWriter, "Unexpected error: "+err.Error())
+		return "Unexpected error: " + err.Error()
 	}
 }
