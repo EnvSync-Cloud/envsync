@@ -2225,6 +2225,17 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 		? (orgSetup.readSetupTokenFile(SETUP_TOKEN_FILE) ?? orgSetup.generateSetupToken())
 		: orgSetup.ensureSetupTokenFile(SETUP_TOKEN_FILE);
 	const existingEnv = loadGeneratedEnv();
+	// Upgrade and deploy both render here. Only bootstrap used to generate this
+	// password, so state saved by an older CLI still has it empty and render throws.
+	// Fill it once. A password that is already set is not rotated.
+	const ensuredFlagsmith = renderHelpers.ensureFlagsmithDbPassword(generated, {
+		envPassword: existingEnv.FLAGSMITH_DB_PASSWORD,
+	});
+	const flagsmithDbPassword = ensuredFlagsmith.secrets.flagsmith_db_password;
+	if (!flagsmithDbPassword) {
+		throw new Error("flagsmith_db_password is not set. Generate a unique password before rendering the stack.");
+	}
+	generated.secrets.flagsmith_db_password = flagsmithDbPassword;
 	if (!generated.secrets.atrium_data_key) {
 		generated.secrets.atrium_data_key = randomBytes(32).toString("base64");
 	}

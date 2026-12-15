@@ -1,4 +1,4 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
 import {
 	MCP_DCR_ENABLED_DEFAULT,
@@ -292,6 +292,33 @@ export function reconcileFlagsmithServerKeyRef(template: RuntimeEnv, merged: Run
 	const next = local || sealedFlagsmithKeyRef(template.FLAGSMITH_SERVER_KEY_REF);
 	if ((merged.FLAGSMITH_SERVER_KEY_REF ?? "") === next) return merged;
 	return { ...merged, FLAGSMITH_SERVER_KEY_REF: next };
+}
+
+/**
+ * Password to store before rendering.
+ * A saved non-placeholder password is kept. An env password is used only when
+ * saved state has none. Otherwise a new password is generated once.
+ */
+export function ensureFlagsmithDbPassword(
+	generated: DeployGeneratedState,
+	options?: { envPassword?: string | null },
+): DeployGeneratedState {
+	const existing = coalesceFlagsmithDbPassword(generated.secrets.flagsmith_db_password);
+	if (existing) {
+		if (generated.secrets.flagsmith_db_password === existing) return generated;
+		return {
+			...generated,
+			secrets: { ...generated.secrets, flagsmith_db_password: existing },
+		};
+	}
+	const fromEnv = coalesceFlagsmithDbPassword(options?.envPassword);
+	return {
+		...generated,
+		secrets: {
+			...generated.secrets,
+			flagsmith_db_password: fromEnv || randomBytes(24).toString("hex"),
+		},
+	};
 }
 
 /** Flagsmith's own database password. Missing and the known placeholder both fail closed. */

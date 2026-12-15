@@ -63,6 +63,18 @@ describe("cmdDeploy rolling convergence placement", () => {
 		expect(restored).toBeGreaterThan(snapshot);
 	});
 
+	test("upgrade render ensures a flagsmith db password before the stack is rendered", () => {
+		const upgrade = blockAfter(source, "async function cmdUpgrade(");
+		expect(upgrade).toContain("await cmdDeploy()");
+		const deploy = blockAfter(source, "async function cmdDeploy(");
+		expect(deploy).toContain("writeDeployArtifacts(config, originalState)");
+		const write = blockAfter(source, "function writeDeployArtifacts(");
+		const ensure = write.indexOf("ensureFlagsmithDbPassword");
+		const render = write.indexOf("renderHelpers.renderStack");
+		expect(ensure).toBeGreaterThan(-1);
+		expect(render).toBeGreaterThan(ensure);
+	});
+
 	test("the steady path deploys, migrates, then waits", () => {
 		const steady = blockAfter(deploy, "if (!promoted) {");
 		const deployAt = steady.indexOf("deployRenderedStack(config, \"steady\")");
