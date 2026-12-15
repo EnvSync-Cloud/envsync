@@ -111,20 +111,22 @@ describe("DCR registration edges", () => {
 		expect(perWindow.take("203.0.113.2", 999).ok).toBe(false);
 		expect(perWindow.take("203.0.113.2", 1_000).ok).toBe(true);
 
-		// 4096 distinct keys fill the bucket map; one more is refused.
-		const capped = createDcrRateLimiter(max, windowMs);
-		for (let index = 0; index < 4_096; index += 1) {
-			expect(capped.take(`203.0.113.${index}`, 0).ok).toBe(true);
+		// 4095 keys from t=0 plus one key still inside the window fill the map.
+		const capped = createDcrRateLimiter(1, windowMs);
+		for (let index = 0; index < 4_095; index += 1) {
+			expect(capped.take(`old-${index}`, 0).ok).toBe(true);
 		}
-		const blocked = capped.take("198.51.100.7", 0);
+		expect(capped.take("fresh", 30_000).ok).toBe(true);
+		const blocked = capped.take("overflow", 30_000);
 		expect(blocked.ok).toBe(false);
 		if (!blocked.ok) {
 			expect(blocked.retry_after_seconds).toBe(Math.ceil(windowMs / 1_000));
 		}
 
-		// Expired buckets are swept, so a later key is admitted again.
-		expect(capped.take("198.51.100.8", windowMs).ok).toBe(true);
-		expect(capped.take("203.0.113.9", windowMs).ok).toBe(true);
+		// At the window only the t=0 buckets expire. fresh stays limited.
+		expect(capped.take("overflow", windowMs).ok).toBe(true);
+		expect(capped.take("fresh", windowMs).ok).toBe(false);
+		expect(capped.take("old-0", windowMs).ok).toBe(true);
 
 		// reviewDcrRegistration surfaces the cap as too_many_requests.
 		const current = policy({ rateLimitMax: max, rateLimitWindowMs: windowMs });
@@ -140,7 +142,7 @@ describe("DCR registration edges", () => {
 		expect(rejected.error_description).toBe(
 			"Too many registration attempts from this address. Try again later.",
 		);
-		expect(rejected.retry_after_seconds).toBeGreaterThan(0);
+		expect(rejected.retry_after_seconds).toBe(Math.ceil(windowMs / 1_000));
 	});
 
 	test("bad issuer omits registration endpoint", () => {
