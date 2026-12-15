@@ -1,6 +1,7 @@
 import { randomUUID } from "node:crypto";
 
 import { beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
+import { sql } from "kysely";
 import {
 	calculateJwkThumbprint,
 	exportJWK,
@@ -99,7 +100,7 @@ async function insertDevice(input: {
 	directoryUserId: string;
 	userId: string;
 	jkt: string;
-	approvalStatus: "active" | "pending";
+	approvalStatus: "active" | "pending" | "approved";
 }) {
 	const db = await getDB();
 	await db
@@ -976,6 +977,187 @@ describe.serial("access-tree security fixtures", () => {
 				read.mockRestore();
 				setAccessOAuthFetchForTests(null);
 			}
+		});
+	});
+
+	// ── NEW-8 ────────────────────────────────────────────────────────────
+	describe("fixture: access-hardening", () => {
+		test("list omits credential hint for a non-manager", async () => {
+			const token = await scoped(seed.masterUser.authServiceId);
+			await addTree("HintTree", false, token);
+			await addHeaderIntegration("HintTree", token);
+
+			const itemsFor = async (auth: string) => {
+				const res = await testRequest("/api/token_vault/access", { token: auth, query: { q: "HintTree" } });
+				expect(res.status).toBe(200);
+				return (await res.json()).access_trees
+					.flatMap((tree: { integrations: Array<Record<string, unknown>> }) => tree.integrations);
+			};
+
+			const managerItems = await itemsFor(await scoped(managerAuth));
+			expect(managerItems.length).toBe(1);
+			expect(managerItems[0].credential_hint).toBe("51c9");
+
+			const viewerItems = await itemsFor(await scoped(viewerAuth));
+			expect(viewerItems.length).toBe(1);
+			expect("credential_hint" in viewerItems[0]).toBe(false);
+
+			const managerGet = await testRequest("/api/token_vault/access/HintTree", {
+				token: await scoped(managerAuth),
+			});
+			expect(managerGet.status).toBe(200);
+			expect((await managerGet.json()).integrations[0].credential_hint).toBe("51c9");
+
+			const viewerGet = await testRequest("/api/token_vault/access/HintTree", {
+				token: await scoped(viewerAuth),
+			});
+			const viewerBody = await viewerGet.json();
+			expect(viewerGet.status).toBe(200);
+			expect(JSON.stringify(viewerBody).includes("credential_hint")).toBe(false);
+			expect(JSON.stringify(viewerBody).includes(SECRET)).toBe(false);
+		});
+
+		test("human inject uses segment boundaries", async () => {
+			const token = await scoped(seed.masterUser.authServiceId);
+			await addTree("PathTree", false, token);
+			const rows: Array<[string, string, string]> = [
+				["Short", "/s", "short-secret-aa01"],
+				["Service", "/service", "service-secret-bb02"],
+				["Deep", "/service/deep", "deep-secret-cc03"],
+			];
+			for (const [name, pathPrefix, secret] of rows) {
+				const res = await testRequest("/api/token_vault/access/PathTree/integrations", {
+					method: "POST",
+					token,
+					body: {
+						name,
+						kind: "header",
+						host: "api.paths.test",
+						header_name: "X-Api-Key",
+						path_prefix: pathPrefix,
+						secret,
+					},
+				});
+				expect(res.status).toBe(201);
+			}
+
+			const pick = async (path: string) => {
+				const res = await testRequest("/api/token_vault/access/PathTree/inject", {
+					method: "POST",
+					token,
+					body: { host: "api.paths.test", path },
+				});
+				expect(res.status).toBe(200);
+				const body = await res.json();
+				expect(body.matched).toBe(true);
+				return body;
+			};
+
+			// `/s` does not select `/service`.
+			const service = await pick("/service");
+			expect(service.integration).toBe("Service");
+			expect(service.headers["X-Api-Key"]).toBe("service-secret-bb02");
+
+			// The longest covering prefix wins, same as the machine path.
+			const nested = await pick("/service/deep/run");
+			expect(nested.integration).toBe("Deep");
+
+			const exact = await pick("/service/deep");
+			expect(exact.integration).toBe("Deep");
+
+			const short = await pick("/s/child");
+			expect(short.integration).toBe("Short");
+			expect(short.headers["X-Api-Key"]).toBe("short-secret-aa01");
+		});
+
+		test("dead approved status is not active", async () => {
+			const key = await deviceKey();
+			const db = await getDB();
+			// `approved` is dead: 037 allows only `active` and `pending`. Drop the
+			// check constraint to simulate a legacy row, then restore it.
+			await sql`ALTER TABLE session_devices DROP CONSTRAINT IF EXISTS session_devices_approval_status_check`.execute(db);
+			try {
+				await insertDevice({
+					directoryUserId: seed.masterUser.authServiceId,
+					userId: seed.masterUser.id,
+					jkt: key.jkt,
+					approvalStatus: "approved",
+				});
+				const token = await cliToken(seed.masterUser.authServiceId, {
+					jkt: key.jkt,
+					clientId: config.ATRIUM_CLI_CLIENT_ID,
+				});
+				const url = "http://localhost/api/token_vault/access";
+				const proof = await dpopProof({
+					key: key.privateKey,
+					jwk: key.jwk,
+					method: "GET",
+					url,
+					accessToken: token,
+				});
+				const res = await testRequest("/api/token_vault/access", { token, headers: { DPoP: proof } });
+				expect(res.status).toBe(403);
+				expect((await res.json()).code).toBe("ACCESS_DEVICE_REQUIRED");
+			} finally {
+				await db.deleteFrom("session_devices").where("jkt", "=", key.jkt).execute();
+				await sql`ALTER TABLE session_devices ADD CONSTRAINT session_devices_approval_status_check CHECK (approval_status IN ('active', 'pending'))`.execute(db);
+			}
+		});
+
+		test("pending oauth state is unique per integration and user", async () => {
+			const token = await scoped(seed.masterUser.authServiceId);
+			await addTree("UniqueTree", false, token);
+			const added = await addOAuthIntegration("UniqueTree", "Unique OAuth", token);
+			expect(added.status).toBe(201);
+			const integrationId = (await added.json()).id as string;
+
+			// A second concurrent start reuses the pending transaction.
+			const [first, second] = await Promise.all([
+				testRequest(`/api/token_vault/access/UniqueTree/oauth/${integrationId}/start`, { token }),
+				testRequest(`/api/token_vault/access/UniqueTree/oauth/${integrationId}/start`, { token }),
+			]);
+			expect(first.status).toBe(200);
+			expect(second.status).toBe(200);
+			const firstBody = await first.json();
+			const secondBody = await second.json();
+			expect(secondBody.state).toBe(firstBody.state);
+
+			const db = await getDB();
+			const pending = await db
+				.selectFrom("access_tree_oauth_state")
+				.select("id")
+				.where("integration_id", "=", integrationId)
+				.where("user_id", "=", seed.masterUser.id)
+				.where("consumed_at", "is", null)
+				.execute();
+			expect(pending.length).toBe(1);
+			expect(pending[0].id).toBe(firstBody.state);
+
+			// The partial unique index on (integration_id, user_id) is what makes
+			// the reuse safe: a second pending row cannot exist.
+			const tree = await db
+				.selectFrom("token_vault_access")
+				.select("id")
+				.where("org_id", "=", seed.org.id)
+				.where("name", "=", "UniqueTree")
+				.executeTakeFirstOrThrow();
+			let code = "";
+			try {
+				await db.insertInto("access_tree_oauth_state").values({
+					id: randomUUID(),
+					org_id: seed.org.id,
+					access_id: tree.id,
+					integration_id: integrationId,
+					user_id: seed.masterUser.id,
+					code_verifier: "duplicate-pending-verifier",
+					created_at: new Date(),
+					expires_at: new Date(Date.now() + 600_000),
+					consumed_at: null,
+				}).execute();
+			} catch (error) {
+				code = String((error as { code?: string }).code ?? "");
+			}
+			expect(code).toBe("23505");
 		});
 	});
 });
