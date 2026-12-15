@@ -146,7 +146,9 @@ async function assertDeviceApproved(caller: TokenVaultCaller) {
 		.where("client_id", "=", cliClient)
 		.where("revoked_at", "is", null)
 		.executeTakeFirst();
-	if (!row || (row.approval_status !== "active" && row.approval_status !== "approved")) {
+	// Only a live `active` row is an approved device. The old `approved` value
+	// is dead: migration 037 allows `active` and `pending`, nothing else.
+	if (!row || row.approval_status !== "active") {
 		throw new ForbiddenError("This call requires an approved device.", "ACCESS_DEVICE_REQUIRED");
 	}
 }
@@ -230,7 +232,12 @@ async function oauthStateConsumeError(
 	return new ForbiddenError("The OAuth state was already used.", "ACCESS_OAUTH_STATE_CONSUMED");
 }
 
-function publicIntegration(row: IntegrationRow, userStatus?: string) {
+/**
+ * The response shape for an integration. `credential_hint` is manager-only:
+ * list and get drop the field entirely for anyone without
+ * `configure_token_vault`, so a hint never leaks to a viewer or developer.
+ */
+function publicIntegration(row: IntegrationRow, userStatus?: string, includeHint = true) {
 	return {
 		id: row.id,
 		name: row.name,
@@ -242,7 +249,7 @@ function publicIntegration(row: IntegrationRow, userStatus?: string) {
 		env_name: row.env_name,
 		path_prefix: row.path_prefix,
 		status: userStatus ?? row.status,
-		credential_hint: row.credential_hint,
+		...(includeHint ? { credential_hint: row.credential_hint } : {}),
 	};
 }
 
@@ -439,11 +446,15 @@ export class AccessTreeService {
 			.execute();
 		const onHost = rows.filter(row => row.host === host);
 		if (onHost.length === 0) return { matched: false, mitm: false, headers: {}, query: {} };
-		const match = machine
-			? onHost
-				.filter(row => integrationCoversPath(row.path_prefix, path))
-				.sort((a, b) => machineIntegrationRank(b.path_prefix) - machineIntegrationRank(a.path_prefix))[0]
-			: onHost.find(row => !row.path_prefix || path.startsWith(row.path_prefix));
+		// The same longest segment-boundary match for both kinds of caller: a
+		// `/s` prefix never selects `/service`. Machines treat a null prefix as
+		// `/` only (integrationCoversPath); a human's null prefix stays a
+		// catch-all so a bare integration still matches every path on its host.
+		const covers = (row: IntegrationRow) =>
+			integrationCoversPath(row.path_prefix, path) || (!machine && !row.path_prefix);
+		const match = onHost
+			.filter(covers)
+			.sort((a, b) => machineIntegrationRank(b.path_prefix) - machineIntegrationRank(a.path_prefix))[0];
 		if (!match) return { matched: false, mitm: true, headers: {}, query: {} };
 		if (match.kind === "oauth") {
 			// Machine identities never receive a human's OAuth user grant.
@@ -677,23 +688,40 @@ export class AccessTreeService {
 			.where("user_id", "=", caller.userId)
 			.where("expires_at", "<=", now)
 			.execute();
-		const row: OAuthStateRow = {
-			id: randomUUID(),
-			org_id: caller.orgId,
-			access_id: accessId,
-			integration_id: integrationId,
-			user_id: caller.userId,
-			code_verifier: randomBytes(32).toString("base64url"),
-			created_at: now,
-			expires_at: new Date(now.getTime() + OAUTH_STATE_TTL_MS),
-			consumed_at: null,
-		};
-		await db.insertInto("access_tree_oauth_state").values(row).execute();
-		return row;
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const row: OAuthStateRow = {
+				id: randomUUID(),
+				org_id: caller.orgId,
+				access_id: accessId,
+				integration_id: integrationId,
+				user_id: caller.userId,
+				code_verifier: randomBytes(32).toString("base64url"),
+				created_at: now,
+				expires_at: new Date(now.getTime() + OAUTH_STATE_TTL_MS),
+				consumed_at: null,
+			};
+			try {
+				await db.insertInto("access_tree_oauth_state").values(row).execute();
+				return row;
+			} catch (error) {
+				// Migration 049 makes a pending transaction unique per
+				// (integration_id, user_id). A concurrent start won the race:
+				// reuse its pending row instead of failing the call.
+				if (!isUniqueViolation(error)) throw error;
+				const winner = await this.pendingOAuthState(caller, integrationId);
+				if (winner) return winner;
+			}
+		}
+		throw new ForbiddenError("The OAuth state is not available.", "ACCESS_OAUTH_STATE_INVALID");
 	}
 
 	private static async visibleIntegrations(caller: TokenVaultCaller, accessId?: string) {
 		const db = await DB.getInstance();
+		const includeHint = await TokenVaultService.userHasPermission(
+			caller.userId,
+			caller.orgId,
+			"configure_token_vault",
+		);
 		let query = db.selectFrom("token_vault_integration").selectAll().where("org_id", "=", caller.orgId);
 		if (accessId) query = query.where("access_id", "=", accessId);
 		const rows = await query.execute();
@@ -710,6 +738,7 @@ export class AccessTreeService {
 			view: publicIntegration(
 				row,
 				row.kind === "oauth" ? statusByIntegration.get(row.id) ?? "pending_auth" : undefined,
+				includeHint,
 			),
 		}));
 	}
