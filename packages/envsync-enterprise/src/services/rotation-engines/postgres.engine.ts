@@ -46,7 +46,7 @@ export class PostgresEngine implements RotationEngine {
 
 		const { connectionConfig } = config;
 		// No dial and no role for a host that is not on the org's allowlist.
-		await assertEngineDialAllowed(config.orgId, connectionConfig.host);
+		connectionConfig.host = await assertEngineDialAllowed(config.orgId, connectionConfig.host);
 		const username = `envsync_${crypto.randomBytes(8).toString("hex")}`;
 		const password = crypto.randomBytes(32).toString("base64url");
 		const port = (connectionConfig.port as number) || 5432;
@@ -109,7 +109,7 @@ export class PostgresEngine implements RotationEngine {
 		}
 
 		const { connectionConfig } = config;
-		await assertEngineDialAllowed(config.orgId, connectionConfig.host);
+		connectionConfig.host = await assertEngineDialAllowed(config.orgId, connectionConfig.host);
 		const port = (connectionConfig.port as number) || 5432;
 
 		const client = new Client({

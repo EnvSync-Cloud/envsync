@@ -66,7 +66,7 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 		const c = config as unknown as PostgresConfig;
 		this.validateConfig(config);
 		// No dial and no role for a host that is not on the org's allowlist.
-		await assertEngineDialAllowed(orgId, c.host);
+		c.host = await assertEngineDialAllowed(orgId, c.host);
 
 		const username = generateUsername("envsync");
 		const password = generatePassword(32);
@@ -127,7 +127,7 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 			infoLogs("PostgresEngine: revocation failed", LogTypes.ERROR, "DynamicSecretEngine:Postgres");
 			throw new Error("PostgresEngine: revocation failed");
 		}
-		await assertEngineDialAllowed(orgId, c.host);
+		c.host = await assertEngineDialAllowed(orgId, c.host);
 
 		const quoteIdent = (value: string) => `"${value.replace(/"/g, '""')}"`;
 		const vars: TemplateVars = {

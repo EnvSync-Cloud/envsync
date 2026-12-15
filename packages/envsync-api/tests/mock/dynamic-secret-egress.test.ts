@@ -264,6 +264,47 @@ describe("dynamic and rotation egress allowlist", () => {
 			EgressAllowlistService.assertDialAllowed(seed.org.id, "stored-rotation.db.internal"),
 		).resolves.toBe("stored-rotation.db.internal");
 	});
+
+	test("a private or underscored host stays allowable", async () => {
+		await EgressAllowlistService.grandfatherHost(seed.org.id, "10.1.2.3");
+		await EgressAllowlistService.grandfatherHost(seed.org.id, "DB_Primary.Internal");
+		await expect(EgressAllowlistService.assertDialAllowed(seed.org.id, "10.1.2.3")).resolves.toBe("10.1.2.3");
+		await expect(EgressAllowlistService.assertDialAllowed(seed.org.id, "db_primary.internal")).resolves.toBe(
+			"db_primary.internal",
+		);
+	});
+
+	test("a hostless aws-iam rotation reaches the engine", async () => {
+		const engine = getRotationEngine("aws-iam");
+		const original = engine.generateCredential;
+		let calls = 0;
+		engine.generateCredential = async () => {
+			calls += 1;
+			throw new Error("iam-engine-reached");
+		};
+		try {
+			const policy = await RotationService.createPolicy({
+				org_id: seed.org.id,
+				app_id: appId,
+				env_type_id: envTypeId,
+				variable_key: "IAM_ACCESS_KEY",
+				engine_type: "aws-iam",
+				schedule_cron: "0 * * * *",
+				dual_window_minutes: 60,
+				enabled: true,
+				connection_config: {
+					iam_user: "rotation-user",
+					region: "us-east-1",
+					access_key_id: "not-a-real-access-key",
+					secret_access_key: "not-a-real-secret",
+				},
+			});
+			await expect(RotationService.executeRotation(policy.id, seed.org.id)).rejects.toThrow(/iam-engine-reached/);
+			expect(calls).toBe(1);
+		} finally {
+			engine.generateCredential = original;
+		}
+	});
 });
 
 describe("dynamic and rotation database TLS", () => {
@@ -486,5 +527,93 @@ describe("dynamic and rotation database TLS", () => {
 		const serialized = JSON.stringify(fetched);
 		expect(serialized).not.toContain(SUPERUSER_PASSWORD);
 		expect(serialized).toContain("db.plaintext.example");
+	});
+
+	test("a missing org and a non-canonical loopback do not dial", async () => {
+		await EgressAllowlistService.grandfatherHost(seed.org.id, "db.tls.example");
+		await EgressAllowlistService.grandfatherHost(seed.org.id, "0.0.0.0");
+
+		const engine = new DynamicPostgresEngine();
+		const rotationEngine = new RotationPostgresEngine();
+
+		await expect(engine.generateCredentials(dynamicConfig("db.tls.example"), 900)).rejects.toThrow(/not allowed/i);
+		await expect(engine.generateCredentials(dynamicConfig("db.tls.example"), 900, "")).rejects.toThrow(/not allowed/i);
+		await expect(
+			rotationEngine.generateCredential({ connectionConfig: rotationConfig("db.tls.example") }),
+		).rejects.toThrow(/not allowed/i);
+
+		for (const host of ["127.1", "2130706433", "0.0.0.0"]) {
+			await expect(engine.generateCredentials(dynamicConfig(host), 900, seed.org.id)).rejects.toThrow();
+			await expect(
+				rotationEngine.generateCredential({
+					connectionConfig: rotationConfig(host),
+					orgId: seed.org.id,
+				}),
+			).rejects.toThrow();
+		}
+
+		await expect(
+			new DynamicMySQLEngine().generateCredentials({ ...dynamicConfig("127.1"), port: 3306 }, 900, seed.org.id),
+		).rejects.toThrow();
+
+		expect(pgDials.length).toBe(0);
+		expect(mysqlDials.length).toBe(0);
+	});
+
+	test("the dial uses the normalized allowlisted host", async () => {
+		await EgressAllowlistService.grandfatherHost(seed.org.id, "DB.TLS.example.");
+		await EgressAllowlistService.grandfatherHost(seed.org.id, "MYSQL.TLS.example.");
+
+		const engine = new DynamicPostgresEngine();
+		const minted = await engine.generateCredentials(dynamicConfig("DB.TLS.example."), 900, seed.org.id);
+		expect(pgDials[0]!.options.host).toBe("db.tls.example");
+		expect(minted.host).toBe("db.tls.example");
+		expect(String(minted.connection_string)).toMatch(/@db\.tls\.example:5432\/app$/);
+
+		const rotationEngine = new RotationPostgresEngine();
+		const rotated = await rotationEngine.generateCredential({
+			connectionConfig: rotationConfig("DB.TLS.example."),
+			orgId: seed.org.id,
+		});
+		expect(pgDials[1]!.options.host).toBe("db.tls.example");
+		expect(rotated.credential).toMatch(/@db\.tls\.example:5432\/app$/);
+		expect(rotated.metadata?.host).toBe("db.tls.example");
+
+		await engine.revokeCredentials(dynamicConfig("DB.TLS.example."), { username: "envsync_user" }, seed.org.id);
+		expect(pgDials[2]!.options.host).toBe("db.tls.example");
+
+		await rotationEngine.revokeCredential(
+			{ connectionConfig: rotationConfig("DB.TLS.example."), orgId: seed.org.id },
+			"postgresql://envsync_user:placeholder@db.tls.example:5432/app",
+		);
+		expect(pgDials[3]!.options.host).toBe("db.tls.example");
+
+		const mysqlMinted = await new DynamicMySQLEngine().generateCredentials(
+			{ ...dynamicConfig("MYSQL.TLS.example."), port: 3306 },
+			900,
+			seed.org.id,
+		);
+		expect(mysqlDials[0]!.options.host).toBe("mysql.tls.example");
+		expect(String(mysqlMinted.connection_string)).toMatch(/@mysql\.tls\.example:3306\/app$/);
+
+		const mysqlRotated = await new RotationMySQLEngine().generateCredential({
+			connectionConfig: { ...rotationConfig("MYSQL.TLS.example."), port: 3306 },
+			orgId: seed.org.id,
+		});
+		expect(mysqlDials[1]!.options.host).toBe("mysql.tls.example");
+		expect(mysqlRotated.credential).toMatch(/@mysql\.tls\.example:3306\/app$/);
+
+		await new DynamicMySQLEngine().revokeCredentials(
+			{ ...dynamicConfig("MYSQL.TLS.example."), port: 3306 },
+			{ username: "envsync_user" },
+			seed.org.id,
+		);
+		expect(mysqlDials[2]!.options.host).toBe("mysql.tls.example");
+
+		await new RotationMySQLEngine().revokeCredential(
+			{ connectionConfig: { ...rotationConfig("MYSQL.TLS.example."), port: 3306 }, orgId: seed.org.id },
+			"mysql://envsync_user:placeholder@mysql.tls.example:3306/app",
+		);
+		expect(mysqlDials[3]!.options.host).toBe("mysql.tls.example");
 	});
 });

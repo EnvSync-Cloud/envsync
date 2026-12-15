@@ -65,7 +65,7 @@ export class MySQLEngine implements DynamicSecretEngineInterface {
 		const c = config as unknown as MysqlConfig;
 		this.validateConfig(config);
 		// No dial and no role for a host that is not on the org's allowlist.
-		await assertEngineDialAllowed(orgId, c.host);
+		c.host = await assertEngineDialAllowed(orgId, c.host);
 
 		const username = generateUsername("envsync");
 		const password = generatePassword(32);
@@ -124,7 +124,7 @@ export class MySQLEngine implements DynamicSecretEngineInterface {
 			infoLogs("MySQLEngine: revocation failed", LogTypes.ERROR, "DynamicSecretEngine:MySQL");
 			throw new Error("MySQLEngine: revocation failed");
 		}
-		await assertEngineDialAllowed(orgId, c.host);
+		c.host = await assertEngineDialAllowed(orgId, c.host);
 
 		const quoteLiteral = (value: string) => `'${value.replace(/'/g, "''")}'`;
 		const vars: TemplateVars = {

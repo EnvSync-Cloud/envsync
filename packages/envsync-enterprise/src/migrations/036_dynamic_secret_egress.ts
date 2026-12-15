@@ -1,5 +1,7 @@
 import { sql, type Kysely } from "kysely";
 
+import { normalizeEgressHost } from "../services/egress.service";
+
 /**
  * Org egress allowlist for dynamic-secret and rotation dials.
  *
@@ -30,8 +32,15 @@ export async function up(db: Kysely<any>): Promise<void> {
 	`.execute(db);
 
 	const insertHost = async (orgId: string, host: string) => {
-		const normalized = host.trim().toLowerCase().replace(/\.$/, "");
-		if (!normalized) return;
+		// Same key the dial check uses. A host that is not a hostname is
+		// skipped so one stored row cannot fail the migration. A blocked
+		// canonical host is still inserted; the dial refuses it later.
+		let normalized: string;
+		try {
+			normalized = normalizeEgressHost(host);
+		} catch {
+			return;
+		}
 		await sql`
 			INSERT INTO org_egress_allowlist (org_id, host, created_by)
 			VALUES (${orgId}, ${normalized}, 'migration')

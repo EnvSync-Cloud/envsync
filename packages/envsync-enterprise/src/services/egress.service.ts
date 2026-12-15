@@ -4,10 +4,11 @@ import { ForbiddenError, ValidationError } from "envsync-api/ports/errors";
  * Org egress allowlist for dynamic-secret and rotation dials.
  *
  * A dial runs only when the target host is on the dialing organization's
- * allowlist. Cloud-metadata, link-local and loopback hosts are refused before
- * connect and can never be added, so an allowlist row is never a way onto the
- * instance metadata service or the API host itself. Adding a host is a
- * step-up action (Atrium `elevated_until`); there is no local step-up grant.
+ * allowlist. Cloud-metadata, link-local, loopback, and 0.0.0.0/8 hosts are
+ * refused before connect and can never be added, so an allowlist row is never
+ * a way onto the instance metadata service or the API host itself. Adding a
+ * host is a step-up action (Atrium `elevated_until`); there is no local
+ * step-up grant.
  *
  * The database and the step-up URL are imported lazily so the engine modules
  * can depend on this file without pulling the API runtime in at import time.
@@ -59,7 +60,24 @@ export function normalizeEgressHost(raw: unknown): string {
 	if (!host || host.length > 253 || /[\s/\\@:%]/.test(host)) {
 		throw new ValidationError("host must be a hostname.", "EGRESS_HOST_INVALID");
 	}
+	// Bun dials "127.1" and the decimal form "2130706433" as 127.0.0.1, and
+	// net.isIP does not classify either string as an address. Only a canonical
+	// dotted quad, or a name that contains a letter, is a host. Underscores
+	// stay so an existing label such as db_primary still matches. IPv6 still
+	// fails closed on the colon check above.
+	if (!isCanonicalIpv4(host) && !/[a-z]/.test(host)) {
+		throw new ValidationError("host must be a hostname.", "EGRESS_HOST_INVALID");
+	}
 	return host;
+}
+
+function isCanonicalIpv4(value: string): boolean {
+	const parts = value.split(".");
+	if (parts.length !== 4) return false;
+	for (const part of parts) {
+		if (!/^(0|[1-9]\d{0,2})$/.test(part) || Number(part) > 255) return false;
+	}
+	return true;
 }
 
 function ipv4Number(value: string): number | null {
@@ -78,7 +96,11 @@ function ipv4Number(value: string): number | null {
 function isLoopbackHost(host: string): boolean {
 	if (host === "localhost" || host.endsWith(".localhost")) return true;
 	const v4 = ipv4Number(host);
-	if (v4 !== null) return (v4 >>> 24) === 127;
+	if (v4 !== null) {
+		const top = v4 >>> 24;
+		// 127.0.0.0/8 and 0.0.0.0/8 ("this network"). RFC1918 stays dialable.
+		return top === 127 || top === 0;
+	}
 	if (host.includes(":")) {
 		// ::1 and IPv4-mapped or -compatible loopback.
 		return host === "::1" || host === "0:0:0:0:0:0:0:1" || /(^|:)ffff:127\./.test(host) || /^0:0:0:0:0:0:127\./.test(host);
@@ -100,7 +122,7 @@ function isMetadataHost(host: string): boolean {
 	return false;
 }
 
-/** True for hosts no org can dial: cloud metadata and loopback. */
+/** True for hosts no org can dial: cloud metadata, loopback, and 0.0.0.0/8. */
 export function isBlockedEgressHost(host: string): boolean {
 	return isMetadataHost(host) || isLoopbackHost(host);
 }
@@ -116,14 +138,15 @@ function requireElevated(caller: EgressCaller): Promise<void> {
 }
 
 /**
- * Engine-level defense in depth. The service layer asserts the same rule
- * before an engine runs, so an engine that is handed no org context is
- * already past the check.
+ * Engine-level defense in depth. A missing org is refused here, before
+ * connect. Callers dial the returned host, which is the normalized form the
+ * allowlist was checked against.
  */
-export async function assertEngineDialAllowed(orgId: string | undefined, rawHost: unknown): Promise<void> {
-	if (typeof orgId === "string" && orgId.length > 0) {
-		await EgressAllowlistService.assertDialAllowed(orgId, rawHost);
+export async function assertEngineDialAllowed(orgId: string | undefined, rawHost: unknown): Promise<string> {
+	if (typeof orgId !== "string" || orgId.length === 0) {
+		throw new ForbiddenError("Egress to this host is not allowed.", "EGRESS_HOST_BLOCKED");
 	}
+	return EgressAllowlistService.assertDialAllowed(orgId, rawHost);
 }
 
 export class EgressAllowlistService {

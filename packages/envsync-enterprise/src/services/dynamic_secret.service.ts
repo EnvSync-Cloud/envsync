@@ -210,9 +210,11 @@ export class DynamicSecretService {
 		}
 		// A dial runs only when the host is on this org's egress allowlist.
 		// Checked here, before any engine is called, so an unlisted, metadata
-		// or loopback host never connects and never mints a role.
-		await EgressAllowlistService.assertDialAllowed(orgId, asJsonRecord(revealed.value).host);
-		return revealed.value;
+		// or loopback host never connects and never mints a role. The engine
+		// receives the normalized host the row was checked against.
+		const config = { ...asJsonRecord(revealed.value) };
+		config.host = await EgressAllowlistService.assertDialAllowed(orgId, config.host);
+		return config;
 	}
 
 	public static getEngine = async (id: string, org_id: string) => {

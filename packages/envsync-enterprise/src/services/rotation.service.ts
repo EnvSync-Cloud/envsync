@@ -219,10 +219,18 @@ export class RotationService {
 		const connectionConfig = asJsonRecord(
 			await openJsonCredential(policy.org_id, rotationPolicyAad(policy.org_id, policy.id), stored),
 		);
-		// A dial runs only when the host is on this org's egress allowlist.
-		// Checked here, before any engine is called, so an unlisted, metadata
-		// or loopback host never connects and never mints a role.
-		await EgressAllowlistService.assertDialAllowed(policy.org_id, connectionConfig.host);
+		// A database dial runs only when its host is on this org's egress
+		// allowlist, and the engine receives the normalized host. A hostless
+		// engine (AWS IAM) has nothing to check here and still runs. A present
+		// non-string host fails closed inside the allowlist check.
+		const rawHost = connectionConfig.host;
+		const hostMissing =
+			rawHost === undefined ||
+			rawHost === null ||
+			(typeof rawHost === "string" && rawHost.trim() === "");
+		if (!hostMissing) {
+			connectionConfig.host = await EgressAllowlistService.assertDialAllowed(policy.org_id, rawHost);
+		}
 		return connectionConfig;
 	}
 
