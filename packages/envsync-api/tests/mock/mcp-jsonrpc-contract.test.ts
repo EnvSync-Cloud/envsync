@@ -152,7 +152,7 @@ describe.serial("mcp json-rpc contract", () => {
 			expect(names.slice().sort()).toEqual([...MCP_TOOL_NAMES].sort());
 			for (const tool of tools) {
 				expect(tool.inputSchema?.type).toBe("object");
-				expect(STEP_UP_TOOLS.includes(tool.name ?? "")).toBe(tool.stepUp === true);
+				expect(tool.stepUp).toBe(STEP_UP_TOOLS.includes(tool.name ?? ""));
 				expect(MCP_OAUTH_SCOPES).toContain(tool.scope);
 			}
 			expect(tools.filter(tool => tool.stepUp === true).map(tool => tool.name).sort()).toEqual(
@@ -200,6 +200,7 @@ describe.serial("mcp json-rpc contract", () => {
 		expect(contents[0].uri).toBe(uri);
 		expect(contents[0].mimeType).toBe("application/json");
 		const text = contents[0].text ?? "";
+		expect(read.text).not.toContain(SECRET_SENTINEL);
 		expect(text).not.toContain(SECRET_SENTINEL);
 		expect(text).not.toMatch(/"value"\s*:/);
 		const page = JSON.parse(text) as { scope?: string; step_up?: boolean };
@@ -235,12 +236,21 @@ describe.serial("mcp json-rpc contract", () => {
 	});
 
 	test("notification ping and unknown method", async () => {
-		const notification = await rpc("/", agentToken, {
-			jsonrpc: "2.0",
-			method: "notifications/initialized",
-		});
-		expect(notification.status).toBe(202);
-		expect(notification.text).toBe("");
+		for (const path of ["/", "/mcp"] as const) {
+			const notification = await rpc(path, agentToken, {
+				jsonrpc: "2.0",
+				method: "notifications/initialized",
+			});
+			expect(notification.status).toBe(202);
+			expect(notification.text).toBe("");
+
+			const pingWithoutId = await rpc(path, agentToken, {
+				jsonrpc: "2.0",
+				method: "ping",
+			});
+			expect(pingWithoutId.status).toBe(202);
+			expect(pingWithoutId.text).toBe("");
+		}
 
 		const ping = await rpc("/", agentToken, { jsonrpc: "2.0", id: 10, method: "ping" });
 		expect(ping.status).toBe(200);
