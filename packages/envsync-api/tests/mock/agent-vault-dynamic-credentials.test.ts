@@ -9,6 +9,7 @@ import {
 	DEFAULT_TTL_SECONDS,
 	MAX_TTL_SECONDS,
 } from "envsync-enterprise/services/dynamic_secret.service.ts";
+import { EgressAllowlistService } from "envsync-enterprise/services/egress.service.ts";
 import { getRotationEngine } from "envsync-enterprise/services/rotation-engines/index.ts";
 import { RotationSchedulerWorker } from "envsync-enterprise/services/rotation-scheduler.worker.ts";
 import { RotationService } from "envsync-enterprise/services/rotation.service.ts";
@@ -48,6 +49,9 @@ let seenRotationRevokes: string[] = [];
 beforeEach(async () => {
 	await cleanupDB();
 	seed = await seedOrg();
+	// Grandfather the fixture dial host: the egress allowlist rejects
+	// unlisted hosts before any engine runs.
+	await EgressAllowlistService.grandfatherHost(seed.org.id, "db.internal");
 	seenGenerate = null;
 	seenRevoke = null;
 	seenRotationConfig = null;
@@ -902,6 +906,7 @@ describe("agent vault: cleanup is org-scoped", () => {
 
 		// A second org has its own expired lease.
 		const other = await seedOrg({ orgSlug: `other-${crypto.randomUUID().slice(0, 8)}` });
+		await EgressAllowlistService.grandfatherHost(other.org.id, "db.internal");
 		const otherApp = await seedApp(other.org.id);
 		const otherEnv = await seedEnvType(other.org.id, otherApp.id);
 		const otherEngine = await DynamicSecretService.createEngine({

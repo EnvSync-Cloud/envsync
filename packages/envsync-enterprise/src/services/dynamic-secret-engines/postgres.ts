@@ -3,6 +3,8 @@ import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 
 import type { CredentialResult, DynamicSecretEngineInterface, TemplateVars } from "./base";
 import { generatePassword, generateUsername, applyTemplate } from "./base";
+import { databaseTlsOptions } from "../database-tls";
+import { assertEngineDialAllowed } from "../egress.service";
 
 interface PostgresConfig {
 	host: string;
@@ -13,6 +15,10 @@ interface PostgresConfig {
 	revocation_statements?: string[];
 	default_ttl_seconds: number;
 	max_ttl_seconds: number;
+	/** Plaintext only when this is explicitly false. */
+	ssl?: boolean;
+	/** PEM bundle used as the trust root when `ssl` is not false. */
+	ca_pem?: string;
 }
 
 /**
@@ -37,7 +43,8 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 	}
 
 	/**
-	 * Create a pg Client connected as the configured superuser.
+	 * Create a pg Client connected as the configured superuser. TLS is used
+	 * unless `ssl` is explicitly false, and the server certificate is verified.
 	 */
 	private createSuperuserClient(config: PostgresConfig): Client {
 		return new Client({
@@ -47,15 +54,19 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 			user: config.superuser.username,
 			password: config.superuser.password,
 			connectionTimeoutMillis: 10_000,
+			ssl: databaseTlsOptions(config) || false,
 		});
 	}
 
 	async generateCredentials(
 		config: Record<string, unknown>,
 		ttlSeconds: number,
+		orgId?: string,
 	): Promise<CredentialResult> {
 		const c = config as unknown as PostgresConfig;
 		this.validateConfig(config);
+		// No dial and no role for a host that is not on the org's allowlist.
+		c.host = await assertEngineDialAllowed(orgId, c.host);
 
 		const username = generateUsername("envsync");
 		const password = generatePassword(32);
@@ -107,6 +118,7 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 	async revokeCredentials(
 		config: Record<string, unknown>,
 		credentialData: Record<string, unknown>,
+		orgId?: string,
 	): Promise<void> {
 		const c = config as unknown as PostgresConfig;
 		const username = typeof credentialData.username === "string" ? credentialData.username : "";
@@ -115,6 +127,7 @@ export class PostgresEngine implements DynamicSecretEngineInterface {
 			infoLogs("PostgresEngine: revocation failed", LogTypes.ERROR, "DynamicSecretEngine:Postgres");
 			throw new Error("PostgresEngine: revocation failed");
 		}
+		c.host = await assertEngineDialAllowed(orgId, c.host);
 
 		const quoteIdent = (value: string) => `"${value.replace(/"/g, '""')}"`;
 		const vars: TemplateVars = {

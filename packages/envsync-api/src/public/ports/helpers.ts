@@ -19,3 +19,4 @@ export {
 export type { SamlAssertionAttributes, SamlRelayStatePayload } from "@/helpers/saml";
 export { issueSamlSessionToken, samlSessionSecret } from "@/helpers/access";
 export { setWebAuthCookies, setActiveMembershipCookie } from "@/helpers/web-auth";
+export { stepUpAuthorizeUrl } from "@/services/access-tree.service";
