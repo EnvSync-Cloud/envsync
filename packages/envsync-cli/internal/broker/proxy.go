@@ -51,15 +51,31 @@ func hostOnly(value string) string {
 	return value
 }
 
-// injectedQuery keeps only the keys the API added or overrode. The API
-// response echoes the request's own query alongside its additions, and the
-// result is cached per host and path. Caching the echo would replay one
-// request's query onto the next request; cache only the injected header and
-// query keys instead.
-func injectedQuery(request, response map[string]string) map[string]string {
+// injectedQuery keeps only the keys the API says it injected. The API
+// response echoes the request's own query alongside its additions and lists
+// the names it injected in injected_query_keys; caching the echo would replay
+// one request's query onto the next request. An injected key is cached even
+// when its value happens to equal the request's own value: it is the API's
+// key, not the caller's.
+//
+// An API that predates the list sends none, and its additions are exactly the
+// keys whose value differs from the request's echoed ones.
+func injectedQuery(request, response map[string]string, injectedKeys []string) map[string]string {
 	out := map[string]string{}
+	if len(injectedKeys) == 0 {
+		for name, value := range response {
+			if existing, ok := request[name]; !ok || existing != value {
+				out[name] = value
+			}
+		}
+		return out
+	}
+	keep := make(map[string]bool, len(injectedKeys))
+	for _, name := range injectedKeys {
+		keep[name] = true
+	}
 	for name, value := range response {
-		if existing, ok := request[name]; !ok || existing != value {
+		if keep[name] {
 			out[name] = value
 		}
 	}
@@ -79,7 +95,7 @@ func (p *Proxy) decide(ctx context.Context, host, path string, query url.Values)
 		if err != nil {
 			return result, err
 		}
-		result.Query = injectedQuery(flat, result.Query)
+		result.Query = injectedQuery(flat, result.Query, result.InjectedQueryKeys)
 		return result, nil
 	})
 }

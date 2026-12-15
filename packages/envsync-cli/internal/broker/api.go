@@ -19,6 +19,10 @@ type InjectResult struct {
 	Integration  string            `json:"integration"`
 	Headers      map[string]string `json:"headers"`
 	Query        map[string]string `json:"query"`
+	// InjectedQueryKeys names the query keys the API injected. The rest of
+	// Query is the request's own query echoed back and must never be cached.
+	// Empty means the API predates the list.
+	InjectedQueryKeys []string `json:"injected_query_keys"`
 }
 
 type StepUpError struct {

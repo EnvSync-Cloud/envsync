@@ -717,12 +717,27 @@ export class AccessTreeService {
 	private static materialResponse(row: IntegrationRow, secret: string, query: Record<string, string>) {
 		const headers: Record<string, string> = {};
 		const nextQuery = { ...query };
+		const injectedQueryKeys: string[] = [];
 		if (row.header_name && secret) {
 			const prefix = row.header_prefix ?? "";
 			headers[row.header_name] = `${prefix}${secret}`;
 		}
-		if (row.query_param && secret) nextQuery[row.query_param] = secret;
-		return { matched: true, mitm: true, pending_auth: false, integration: row.name, headers, query: nextQuery };
+		if (row.query_param && secret) {
+			nextQuery[row.query_param] = secret;
+			injectedQueryKeys.push(row.query_param);
+		}
+		// The rest of nextQuery is the request's own query echoed back.
+		// injected_query_keys names what this call added, so the broker can
+		// cache those keys and only those keys.
+		return {
+			matched: true,
+			mitm: true,
+			pending_auth: false,
+			integration: row.name,
+			headers,
+			query: nextQuery,
+			injected_query_keys: injectedQueryKeys,
+		};
 	}
 
 	/** Application and environment stamped on the tree. Machine calls use this instead of the request body. */

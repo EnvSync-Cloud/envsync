@@ -183,6 +183,70 @@ describe.serial("access trees", () => {
 		expect((await duplicate.json()).code).toBe("ACCESS_TREE_EXISTS");
 	});
 
+	test("material response lists injected query keys", async () => {
+		const token = await scoped(seed.masterUser.authServiceId);
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token,
+			body: { name: "Material", step_up_required: false },
+		});
+		expect(created.status).toBe(201);
+
+		const pager = await testRequest("/api/token_vault/access/Material/integrations", {
+			method: "POST",
+			token,
+			body: {
+				name: "PagerDuty",
+				kind: "header",
+				host: "api.pagerduty.com",
+				query_param: "api_key",
+				secret: "pd_api_key_7c1f",
+			},
+		});
+		expect(pager.status).toBe(201);
+
+		// The echoed caller keys are never listed. The injected key is listed
+		// even when the caller sent that same value itself.
+		const inject = await testRequest("/api/token_vault/access/Material/inject", {
+			method: "POST",
+			token,
+			body: {
+				host: "api.pagerduty.com",
+				path: "/incidents",
+				query: { team: "eng", api_key: "pd_api_key_7c1f" },
+			},
+		});
+		const injectBody = await inject.json();
+		expect(inject.status).toBe(200);
+		expect(injectBody.query.api_key).toBe("pd_api_key_7c1f");
+		expect(injectBody.query.team).toBe("eng");
+		expect(injectBody.injected_query_keys).toEqual(["api_key"]);
+
+		// A header-only integration injects no query key and lists none.
+		const firewatch = await testRequest("/api/token_vault/access/Material/integrations", {
+			method: "POST",
+			token,
+			body: {
+				name: "Firewatch",
+				kind: "api_key",
+				host: "api.firewatch.dev",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				secret: "fw_live_4d22",
+			},
+		});
+		expect(firewatch.status).toBe(201);
+		const headerOnly = await testRequest("/api/token_vault/access/Material/inject", {
+			method: "POST",
+			token,
+			body: { host: "api.firewatch.dev", path: "/v1/rooms", query: { room: "eng" } },
+		});
+		const headerBody = await headerOnly.json();
+		expect(headerOnly.status).toBe(200);
+		expect(headerBody.injected_query_keys).toEqual([]);
+		expect(headerBody.query.room).toBe("eng");
+	});
+
 	test("oauth stays pending until the callback stores the user token", async () => {
 		const token = await scoped(seed.masterUser.authServiceId);
 		const created = await testRequest("/api/token_vault/access", {

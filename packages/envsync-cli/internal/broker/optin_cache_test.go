@@ -7,6 +7,7 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -69,6 +70,25 @@ func TestProxyIsOffUnlessFlagGiven(t *testing.T) {
 	}
 	if !strings.Contains(proxied, "envsync-broker-ca-") {
 		t.Fatalf("proxy mode did not hand the child a broker CA bundle:\n%s", proxied)
+	}
+}
+
+// AC4: the cached query keys come from the API's injected_query_keys list, so
+// an injected key whose value equals the request's own value is kept and an
+// echoed caller key never is. An API that sends no list keeps the old echo
+// diff: only additions whose value differs survive.
+func TestInjectedQueryCachesOnlyListedKeys(t *testing.T) {
+	request := map[string]string{"first": "1", "api_key": "echo-me"}
+	response := map[string]string{"first": "1", "api_key": "echo-me", "extra": "x"}
+
+	got := injectedQuery(request, response, []string{"api_key"})
+	if !reflect.DeepEqual(got, map[string]string{"api_key": "echo-me"}) {
+		t.Fatalf("listed keys = %v, want the injected api_key only", got)
+	}
+
+	unlisted := injectedQuery(map[string]string{"api_key": "echo-me"}, map[string]string{"api_key": "echo-me", "extra": "x"}, nil)
+	if !reflect.DeepEqual(unlisted, map[string]string{"extra": "x"}) {
+		t.Fatalf("unlisted keys = %v, want the addition only", unlisted)
 	}
 }
 
