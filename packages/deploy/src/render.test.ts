@@ -36,6 +36,7 @@ import {
 	ROLLING_UPDATE_MONITOR,
 	flagsmithAdminUrl,
 	coalesceFlagsmithDbPassword,
+	ensureFlagsmithDbPassword,
 	flagsmithGeneratedSecretFields,
 	reconcileFlagsmithServerKeyRef,
 	sealedFlagsmithKeyRef,
@@ -1212,6 +1213,57 @@ describe("self-hosted Flagsmith (DEV-160 feature flags)", () => {
 		}
 		expect(coalesceFlagsmithDbPassword("flagsmith-postgres", "unique-db-pass")).toBe("unique-db-pass");
 		expect(coalesceFlagsmithDbPassword(undefined, "flagsmith-postgres")).toBe("");
+	});
+
+	test("upgrade render of saved state without a flagsmith db password generates one and does not rotate it", () => {
+		const legacySecrets = { ...generated.secrets };
+		delete legacySecrets.flagsmith_db_password;
+		const legacyState: DeployGeneratedState = { ...generated, secrets: legacySecrets };
+		const renderUpgrade = (state: DeployGeneratedState) => renderStack(
+			config,
+			buildRuntimeEnv(config, state),
+			state,
+			"full",
+			paths,
+		);
+
+		let message = "";
+		try {
+			renderUpgrade(legacyState);
+		} catch (error) {
+			message = error instanceof Error ? error.message : String(error);
+		}
+		expect(message).toBe("flagsmith_db_password is not set. Generate a unique password before rendering the stack.");
+		expect(legacyState.secrets.flagsmith_db_password).toBeUndefined();
+
+		for (const missing of [legacyState, { ...generated, secrets: { ...generated.secrets, flagsmith_db_password: "" } }]) {
+			const ensured = ensureFlagsmithDbPassword(missing);
+			const password = ensured.secrets.flagsmith_db_password ?? "";
+			expect(password.length).toBeGreaterThan(0);
+			expect(password).not.toBe("flagsmith-postgres");
+			expect(missing.secrets.flagsmith_db_password ?? "").not.toBe(password);
+			const stack = renderUpgrade(ensured);
+			expect(stack).toContain(`POSTGRES_PASSWORD=${password}`);
+			expect(stack).not.toContain("flagsmith-postgres");
+			const again = ensureFlagsmithDbPassword(ensured, { envPassword: "different-env-pass" });
+			expect(again).toBe(ensured);
+			expect(again.secrets.flagsmith_db_password).toBe(password);
+		}
+
+		const placeholder = ensureFlagsmithDbPassword({
+			...generated,
+			secrets: { ...generated.secrets, flagsmith_db_password: "flagsmith-postgres" },
+		});
+		expect(placeholder.secrets.flagsmith_db_password).not.toBe("flagsmith-postgres");
+		expect(renderUpgrade(placeholder)).toContain(`POSTGRES_PASSWORD=${placeholder.secrets.flagsmith_db_password}`);
+
+		const fromEnv = ensureFlagsmithDbPassword(legacyState, { envPassword: "env-db-pass" });
+		expect(fromEnv.secrets.flagsmith_db_password).toBe("env-db-pass");
+		expect(renderUpgrade(fromEnv)).toContain("POSTGRES_PASSWORD=env-db-pass");
+
+		const kept = ensureFlagsmithDbPassword(generated, { envPassword: "env-db-pass" });
+		expect(kept).toBe(generated);
+		expect(kept.secrets.flagsmith_db_password).toBe("flagsmith-db-pass");
 	});
 
 	test("a plaintext server key ref is not rendered and does not replace a sealed envelope", () => {
