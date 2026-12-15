@@ -506,6 +506,13 @@ export class DynamicSecretService {
 		// Using a dynamic credential is deny-by-default.
 		await VaultPolicyService.assertAllowed({ org_id, subject, action: "use", resource: lease.engine_id });
 
+		// A revoked lease is dead: its credential is gone and the next use is
+		// refused instead of read. Regression test: "a use after revoke is
+		// refused" in agent-vault-lease-rotation.test.ts.
+		if (lease.revoked_at) {
+			throw new ConflictError("Lease is revoked", "LEASE_REVOKED");
+		}
+
 		// Exactly one audit row per use step, with no credential material.
 		await AuditLogService.notifyAuditSystem({
 			action: "dynamic_secret_lease_used",
