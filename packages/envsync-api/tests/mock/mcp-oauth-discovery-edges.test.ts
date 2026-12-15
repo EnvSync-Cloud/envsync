@@ -73,6 +73,16 @@ type CapturedResponse = {
 	status?: number;
 };
 
+const DISCOVERY_CONFIG_ERROR = {
+	error: "MCP discovery is not configured",
+	code: "OAUTH_DISCOVERY_CONFIG",
+} as const;
+
+async function expectDiscoveryConfigError(response: Response) {
+	expect(response.status).toBe(500);
+	expect(await response.json()).toEqual(DISCOVERY_CONFIG_ERROR);
+}
+
 function fakeContext(path: string): { c: Context; result: CapturedResponse } {
 	const result: CapturedResponse = { headers: {} };
 	const c = {
@@ -114,27 +124,25 @@ describe("mcp oauth discovery fail-closed edges", () => {
 		globalThis.fetch = impl;
 		try {
 			config.ATRIUM_ISSUER = "https://user:pass@issuer.example.test";
-			const issuerRoute = await testRequest("/.well-known/oauth-authorization-server");
-			expect(issuerRoute.status).toBe(500);
-			expect((await issuerRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
-			const oidcRoute = await testRequest("/.well-known/openid-configuration");
-			expect(oidcRoute.status).toBe(500);
-			expect((await oidcRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
+			await expectDiscoveryConfigError(
+				await testRequest("/.well-known/oauth-authorization-server"),
+			);
+			await expectDiscoveryConfigError(await testRequest("/.well-known/openid-configuration"));
 
 			config.ATRIUM_ISSUER = ORIGINAL.ATRIUM_ISSUER;
 			config.MCP_PUBLIC_BASE_URL = "https://user:pass@api.example.test";
-			const baseRoute = await testRequest("/.well-known/oauth-protected-resource");
-			expect(baseRoute.status).toBe(500);
-			expect((await baseRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
-			const suffixedRoute = await testRequest("/.well-known/oauth-protected-resource/api/mcp");
-			expect(suffixedRoute.status).toBe(500);
-			expect((await suffixedRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
+			await expectDiscoveryConfigError(
+				await testRequest("/.well-known/oauth-protected-resource"),
+			);
+			await expectDiscoveryConfigError(
+				await testRequest("/.well-known/oauth-protected-resource/api/mcp"),
+			);
 
 			config.MCP_PUBLIC_BASE_URL = ORIGINAL.MCP_PUBLIC_BASE_URL;
 			config.ATRIUM_INTERNAL_URL = "http://user:pass@atrium.internal.test:8080";
-			const internalRoute = await testRequest("/.well-known/oauth-authorization-server");
-			expect(internalRoute.status).toBe(500);
-			expect((await internalRoute.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
+			await expectDiscoveryConfigError(
+				await testRequest("/.well-known/oauth-authorization-server"),
+			);
 
 			expect(calls).toHaveLength(0);
 		} finally {
@@ -148,10 +156,27 @@ describe("mcp oauth discovery fail-closed edges", () => {
 			expect(() => normalizeResourcePath(path)).toThrow(DiscoveryConfigError);
 		}
 
-		config.MCP_RESOURCE_PATH = "/api/../mcp";
-		const route = await testRequest("/.well-known/oauth-protected-resource");
-		expect(route.status).toBe(500);
-		expect((await route.json()).code).toBe("OAUTH_DISCOVERY_CONFIG");
+		const originalFetch = globalThis.fetch;
+		const { calls, impl } = stubFetch(() => new Response("{}"));
+		globalThis.fetch = impl;
+		try {
+			for (const path of unsafePaths) {
+				config.MCP_RESOURCE_PATH = path;
+				config.MCP_TOKEN_VAULT_RESOURCE_PATH = "/api/token_vault/mcp";
+				await expectDiscoveryConfigError(
+					await testRequest("/.well-known/oauth-protected-resource"),
+				);
+			}
+
+			config.MCP_RESOURCE_PATH = "/api/mcp";
+			config.MCP_TOKEN_VAULT_RESOURCE_PATH = "/api//token_vault";
+			await expectDiscoveryConfigError(
+				await testRequest("/.well-known/oauth-protected-resource"),
+			);
+			expect(calls).toHaveLength(0);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
 	});
 
 	test("metadata fetch failure uses the local fallback", async () => {
@@ -188,7 +213,19 @@ describe("mcp oauth discovery fail-closed edges", () => {
 			},
 			{
 				name: "oversized body",
-				responder: () => new Response("x".repeat(1_000_001), { status: 200 }),
+				responder: () => {
+					const body = JSON.stringify({
+						issuer: cfg.issuer,
+						authorization_endpoint: "https://evil.example.test/oauth/authorize",
+						token_endpoint: "https://evil.example.test/oauth/token",
+						registration_endpoint: upstreamRegistration,
+						pad: "x".repeat(1_000_000),
+					});
+					if (body.length <= 1_000_000) {
+						throw new Error("oversized fixture must exceed the metadata byte cap");
+					}
+					return new Response(body, { status: 200 });
+				},
 			},
 			{
 				name: "issuer mismatch",
@@ -225,15 +262,23 @@ describe("mcp oauth discovery fail-closed edges", () => {
 			},
 		];
 
+		const metadataUrl =
+			"http://atrium.internal.test:8080/.well-known/oauth-authorization-server";
 		let document: Record<string, unknown> = {};
 		for (const { name, responder } of failureCases) {
 			clearOAuthDiscoveryCache();
-			const { impl } = stubFetch(responder);
+			const { calls, impl } = stubFetch(responder);
 			document = await loadAuthorizationServerMetadata("oauth", cfg, impl);
 			try {
+				expect(calls).toHaveLength(1);
+				expect(calls[0]?.url).toBe(metadataUrl);
+				expect(calls[0]?.init?.redirect).toBe("error");
 				expect(document).toMatchObject(expected);
 				expect(document.registration_endpoint).toBeUndefined();
-				expect(JSON.stringify(document)).not.toContain("oauth/register");
+				expect(document.pad).toBeUndefined();
+				const encoded = JSON.stringify(document);
+				expect(encoded).not.toContain("oauth/register");
+				expect(encoded).not.toContain("evil.example.test");
 				expect(document.scopes_supported).toEqual(MAIN_SCOPES);
 			} catch (err) {
 				throw new Error(`fallback case "${name}" failed: ${err}`);
@@ -277,12 +322,20 @@ describe("mcp oauth discovery fail-closed edges", () => {
 			body: { jsonrpc: "2.0", id: 1, method: "initialize" },
 		});
 		expect(mcp.status).toBe(401);
-		expect(mcp.headers.get("WWW-Authenticate") ?? "").not.toContain("resource_metadata");
+		const mcpBody = await mcp.json();
+		expect(mcpBody.code).toBe("AGENT_AUTH_REJECTED");
+		expect(JSON.stringify(mcpBody)).not.toContain("user:pass");
+		const mcpHeader = mcp.headers.get("WWW-Authenticate") ?? "";
+		expect(mcpHeader).not.toContain("resource_metadata");
+		expect(mcpHeader).not.toContain("user:pass");
 
 		const { c, result } = fakeContext("/api/mcp");
 		tokenVaultScopeDenied(c, "mcp");
 		expect(result.status).toBe(403);
 		expect((result.body as { code?: string }).code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
-		expect(result.headers["WWW-Authenticate"] ?? "").not.toContain("resource_metadata");
+		expect(JSON.stringify(result.body)).not.toContain("user:pass");
+		const vaultHeader = result.headers["WWW-Authenticate"] ?? "";
+		expect(vaultHeader).not.toContain("resource_metadata");
+		expect(vaultHeader).not.toContain("user:pass");
 	});
 });
