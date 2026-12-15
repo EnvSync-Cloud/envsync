@@ -139,7 +139,7 @@ describe.serial("mcp scope and step-up enforcement", () => {
 		expect(env.status).toBe(200);
 		const environment = payload(env.body);
 
-		const value = "https://example.test/stepup-opened";
+		const value = "stepup-opened-value-91";
 		const opened = await callMcpTool(ownedAgent(), "modify_secret", {
 			app_id: project.id,
 			env_type_id: environment.id,
