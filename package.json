@@ -1,6 +1,6 @@
 {
   "name": "monorepo",
-  "version": "0.27.0-rc.66",
+  "version": "0.27.0-rc.67",
   "private": true,
   "license": "MIT",
   "workspaces": [
