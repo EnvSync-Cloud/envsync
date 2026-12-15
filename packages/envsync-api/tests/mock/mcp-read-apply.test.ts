@@ -134,18 +134,28 @@ describe("mcp read/apply", () => {
 		const agentClientId = await seedAgentClient(seed.org.id);
 		const key = "API_TOKEN";
 
+		const other = await seedOrg();
+
 		const missing = await applyMcpChange({ id: randomUUID(), orgId: seed.org.id });
 		expectFailure(missing, 404, "MCP_CHANGE_NOT_FOUND");
 
 		const first = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, "first-value"));
 		expect(first.ok).toBe(true);
 		if (!first.ok) return;
+
+		const foreign = await applyMcpChange({ id: first.id, orgId: other.org.id });
+		expectFailure(foreign, 404, "MCP_CHANGE_NOT_FOUND");
+		expect(await changeStatus(first.id)).toEqual({ status: "pending", applied_at: null });
+		expect(await secretRows(seed.org.id, app.id, envType.id, key)).toHaveLength(0);
+
 		const applied = await applyMcpChange({ id: first.id, orgId: seed.org.id });
 		expect(applied).toEqual({ ok: true, id: first.id, status: "approved" });
 
 		let rows = await secretRows(seed.org.id, app.id, envType.id, key);
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.value).toBe("first-value");
+		const secretId = rows[0]?.id ?? "";
+		expect(secretId).not.toBe("");
 		expect((await changeStatus(first.id))?.status).toBe("approved");
 
 		const second = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, "second-value"));
@@ -156,10 +166,11 @@ describe("mcp read/apply", () => {
 
 		rows = await secretRows(seed.org.id, app.id, envType.id, key);
 		expect(rows).toHaveLength(1);
+		expect(rows[0]?.id).toBe(secretId);
 		expect(rows[0]?.value).toBe("second-value");
 
 		const db = await getDB();
-		await db.updateTable("mcp_secret").set({ value: SENTINEL }).where("id", "=", rows[0]?.id ?? "").execute();
+		await db.updateTable("mcp_secret").set({ value: SENTINEL }).where("id", "=", secretId).execute();
 
 		for (const id of [first.id, second.id]) {
 			const replay = await applyMcpChange({ id, orgId: seed.org.id });
@@ -167,6 +178,7 @@ describe("mcp read/apply", () => {
 		}
 		rows = await secretRows(seed.org.id, app.id, envType.id, key);
 		expect(rows).toHaveLength(1);
+		expect(rows[0]?.id).toBe(secretId);
 		expect(rows[0]?.value).toBe(SENTINEL);
 	});
 
@@ -204,8 +216,12 @@ describe("mcp read/apply", () => {
 
 		const single = await getSecretRef(seed.org.id, app.id, envType.id, key);
 		expect(single?.missing).toBe(false);
-		if (!single?.missing) expectMaskedView(single.view, key);
-		expect(JSON.stringify(single?.view).includes(SENTINEL)).toBe(false);
+		const masked = maskedSecret({ org_id: seed.org.id, app_id: app.id, env_type_id: envType.id, key });
+		if (single && single.missing === false) {
+			expect(single.view).toEqual(masked);
+			expectMaskedView(single.view, key);
+		}
+		expect(JSON.stringify(single && single.missing === false ? single.view : null).includes(SENTINEL)).toBe(false);
 
 		const absent = await getSecretRef(seed.org.id, app.id, envType.id, "MISSING_KEY");
 		expect(absent).toEqual({ missing: true });
