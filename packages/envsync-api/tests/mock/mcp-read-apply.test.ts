@@ -1,0 +1,234 @@
+import { randomUUID } from "node:crypto";
+import { describe, expect, test } from "bun:test";
+
+import { applyMcpChange, type ApplyResult } from "@/services/mcp/mcp-apply.service";
+import { getSecretRef, listSecretRefs } from "@/services/mcp/mcp-read.service";
+import { stageMcpChange, type StageInput, type StageResult } from "@/services/mcp/mcp-stage.service";
+import { MCP_SECRET_STUB, maskedSecret } from "@/services/mcp/redaction";
+
+import { getDB, seedApp, seedEnvType, seedOrg } from "../helpers/db";
+
+/** Sentinel stored value. It must never appear in a masked view. */
+const SENTINEL = "sentinel-value-DEV-187-never-print-me";
+
+function stageInput(
+	orgId: string,
+	agentClientId: string,
+	appId: string,
+	envTypeId: string,
+	key: string,
+	value: string,
+): StageInput {
+	return { orgId, agentClientId, appId, envTypeId, key, value };
+}
+
+function expectFailure(result: StageResult | ApplyResult, status: number, code: string) {
+	expect(result.ok).toBe(false);
+	if (result.ok) return;
+	expect(result.status).toBe(status);
+	expect(result.code).toBe(code);
+}
+
+async function seedAgentClient(orgId: string) {
+	const db = await getDB();
+	const id = randomUUID();
+	await db
+		.insertInto("mcp_agent_client")
+		.values({
+			id,
+			org_id: orgId,
+			client_id: `agent_${id.slice(0, 12)}`,
+			client_name: "Read/apply coverage agent",
+			secret_hash: randomUUID(),
+			approval_status: "approved",
+			approved_at: new Date(),
+			revoked_at: null,
+			created_at: new Date(),
+			updated_at: new Date(),
+		})
+		.execute();
+	return id;
+}
+
+async function secretRows(orgId: string, appId: string, envTypeId: string, key: string) {
+	const db = await getDB();
+	return db
+		.selectFrom("mcp_secret")
+		.select(["id", "value"])
+		.where("org_id", "=", orgId)
+		.where("app_id", "=", appId)
+		.where("env_type_id", "=", envTypeId)
+		.where("key", "=", key)
+		.execute();
+}
+
+async function changeStatus(id: string) {
+	const db = await getDB();
+	const row = await db
+		.selectFrom("mcp_change_request")
+		.select(["status", "applied_at"])
+		.where("id", "=", id)
+		.executeTakeFirst();
+	return row ?? null;
+}
+
+function expectMaskedView(view: { reference: string; stub: string; key: string }, key: string) {
+	expect(Object.keys(view).sort()).toEqual(["key", "reference", "stub"]);
+	expect(Object.prototype.hasOwnProperty.call(view, "value")).toBe(false);
+	expect(view.reference.startsWith("secret://")).toBe(true);
+	expect(view.stub).toBe(MCP_SECRET_STUB);
+	expect(view.key).toBe(key);
+	expect(JSON.stringify(view).includes(SENTINEL)).toBe(false);
+}
+
+describe("mcp read/apply", () => {
+	test("stage rejects a bad key, project, or environment", async () => {
+		const seed = await seedOrg();
+		const other = await seedOrg();
+		const app = await seedApp(seed.org.id);
+		const envType = await seedEnvType(seed.org.id, app.id);
+		const otherApp = await seedApp(seed.org.id);
+		const otherEnv = await seedEnvType(seed.org.id, otherApp.id);
+		const foreignApp = await seedApp(other.org.id);
+		const agentClientId = await seedAgentClient(seed.org.id);
+
+		for (const key of ["", "   ", "K".repeat(129), "BAD\u0000KEY"]) {
+			const rejected = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, "value"));
+			expectFailure(rejected, 400, "MCP_CHANGE_INVALID");
+		}
+		for (const value of ["", "x".repeat(16_385)]) {
+			const rejected = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, "API_TOKEN", value));
+			expectFailure(rejected, 400, "MCP_CHANGE_INVALID");
+		}
+
+		const wrongOrg = await stageMcpChange(
+			stageInput(seed.org.id, agentClientId, foreignApp.id, envType.id, "API_TOKEN", "value"),
+		);
+		expectFailure(wrongOrg, 404, "MCP_PROJECT_NOT_FOUND");
+
+		const missingProject = await stageMcpChange(
+			stageInput(seed.org.id, agentClientId, randomUUID(), envType.id, "API_TOKEN", "value"),
+		);
+		expectFailure(missingProject, 404, "MCP_PROJECT_NOT_FOUND");
+
+		const wrongEnv = await stageMcpChange(
+			stageInput(seed.org.id, agentClientId, app.id, otherEnv.id, "API_TOKEN", "value"),
+		);
+		expectFailure(wrongEnv, 404, "MCP_ENV_NOT_FOUND");
+
+		const missingEnv = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, randomUUID(), "API_TOKEN", "value"));
+		expectFailure(missingEnv, 404, "MCP_ENV_NOT_FOUND");
+
+		const staged = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, "API_TOKEN", "value"));
+		expect(staged.ok).toBe(true);
+
+		const db = await getDB();
+		const rows = await db.selectFrom("mcp_change_request").select(["id"]).where("org_id", "=", seed.org.id).execute();
+		expect(rows).toHaveLength(1);
+	});
+
+	test("apply inserts once and updates the same row", async () => {
+		const seed = await seedOrg();
+		const app = await seedApp(seed.org.id);
+		const envType = await seedEnvType(seed.org.id, app.id);
+		const agentClientId = await seedAgentClient(seed.org.id);
+		const key = "API_TOKEN";
+
+		const other = await seedOrg();
+
+		const missing = await applyMcpChange({ id: randomUUID(), orgId: seed.org.id });
+		expectFailure(missing, 404, "MCP_CHANGE_NOT_FOUND");
+
+		const first = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, "first-value"));
+		expect(first.ok).toBe(true);
+		if (!first.ok) return;
+
+		const foreign = await applyMcpChange({ id: first.id, orgId: other.org.id });
+		expectFailure(foreign, 404, "MCP_CHANGE_NOT_FOUND");
+		expect(await changeStatus(first.id)).toEqual({ status: "pending", applied_at: null });
+		expect(await secretRows(seed.org.id, app.id, envType.id, key)).toHaveLength(0);
+
+		const applied = await applyMcpChange({ id: first.id, orgId: seed.org.id });
+		expect(applied).toEqual({ ok: true, id: first.id, status: "approved" });
+
+		let rows = await secretRows(seed.org.id, app.id, envType.id, key);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.value).toBe("first-value");
+		const secretId = rows[0]?.id ?? "";
+		expect(secretId).not.toBe("");
+		expect((await changeStatus(first.id))?.status).toBe("approved");
+
+		const second = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, "second-value"));
+		expect(second.ok).toBe(true);
+		if (!second.ok) return;
+		const updated = await applyMcpChange({ id: second.id, orgId: seed.org.id });
+		expect(updated).toEqual({ ok: true, id: second.id, status: "approved" });
+
+		rows = await secretRows(seed.org.id, app.id, envType.id, key);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.id).toBe(secretId);
+		expect(rows[0]?.value).toBe("second-value");
+
+		const db = await getDB();
+		await db.updateTable("mcp_secret").set({ value: SENTINEL }).where("id", "=", secretId).execute();
+
+		for (const id of [first.id, second.id]) {
+			const replay = await applyMcpChange({ id, orgId: seed.org.id });
+			expect(replay).toEqual({ ok: true, id, status: "approved" });
+		}
+		rows = await secretRows(seed.org.id, app.id, envType.id, key);
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.id).toBe(secretId);
+		expect(rows[0]?.value).toBe(SENTINEL);
+	});
+
+	test("secret ref view omits the stored value", async () => {
+		const seed = await seedOrg();
+		const other = await seedOrg();
+		const app = await seedApp(seed.org.id);
+		const envType = await seedEnvType(seed.org.id, app.id);
+		const key = "DB_PASSWORD";
+
+		const listedEmpty = await listSecretRefs(seed.org.id, app.id, envType.id);
+		expect(listedEmpty?.view.secrets).toEqual([]);
+		const db = await getDB();
+		await db
+			.insertInto("mcp_secret")
+			.values({
+				id: randomUUID(),
+				org_id: seed.org.id,
+				app_id: app.id,
+				env_type_id: envType.id,
+				key,
+				value: SENTINEL,
+				created_at: new Date(),
+				updated_at: new Date(),
+			})
+			.execute();
+
+		const listed = await listSecretRefs(seed.org.id, app.id, envType.id);
+		expect(listed).not.toBeNull();
+		expect(listed?.view.secrets).toHaveLength(1);
+		const first = listed?.view.secrets[0];
+		expect(first).toEqual(maskedSecret({ org_id: seed.org.id, app_id: app.id, env_type_id: envType.id, key }));
+		if (first) expectMaskedView(first, key);
+		expect(JSON.stringify(listed?.view).includes(SENTINEL)).toBe(false);
+
+		const single = await getSecretRef(seed.org.id, app.id, envType.id, key);
+		expect(single?.missing).toBe(false);
+		const masked = maskedSecret({ org_id: seed.org.id, app_id: app.id, env_type_id: envType.id, key });
+		if (single && single.missing === false) {
+			expect(single.view).toEqual(masked);
+			expectMaskedView(single.view, key);
+		}
+		expect(JSON.stringify(single && single.missing === false ? single.view : null).includes(SENTINEL)).toBe(false);
+
+		const absent = await getSecretRef(seed.org.id, app.id, envType.id, "MISSING_KEY");
+		expect(absent).toEqual({ missing: true });
+
+		expect(await listSecretRefs(seed.org.id, randomUUID(), envType.id)).toBeNull();
+		expect(await getSecretRef(seed.org.id, randomUUID(), envType.id, key)).toBeNull();
+		expect(await listSecretRefs(other.org.id, app.id, envType.id)).toBeNull();
+		expect(await getSecretRef(other.org.id, app.id, envType.id, key)).toBeNull();
+	});
+});
