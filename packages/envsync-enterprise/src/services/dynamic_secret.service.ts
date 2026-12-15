@@ -212,9 +212,9 @@ export class DynamicSecretService {
 		// Checked here, before any engine is called, so an unlisted, metadata
 		// or loopback host never connects and never mints a role. The engine
 		// receives the normalized host the row was checked against.
-		const config = { ...asJsonRecord(revealed.value) };
-		config.host = await EgressAllowlistService.assertDialAllowed(orgId, config.host);
-		return config;
+		const dialConfig = { ...asJsonRecord(revealed.value) };
+		dialConfig.host = await EgressAllowlistService.assertDialAllowed(orgId, dialConfig.host);
+		return dialConfig;
 	}
 
 	public static getEngine = async (id: string, org_id: string) => {
