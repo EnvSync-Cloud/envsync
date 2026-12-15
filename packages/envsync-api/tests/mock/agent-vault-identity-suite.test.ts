@@ -33,6 +33,8 @@ const OTHER_TREE = "IdentitySuiteOther";
 let seed: SeedOrgResult;
 let appId = "";
 let envTypeId = "";
+let otherAppId = "";
+let otherEnvTypeId = "";
 
 function deviceKeyPair() {
 	const { publicKey, privateKey } = generateKeyPairSync("ed25519");
@@ -172,6 +174,8 @@ describe.serial("agent vault: machine identity list, get, policy and audit suite
 		// A second tree bound to another application.
 		const otherApp = await seedApp(seed.org.id, { name: "Identity Suite Other App" });
 		const otherEnv = await seedEnvType(seed.org.id, otherApp.id, { name: "dev" });
+		otherAppId = otherApp.id;
+		otherEnvTypeId = otherEnv.id;
 		const otherTree = await testRequest("/api/token_vault/access", {
 			method: "POST",
 			token: await adminToken(false),
@@ -240,6 +244,16 @@ describe.serial("agent vault: machine identity list, get, policy and audit suite
 		});
 		expect(missing.status).toBe(404);
 
+		// List runs after the other org's identity exists, so a missing org filter fails.
+		const isolated = await testRequest("/api/machine_vault/identities", { token: await adminToken(false) });
+		expect(isolated.status).toBe(200);
+		const isolatedRaw = await isolated.text();
+		const isolatedBody = JSON.parse(isolatedRaw) as { identities: { id: string }[] };
+		expect(isolatedBody.identities.some(row => row.id === created.identity.id)).toBe(true);
+		expect(isolatedBody.identities.some(row => row.id === foreign.identity.id)).toBe(false);
+		expect(isolatedRaw.includes(created.token)).toBe(false);
+		expect(isolatedRaw.includes(foreign.token)).toBe(false);
+
 		// A non-admin is 403 on both surfaces.
 		const developer = await seedUser(seed.org.id, seed.roles.developer.id);
 		setupUserOrgTuples(developer.id, seed.org.id, { can_view: true });
@@ -260,7 +274,9 @@ describe.serial("agent vault: machine identity list, get, policy and audit suite
 		const created = await createIdentity(device, "suite-policy", seed.masterUser);
 		const identityId = created.identity.id;
 
-		// A policy for one project does not inject another tree.
+		// A policy for one project does not inject another tree. Claim that
+		// tree's own project and environment so the tree-scope check passes
+		// and the deny comes from the policy.
 		const policy = await testRequest(`/api/machine_vault/identities/${identityId}/policies`, {
 			method: "PUT",
 			token: await adminToken(true),
@@ -269,7 +285,12 @@ describe.serial("agent vault: machine identity list, get, policy and audit suite
 		expect(policy.status).toBe(201);
 		const policyId = (await policy.json<{ policy: { id: string } }>()).policy.id;
 
-		const crossBody = { host: HOST, path: "/svc/token", project_id: appId, env_id: envTypeId };
+		const crossBody = {
+			host: HOST,
+			path: "/svc/token",
+			project_id: otherAppId,
+			env_id: otherEnvTypeId,
+		};
 		const cross = await testRequest(`/api/token_vault/access/${OTHER_TREE}/inject`, {
 			method: "POST",
 			headers: machineHeaders(device, created.token, {
@@ -282,8 +303,9 @@ describe.serial("agent vault: machine identity list, get, policy and audit suite
 		expect(cross.status).toBe(403);
 		const crossPayload = JSON.parse(crossRaw) as { code?: string; reason?: string };
 		expect(crossPayload.code).toBe("MACHINE_POLICY_DENIED");
-		expect(crossPayload.reason).toBe("project_mismatch");
+		expect(crossPayload.reason).toBe("no_matching_policy");
 		expect(crossRaw.includes(OTHER_SECRET)).toBe(false);
+		expect(crossRaw.includes(SECRET)).toBe(false);
 
 		// With the policy in place the inject for that path succeeds.
 		const injectTarget = `/api/token_vault/access/${TREE}/inject`;
