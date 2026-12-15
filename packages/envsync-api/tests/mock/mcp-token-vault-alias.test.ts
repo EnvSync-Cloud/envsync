@@ -5,7 +5,7 @@
  * resources / unknown-method / unknown-tool paths of token-vault.mcp.ts on the
  * legacy `/token_vault` and `/token_vault/mcp` mounts.
  */
-import { afterAll, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
+import { afterAll, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import { randomUUID } from "node:crypto";
 
 import { Hono } from "hono";
@@ -22,7 +22,7 @@ import {
 	TOKEN_VAULT_RESOURCE_TEXT,
 	TOKEN_VAULT_RESOURCE_URI,
 } from "@/services/token-vault.contract";
-import { TokenVaultService } from "@/services/token-vault.service";
+import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
 import { config } from "@/utils/env";
 
 import { getDB, seedOrg } from "../helpers/db";
@@ -35,6 +35,7 @@ const JWT_SHAPE = /eyJ[A-Za-z0-9_-]{8,}\.[A-Za-z0-9_-]{8,}/;
 const CREDENTIAL_SHAPE = /(?:password|passwd|secret|api[_-]?key|credential)\s*[:=]\s*\S+/i;
 
 type RpcBody = {
+	id?: unknown;
 	code?: string;
 	error?: string | { code?: number; message?: string };
 	result?: {
@@ -234,8 +235,17 @@ describe.serial("token vault alias", () => {
 		process.env.TOKEN_VAULT = "off";
 		try {
 			// tools/list and tools/call without token_vault never reach the vault.
-			const readFlags = mock.spyOn(TokenVaultService, "readFlags");
-			const assertPrincipal = mock.spyOn(TokenVaultService, "assertPrincipal");
+			const vaultCalls: string[] = [];
+			const originalReadFlags = TokenVaultService.readFlags;
+			const originalAssertPrincipal = TokenVaultService.assertPrincipal;
+			TokenVaultService.readFlags = async (orgId: string) => {
+				vaultCalls.push("readFlags");
+				return originalReadFlags.call(TokenVaultService, orgId);
+			};
+			TokenVaultService.assertPrincipal = async (caller: TokenVaultCaller) => {
+				vaultCalls.push("assertPrincipal");
+				return originalAssertPrincipal.call(TokenVaultService, caller);
+			};
 			try {
 				for (const path of VAULT_PATHS) {
 					for (const body of [toolsListBody(), toolBody("token_vault_list")]) {
@@ -247,11 +257,10 @@ describe.serial("token vault alias", () => {
 						expect(header).toContain('scope="token_vault"');
 					}
 				}
-				expect(readFlags).not.toHaveBeenCalled();
-				expect(assertPrincipal).not.toHaveBeenCalled();
+				expect(vaultCalls).toEqual([]);
 			} finally {
-				readFlags.mockRestore();
-				assertPrincipal.mockRestore();
+				TokenVaultService.readFlags = originalReadFlags;
+				TokenVaultService.assertPrincipal = originalAssertPrincipal;
 			}
 
 			// With the scope and the vault disabled the tools stay hidden.
@@ -264,6 +273,16 @@ describe.serial("token vault alias", () => {
 				expect(called.status).toBe(403);
 				expect(called.json?.code).toBe("TOKEN_VAULT_DISABLED");
 			}
+
+			// An id that is not a string or number is answered with a null id.
+			const oddId = await postVault("/token_vault", withScope, {
+				jsonrpc: "2.0",
+				id: { odd: true },
+				method: "tools/list",
+			});
+			expect(oddId.status).toBe(200);
+			expect(oddId.json?.id).toBe(null);
+			expect(oddId.json?.result?.tools).toEqual([]);
 		} finally {
 			if (previousVault === undefined) delete process.env.TOKEN_VAULT;
 			else process.env.TOKEN_VAULT = previousVault;
@@ -346,6 +365,16 @@ describe.serial("token vault alias", () => {
 				method: "resources/read",
 			});
 			expect(defaulted.json?.result?.contents?.[0]?.uri).toBe(TOKEN_VAULT_RESOURCE_URI);
+
+			// An id that is not a string or number is answered with a null id.
+			const oddId = await postVault("/token_vault", without, {
+				jsonrpc: "2.0",
+				id: { odd: true },
+				method: "resources/list",
+			});
+			expect(oddId.status).toBe(200);
+			expect(oddId.json?.id).toBe(null);
+			expect(oddId.json?.result?.resources).toHaveLength(1);
 
 			const unknownResource = await postVault("/token_vault", without, {
 				jsonrpc: "2.0",
