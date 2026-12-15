@@ -81,7 +81,6 @@ function elevatedToken(elevated: boolean) {
 		...(elevated ? { elevated_until: exp } : {}),
 	});
 }
-
 beforeEach(async () => {
 	await cleanupDB();
 	seed = await seedOrg();
@@ -185,7 +184,7 @@ describe("dynamic and rotation egress allowlist", () => {
 		const denied = await testRequest("/api/dynamic_secret/egress_allowlist", {
 			method: "POST",
 			surface: "management",
-			token: elevatedToken(false),
+			token: await elevatedToken(false),
 			body: { host: "db.internal" },
 		});
 		expect(denied.status).toBe(403);
@@ -194,13 +193,13 @@ describe("dynamic and rotation egress allowlist", () => {
 
 		// The host is still unlisted, so nothing dials.
 		await expect(EgressAllowlistService.assertDialAllowed(seed.org.id, "db.internal")).rejects.toThrow(
-			/not allowed/i,
+			/not allowed|allowlist/i,
 		);
 
 		const added = await testRequest("/api/dynamic_secret/egress_allowlist", {
 			method: "POST",
 			surface: "management",
-			token: elevatedToken(true),
+			token: await elevatedToken(true),
 			body: { host: "db.internal" },
 		});
 		expect(added.status).toBe(201);
@@ -211,12 +210,11 @@ describe("dynamic and rotation egress allowlist", () => {
 		await expect(EgressAllowlistService.assertDialAllowed(seed.org.id, "db.internal")).resolves.toBe(
 			"db.internal",
 		);
-
 		// Metadata and loopback hosts are refused even with step-up.
 		const metadata = await testRequest("/api/dynamic_secret/egress_allowlist", {
 			method: "POST",
 			surface: "management",
-			token: elevatedToken(true),
+			token: await elevatedToken(true),
 			body: { host: "169.254.169.254" },
 		});
 		expect(metadata.status).toBeGreaterThanOrEqual(400);

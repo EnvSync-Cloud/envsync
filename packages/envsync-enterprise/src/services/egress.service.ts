@@ -1,6 +1,4 @@
-import { DB } from "envsync-api/ports/db";
 import { ForbiddenError, ValidationError } from "envsync-api/ports/errors";
-import { stepUpAuthorizeUrl } from "envsync-api/ports/helpers";
 
 /**
  * Org egress allowlist for dynamic-secret and rotation dials.
@@ -10,7 +8,15 @@ import { stepUpAuthorizeUrl } from "envsync-api/ports/helpers";
  * connect and can never be added, so an allowlist row is never a way onto the
  * instance metadata service or the API host itself. Adding a host is a
  * step-up action (Atrium `elevated_until`); there is no local step-up grant.
+ *
+ * The database and the step-up URL are imported lazily so the engine modules
+ * can depend on this file without pulling the API runtime in at import time.
  */
+
+async function getDb() {
+	const { DB } = await import("envsync-api/ports/db");
+	return DB.getInstance();
+}
 
 /** Identity allowed to change the allowlist. Writes need live step-up. */
 export interface EgressCaller {
@@ -99,12 +105,14 @@ export function isBlockedEgressHost(host: string): boolean {
 	return isMetadataHost(host) || isLoopbackHost(host);
 }
 
-function requireElevated(caller: EgressCaller): void {
-	if (caller?.elevatedUntil && caller.elevatedUntil.getTime() > Date.now()) return;
-	const error = new ForbiddenError("Step-up authentication is required.", "STEP_UP_REQUIRED") as
-		ForbiddenError & { authorize_url?: string };
-	error.authorize_url = stepUpAuthorizeUrl();
-	throw error;
+function requireElevated(caller: EgressCaller): Promise<void> {
+	if (caller?.elevatedUntil && caller.elevatedUntil.getTime() > Date.now()) return Promise.resolve();
+	return import("envsync-api/ports/helpers").then(({ stepUpAuthorizeUrl }) => {
+		const error = new ForbiddenError("Step-up authentication is required.", "STEP_UP_REQUIRED") as
+			ForbiddenError & { authorize_url?: string };
+		error.authorize_url = stepUpAuthorizeUrl();
+		throw error;
+	});
 }
 
 /**
@@ -128,7 +136,7 @@ export class EgressAllowlistService {
 		if (isBlockedEgressHost(host)) {
 			throw new ForbiddenError(`Egress to ${host} is not allowed.`, "EGRESS_HOST_BLOCKED");
 		}
-		const db = await DB.getInstance();
+		const db = await getDb();
 		const row = await db
 			.selectFrom("org_egress_allowlist")
 			.select("id")
@@ -145,7 +153,7 @@ export class EgressAllowlistService {
 	}
 
 	public static async listHosts(orgId: string) {
-		const db = await DB.getInstance();
+		const db = await getDb();
 		const rows = await db
 			.selectFrom("org_egress_allowlist")
 			.select(["id", "host", "created_by", "created_at"])
@@ -160,12 +168,12 @@ export class EgressAllowlistService {
 	 * local step-up grant. Metadata and loopback hosts are refused outright.
 	 */
 	public static async addHost(caller: EgressCaller, rawHost: string, createdBy?: string) {
-		requireElevated(caller);
+		await requireElevated(caller);
 		const host = normalizeEgressHost(rawHost);
 		if (isBlockedEgressHost(host)) {
 			throw new ValidationError(`Egress to ${host} is not allowed.`, "EGRESS_HOST_BLOCKED");
 		}
-		const db = await DB.getInstance();
+		const db = await getDb();
 		const row = await db
 			.insertInto("org_egress_allowlist")
 			.values({
@@ -188,7 +196,7 @@ export class EgressAllowlistService {
 	}
 
 	public static async removeHost(orgId: string, hostId: string) {
-		const db = await DB.getInstance();
+		const db = await getDb();
 		const deleted = await db
 			.deleteFrom("org_egress_allowlist")
 			.where("org_id", "=", orgId)
@@ -205,7 +213,7 @@ export class EgressAllowlistService {
 	 */
 	public static async grandfatherHost(orgId: string, rawHost: string) {
 		const host = normalizeEgressHost(rawHost);
-		const db = await DB.getInstance();
+		const db = await getDb();
 		await db
 			.insertInto("org_egress_allowlist")
 			.values({

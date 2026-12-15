@@ -906,6 +906,7 @@ describe("agent vault: cleanup is org-scoped", () => {
 
 		// A second org has its own expired lease.
 		const other = await seedOrg({ orgSlug: `other-${crypto.randomUUID().slice(0, 8)}` });
+		await EgressAllowlistService.grandfatherHost(other.org.id, "db.internal");
 		const otherApp = await seedApp(other.org.id);
 		const otherEnv = await seedEnvType(other.org.id, otherApp.id);
 		const otherEngine = await DynamicSecretService.createEngine({
