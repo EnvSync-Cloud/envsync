@@ -26,8 +26,8 @@ describe("token vault preferences", () => {
   test("defaults the toggle off and describes that state", () => {
     const html = renderPreferences({ settings: {} });
     expect(controlTag(html, "token-vault-toggle")).toContain('data-state="unchecked"');
-    expect(html).toContain("Off (default). Agents cannot request secrets until this is on.");
-    expect(html).toContain("Let AI agents use your secrets by reference only.");
+    expect(html).toContain("Off. Agents cannot request secrets.");
+    expect(html).toContain("Agents ask for a secret by name.");
     expect(html).not.toContain("<textarea");
     expect(html).not.toContain('type="password"');
     expect(html).not.toContain('type="text"');
@@ -36,7 +36,7 @@ describe("token vault preferences", () => {
   test("shows the on state from org_enabled", () => {
     const html = renderPreferences({ settings: { org_enabled: true, enabled: true } });
     expect(controlTag(html, "token-vault-toggle")).toContain('data-state="checked"');
-    expect(html).toContain("On. Agents can now request secrets");
+    expect(html).toContain("On. Agents can request secrets.");
   });
 
   test("shows loading and error states", () => {
@@ -75,14 +75,14 @@ describe("token vault preferences", () => {
 
   test("shows auto-approve off when the policy field is absent", () => {
     const html = renderPreferences({ settings: { org_enabled: false } });
-    expect(html).toContain("Non-protected: auto-approve is off, so a human authorizes every request.");
+    expect(html).toContain("Non-protected: a person approves each release.");
   });
 
   test("shows auto-approve off when the policy field is false", () => {
     const html = renderPreferences({
       settings: { auto_approve_non_protected: false },
     });
-    expect(html).toContain("Non-protected: auto-approve is off, so a human authorizes every request.");
+    expect(html).toContain("Non-protected: a person approves each release.");
   });
 
   test("links organization settings to preferences", () => {

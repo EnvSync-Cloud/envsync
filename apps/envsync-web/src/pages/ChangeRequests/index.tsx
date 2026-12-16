@@ -8,7 +8,7 @@ import { useAuthContext } from "@/contexts/auth";
 import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent } from "@/components/ui/card";
 import {
   Dialog,
   DialogContent,
@@ -232,35 +232,24 @@ const ChangeRequests = () => {
             : undefined
         }
         actions={
-          activeView === "requests" ? (
             <Button type="button" data-testid="change-requests-tab-create" onClick={() => setActiveView("create")}>
               <Plus className="mr-2 size-4" />
               Create Request
             </Button>
-          ) : (
-            <Button
-              type="button"
-              data-testid="change-requests-tab-list"
-              variant="outline"
-              onClick={() => setActiveView("requests")}
-            >
-              Requests
-            </Button>
-          )
         }
       >
         <div className="space-y-6">
-        {activeView === "create" ? (
-            <Card data-testid="change-requests-create-panel" className="max-w-3xl border-border bg-card/70">
-              <CardHeader className="pb-2">
-                <CardTitle className="text-foreground">Create Request</CardTitle>
-                <p className="text-sm text-muted-foreground">
-                  {mode === "promotion"
-                    ? "Promote values from one environment into a protected target."
-                    : "Propose a variable or secret change on a protected environment."}
-                </p>
-              </CardHeader>
-              <CardContent className="space-y-4">
+        <Dialog open={activeView === "create"} onOpenChange={(open) => setActiveView(open ? "create" : "requests")}>
+          <DialogContent className="max-h-[85vh] overflow-y-auto border-border bg-card sm:max-w-3xl" data-testid="change-requests-create-panel">
+            <DialogHeader>
+              <DialogTitle className="text-foreground">Create Request</DialogTitle>
+              <p className="text-sm text-muted-foreground">
+                {mode === "promotion"
+                  ? "Promote values from one environment into a protected target."
+                  : "Propose a change on a protected environment."}
+              </p>
+            </DialogHeader>
+            <div className="space-y-4">
                 <div className={isProjectScoped ? "space-y-2" : "grid gap-4 md:grid-cols-2"}>
                   <div className="space-y-2">
                     <Label className="text-foreground">Request type</Label>
@@ -425,6 +414,7 @@ const ChangeRequests = () => {
                   </div>
                 )}
 
+                <DialogFooter>
                 <Button
                   type="button"
                   onClick={submit}
@@ -432,9 +422,10 @@ const ChangeRequests = () => {
                 >
                   Submit request
                 </Button>
-              </CardContent>
-            </Card>
-        ) : null}
+                </DialogFooter>
+            </div>
+          </DialogContent>
+        </Dialog>
             <Card data-testid="change-requests-list" className="border-border bg-card/70">
               <CardContent className="pt-6">
                 {requestRows.length === 0 ? (

@@ -1059,8 +1059,18 @@ describe("fixture:atrium-ha-ac2", () => {
 		]);
 		const atriumConfig = parse(renderAtriumConfig(config, buildRuntimeEnv(config, generated))) as {
 			database: { migrations: boolean };
+			log: { format: string };
+			telemetry: { enabled: boolean; service_name: string; otlp_endpoint: string; insecure: boolean };
 		};
 		expect(atriumConfig.database.migrations).toBe(true);
+		expect(atriumConfig.log.format).toBe("json");
+		expect(atriumConfig.telemetry).toEqual({
+			enabled: true,
+			service_name: "atrium",
+			otlp_endpoint: "http://otel-agent:4318/v1/traces",
+			insecure: true,
+			sample_ratio: 1,
+		});
 		const command = atrium.command == null ? "" : Array.isArray(atrium.command) ? atrium.command.join("\n") : String(atrium.command);
 		expect(command).not.toMatch(/\.sql|migrate/i);
 	});
@@ -1188,6 +1198,9 @@ describe("self-hosted Flagsmith (DEV-160 feature flags)", () => {
 		const flagsmithEnv = (flagsmith?.environment ?? []).join("\n");
 		expect(flagsmithEnv).toContain("@flagsmith_db:5432/flagsmith");
 		expect(flagsmithEnv).not.toContain("@postgres:");
+		expect(flagsmithEnv).toContain("OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-agent:4318");
+		expect(flagsmithEnv).toContain("OTEL_SERVICE_NAME=flagsmith");
+		expect(flagsmithEnv).toContain("OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf");
 
 		// The API reaches Flagsmith on the internal network, with a fail-safe timeout.
 		expect(runtimeEnv.FLAGSMITH_API_URL).toBe(`http://flagsmith:${FLAGSMITH_PORT}`);

@@ -184,15 +184,12 @@ export async function grantTeamProjectAccess(
 }
 
 export async function switchTeamsTab(page: Page, section: "directory" | "detail") {
-	const tab = section === "directory"
-		? page.getByTestId("teams-tab-directory")
-		: page.getByTestId("teams-tab-detail");
-	await tab.click();
-	await expect(
-		section === "directory"
-			? page.getByTestId("teams-directory-list")
-			: page.getByTestId("teams-detail-panel"),
-	).toBeVisible();
+	if (section === "detail") {
+		await expect(page.getByTestId("teams-detail-panel")).toBeVisible();
+		return;
+	}
+	await page.keyboard.press("Escape");
+	await expect(page.getByTestId("teams-directory-list")).toBeVisible();
 }
 
 export async function switchUsersTab(page: Page, section: "members" | "invitations") {
@@ -209,6 +206,11 @@ export async function switchUsersTab(page: Page, section: "members" | "invitatio
 
 export async function switchChangeRequestsTab(page: Page, section: "list" | "create") {
 	if (section === "list") {
+		const createHeading = page.getByRole("heading", { name: "Create Request" });
+		if (await createHeading.isVisible().catch(() => false)) {
+			await page.keyboard.press("Escape");
+			await expect(createHeading).toBeHidden();
+		}
 		await expect(page.getByTestId("change-requests-list")).toBeVisible();
 		return;
 	}
