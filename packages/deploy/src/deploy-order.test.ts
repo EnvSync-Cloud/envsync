@@ -75,6 +75,21 @@ describe("cmdDeploy rolling convergence placement", () => {
 		expect(render).toBeGreaterThan(ensure);
 	});
 
+	test("a failed API migration aborts the upgrade before the slot is promoted", () => {
+		const candidate = blockAfter(deploy, "try {");
+		const latest = candidate.indexOf('["latest"]');
+		const failure = candidate.indexOf("apiMigrationCommandFailure");
+		const stalled = candidate.indexOf("pendingMigrationWhileHeadUnchanged");
+		const promote = candidate.indexOf("createPromotedApiDeploymentState");
+		expect(latest).toBeGreaterThan(-1);
+		expect(failure).toBeGreaterThan(latest);
+		expect(stalled).toBeGreaterThan(failure);
+		expect(promote).toBeGreaterThan(stalled);
+		const recovery = blockAfter(deploy, "} catch (error) {");
+		expect(recovery).toContain("Rolling schema back");
+		expect(recovery.indexOf("deployRenderedStack(config, \"rollback recovery\")")).toBeGreaterThan(-1);
+	});
+
 	test("the steady path deploys, migrates, then waits", () => {
 		const steady = blockAfter(deploy, "if (!promoted) {");
 		const deployAt = steady.indexOf("deployRenderedStack(config, \"steady\")");

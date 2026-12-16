@@ -1,5 +1,8 @@
 import { sql, type Kysely } from "kysely";
 
+// Formerly 035_agent_vault. That name sorts into the already-executed prefix
+// (035_session_devices) and Kysely then refuses every later migration.
+// Keep this file at 050 or later, after 049_access_tree_oauth_pending_unique.
 export async function up(db: Kysely<any>): Promise<void> {
 	// Rotation connection config is sealed in miniKMS; the column the rotation
 	// service writes to did not exist yet.

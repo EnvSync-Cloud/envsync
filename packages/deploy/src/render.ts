@@ -1339,6 +1339,20 @@ export interface OtelAgentOverrides {
 }
 
 /**
+ * OTTL statements for otel collector-contrib 0.111.
+ * That release accepts double-quoted strings and rejects backtick raw strings.
+ * Double-quoted OTTL unescapes a pair of backslashes, so a regex backslash
+ * is written twice in the config the collector reads.
+ */
+export const OTEL_REDACT_SECRET_STATEMENTS = [
+	String.raw`replace_pattern(body, "(?i)(api[_-]?key|token|secret|password|authorization)\\s*[:=]\\s*\\S+", "[REDACTED]")`,
+	String.raw`replace_pattern(body, "(?i)Bearer\\s+\\S+", "Bearer [REDACTED]")`,
+	String.raw`replace_pattern(body, "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED PRIVATE KEY]")`,
+	String.raw`replace_pattern(attributes["authorization"], "\\S+", "[REDACTED]") where attributes["authorization"] != nil`,
+	String.raw`replace_pattern(attributes["http.request.header.authorization"], "\\S+", "[REDACTED]") where attributes["http.request.header.authorization"] != nil`,
+] as const;
+
+/**
  * OTel collector config for the Swarm-global otel-agent.
  *
  * Traces and metrics stay on the OTLP receivers. The logs pipeline also tails the
@@ -1408,12 +1422,8 @@ export function renderOtelAgentConfig(config: DeployConfig, overrides: OtelAgent
 		"    log_statements:",
 		"      - context: log",
 		"        statements:",
-		// Scrub secret-shaped values in the log body and in auth attributes.
-		"          - 'replace_pattern(body, `(?i)(api[_-]?key|token|secret|password|authorization)\\s*[:=]\\s*\\S+`, `[REDACTED]`)'",
-		"          - 'replace_pattern(body, `(?i)Bearer\\s+\\S+`, `Bearer [REDACTED]`)'",
-		"          - 'replace_pattern(body, `-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----`, `[REDACTED PRIVATE KEY]`)'",
-		"          - 'replace_pattern(attributes[\"authorization\"], `\\S+`, `[REDACTED]`) where attributes[\"authorization\"] != nil'",
-		"          - 'replace_pattern(attributes[\"http.request.header.authorization\"], `\\S+`, `[REDACTED]`) where attributes[\"http.request.header.authorization\"] != nil'",
+		// Scrub secret-shaped values. Quotes are doubled OTTL strings, not backticks.
+		...OTEL_REDACT_SECRET_STATEMENTS.map(statement => `          - '${statement}'`),
 		"exporters:",
 		"  otlphttp/clickstack:",
 		`    endpoint: ${endpoint}`,
