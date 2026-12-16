@@ -114,8 +114,9 @@ describe("product tour routes", () => {
 		expect(byId.environments).toBe(true);
 		expect(byId.secrets).toBe(true);
 		expect(byId.settings).toBe(true);
-		// The org has neither Agent Vault nor AI Gateway.
-		expect(byId["agent-vault"]).toBe(false);
+		// Outside production the suite ceiling includes Agent Vault.
+		// AI Gateway is not part of that ceiling.
+		expect(byId["agent-vault"]).toBe(true);
 		expect(byId["ai-gateway"]).toBe(false);
 	});
 

@@ -161,10 +161,18 @@ export class OrgProvisioningService {
 				},
 				{
 					name: "assign-developer-plan",
-					execute: async () => {
-						// A new hosted organisation stays on the developer plan until
-						// SuperAdmin writes its Flagsmith identity. No grant row is stored.
+					execute: async (ctx) => {
+						// Signup stores the developer floor. Production honors that row.
+						// Local and CI ignore hosted_signup and use the suite ceiling.
 						if (!this.shouldAssignHostedDeveloperPlan(input.source)) return;
+						const { OrgFeatureGrantService } = await import("@/services/org-feature-grant.service");
+						await OrgFeatureGrantService.replaceGrant({
+							orgId: ctx.org_id,
+							plan: "developer",
+							features: [],
+							source: "hosted_signup",
+							updatedBy: ctx.user_id,
+						});
 					},
 				},
 				{
