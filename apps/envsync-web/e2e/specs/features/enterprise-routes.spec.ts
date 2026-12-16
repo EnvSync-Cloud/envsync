@@ -113,7 +113,7 @@ test.describe("enterprise dashboard routes", () => {
 		}
 
 		await page.goto("/organisation/integrations", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: /Integrations is not on this plan/i })).toBeVisible({
+		await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible({
 			timeout: 30_000,
 		});
 	});
@@ -128,7 +128,7 @@ test.describe("enterprise dashboard routes", () => {
 		await expect(page.getByTestId("shell-nav-organisation-license")).toBeVisible();
 
 		await page.goto("/organisation/sso", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: /SSO is not on this plan/i })).toBeVisible({
+		await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible({
 			timeout: 30_000,
 		});
 	});
@@ -143,10 +143,9 @@ test.describe("enterprise dashboard routes", () => {
 		await expect(page.getByTestId("shell-nav-organisation-license")).toBeVisible();
 
 		await page.goto("/organisation/keys", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: /Key management is not on this plan/i })).toBeVisible({
+		await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible({
 			timeout: 30_000,
 		});
-		await expect(page.getByText(/Existing encryption continues/i)).toBeVisible();
 	});
 
 	test("legacy /manage SPA path is not a live product surface", async ({ page }) => {

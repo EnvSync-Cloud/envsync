@@ -7,6 +7,7 @@ import {
 	HostedEntitlementOverrides,
 	HostedEntitlementService,
 	mergeHostedGrant,
+	planWithoutFlagsmithDocument,
 	resolveHostedDocument,
 	type EntitlementDocument,
 } from "@/services/hosted-entitlement";
@@ -20,6 +21,67 @@ afterEach(() => {
 function flags(partial: EntitlementDocument["flags"]): EntitlementDocument {
 	return { flags: partial };
 }
+
+describe("planWithoutFlagsmithDocument", () => {
+	const previous = process.env.NODE_ENV;
+
+	afterEach(() => {
+		process.env.NODE_ENV = previous;
+	});
+
+	test("production with no row is the developer plan", () => {
+		process.env.NODE_ENV = "production";
+		const resolved = planWithoutFlagsmithDocument(null);
+		expect(resolved.plan).toBe("developer");
+		expect(resolved.features).toEqual([]);
+	});
+
+	test("production keeps an automatic signup row on the developer plan", () => {
+		process.env.NODE_ENV = "production";
+		const resolved = planWithoutFlagsmithDocument({
+			plan: "developer",
+			features: [],
+			limits: null,
+			overlay_features: [],
+			source: "hosted_dashboard",
+		});
+		expect(resolved.plan).toBe("developer");
+		expect(resolved.features).toEqual([]);
+	});
+
+	test("local and CI ignore the automatic signup row and keep the suite ceiling", () => {
+		process.env.NODE_ENV = "development";
+		const resolved = planWithoutFlagsmithDocument({
+			plan: "developer",
+			features: [],
+			limits: null,
+			overlay_features: [],
+			source: "hosted_signup",
+		});
+		expect(resolved.plan).toBe("enterprise");
+		expect(resolved.features).toEqual(expect.arrayContaining([
+			"kms",
+			"rotation",
+			"agentic_vault",
+			"mcp_server",
+			"project_integrations",
+		]));
+	});
+
+	test("an explicit seed grant is kept outside production", () => {
+		process.env.NODE_ENV = "development";
+		const resolved = planWithoutFlagsmithDocument({
+			plan: "plus",
+			features: ["oidc"],
+			limits: null,
+			overlay_features: [],
+			source: "seed",
+		});
+		expect(resolved.plan).toBe("plus");
+		expect(resolved.features).toContain("oidc");
+		expect(resolved.features).not.toContain("agentic_vault");
+	});
+});
 
 describe("resolveHostedDocument", () => {
 	test("a missing identity is the developer plan with every feature off", () => {

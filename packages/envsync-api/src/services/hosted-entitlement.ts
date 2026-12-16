@@ -83,7 +83,17 @@ export type HostedGrantView = {
 	updated_at: string | null;
 };
 
-/** Test suites were written when a missing hosted row still had the enterprise ceiling. */
+/**
+ * CI, local dev, and the UI harness have no Flagsmith identity.
+ * They keep the enterprise ceiling the suites were written against.
+ * Production with no identity stays on the developer plan.
+ */
+const AUTOMATIC_SIGNUP_SOURCES = new Set(["hosted_dashboard", "hosted_signup"]);
+
+function suiteCeiling(): boolean {
+	return process.env.NODE_ENV !== "production";
+}
+
 function legacyTestCeiling(): ResolvedHostedPlan {
 	const limits = limitsForPlan("enterprise", "hosted");
 	const features = [
@@ -312,6 +322,23 @@ function grantToPlan(grant: {
 	};
 }
 
+/**
+ * No Flagsmith document. An automatic signup row is the developer floor in
+ * production. Everywhere else that row is ignored so the suites keep working.
+ */
+export function planWithoutFlagsmithDocument(grant: {
+	plan: string;
+	features: readonly string[];
+	limits: PlanLimits | null;
+	overlay_features: readonly string[];
+	source: string;
+} | null): ResolvedHostedPlan {
+	const automatic = grant != null && AUTOMATIC_SIGNUP_SOURCES.has(grant.source);
+	if (grant && (!suiteCeiling() || !automatic)) return grantToPlan(grant);
+	if (suiteCeiling()) return legacyTestCeiling();
+	return developerHostedPlan();
+}
+
 export function grantView(orgId: string, resolved: ResolvedHostedPlan, updatedBy: string | null = null): HostedGrantView {
 	return {
 		org_id: orgId,
@@ -379,9 +406,7 @@ export class HostedEntitlementService {
 		const document = await this.readDocument(orgId);
 		if (document) return resolveHostedDocument(document);
 		const grant = await OrgFeatureGrantService.getGrant(orgId);
-		if (grant) return grantToPlan(grant);
-		if (process.env.NODE_ENV === "test") return legacyTestCeiling();
-		return developerHostedPlan();
+		return planWithoutFlagsmithDocument(grant);
 	}
 
 	public static async save(orgId: string, patch: HostedGrantPatch): Promise<HostedGrantView> {

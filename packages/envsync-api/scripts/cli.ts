@@ -999,9 +999,12 @@ async function ensureUiHarnessPlan(orgId: string) {
 	const { EditionPolicyService } = await import("../src/services/edition-policy.service");
 	if (!EditionPolicyService.isHosted()) return;
 	const { OrgFeatureGrantService } = await import("../src/services/org-feature-grant.service");
+	const { CONTROL_FLAGS } = await import("../src/services/entitlement.types");
+	const { eeFeaturesForPlan } = await import("../src/services/plan.catalog");
 	const grant = await OrgFeatureGrantService.replaceGrant({
 		orgId,
 		plan: "enterprise",
+		features: [...eeFeaturesForPlan("enterprise"), ...CONTROL_FLAGS],
 		source: "seed",
 		updatedBy: "ui-harness",
 	});

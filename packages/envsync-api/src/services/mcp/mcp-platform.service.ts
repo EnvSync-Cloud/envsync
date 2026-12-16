@@ -233,11 +233,13 @@ export async function openModifyRequest(
 	changes: unknown,
 ) {
 	const parsed = parseChanges(changes);
+	// A call with no member is refused before the project lookup, so a fake
+	// app id cannot turn a missing owner into a 404.
+	const member = await actingMember(agent);
+	if (!member.ok) throw new ForbiddenError(member.error, member.code);
 	const names = await namesFor(agent.org_id, appId, envTypeId);
 	if (!names) throw new NotFoundError("Project", appId);
 	await PlanLimitService.assertFeature(agent.org_id, "change_requests");
-	const member = await actingMember(agent);
-	if (!member.ok) throw new ForbiddenError(member.error, member.code);
 	if (!author.agentClientId.trim() || !author.clientName.trim()) {
 		throw new ValidationError("Change request author is missing.", "MCP_AUTHOR_REQUIRED");
 	}
