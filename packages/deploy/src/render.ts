@@ -1327,6 +1327,19 @@ http {
       proxy_set_header X-Real-IP $remote_addr;
     }
   }
+  server {
+    listen 80;
+    server_name flagsmith.${domain};
+    location / {
+      proxy_pass http://flagsmith:${FLAGSMITH_PORT}/;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      # Flagsmith treats X-Forwarded-Proto: https as a secure request. Pin the
+      # header to this HTTP listener so a client cannot supply https.
+      proxy_set_header X-Forwarded-Proto $scheme;
+    }
+  }
 }
 `;
 }

@@ -811,6 +811,7 @@ describe("VPN Configuration (Netbird)", () => {
 		expect(vpnConf).toContain("server_name openfga.infra.envsync.local;");
 		expect(vpnConf).toContain("server_name clickstack.infra.envsync.local;");
 		expect(vpnConf).toContain("server_name rustfs.infra.envsync.local;");
+		expect(vpnConf).toContain("server_name flagsmith.infra.envsync.local;");
 		expect(vpnConf).toContain("proxy_pass postgres:5432;");
 		expect(vpnConf).toContain("proxy_pass redis:6379;");
 		expect(vpnConf).toContain("proxy_pass minikms:50051;");
@@ -824,6 +825,33 @@ describe("VPN Configuration (Netbird)", () => {
 		expect(vpnConf).toContain("server_name openfga.envsync.local;");
 		expect(vpnConf).toContain("server_name clickstack.envsync.local;");
 		expect(vpnConf).toContain("server_name rustfs.envsync.local;");
+		expect(vpnConf).toContain("server_name flagsmith.envsync.local;");
+	});
+
+	test("renderNginxVpnConf proxies flagsmith on the existing internal http listener", () => {
+		const vpnConf = renderNginxVpnConf(configWithNetbird);
+		const block = vpnConf.slice(vpnConf.indexOf("server_name flagsmith.infra.envsync.local;"));
+		expect(block.startsWith("server_name flagsmith.infra.envsync.local;")).toBe(true);
+		expect(block).toContain("proxy_pass http://flagsmith:8000/;");
+		expect(block).toContain("proxy_set_header Host $host;");
+		expect(block).toContain("proxy_set_header X-Real-IP $remote_addr;");
+		expect(block).toContain("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;");
+		expect(block).toContain("proxy_set_header X-Forwarded-Proto $scheme;");
+		expect(block).not.toContain("proxy_set_header Upgrade");
+		expect(vpnConf).not.toContain("listen 8000;");
+		expect(vpnConf).not.toContain("flagsmith.envsync.cloud");
+
+		const runtimeEnv = buildRuntimeEnv(configWithNetbird, generated);
+		const stack = renderStack(configWithNetbird, runtimeEnv, generated, "full", paths);
+		const netbirdStart = stack.indexOf("\n  netbird_nginx:\n");
+		const netbirdBlock = stack.slice(netbirdStart, stack.indexOf("\nnetworks:\n", netbirdStart));
+		expect(netbirdBlock).toContain("netbird_nginx:");
+		expect(netbirdBlock).not.toContain("ports:");
+		expect(netbirdBlock).not.toContain("published:");
+		expect(stack).not.toContain("flagsmith-admin");
+		const flagsmithStart = stack.indexOf("\n  flagsmith:\n");
+		const flagsmithBlock = stack.slice(flagsmithStart, stack.indexOf("\n  clickstack:\n", flagsmithStart));
+		expect(flagsmithBlock).not.toContain("ports:");
 	});
 });
 
