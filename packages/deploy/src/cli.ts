@@ -1700,7 +1700,7 @@ function normalizeConfig(raw: Partial<DeployConfig>): DeployConfig {
 			landing: !raw.images?.landing || isManagedVersionedImage(raw.images.landing, "landing")
 				? derivedImages.landing
 				: raw.images.landing,
-			clickstack: raw.images?.clickstack ?? "clickhouse/clickstack-all-in-one:latest",
+			clickstack: raw.images?.clickstack ?? renderHelpers.CLICKSTACK_IMAGE,
 			traefik: raw.images?.traefik ?? "traefik:v3.6.6",
 			otel_agent: raw.images?.otel_agent ?? "otel/opentelemetry-collector-contrib:0.111.0",
 		},
@@ -4086,7 +4086,7 @@ async function cmdSetup() {
 			atrium: releaseImages.atrium,
 			web: releaseImages.web,
 			landing: releaseImages.landing,
-			clickstack: "clickhouse/clickstack-all-in-one:latest",
+			clickstack: renderHelpers.CLICKSTACK_IMAGE,
 			traefik: "traefik:v3.6.6",
 			otel_agent: "otel/opentelemetry-collector-contrib:0.111.0",
 		},
@@ -4896,7 +4896,7 @@ async function cmdUpgradeDeps() {
 	const { config } = loadState();
 	logReleaseContext(config);
 	config.images.traefik = "traefik:v3.6.6";
-	config.images.clickstack = "clickhouse/clickstack-all-in-one:latest";
+	config.images.clickstack = renderHelpers.CLICKSTACK_IMAGE;
 	config.images.otel_agent = "otel/opentelemetry-collector-contrib:0.111.0";
 	saveDesiredConfig(config);
 	if (currentOptions.dryRun) {

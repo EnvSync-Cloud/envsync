@@ -34,6 +34,7 @@ import {
 	minikmsRateLimitEnvironment,
 	POSTGRES_IMAGE,
 	REDIS_IMAGE,
+	RUSTFS_IMAGE,
 	ROLLING_UPDATE_MONITOR,
 	flagsmithAdminUrl,
 	coalesceFlagsmithDbPassword,
@@ -1076,7 +1077,7 @@ describe("fixture:db-pin-ac3", () => {
 		expect(services.redis.image).toBe(REDIS_IMAGE);
 		expect(services.redis.image).toBe("redis:7.4.12");
 		expect(services.redis.deploy).toBeUndefined();
-		expect(services.rustfs.image).toBe("rustfs/rustfs:latest");
+		expect(services.rustfs.image).toBe(RUSTFS_IMAGE);
 		expect(services.openfga.image).toBe("openfga/openfga:v1.12.0");
 		expect(services.envsync_api_blue.deploy.update_config).toBeUndefined();
 		expect(services.envsync_api_blue.deploy.rollback_config).toBeUndefined();

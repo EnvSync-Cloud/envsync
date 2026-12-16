@@ -203,7 +203,7 @@ services:
     networks: [envsync_network]
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: registry.envsync.cloud/rustfs/rustfs:1.0.7
     logging:
       driver: json-file
       options:
@@ -438,7 +438,7 @@ services:
     networks: [envsync_network]
 
   clickstack:
-    image: clickhouse/clickstack-all-in-one:latest
+    image: registry.envsync.cloud/clickhouse/clickstack-all-in-one:2.49.0
     logging:
       driver: json-file
       options:
