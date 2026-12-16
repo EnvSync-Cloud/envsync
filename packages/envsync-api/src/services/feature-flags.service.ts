@@ -57,8 +57,8 @@ export function fnv1a32(input: string): number {
 }
 
 /**
- * Stable variant for one identity: the same org+user always lands in the same
- * bucket for the same flag, so the split follows the configured weights.
+ * Stable variant for one org: every user in the org lands in the same bucket
+ * for the same flag, so the split follows the configured weights.
  */
 export function pickVariant(definition: FlagDefinition, identityId: string): string | null {
 	if (definition.kind !== "multivariate" || definition.variants.length === 0) {
@@ -75,19 +75,21 @@ export function pickVariant(definition: FlagDefinition, identityId: string): str
 	return definition.variants[definition.variants.length - 1]?.name ?? null;
 }
 
-/** `org:<orgId>:user:<userId>` — the identity Flagsmith and the variant hash see. */
+/**
+ * Flagsmith identity identifier. The evaluation key is the org id.
+ * The user id stays on the response as the caller and is not part of this key.
+ * The 30 second success cache is keyed by the same org id.
+ */
 export function identityIdFor(identity: FlagIdentity): string {
-	return `org:${identity.orgId}:user:${identity.userId}`;
+	return identity.orgId;
 }
 
-/** Null when the identity must not be sent to Flagsmith. Callers then fail closed. */
+/** Null when the org id must not be sent to Flagsmith. Callers then fail closed. */
 function usableIdentityId(identity: FlagIdentity): string | null {
-	if (typeof identity.orgId !== "string" || typeof identity.userId !== "string") return null;
-	if (!identity.orgId || !identity.userId) return null;
-	if (CONTROL_CHARS.test(identity.orgId) || CONTROL_CHARS.test(identity.userId)) return null;
-	const identityId = identityIdFor(identity);
-	if (identityId.length > MAX_IDENTITY_LENGTH || CONTROL_CHARS.test(identityId)) return null;
-	return identityId;
+	if (typeof identity.orgId !== "string") return null;
+	const orgId = identity.orgId;
+	if (!orgId || CONTROL_CHARS.test(orgId) || orgId.length > MAX_IDENTITY_LENGTH) return null;
+	return orgId;
 }
 
 function defaultValue(): FlagEvaluation {
@@ -115,7 +117,15 @@ export interface FlagDefinitionsResult {
 }
 
 /**
- * Feature flags and A/B evaluation for one org and user.
+ * Feature flags and A/B evaluation for one org.
+ *
+ * Flagsmith's identity identifier is the org id. No per-org override means the
+ * environment default, and an override applies to every user in the org.
+ * A good result is cached for 30 seconds, keyed by org id.
+ *
+ * When Flagsmith errors or times out, known keys return `enabled: false`,
+ * `variant: null`, `defaulted: true`, and `degraded: true`. When no key is
+ * known, `flags` is `{}`. Plan and entitlement gates are not consulted here.
  *
  * This sits BESIDE the plan and entitlement system: a flag can only reveal code
  * that the caller's plan already entitles. It never unlocks, grants, or
@@ -128,6 +138,7 @@ export class FeatureFlagsService {
 	private cached: { at: number; flags: FlagDefinition[] } | null = null;
 	/** Last catalogue that loaded. Evaluation does not reuse its enabled bits after an outage. */
 	private lastGood: FlagDefinition[] = [];
+	/** Success cache keyed by org id. */
 	private identityCache = new Map<string, { at: number; flags: Record<string, FlagEvaluation> }>();
 	/** Flag keys seen on a resolved identity document. An outage defaults these off. */
 	private lastIdentityKeys: string[] = [];
@@ -282,9 +293,9 @@ export class FeatureFlagsService {
 	}
 
 	/**
-	 * Read-only flag list for the admin page. No key material, ever. While the
-	 * catalogue is degraded every known flag reads as off, so the list never
-	 * shows a stale `enabled` bit as if it were live.
+	 * Read-only flag list. No key material, ever. While the catalogue is
+	 * degraded every known flag reads as off, so a stale `enabled` bit is not
+	 * treated as live. The customer API does not expose this list.
 	 */
 	async listFlagDefinitions(): Promise<FlagDefinitionsResult> {
 		const { flags, degraded } = await this.catalogue();
@@ -295,9 +306,9 @@ export class FeatureFlagsService {
 	}
 
 	/**
-	 * One exposure event per assigned multivariate variant, so an experiment
-	 * sees each assignment once. The payload carries the flag key and variant
-	 * only — never an email, an identity, or any secret.
+	 * One exposure per org, flag, and variant. The payload carries the flag
+	 * key and variant only — never an email, an identity, or any secret.
+	 * The caller user id is the event distinct id and is not the evaluation key.
 	 */
 	private recordExposure(identity: FlagIdentity, definition: FlagDefinition, evaluation: FlagEvaluation): void {
 		if (definition.kind !== "multivariate" || !evaluation.enabled || !evaluation.variant) {

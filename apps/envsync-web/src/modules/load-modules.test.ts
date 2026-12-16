@@ -218,17 +218,17 @@ describe("entitlement-aware module shell", () => {
     expect(getProjectSettingsTabs("app-1", [], modules)).toEqual([]);
   });
 
-  test("feature flags route is admin only", () => {
-    // Real core module rules: the route id is gated the same way as the nav rule.
+  test("feature flags page and nav are not registered", () => {
     const scopeRules = getWebScopeRuleMap();
     const featureMap = getWebFeatureMap();
     const viewer = user([], { is_admin: false });
-    const admin = user([]);
+    const routes = getWebRoutes();
+    const navItems = getWebNavGroups().flatMap((group) => group.items);
 
-    expect(isScopeAllowed(viewer, "org-feature-flags", { scopeRules, featureMap })).toBe(false);
-    expect(isScopeAllowed(admin, "org-feature-flags", { scopeRules, featureMap })).toBe(true);
-    expect(isScopeAllowed(viewer, "feature-flags", { scopeRules, featureMap })).toBe(false);
-    expect(isScopeAllowed(admin, "feature-flags", { scopeRules, featureMap })).toBe(true);
+    expect(routes.some((route) => route.id === "org-feature-flags" || route.path === "org/feature-flags")).toBe(false);
+    expect(navItems.some((item) => item.id === "feature-flags" || item.name === "Feature flags")).toBe(false);
+    expect(scopeRules["feature-flags"]).toBeUndefined();
+    expect(scopeRules["org-feature-flags"]).toBeUndefined();
 
     // Other routes that have no rule keep today's allow.
     expect(isScopeAllowed(viewer, "org-index", { scopeRules, featureMap })).toBe(true);

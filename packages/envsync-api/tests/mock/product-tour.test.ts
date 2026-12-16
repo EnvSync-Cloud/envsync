@@ -93,7 +93,8 @@ describe("product tour routes", () => {
 		expect(body.auto_start).toBe(true);
 		expect(body.started_at).toBeNull();
 		expect(body.completed_at).toBeNull();
-		expect(seenIdentities).toContain(`org:${seed.org.id}:user:${adminUser.id}`);
+		expect(seenIdentities).toContain(seed.org.id);
+		expect(seenIdentities.some(identityId => identityId.includes(adminUser.id))).toBe(false);
 	});
 
 	test("lists every tour step and skips steps for features the org lacks", async () => {
@@ -213,7 +214,10 @@ describe("product tour routes", () => {
 
 	test("reads product_tour from the Flagsmith identity document", async () => {
 		const onUser = await seedUser(seed.org.id, seed.roles.master.id);
-		const offUser = await seedUser(seed.org.id, seed.roles.master.id);
+		const sameOrgUser = await seedUser(seed.org.id, seed.roles.master.id);
+		const other = await seedOrg({ orgName: "Tour Other Org" });
+		const otherUser = await seedUser(other.org.id, other.roles.master.id);
+		const identifiers: string[] = [];
 		const server = Bun.serve({
 			port: 0,
 			fetch(request) {
@@ -222,7 +226,8 @@ describe("product tour routes", () => {
 					return new Response("not found", { status: 404 });
 				}
 				const identifier = url.searchParams.get("identifier") ?? "";
-				const enabled = identifier.endsWith(`:user:${onUser.id}`);
+				identifiers.push(identifier);
+				const enabled = identifier === seed.org.id;
 				return Response.json({
 					identifier,
 					flags: [
@@ -247,9 +252,17 @@ describe("product tour routes", () => {
 			expect(on.enabled).toBe(true);
 			expect(on.auto_start).toBe(true);
 
-			const off = await (await state(offUser.token)).json();
+			const sameOrg = await (await state(sameOrgUser.token)).json();
+			expect(sameOrg.enabled).toBe(true);
+			expect(sameOrg.auto_start).toBe(true);
+
+			const off = await (await state(otherUser.token)).json();
 			expect(off.enabled).toBe(false);
 			expect(off.auto_start).toBe(false);
+
+			expect(identifiers).toContain(seed.org.id);
+			expect(identifiers).toContain(other.org.id);
+			expect(identifiers.some(identifier => identifier.includes(onUser.id) || identifier.includes(sameOrgUser.id) || identifier.includes(otherUser.id))).toBe(false);
 		} finally {
 			server.stop(true);
 		}

@@ -36,9 +36,9 @@ export interface FlagEvaluation {
  * The flag catalogue source. Only ever returns flag definitions; it never
  * returns the Flagsmith server key or any other secret.
  *
- * `evaluateIdentity` is the Flagsmith per-identity result. `null` means the
- * response was the legacy weighted catalogue and the caller may bucket locally.
- * A returned map, including an empty one, is final.
+ * `evaluateIdentity` resolves flags for one org id. `null` means the response
+ * was the legacy weighted catalogue and the caller may bucket locally.
+ * A returned map, including an empty one, is final. The user id is not sent.
  */
 export interface FlagsmithClient {
 	listFlags(): Promise<FlagDefinition[]>;
@@ -361,26 +361,43 @@ export class HttpFlagsmithClient implements FlagsmithClient {
 		if (!identityId || identityId.length > MAX_IDENTITY_LENGTH || hasControlChars(identityId)) {
 			throw new FlagCatalogueUnavailableError("Flag identity is not usable.");
 		}
-		const payload = await this.request(`/api/v1/identities/?identifier=${encodeURIComponent(identityId)}`);
+		// Identifier is the org id. The only segment trait is that same org id.
+		const payload = await this.request(
+			`/api/v1/identities/?identifier=${encodeURIComponent(identityId)}`,
+			{
+				method: "POST",
+				json: {
+					identifier: identityId,
+					traits: [{ trait_key: "org_id", trait_value: identityId }],
+				},
+			},
+		);
 		return parseIdentityEvaluations(payload);
 	}
 
-	private async request(pathAndQuery: string): Promise<unknown> {
+	private async request(pathAndQuery: string, init?: { method?: "GET" | "POST"; json?: unknown }): Promise<unknown> {
 		const key = await this.keyProvider.getKey();
 		if (!key) {
 			throw new FlagCatalogueUnavailableError("The Flagsmith server key is not configured.");
 		}
 		const usableKey = assertUsableServerKey(key);
 		const base = assertSafeFlagsmithBaseUrl(this.baseUrl);
+		const headers: Record<string, string> = {
+			"X-Environment-Key": usableKey,
+			Accept: "application/json",
+		};
+		let body: string | undefined;
+		if (init?.json !== undefined) {
+			headers["Content-Type"] = "application/json";
+			body = JSON.stringify(init.json);
+		}
 		let response: Response;
 		try {
 			response = await fetch(`${base}${pathAndQuery}`, {
-				method: "GET",
+				method: init?.method ?? "GET",
 				redirect: "error",
-				headers: {
-					"X-Environment-Key": usableKey,
-					Accept: "application/json",
-				},
+				headers,
+				body,
 				signal: AbortSignal.timeout(this.timeoutMs),
 			});
 		} catch {
