@@ -11,8 +11,8 @@ function migrationNames(directory: string) {
 }
 
 test("enterprise agent vault migrations sort after executed core names", () => {
-	const enterpriseDir = path.join(import.meta.dir, "migrations");
-	const coreDir = path.join(import.meta.dir, "../../envsync-api/src/libs/db/migrations");
+	const enterpriseDir = path.join(import.meta.dir, "../../../envsync-enterprise/src/migrations");
+	const coreDir = path.join(import.meta.dir, "../../src/libs/db/migrations");
 	const enterprise = migrationNames(enterpriseDir);
 	const core = migrationNames(coreDir);
 	expect(enterprise).toContain("050_agent_vault");
