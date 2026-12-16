@@ -129,6 +129,20 @@ async function callTokenVaultTool(
 	return c.json(result);
 }
 
+async function mcpFlagDenied(c: Context, orgId: string) {
+	try {
+		const { EntitlementService } = await import("@/services/entitlement.service");
+		await EntitlementService.assertOrgFeature(orgId, "mcp_server");
+		return null;
+	} catch (error) {
+		const { ForbiddenError } = await import("@/libs/errors");
+		if (error instanceof ForbiddenError) {
+			return jsonError(c, 403, "EnvSync MCP is turned off for this organization", error.code);
+		}
+		throw error;
+	}
+}
+
 function actor(c: Context) {
 	const orgId = c.get("org_id");
 	const roleId = c.get("role_id");
@@ -241,6 +255,16 @@ export class McpController {
 			agent = await AgentClientService.findByAccessToken(presented);
 		}
 		if (!agent) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		try {
+			const { EntitlementService } = await import("@/services/entitlement.service");
+			await EntitlementService.assertOrgFeature(agent.org_id, "mcp_server");
+		} catch (error) {
+			const { ForbiddenError } = await import("@/libs/errors");
+			if (error instanceof ForbiddenError) {
+				return jsonError(c, 403, "EnvSync MCP is turned off for this organization", error.code);
+			}
+			throw error;
+		}
 
 		const body = await readObject(c);
 		if (!body || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
@@ -336,6 +360,8 @@ export class McpController {
 	public static readonly listAgentAccess = async (c: Context) => {
 		const current = actor(c);
 		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const denied = await mcpFlagDenied(c, current.orgId);
+		if (denied) return denied;
 		const items = await AgentClientService.list(current.orgId);
 		return c.json({ queue: "agent_access", items });
 	};
@@ -367,6 +393,8 @@ export class McpController {
 	public static readonly getRegistration = async (c: Context) => {
 		const current = actor(c);
 		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const denied = await mcpFlagDenied(c, current.orgId);
+		if (denied) return denied;
 		const enabled = await AgentClientService.registrationFlag(current.orgId);
 		return c.json({ agent_dcr_registration: enabled });
 	};
@@ -374,6 +402,8 @@ export class McpController {
 	public static readonly setRegistration = async (c: Context) => {
 		const current = actor(c);
 		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const denied = await mcpFlagDenied(c, current.orgId);
+		if (denied) return denied;
 		const body = await readObject(c);
 		const enabled =
 			typeof body?.enabled === "boolean"

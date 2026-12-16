@@ -1,5 +1,6 @@
 import {
 	ALL_ENTERPRISE_FEATURES,
+	isControlFlag,
 	isEnterpriseFeature,
 	type EnterpriseFeature,
 } from "@/services/entitlement.types";
@@ -93,7 +94,8 @@ export function limitsForPlan(plan: PlanId, channel: "hosted" | "oss_selfhost" =
 export function eeFeaturesForPlan(plan: PlanId): EnterpriseFeature[] {
 	if (plan === "developer") return [];
 	if (plan === "plus") return [...PLUS_EE_FEATURES];
-	return [...ALL_ENTERPRISE_FEATURES];
+	// The three controls are granted by their own checkboxes, not by the plan name.
+	return ALL_ENTERPRISE_FEATURES.filter(feature => !isControlFlag(feature));
 }
 
 export function planChannel(): "hosted" | "oss_selfhost" {

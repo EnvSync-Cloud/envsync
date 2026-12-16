@@ -120,6 +120,8 @@ export class OrgService {
 	};
 
 	public static deleteOrg = async (id: string) => {
+		const { HostedEntitlementService } = await import("@/services/hosted-entitlement");
+		await HostedEntitlementService.removeIdentity(id);
 		await retireAtriumOrgForTenant(id);
 		const db = await DB.getInstance();
 		const [users, teams, apps, envTypes, certs, gpgKeys, orphanedAuthServiceIds] = await Promise.all([

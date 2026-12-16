@@ -437,20 +437,20 @@ function hostedGrant(features: EnterpriseFeature[]) {
 }
 
 describe("assertOrgFeature Hosted grants", () => {
-	test("hosted + no row is unrestricted", async () => {
+	test("hosted + no row is the developer plan", async () => {
 		EditionPolicyService.setTestOverrides({
 			edition: "enterprise",
 			deployment_mode: "hosted",
 		});
 		OrgFeatureGrantService.setTestOverrides({ grant: null });
 
-		await expect(EntitlementService.assertOrgFeature("org_unrestricted", "integrations")).resolves.toBeUndefined();
-		await expect(EntitlementService.getOrgFeatures("org_unrestricted")).resolves.toEqual(
-			expect.arrayContaining(["integrations", "saml", "kms"]),
-		);
+		await expect(EntitlementService.assertOrgFeature("org_unrestricted", "integrations")).rejects.toMatchObject({
+			code: "FEATURE_FLAG_DISABLED",
+		});
+		await expect(EntitlementService.getOrgFeatures("org_unrestricted")).resolves.toEqual(["multi_org"]);
 	});
 
-	test("hosted + row without saml is ORG_FEATURE_MISSING after org context", async () => {
+	test("hosted + row without saml is FEATURE_FLAG_DISABLED after org context", async () => {
 		EditionPolicyService.setTestOverrides({
 			edition: "enterprise",
 			deployment_mode: "hosted",
@@ -458,7 +458,7 @@ describe("assertOrgFeature Hosted grants", () => {
 		OrgFeatureGrantService.setTestOverrides({ grant: hostedGrant(["integrations"]) });
 
 		await expect(EntitlementService.assertOrgFeature("org_restricted", "saml")).rejects.toMatchObject({
-			code: "ORG_FEATURE_MISSING",
+			code: "FEATURE_FLAG_DISABLED",
 		});
 		await expect(EntitlementService.assertFeature("saml")).resolves.toBeUndefined();
 	});
@@ -474,7 +474,7 @@ describe("assertOrgFeature Hosted grants", () => {
 
 		await expect(EntitlementService.assertOrgFeature("org_none", "saml")).resolves.toBeUndefined();
 		await expect(EntitlementService.assertOrgFeature("org_none", "integrations")).rejects.toMatchObject({
-			code: "ORG_FEATURE_MISSING",
+			code: "FEATURE_FLAG_DISABLED",
 		});
 		expect(await EntitlementService.getOrgFeatures("org_none")).toEqual(expect.arrayContaining(["saml", "multi_org"]));
 		expect(await EntitlementService.getOrgFeatures("org_none")).not.toContain("integrations");
@@ -489,7 +489,7 @@ describe("assertOrgFeature Hosted grants", () => {
 
 		for (const feature of ["saml", "integrations", "kms", "oidc"] as const) {
 			await expect(EntitlementService.assertOrgFeature("org_none", feature)).rejects.toMatchObject({
-				code: "ORG_FEATURE_MISSING",
+				code: "FEATURE_FLAG_DISABLED",
 			});
 		}
 		expect(await EntitlementService.getOrgFeatures("org_none")).toEqual(["multi_org"]);
@@ -510,7 +510,7 @@ describe("assertOrgFeature Hosted grants", () => {
 		await expect(EntitlementService.assertOrgFeature("org_restricted", "multi_org")).resolves.toBeUndefined();
 	});
 
-	test("delete grant restores unrestricted", async () => {
+	test("delete grant returns the organisation to developer", async () => {
 		EditionPolicyService.setTestOverrides({
 			edition: "enterprise",
 			deployment_mode: "hosted",
@@ -518,7 +518,9 @@ describe("assertOrgFeature Hosted grants", () => {
 		OrgFeatureGrantService.setTestOverrides({ grant: hostedGrant(["saml"]) });
 		await OrgFeatureGrantService.deleteGrant("org_restricted");
 
-		await expect(EntitlementService.assertOrgFeature("org_restricted", "integrations")).resolves.toBeUndefined();
+		await expect(EntitlementService.assertOrgFeature("org_restricted", "integrations")).rejects.toMatchObject({
+			code: "FEATURE_FLAG_DISABLED",
+		});
 	});
 
 	test("self-host missing JWT feature stays ENTITLEMENT_FEATURE_MISSING", async () => {
@@ -569,7 +571,7 @@ describe("orgFeatureGuard", () => {
 		expect(await res.json()).toMatchObject({ code: "ORG_CONTEXT_REQUIRED" });
 	});
 
-	test("hosted org with features=['saml'] gets 403 ORG_FEATURE_MISSING on GET /api/v1/manage/enterprise/providers", async () => {
+	test("hosted org with features=['saml'] gets 403 FEATURE_FLAG_DISABLED on GET /api/v1/manage/enterprise/providers", async () => {
 		const { Hono } = await import("hono");
 		const { enterpriseGuard } = await import("@/middlewares/enterprise.middleware");
 		const { orgFeatureGuard } = await import("@/middlewares/org-feature.middleware");
@@ -598,7 +600,7 @@ describe("orgFeatureGuard", () => {
 
 		const res = await app.request("http://localhost/api/v1/manage/enterprise/providers");
 		expect(res.status).toBe(403);
-		expect(await res.json()).toMatchObject({ code: "ORG_FEATURE_MISSING" });
+		expect(await res.json()).toMatchObject({ code: "FEATURE_FLAG_DISABLED" });
 
 		const routeSource = await Bun.file(
 			path.join(import.meta.dir, "../../../envsync-enterprise/src/routes/enterprise.route.ts"),

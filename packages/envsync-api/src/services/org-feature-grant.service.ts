@@ -100,7 +100,11 @@ export class OrgFeatureGrantService {
 		this.#testOverrides = null;
 	}
 
-	/** `null` means no row (Hosted unrestricted). */
+	public static hasTestOverride(): boolean {
+		return this.#testOverrides !== null;
+	}
+
+	/** `null` means no row. On hosted that is the developer plan. */
 	public static async getGrant(orgId: string): Promise<OrgFeatureGrant | null> {
 		if (this.#testOverrides) {
 			const grant = this.#testOverrides.grant ?? null;

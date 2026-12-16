@@ -161,17 +161,10 @@ export class OrgProvisioningService {
 				},
 				{
 					name: "assign-developer-plan",
-					execute: async (ctx) => {
-						// Public Hosted signup only. CLI / UI harness / operator bootstrap
-						// must not inherit Developer or seed (BYOK, CR, EE routes) 403s.
+					execute: async () => {
+						// A new hosted organisation stays on the developer plan until
+						// SuperAdmin writes its Flagsmith identity. No grant row is stored.
 						if (!this.shouldAssignHostedDeveloperPlan(input.source)) return;
-						const { OrgFeatureGrantService } = await import("@/services/org-feature-grant.service");
-						await OrgFeatureGrantService.replaceGrant({
-							orgId: ctx.org_id,
-							plan: "developer",
-							source: "signup",
-							updatedBy: "signup",
-						});
 					},
 				},
 				{

@@ -39,6 +39,7 @@ export interface WebRouteDefinition {
   loadComponent?: () => Promise<{ default: ComponentType }>;
   redirectTo?: string;
   requiredFeature?: string;
+  requiredFlag?: string;
 }
 
 export type ScopeRule = (user: WhoAmIResponse) => boolean;

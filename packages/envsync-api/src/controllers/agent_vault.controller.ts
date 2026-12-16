@@ -437,6 +437,8 @@ export class AgentVaultController {
 		// The raw body is read once and is both parsed and signed over as-is.
 		const rawBody = await c.req.text().catch(() => "");
 		let identity = await AgentVaultController.authenticate(c, "inject", rawBody);
+		const { EntitlementService } = await import("@/services/entitlement.service");
+		await EntitlementService.assertOrgFeature(identity.org_id, "agentic_vault");
 		const body = jsonBodyOf(rawBody);
 		const host = text(body.host);
 		if (!host) throw new ValidationError("host is required.", "ACCESS_INJECT_INVALID");
@@ -473,6 +475,8 @@ export class AgentVaultController {
 	public static readonly machineEnv = async (c: Context) => {
 		const rawBody = await c.req.text().catch(() => "");
 		let identity = await AgentVaultController.authenticate(c, "read", rawBody);
+		const { EntitlementService } = await import("@/services/entitlement.service");
+		await EntitlementService.assertOrgFeature(identity.org_id, "agentic_vault");
 		const proof = AgentVaultController.deviceProofOf(c, rawBody);
 		const authz = await AgentVaultController.authorizeResource(c, identity, "read", {});
 		if (!authz.ok) return c.json(authz.body, authz.status);

@@ -5,6 +5,7 @@ import { validator as zValidator } from "hono-openapi/zod";
 import { AgentVaultController } from "@/controllers/agent_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
+import { flagGuard } from "@/middlewares/flag.middleware";
 import {
 	createMachineIdentityRequestSchema,
 	machineAuditQuerySchema,
@@ -15,6 +16,7 @@ const app = new Hono();
 
 app.use(authMiddleware());
 app.use(cliMiddleware());
+app.use(flagGuard("agentic_vault"));
 
 app.post(
 	"/identities",

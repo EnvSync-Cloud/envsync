@@ -19,12 +19,14 @@ export const enterpriseWebModules: WebModule[] = [
         layout: "root",
         path: "projects/:appId/integrations",
         loadComponent: () => import("./pages/ProjectIntegrations"),
+        requiredFlag: "project_integrations",
       },
       {
         id: "applications-integrations-provider",
         layout: "root",
         path: "projects/:appId/integrations/:provider",
         loadComponent: () => import("./pages/ProjectIntegrationProvider"),
+        requiredFlag: "project_integrations",
       },
       {
         id: "organisation-integrations",
@@ -61,7 +63,8 @@ export const enterpriseWebModules: WebModule[] = [
     scopeRules: {
       "applications-integrations": user =>
         (user.role.can_edit || user.role.is_admin || user.role.is_master)
-        && Boolean(user.features?.includes("integrations")),
+        && Boolean(user.features?.includes("integrations"))
+        && Boolean(user.features?.includes("project_integrations")),
       "organisation-integrations": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("integrations")),
       "organisation-sync": user =>

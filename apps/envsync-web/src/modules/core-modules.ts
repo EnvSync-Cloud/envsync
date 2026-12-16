@@ -204,6 +204,7 @@ export const coreWebModules: WebModule[] = [
         layout: "root",
         path: orgAgentAccessPath().slice(1),
         loadComponent: () => import("@/pages/AgentAccess"),
+        requiredFlag: "mcp_server",
       },
       {
         id: "org-preferences",
@@ -222,6 +223,7 @@ export const coreWebModules: WebModule[] = [
         layout: "root",
         path: orgAgentVaultPath().slice(1),
         loadComponent: () => import("@/pages/AgentVault"),
+        requiredFlag: "agentic_vault",
       },
       {
         id: "org-index",
@@ -333,7 +335,8 @@ export const coreWebModules: WebModule[] = [
       organisation: user => user.role.is_admin || user.role.is_master,
       preferences: user => user.role.is_admin || user.role.is_master,
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
-      "agent-vault": user => user.role.is_admin || user.role.is_master,
+      "agent-vault": user =>
+        (user.role.is_admin || user.role.is_master) && Boolean(user.features?.includes("agentic_vault")),
       audit: user => user.role.is_admin || user.role.is_master,
       settings: () => true,
       webhooks: () => true,

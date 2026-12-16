@@ -1,0 +1,147 @@
+import { afterEach, describe, expect, test } from "bun:test";
+
+import { EditionPolicyService } from "@/services/edition-policy.service";
+import {
+	documentForPlan,
+	exceptionsAgainstPlan,
+	HostedEntitlementOverrides,
+	HostedEntitlementService,
+	mergeHostedGrant,
+	resolveHostedDocument,
+	type EntitlementDocument,
+} from "@/services/hosted-entitlement";
+import { eeFeaturesForPlan, limitsForPlan } from "@/services/plan.catalog";
+
+afterEach(() => {
+	HostedEntitlementOverrides.store = null;
+	EditionPolicyService.clearTestOverrides();
+});
+
+function flags(partial: EntitlementDocument["flags"]): EntitlementDocument {
+	return { flags: partial };
+}
+
+describe("resolveHostedDocument", () => {
+	test("a missing identity is the developer plan with every feature off", () => {
+		const resolved = resolveHostedDocument(null);
+		expect(resolved.plan).toBe("developer");
+		expect(resolved.features).toEqual([]);
+		expect(resolved.limits.max_projects).toBe(5);
+		expect(resolved.limits.change_requests).toBe(false);
+		expect(resolved.source).toBe("hosted_default");
+	});
+
+	test("a plus plan keeps catalog caps and turns on only the enabled checkboxes", () => {
+		const resolved = resolveHostedDocument(flags({
+			plan: { enabled: true, value: "plus" },
+			max_members: { enabled: false, value: "12" },
+			oidc: { enabled: true, value: null },
+			saml: { enabled: true, value: null },
+			integrations: { enabled: true, value: null },
+			rotation: { enabled: true, value: null },
+			change_requests: { enabled: true, value: null },
+			agentic_vault: { enabled: true, value: null },
+			mcp_server: { enabled: false, value: null },
+			project_integrations: { enabled: false, value: null },
+		}));
+		expect(resolved.plan).toBe("plus");
+		expect(resolved.limits.max_members).toBe(12);
+		expect(resolved.limits.max_projects).toBeNull();
+		expect(resolved.features).toEqual(expect.arrayContaining(["oidc", "saml", "integrations", "rotation", "agentic_vault"]));
+		expect(resolved.features).not.toContain("mcp_server");
+		expect(resolved.features).not.toContain("project_integrations");
+		expect(resolved.limits.sso).toBe(true);
+		expect(resolved.limits.change_requests).toBe(true);
+	});
+
+	test("unlimited clears a numeric cap", () => {
+		const resolved = resolveHostedDocument(flags({
+			plan: { enabled: true, value: "developer" },
+			max_projects: { enabled: false, value: "unlimited" },
+		}));
+		expect(resolved.limits.max_projects).toBeNull();
+	});
+});
+
+describe("removeIdentity", () => {
+	test("hosted deletion removes the organisation identity", async () => {
+		const removed: string[] = [];
+		HostedEntitlementOverrides.store = {
+			read: async () => null,
+			write: async () => undefined,
+			remove: async (orgId) => {
+				removed.push(orgId);
+			},
+		};
+		EditionPolicyService.setTestOverrides({ edition: "enterprise", deployment_mode: "hosted" });
+		await HostedEntitlementService.removeIdentity("org_delete");
+		expect(removed).toEqual(["org_delete"]);
+	});
+
+	test("self-host deletion leaves Flagsmith alone", async () => {
+		const removed: string[] = [];
+		HostedEntitlementOverrides.store = {
+			read: async () => null,
+			write: async () => undefined,
+			remove: async (orgId) => {
+				removed.push(orgId);
+			},
+		};
+		EditionPolicyService.setTestOverrides({ edition: "enterprise", deployment_mode: "selfhosted" });
+		await HostedEntitlementService.removeIdentity("org_self");
+		expect(removed).toEqual([]);
+	});
+});
+
+describe("mergeHostedGrant", () => {
+	test("picking plus writes the catalog and leaves the three controls off", () => {
+		const current = resolveHostedDocument(null);
+		const document = mergeHostedGrant(current, { plan: "plus" });
+		const resolved = resolveHostedDocument(document);
+		expect(resolved.plan).toBe("plus");
+		expect(resolved.limits.max_members).toBe(limitsForPlan("plus", "hosted").max_members);
+		expect(resolved.features).toEqual(expect.arrayContaining(eeFeaturesForPlan("plus")));
+		expect(resolved.features).not.toContain("agentic_vault");
+		expect(document.flags.agentic_vault?.enabled).toBe(false);
+	});
+
+	test("a plain plus grant has no identity exceptions", () => {
+		const document = mergeHostedGrant(resolveHostedDocument(null), { plan: "plus" });
+		expect(exceptionsAgainstPlan(document).flags).toEqual({});
+	});
+
+	test("a control and a changed cap are the only exceptions", () => {
+		const plus = resolveHostedDocument(documentForPlan(
+			"plus",
+			eeFeaturesForPlan("plus"),
+			limitsForPlan("plus", "hosted"),
+			{ agentic_vault: false, mcp_server: false, project_integrations: false },
+		));
+		const document = mergeHostedGrant(plus, {
+			controls: { agentic_vault: true },
+			limits: { max_projects: 3 },
+		});
+		const exceptions = exceptionsAgainstPlan(document).flags;
+		expect(Object.keys(exceptions).sort()).toEqual(["agentic_vault", "max_projects"]);
+		expect(exceptions.agentic_vault?.enabled).toBe(true);
+		expect(exceptions.max_projects?.value).toBe("3");
+	});
+
+	test("a later save can turn one control on without changing the plan", () => {
+		const plus = resolveHostedDocument(documentForPlan(
+			"plus",
+			eeFeaturesForPlan("plus"),
+			limitsForPlan("plus", "hosted"),
+			{ agentic_vault: false, mcp_server: false, project_integrations: false },
+		));
+		const document = mergeHostedGrant(plus, {
+			controls: { agentic_vault: true },
+			limits: { max_projects: 3 },
+		});
+		const resolved = resolveHostedDocument(document);
+		expect(resolved.plan).toBe("plus");
+		expect(resolved.limits.max_projects).toBe(3);
+		expect(resolved.features).toContain("agentic_vault");
+		expect(resolved.features).not.toContain("mcp_server");
+	});
+});
