@@ -21,7 +21,6 @@ export enum API_KEYS {
   CHANGE_REQUESTS = "change-requests/all",
   ALL_SERVICE_TOKENS = "service-tokens/all",
   FEATURE_FLAGS = "feature-flags",
-  FEATURE_FLAGS_ADMIN = "feature-flags/admin",
   PRODUCT_TOUR = "product-tour",
   MACHINE_IDENTITIES = "machine-identities/all",
   MACHINE_IDENTITY_POLICIES = "machine-identity-policies",

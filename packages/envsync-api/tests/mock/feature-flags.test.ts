@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
 import { safeFlagsmithAdminUrl } from "@/controllers/feature_flag.controller";
+import { featureFlagsResponseSchema } from "@/validators/feature_flag.validator";
 import {
 	FlagCatalogueUnavailableError,
 	HttpFlagsmithClient,
@@ -86,11 +87,10 @@ function identity(orgId: string, userId: string): FlagIdentity {
 	return { orgId, userId };
 }
 
-/** Finds an identity that lands on `variant`, so every variant is covered deterministically. */
+/** Finds an org that lands on `variant`. The evaluation key is the org id. */
 function identityForVariant(variant: string): FlagIdentity {
-	const orgId = "org-variant-coverage";
 	for (let index = 0; index < 10_000; index++) {
-		const candidate = identity(orgId, `user-${index}`);
+		const candidate = identity(`org-variant-${index}`, "user-fixed");
 		if (pickVariant(MULTIVARIATE, identityIdFor(candidate)) === variant) {
 			return candidate;
 		}
@@ -156,7 +156,7 @@ describe("FeatureFlagsService (FLG-AC-3)", () => {
 		}
 	});
 
-	test("evaluation is scoped to the org and user identity", async () => {
+	test("two users in one org share one evaluation", async () => {
 		const service = new FeatureFlagsService(stubClient(CATALOGUE));
 		const first = identity(seed.org.id, "user-a");
 		const second = identity(seed.org.id, "user-b");
@@ -165,18 +165,20 @@ describe("FeatureFlagsService (FLG-AC-3)", () => {
 		const secondResult = await service.evaluateFlag(MULTIVARIATE.key, second);
 		const firstAgain = await service.evaluateFlag(MULTIVARIATE.key, first);
 
-		expect(firstResult.variant).toBe(pickVariant(MULTIVARIATE, identityIdFor(first)));
-		expect(secondResult.variant).toBe(pickVariant(MULTIVARIATE, identityIdFor(second)));
+		expect(identityIdFor(first)).toBe(seed.org.id);
+		expect(identityIdFor(second)).toBe(seed.org.id);
+		expect(firstResult.variant).toBe(pickVariant(MULTIVARIATE, seed.org.id));
+		expect(secondResult.variant).toBe(firstResult.variant);
 		expect(firstAgain.variant).toBe(firstResult.variant);
 	});
 
-	test("the same user always gets the same variant, and 1000 identities split within tolerance (FLG-AC-6)", async () => {
+	test("the same org always gets the same variant, and 1000 orgs split within tolerance (FLG-AC-6)", async () => {
 		// Offline bucketing for the legacy weighted catalogue. Production uses Flagsmith's identity endpoint.
 		const service = new FeatureFlagsService(stubClient([MULTIVARIATE]));
 		const counts: Record<string, number> = {};
 
 		for (let index = 0; index < 1000; index++) {
-			const caller = identity(seed.org.id, `synthetic-${index}`);
+			const caller = identity(`synthetic-org-${index}`, "same-user");
 			const first = await service.evaluateFlag(MULTIVARIATE.key, caller);
 			const repeat = await service.evaluateFlag(MULTIVARIATE.key, caller);
 			expect(repeat.variant).toBe(first.variant);
@@ -237,6 +239,43 @@ describe("exposure events (FLG-AC-6)", () => {
 });
 
 describe("fail safe (FLG-AC-5)", () => {
+	test("flagsmith outage defaults flags off", async () => {
+		const caller = identity(seed.org.id, seed.masterUser.id);
+		let calls = 0;
+		const flaky: FlagsmithClient = {
+			listFlags: async () => {
+				throw new FlagCatalogueUnavailableError("catalogue must not decide evaluation");
+			},
+			evaluateIdentity: async () => {
+				calls += 1;
+				if (calls === 1) {
+					return {
+						"ui.new-dashboard": { enabled: true, variant: null, defaulted: false },
+						product_tour: { enabled: true, variant: "on", defaulted: false },
+					};
+				}
+				throw new FlagCatalogueUnavailableError("Flagsmith is unreachable.");
+			},
+		};
+		const service = new FeatureFlagsService(flaky);
+		const started = Date.now();
+		await service.evaluateFlags(caller);
+		service.expireCatalogueForTests();
+		const { flags, degraded } = await service.evaluateFlags(caller);
+		const tour = await service.evaluateFlag("product_tour", caller);
+
+		expect(degraded).toBe(true);
+		expect(flags["ui.new-dashboard"]).toEqual({ enabled: false, variant: null, defaulted: true });
+		expect(flags.product_tour).toEqual({ enabled: false, variant: null, defaulted: true });
+		expect(tour).toEqual({ enabled: false, variant: null, defaulted: true, degraded: true });
+		expect(Date.now() - started).toBeLessThan(2000);
+
+		const unknown = new FeatureFlagsService(failingClient());
+		const empty = await unknown.evaluateFlags(caller);
+		expect(empty).toEqual({ flags: {}, degraded: true });
+		expect(Date.now() - started).toBeLessThan(2000);
+	});
+
 	test("an unreachable Flagsmith returns defaults quickly and keeps the API working", async () => {
 		const service = new FeatureFlagsService(failingClient());
 		const started = Date.now();
@@ -324,27 +363,39 @@ describe("fail safe (FLG-AC-5)", () => {
 });
 
 describe("GET /api/feature_flag (FLG-AC-4)", () => {
+	const SENTINEL = "sentinel-remote-config-do-not-leak";
 	let server: ReturnType<typeof Bun.serve> | null = null;
 	let seenKey: string | null = null;
+	let identifiers: string[] = [];
 
-	function startFlagsmith(flags: FlagDefinition[]) {
+	function startFlagsmith() {
 		seenKey = null;
+		identifiers = [];
 		server = Bun.serve({
 			port: 0,
-			fetch(request) {
+			async fetch(request) {
 				seenKey = request.headers.get("x-environment-key");
+				const url = new URL(request.url);
+				const identifier = url.searchParams.get("identifier") ?? "";
+				identifiers.push(identifier);
+				const sessionOrg = identifier === seed.org.id;
 				return Response.json({
-					flags: flags.map(flag => ({
-						key: flag.key,
-						name: flag.name,
-						description: flag.description,
-						enabled: flag.enabled,
-						default_variation: flag.default_variant,
-						multivariate_options: flag.variants.map(variant => ({
-							string_value: variant.name,
-							percentage_allocation: variant.weight,
-						})),
-					})),
+					identifier,
+					flags: [
+						{
+							feature: { name: "ui.new-dashboard", type: "STANDARD" },
+							enabled: sessionOrg,
+							feature_state_value: SENTINEL,
+							variant: sessionOrg ? "session-variant" : "foreign-variant",
+							multivariate_options: [{ string_value: "hidden", percentage_allocation: 100 }],
+							percentage_allocation: 100,
+						},
+					],
+					segment: { name: "hidden-segment", rules: [{ org_id: "other-tenant" }] },
+					overrides: [{ org_id: "other-tenant", enabled: true }],
+					multivariate_options: [],
+					admin_url: "http://flagsmith.internal/admin",
+					other_tenant: { org_id: "other-tenant", enabled: true },
 				});
 			},
 		});
@@ -356,10 +407,15 @@ describe("GET /api/feature_flag (FLG-AC-4)", () => {
 		server = null;
 	});
 
-	test("each user sees only their own evaluation and the response carries no key", async () => {
-		FeatureFlagsTestOverrides.client = startFlagsmith(CATALOGUE);
+	test("resolved flags are the caller org", async () => {
+		FeatureFlagsTestOverrides.client = startFlagsmith();
+		const other = await seedOrg({ orgName: "Foreign Flags Org" });
 
-		const first = await testRequest("/api/feature_flag", { token: seed.masterUser.token });
+		const first = await testRequest("/api/feature_flag", {
+			token: seed.masterUser.token,
+			query: { org_id: other.org.id },
+			body: { org_id: other.org.id },
+		});
 		expect(first.status).toBe(200);
 		expect(first.headers.get("cache-control")).toBe("private, no-store");
 		const firstRaw = await first.text();
@@ -368,6 +424,7 @@ describe("GET /api/feature_flag (FLG-AC-4)", () => {
 			degraded: boolean;
 			evaluated_for: { org_id: string; user_id: string };
 		};
+		expect(featureFlagsResponseSchema.safeParse(firstBody).success).toBe(true);
 
 		const secondUser = await seedUser(seed.org.id, seed.roles.viewer.id);
 		setupUserOrgTuples(secondUser.id, seed.org.id, { can_view: true });
@@ -376,56 +433,104 @@ describe("GET /api/feature_flag (FLG-AC-4)", () => {
 		expect(second.headers.get("cache-control")).toBe("private, no-store");
 		const secondRaw = await second.text();
 		const secondBody = JSON.parse(secondRaw) as typeof firstBody;
+		expect(featureFlagsResponseSchema.safeParse(secondBody).success).toBe(true);
 
-		// Identity scoping: each response is computed for the caller only.
 		expect(firstBody.evaluated_for).toEqual({ org_id: seed.org.id, user_id: seed.masterUser.id });
 		expect(secondBody.evaluated_for).toEqual({ org_id: seed.org.id, user_id: secondUser.id });
-		expect(firstBody.flags["experiment.onboarding-copy"].variant).toBe(
-			pickVariant(MULTIVARIATE, identityIdFor(identity(seed.org.id, seed.masterUser.id))),
-		);
-		expect(secondBody.flags["experiment.onboarding-copy"].variant).toBe(
-			pickVariant(MULTIVARIATE, identityIdFor(identity(seed.org.id, secondUser.id))),
-		);
-		expect(firstBody.flags["ui.new-dashboard"]).toEqual({ enabled: true, variant: null, defaulted: false });
+		expect(firstBody.flags).toEqual(secondBody.flags);
+		expect(firstBody.flags["ui.new-dashboard"]).toEqual({
+			enabled: true,
+			variant: "session-variant",
+			defaulted: false,
+		});
 		expect(firstBody.degraded).toBe(false);
+		expect(identifiers.every(identifier => identifier === seed.org.id)).toBe(true);
+		expect(identifiers).not.toContain(other.org.id);
 
-		// The server key travels only in the request header to Flagsmith.
-		expect(seenKey).toBe(SERVER_KEY);
 		const raw = `${firstRaw}${secondRaw}`;
-		expect(raw.includes(SERVER_KEY)).toBe(false);
+		for (const forbidden of [
+			SENTINEL,
+			"multivariate_options",
+			"percentage_allocation",
+			"feature_state_value",
+			"admin_url",
+			"foreign-variant",
+			"hidden-segment",
+			"other-tenant",
+			"overrides",
+			other.org.id,
+			SERVER_KEY,
+		]) {
+			expect(raw.includes(forbidden)).toBe(false);
+		}
 		expect(raw.toLowerCase().includes("environment-key")).toBe(false);
 		expect(raw.toLowerCase().includes("server_key")).toBe(false);
+		expect(seenKey).toBe(SERVER_KEY);
 	});
 
-	test("the admin listing is read-only and exposes no key", async () => {
-		FeatureFlagsTestOverrides.client = startFlagsmith(CATALOGUE);
+	test("foreign org id is not evaluated", async () => {
+		FeatureFlagsTestOverrides.client = startFlagsmith();
+		const other = await seedOrg({ orgName: "Unevaluated Flags Org" });
 
-		const res = await testRequest("/api/feature_flag/admin", { token: seed.masterUser.token });
-		expect(res.status).toBe(200);
-		expect(res.headers.get("cache-control")).toBe("private, no-store");
+		const queried = await testRequest("/api/feature_flag", {
+			token: seed.masterUser.token,
+			query: { org_id: other.org.id },
+		});
+		expect(queried.status).toBe(200);
+		const queriedBody = await queried.json<{
+			flags: Record<string, { variant: string | null }>;
+			evaluated_for: { org_id: string };
+		}>();
+		expect(queriedBody.evaluated_for.org_id).toBe(seed.org.id);
+		expect(queriedBody.flags["ui.new-dashboard"]?.variant).toBe("session-variant");
 
-		const raw = await res.text();
-		const body = JSON.parse(raw) as {
-			flags: Array<{ key: string; kind: string; variants: string[]; default_variant: string | null }>;
-			admin_url: string;
-			read_only: boolean;
-			degraded: boolean;
-		};
+		const bodied = await testRequest("/api/feature_flag", {
+			token: viewerToken,
+			body: { org_id: other.org.id, orgId: other.org.id },
+		});
+		expect(bodied.status).toBe(200);
+		const bodiedBody = await bodied.json<{ evaluated_for: { org_id: string }; flags: Record<string, { variant: string | null }> }>();
+		expect(bodiedBody.evaluated_for.org_id).toBe(seed.org.id);
+		expect(bodiedBody.flags["ui.new-dashboard"]?.variant).toBe("session-variant");
+		expect(identifiers.every(identifier => identifier === seed.org.id)).toBe(true);
 
-		expect(body.read_only).toBe(true);
-		expect(body.flags.map(flag => flag.key).sort()).toEqual(CATALOGUE.map(flag => flag.key).sort());
-		const multivariate = body.flags.find(flag => flag.key === MULTIVARIATE.key);
-		expect(multivariate?.kind).toBe("multivariate");
-		expect(multivariate?.variants).toEqual(["control", "variant-a", "variant-b"]);
-		expect(multivariate?.default_variant).toBe("control");
-
-		expect(raw.includes(SERVER_KEY)).toBe(false);
+		const denied = await testRequest("/api/feature_flag", {
+			token: seed.masterUser.token,
+			headers: { "X-EnvSync-Org-Id": other.org.id },
+		});
+		expect(denied.status).toBe(403);
+		const deniedRaw = await denied.text();
+		const deniedBody = JSON.parse(deniedRaw) as { code?: string; flags?: unknown };
+		expect(deniedBody.code).toBe("AUTH_ORG_MEMBERSHIP_REQUIRED");
+		expect(deniedBody.flags).toBeUndefined();
+		expect(deniedRaw.includes("session-variant")).toBe(false);
+		expect(deniedRaw.includes("foreign-variant")).toBe(false);
+		expect(identifiers).not.toContain(other.org.id);
 	});
 
-	test("a non-admin gets 403 on the admin listing", async () => {
-		FeatureFlagsTestOverrides.client = stubClient(CATALOGUE);
-		const res = await testRequest("/api/feature_flag/admin", { token: viewerToken });
-		expect(res.status).toBe(403);
+	test("writes and the admin read return 404 for a viewer and an org admin", async () => {
+		const methods = ["POST", "PUT", "PATCH", "DELETE"] as const;
+		const paths = ["/api/feature_flag", "/api/feature_flag/admin"] as const;
+		for (const token of [viewerToken, seed.masterUser.token]) {
+			for (const path of paths) {
+				for (const method of methods) {
+					const res = await testRequest(path, { method, token, body: { org_id: "other" } });
+					expect(res.status).toBe(404);
+					const raw = await res.text();
+					expect(raw.includes("\"flags\"")).toBe(false);
+				}
+				const adminGet = await testRequest(`${path === "/api/feature_flag" ? "/api/feature_flag/admin" : path}`, { token });
+				expect(adminGet.status).toBe(404);
+			}
+			const missing = await testRequest("/api/feature_flag/admin", { token });
+			expect(missing.status).toBe(404);
+			expect((await missing.text()).includes("\"flags\"")).toBe(false);
+		}
+
+		expect((await testRequest("/api/feature_flag")).status).toBe(401);
+		expect((await testRequest("/api/feature_flag/admin")).status).toBe(401);
+		expect((await testRequest("/api/feature_flag", { method: "POST" })).status).toBe(401);
+		expect((await testRequest("/api/feature_flag/admin", { method: "DELETE" })).status).toBe(401);
 	});
 });
 
@@ -523,12 +628,81 @@ describe("Flagsmith 2.299 identity evaluation (FLG-AC-3)", () => {
 		return new HttpFlagsmithClient(new StaticServerKeyProvider(SERVER_KEY), `http://127.0.0.1:${port}`, 1500);
 	}
 
+	test("org override wins over the global default", async () => {
+		const identifiers: string[] = [];
+		const posted: Array<{ identifier?: string; traits?: Array<{ trait_key?: string; trait_value?: string }> }> = [];
+		const server = Bun.serve({
+			port: 0,
+			async fetch(request) {
+				const url = new URL(request.url);
+				if (request.headers.get("x-environment-key") !== SERVER_KEY) {
+					return new Response("unauthorized", { status: 401 });
+				}
+				if (url.pathname.endsWith("/flags/")) {
+					return Response.json([
+						{
+							feature: { name: "ui.new-dashboard", type: "STANDARD" },
+							enabled: false,
+							feature_state_value: "global-default-remote-config",
+						},
+					]);
+				}
+				if (!url.pathname.endsWith("/identities/")) {
+					return Response.json({ detail: "unknown" }, { status: 404 });
+				}
+				const identifier = url.searchParams.get("identifier") ?? "";
+				identifiers.push(identifier);
+				if (request.method === "POST") {
+					posted.push(await request.json());
+				}
+				const override = identifier === "org-a";
+				return Response.json({
+					identifier,
+					flags: [
+						{
+							feature: { name: "ui.new-dashboard", type: "STANDARD" },
+							enabled: override,
+							variant: override ? "org-override" : null,
+							feature_state_value: "do-not-leak-remote-config",
+						},
+					],
+				});
+			},
+		});
+		try {
+			const service = new FeatureFlagsService(sdkClient(server.port));
+			const first = await service.evaluateFlags({ orgId: "org-a", userId: "user-1" });
+			const second = await service.evaluateFlags({ orgId: "org-a", userId: "user-2" });
+			const orgBUser = await service.evaluateFlags({ orgId: "org-b", userId: "user-1" });
+			const orgBOther = await service.evaluateFlags({ orgId: "org-b", userId: "user-9" });
+
+			expect(first.degraded).toBe(false);
+			expect(first.flags["ui.new-dashboard"]).toEqual({ enabled: true, variant: "org-override", defaulted: false });
+			expect(second.flags).toEqual(first.flags);
+			expect(orgBUser.flags["ui.new-dashboard"]).toEqual({ enabled: false, variant: null, defaulted: false });
+			expect(orgBOther.flags).toEqual(orgBUser.flags);
+			expect(identifiers.filter(identifier => identifier === "org-a")).toEqual(["org-a"]);
+			expect(identifiers.filter(identifier => identifier === "org-b")).toEqual(["org-b"]);
+			expect(identifiers.some(identifier => identifier.includes("user-"))).toBe(false);
+			expect(posted.map(body => body.identifier).sort()).toEqual(["org-a", "org-b"]);
+			for (const body of posted) {
+				expect(body.traits).toEqual([{ trait_key: "org_id", trait_value: body.identifier }]);
+				expect(JSON.stringify(body).includes(SERVER_KEY)).toBe(false);
+				expect(JSON.stringify(body).includes("user-")).toBe(false);
+			}
+			expect(JSON.stringify({ first, orgBUser }).includes("do-not-leak-remote-config")).toBe(false);
+		} finally {
+			server.stop(true);
+		}
+	});
+
 	test("uses the identity endpoint per org and does not return remote config", async () => {
 		const identifiers: string[] = [];
+		const posted: Array<{ identifier?: string; traits?: unknown }> = [];
 		let hits = 0;
 		const server = Bun.serve({
 			port: 0,
-			fetch(request) {
+			async fetch(request) {
 				hits += 1;
 				const url = new URL(request.url);
 				if (request.headers.get("x-environment-key") !== SERVER_KEY) {
@@ -537,7 +711,10 @@ describe("Flagsmith 2.299 identity evaluation (FLG-AC-3)", () => {
 				if (url.pathname.endsWith("/identities/")) {
 					const identifier = url.searchParams.get("identifier") ?? "";
 					identifiers.push(identifier);
-					const orgA = identifier.startsWith("org:org-a:");
+					if (request.method === "POST") {
+						posted.push(await request.json());
+					}
+					const orgA = identifier === "org-a";
 					return Response.json({
 						identifier,
 						flags: [
@@ -595,11 +772,16 @@ describe("Flagsmith 2.299 identity evaluation (FLG-AC-3)", () => {
 			expect(orgAAgain.flags["experiment.onboarding-copy"]?.variant).toBe("from-flagsmith");
 			expect(orgB.flags["ui.new-dashboard"]).toEqual({ enabled: false, variant: null, defaulted: false });
 			expect(orgB.flags["experiment.onboarding-copy"]?.variant).toBe("control");
-			expect(identifiers).toContain("org:org-a:user:user-1");
-			expect(identifiers).toContain("org:org-b:user:user-1");
-			expect(identifiers).toContain("org:a&b=1:user:user-2");
-			// The second org-a read is served from the identity cache.
-			expect(identifiers.filter(identifier => identifier === "org:org-a:user:user-1").length).toBe(1);
+			expect(identifiers).toContain("org-a");
+			expect(identifiers).toContain("org-b");
+			expect(identifiers).toContain("a&b=1");
+			expect(identifiers.some(identifier => identifier.includes("user-"))).toBe(false);
+			// The second org-a read is served from the org cache.
+			expect(identifiers.filter(identifier => identifier === "org-a").length).toBe(1);
+			expect(posted.every(body => {
+				const traits = body.traits as Array<{ trait_key?: string; trait_value?: string }> | undefined;
+				return traits?.length === 1 && traits[0]?.trait_key === "org_id" && traits[0]?.trait_value === body.identifier;
+			})).toBe(true);
 
 			const serialized = JSON.stringify({ orgA, orgB, events });
 			expect(serialized.includes("do-not-leak-remote-config")).toBe(false);

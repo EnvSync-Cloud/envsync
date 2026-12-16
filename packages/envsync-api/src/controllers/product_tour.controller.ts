@@ -8,7 +8,7 @@ import { UserService } from "@/services/user.service";
 /** Auto-start is for new admins only; an account older than this is never surprised with the tour. */
 const AUTO_START_ACCOUNT_AGE_MS = 7 * 24 * 60 * 60 * 1000;
 
-/** Read through the shared Flagsmith service. On only for this org and user. */
+/** Read through the shared Flagsmith service. On only for this org. The user id is not the evaluation key. */
 const PRODUCT_TOUR_FLAG = "product_tour";
 
 function iso(value: Date | string | null | undefined): string | null {

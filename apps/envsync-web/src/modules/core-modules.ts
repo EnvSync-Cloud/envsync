@@ -3,7 +3,6 @@ import {
   Anchor,
   Bot,
   Database,
-  Flag,
   Globe,
   Key,
   KeyRound,
@@ -24,7 +23,6 @@ import {
   orgTeamsPath,
   orgUsersPath,
   orgChangeRequestsPath,
-  orgFeatureFlagsPath,
   orgAgentAccessPath,
   orgAgentVaultPath,
   orgAgentWorkspacePath,
@@ -43,12 +41,6 @@ function planAllows(user: WhoAmIResponse, flag: "change_requests" | "point_in_ti
   if (!limits) return true;
   return limits[flag] !== false;
 }
-
-/**
- * One gate for the feature-flags nav id ("feature-flags") and its route id
- * ("org-feature-flags"), which differ. Both are admin-only (DEV-168).
- */
-const featureFlagsAdminOnly = (user: WhoAmIResponse) => user.role.is_admin || user.role.is_master;
 
 const legacyRedirectRoutes: WebRouteDefinition[] = LEGACY_REDIRECTS.map((redirect) => ({
   id: redirect.id,
@@ -220,13 +212,6 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/Preferences"),
       },
       {
-        // Read-only view of the self-hosted Flagsmith flags (DEV-160).
-        id: "org-feature-flags",
-        layout: "root",
-        path: orgFeatureFlagsPath().slice(1),
-        loadComponent: () => import("@/pages/FeatureFlags"),
-      },
-      {
         id: "org-agent-workspace",
         layout: "root",
         path: orgAgentWorkspacePath().slice(1),
@@ -323,7 +308,6 @@ export const coreWebModules: WebModule[] = [
           { id: "audit", name: "Activity", href: "/audit", icon: Activity },
           { id: "settings", name: "Account", href: "/settings", icon: Settings },
           { id: "organisation", name: "Organization", href: orgSettingsPath(), icon: Globe },
-          { id: "feature-flags", name: "Feature flags", href: orgFeatureFlagsPath(), icon: Flag },
           { id: "preferences", name: "Preferences", href: orgPreferencesPath(), icon: SlidersHorizontal },
         ],
       },
@@ -347,8 +331,6 @@ export const coreWebModules: WebModule[] = [
         (user.role.can_edit || user.role.is_admin || user.role.is_master)
         && planAllows(user, "change_requests"),
       organisation: user => user.role.is_admin || user.role.is_master,
-      "feature-flags": featureFlagsAdminOnly,
-      "org-feature-flags": featureFlagsAdminOnly,
       preferences: user => user.role.is_admin || user.role.is_master,
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
       "agent-vault": user => user.role.is_admin || user.role.is_master,

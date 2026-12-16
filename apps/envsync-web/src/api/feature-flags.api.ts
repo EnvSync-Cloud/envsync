@@ -19,24 +19,7 @@ export interface FeatureFlagsResponse {
   };
 }
 
-export interface FeatureFlagDefinition {
-  key: string;
-  name: string;
-  description: string;
-  enabled: boolean;
-  kind: "boolean" | "multivariate";
-  variants: string[];
-  default_variant: string | null;
-}
-
-export interface AdminFeatureFlagsResponse {
-  flags: FeatureFlagDefinition[];
-  admin_url: string;
-  read_only: true;
-  degraded: boolean;
-}
-
-/** Flags evaluated for the signed-in organization and user. */
+/** Flags resolved for the signed-in organization. The session org is the only evaluation key. */
 const useFeatureFlags = ({ enabled = true }: { enabled?: boolean } = {}) =>
   useQuery({
     queryKey: [API_KEYS.FEATURE_FLAGS],
@@ -44,15 +27,6 @@ const useFeatureFlags = ({ enabled = true }: { enabled?: boolean } = {}) =>
     enabled,
   });
 
-/** Read-only flag catalogue for the admin page. Carries no key material. */
-const useAdminFeatureFlags = ({ enabled = true }: { enabled?: boolean } = {}) =>
-  useQuery({
-    queryKey: [API_KEYS.FEATURE_FLAGS_ADMIN],
-    queryFn: () => apiRequest<AdminFeatureFlagsResponse>("/api/feature_flag/admin"),
-    enabled,
-  });
-
 export const featureFlags = {
   getFeatureFlags: useFeatureFlags,
-  getAdminFeatureFlags: useAdminFeatureFlags,
 };
