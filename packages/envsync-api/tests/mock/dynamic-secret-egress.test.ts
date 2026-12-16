@@ -254,7 +254,7 @@ describe("dynamic and rotation egress allowlist", () => {
 			} as any)
 			.execute();
 
-		const { up } = await import("envsync-enterprise/migrations/036_dynamic_secret_egress.ts");
+		const { up } = await import("envsync-enterprise/migrations/051_dynamic_secret_egress.ts");
 		await up(db);
 
 		await expect(

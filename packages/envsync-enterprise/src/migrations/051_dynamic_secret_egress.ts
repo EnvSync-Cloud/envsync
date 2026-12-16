@@ -10,6 +10,10 @@ import { normalizeEgressHost } from "../services/egress.service";
  * an allowlist row written by this migration. Hosts added after the migration
  * need an explicit row plus step-up (`org_egress_allowlist` writes).
  *
+ * Named 051_dynamic_secret_egress so it runs after 050_agent_vault, which adds
+ * rotation_policies.connection_config_encrypted. Do not renumber it in front of
+ * an already-executed migration such as 036_minikms_org_sessions.
+ *
  * Rotation connection configs are sealed envelopes; the host inside a sealed
  * row is read through miniKMS here so the grandfathering is complete. A row
  * that cannot be read is skipped and simply needs an explicit row later.

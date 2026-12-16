@@ -18,6 +18,7 @@ import {
 	renderNginxVpnConf,
 	renderEnvFile,
 	mergeRuntimeEnvLocalFirst,
+	OTEL_REDACT_SECRET_STATEMENTS,
 	renderOtelAgentConfig,
 	renderStack,
 	swarmConfigObjectName,
@@ -631,6 +632,14 @@ type ParsedStack = {
 
 const repoRoot = join(import.meta.dir, "..", "..", "..");
 
+function redactOttlStatements(text: string): string[] {
+	const parsed = parse(text) as ParsedOtelConfig;
+	const processor = parsed.processors["transform/redact_secrets"] as {
+		log_statements?: Array<{ statements?: string[] }>;
+	};
+	return (processor.log_statements ?? []).flatMap(entry => entry.statements ?? []);
+}
+
 describe("Swarm infra log shipping to ClickStack", () => {
 	test("renderOtelAgentConfig parses as YAML and tails Docker json-file logs", () => {
 		const parsed = parse(renderOtelAgentConfig(config)) as ParsedOtelConfig;
@@ -657,6 +666,41 @@ describe("Swarm infra log shipping to ClickStack", () => {
 		expect(parsed.service.pipelines.metrics.receivers).toEqual(["otlp"]);
 		expect(parsed.service.pipelines.traces.exporters).toEqual(["otlphttp/clickstack"]);
 		expect(parsed.service.pipelines.metrics.exporters).toEqual(["otlphttp/clickstack"]);
+	});
+
+	test("redact_secrets OTTL uses double-quoted strings collector 0.111 accepts", () => {
+		const expectedEscapes = [
+			String.raw`(?i)(api[_-]?key|token|secret|password|authorization)\\s*[:=]\\s*\\S+`,
+			String.raw`(?i)Bearer\\s+\\S+`,
+			String.raw`-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----`,
+			String.raw`attributes["authorization"], "\\S+"`,
+			String.raw`attributes["http.request.header.authorization"], "\\S+"`,
+		];
+		const rendered = renderOtelAgentConfig(config);
+		const statements = redactOttlStatements(rendered);
+		expect(statements).toEqual([...OTEL_REDACT_SECRET_STATEMENTS]);
+		expect(rendered).not.toContain("`");
+		statements.forEach((statement, index) => {
+			expect(statement).not.toContain("`");
+			expect(statement.startsWith("replace_pattern(")).toBe(true);
+			expect(statement).toContain(expectedEscapes[index]!);
+			expect(statement).toContain("REDACTED");
+		});
+		expect(statements[0]).toContain('"[REDACTED]"');
+		expect(statements[1]).toContain("Bearer [REDACTED]");
+		expect(statements[2]).toContain("[REDACTED PRIVATE KEY]");
+		expect(statements[3]).toContain('"[REDACTED]"');
+		expect(statements[4]).toContain('"[REDACTED]"');
+
+		for (const file of [
+			"docker/otel-agent/otel-agent-config.yaml",
+			"docker/otel-agent/otel-agent-config.local.yaml",
+			"docker/otel-agent/otel-agent-config.local.tmpl.yaml",
+		]) {
+			const text = readFileSync(join(repoRoot, file), "utf8").replace("__CLICKSTACK_OTLP_HEADERS__\n", "");
+			expect(text).not.toMatch(/replace_pattern\([\s\S]*?`/);
+			expect(redactOttlStatements(text)).toEqual([...OTEL_REDACT_SECRET_STATEMENTS]);
+		}
 	});
 
 	test("enriches records with Swarm metadata and scrubs secret-shaped values", () => {

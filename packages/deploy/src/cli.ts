@@ -7,6 +7,12 @@ import chalk from "chalk";
 import YAML from "yaml";
 import { formatDeploymentPlan, loadDeploymentPlanFromFile } from "@envsync-cloud/deploy-core";
 import * as renderHelpers from "./render";
+import {
+	apiMigrationCommandFailure,
+	migrationProcessFailure,
+	pendingMigrationWhileHeadUnchanged,
+	type ApiMigrationCommandResult,
+} from "./api-upgrade-migration";
 import { assertDeployReleaseVersion, DEPLOY_RELEASE_VERSION_RE } from "./release-version";
 import { parseReplicaHealth, type ServiceHealth } from "./replica-health";
 import {
@@ -2981,7 +2987,7 @@ function activeApiImage(config: DeployConfig, generated: DeployGeneratedState) {
 	return generated.deployment.slots[slot].api_image || config.images.api;
 }
 
-function parseMigrationCommandJson(output: string) {
+function parseMigrationCommandJson(output: string): ApiMigrationCommandResult {
 	const trimmed = output.trim();
 	if (!trimmed) {
 		throw new Error("Migration command returned no JSON output");
@@ -2996,12 +3002,7 @@ function parseMigrationCommandJson(output: string) {
 		const candidate = lines[index]!;
 		if (!candidate.startsWith("{") || !candidate.endsWith("}")) continue;
 		try {
-			return JSON.parse(candidate) as {
-				ok: boolean;
-				currentHead: string | null;
-				results?: unknown;
-				executedMigrations?: Array<{ name: string; executedAt: string | null }>;
-			};
+			return JSON.parse(candidate) as ApiMigrationCommandResult;
 		} catch {
 			continue;
 		}
@@ -3021,7 +3022,7 @@ function runApiMigrationJsonCommand(config: DeployConfig, image: string, args: s
 	}
 
 	const migrateCli = args.map(arg => JSON.stringify(arg)).join(" ");
-	const output = run(
+	const result = spawnSync(
 		"docker",
 		[
 			"run",
@@ -3042,9 +3043,35 @@ function runApiMigrationJsonCommand(config: DeployConfig, image: string, args: s
 				"else echo 'Migration CLI missing from API image (expected scripts/migrate.ts)' >&2; exit 1; fi",
 			].join("; "),
 		],
-		{ quiet: true },
+		{ stdio: "pipe", encoding: "utf8" },
 	);
-	return parseMigrationCommandJson(output);
+	const stdout = typeof result.stdout === "string" ? result.stdout : "";
+	const stderr = typeof result.stderr === "string" ? result.stderr : "";
+	if (result.error) {
+		throw new Error(`API migration ${args.join(" ")} failed: ${result.error.message}`);
+	}
+	let parsed: ApiMigrationCommandResult | null = null;
+	let parseError: string | null = null;
+	try {
+		parsed = parseMigrationCommandJson(stdout);
+	} catch (error) {
+		parseError = error instanceof Error ? error.message : String(error);
+	}
+	const processFailure = migrationProcessFailure({
+		status: result.status,
+		stdout,
+		stderr,
+		parsed,
+		parseError,
+		args,
+	});
+	if (processFailure) {
+		throw new Error(processFailure);
+	}
+	if (!parsed) {
+		throw new Error(parseError ?? "Migration command returned no JSON output");
+	}
+	return parsed;
 }
 
 function getApiMigrationHealth(config: DeployConfig, generated: DeployGeneratedState) {
@@ -4408,9 +4435,22 @@ async function cmdDeploy() {
 			if (config.upgrade.db_snapshot_on_api_upgrade) {
 				snapshotPath = await createApiDbUpgradeBackup(config, activeReleaseBeforeUpgrade, config.release.version);
 			}
-			runApiMigrationJsonCommand(config, config.images.api, ["latest"]);
-			const postUpgradeHead = runApiMigrationJsonCommand(config, config.images.api, ["head"]).currentHead;
+			const latestResult = runApiMigrationJsonCommand(config, config.images.api, ["latest"]);
+			const latestFailure = apiMigrationCommandFailure(latestResult);
+			if (latestFailure) {
+				throw new Error(`API migration latest failed: ${latestFailure}`);
+			}
+			const postUpgrade = runApiMigrationJsonCommand(config, config.images.api, ["head"]);
+			const postUpgradeHead = postUpgrade.currentHead;
 			logInfo(`API migration head after upgrade: ${postUpgradeHead ?? "none"}`);
+			const stalled = pendingMigrationWhileHeadUnchanged({
+				beforeHead: preUpgradeHead,
+				afterHead: postUpgradeHead,
+				executedMigrations: postUpgrade.executedMigrations ?? latestResult.executedMigrations,
+			});
+			if (stalled) {
+				throw new Error(stalled);
+			}
 			waitForDeployRuntime(config);
 			waitForApiSlotHealthy(config, targetSlot);
 			// Migrations first, then convergence, both before promotion. A rollback

@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
 import {
+	forwardTelemetryRequest,
 	normalizeProxyPath,
 	posthogAssetsOrigin,
 	posthogIngestOrigin,
 	resolveObsUpstream,
 	resolvePosthogUpstream,
+	TELEMETRY_UPSTREAM_TIMEOUT_MS,
 } from "@/libs/telemetry-proxy";
 import { testRequest } from "../helpers/request";
 
@@ -102,6 +104,64 @@ describe("telemetry proxy HTTP", () => {
 		expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://envsync.cloud");
 		expect(res.headers.get("Access-Control-Allow-Methods")).toContain("POST");
 		expect(forwarded).toBe(0);
+	});
+
+	test("returns 502 when the collector is unreachable", async () => {
+		globalThis.fetch = (async () => {
+			throw new TypeError("connect ECONNREFUSED");
+		}) as unknown as typeof fetch;
+
+		const res = await testRequest("/obs/v1/traces", {
+			method: "POST",
+			headers: { origin: "https://envsync.cloud", "content-type": "application/json" },
+			body: { resourceSpans: [] },
+		});
+		expect(res.status).toBe(502);
+		expect(await res.json()).toEqual({ error: "telemetry upstream unavailable" });
+		expect(res.headers.get("Access-Control-Allow-Origin")).toBe("https://envsync.cloud");
+	});
+
+	test("returns 502 when the collector times out", async () => {
+		globalThis.fetch = (async () => {
+			throw new DOMException("The operation was aborted due to timeout", "TimeoutError");
+		}) as unknown as typeof fetch;
+
+		const res = await testRequest("/obs/v1/logs", {
+			method: "POST",
+			headers: { origin: "https://envsync.cloud", "content-type": "application/json" },
+			body: { resourceLogs: [] },
+		});
+		expect(res.status).toBe(502);
+		expect(await res.json()).toEqual({ error: "telemetry upstream timeout" });
+	});
+
+	test("bounds the upstream fetch with AbortSignal.timeout", async () => {
+		const original = AbortSignal.timeout;
+		let timeoutMs = 0;
+		let sawSignal = false;
+		AbortSignal.timeout = ((ms: number) => {
+			timeoutMs = ms;
+			return new AbortController().signal;
+		}) as typeof AbortSignal.timeout;
+		try {
+			globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+				sawSignal = init?.signal instanceof AbortSignal;
+				return new Response(null, { status: 204 });
+			}) as unknown as typeof fetch;
+			const res = await forwardTelemetryRequest({
+				method: "POST",
+				target: { origin: "http://otel-agent:4318", urlPath: "/v1/traces" },
+				search: "",
+				headers: new Headers({ "content-type": "application/json" }),
+				body: new TextEncoder().encode("{}").buffer,
+			});
+			expect(res.status).toBe(204);
+			expect(timeoutMs).toBe(TELEMETRY_UPSTREAM_TIMEOUT_MS);
+			expect(TELEMETRY_UPSTREAM_TIMEOUT_MS).toBe(5000);
+			expect(sawSignal).toBe(true);
+		} finally {
+			AbortSignal.timeout = original;
+		}
 	});
 
 	test("forwards OTLP POST and keeps CORS on the 204", async () => {

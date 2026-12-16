@@ -2,6 +2,7 @@ import { argv } from "bun";
 import { sql } from "kysely";
 
 import { DB } from "../src/libs/db";
+import { formatErrorMessage, migrationCommandOutcome } from "./migration-command-result";
 
 type ExecutedMigration = {
 	name: string;
@@ -20,13 +21,6 @@ type JsonResponse = {
 const rawArgs = argv.slice(2);
 const jsonMode = rawArgs.includes("--json");
 const args = rawArgs.filter(arg => arg !== "--json");
-
-function formatErrorMessage(error: unknown) {
-	if (error instanceof Error) {
-		return error.message;
-	}
-	return String(error);
-}
 
 function getMigrator() {
 	return DB.migrator();
@@ -60,10 +54,10 @@ function printHuman(value: unknown) {
 	console.log(value);
 }
 
-async function emitResponse(command: string, results?: unknown, targetHead?: string | null) {
+async function emitResponse(command: string, results?: unknown, targetHead?: string | null, ok = true) {
 	const executedMigrations = await getExecutedMigrations();
 	const response: JsonResponse = {
-		ok: true,
+		ok,
 		command,
 		currentHead: executedMigrations.filter(migration => migration.executedAt).at(-1)?.name ?? null,
 		targetHead,
@@ -120,6 +114,21 @@ async function rollbackToMigration(target: string | null) {
 	return results;
 }
 
+async function finishMigrationCommand(
+	command: string,
+	response: { error?: unknown; results?: unknown },
+	targetHead?: string | null,
+) {
+	const outcome = migrationCommandOutcome(response);
+	if (!outcome.ok) {
+		console.error(formatErrorMessage(response.error));
+	}
+	await emitResponse(command, outcome.results, targetHead, outcome.ok);
+	if (outcome.exitCode !== 0) {
+		process.exitCode = outcome.exitCode;
+	}
+}
+
 async function main() {
 	const command = args[0];
 	const subArg = args[1];
@@ -146,7 +155,7 @@ async function main() {
 		case "latest": {
 			const migrator = await getMigrator();
 			const response = await migrator.migrateToLatest();
-			await emitResponse("latest", response, await currentHead());
+			await finishMigrationCommand("latest", response, await currentHead());
 			return;
 		}
 		case "migrate_to": {
@@ -155,7 +164,7 @@ async function main() {
 			}
 			const migrator = await getMigrator();
 			const response = await migrator.migrateTo(subArg);
-			await emitResponse("migrate_to", response, subArg);
+			await finishMigrationCommand("migrate_to", response, subArg);
 			return;
 		}
 		case "rollback_to": {
@@ -175,7 +184,7 @@ async function main() {
 		case "step": {
 			const migrator = await getMigrator();
 			const response = await migrator.migrateUp();
-			await emitResponse("step", response, await currentHead());
+			await finishMigrationCommand("step", response, await currentHead());
 			return;
 		}
 		case "drop": {
@@ -255,3 +264,7 @@ await main().catch(async error => {
 }).finally(async () => {
 	await DB.destroy();
 });
+
+if (process.exitCode && process.exitCode !== 0) {
+	process.exit(process.exitCode);
+}
