@@ -511,7 +511,7 @@ const DEFAULT_ENTERPRISE_LICENSE_SERVER_URL = "https://license.envsync.cloud";
 const MANAGED_VERSIONED_IMAGE_PREFIXES = {
 	api: "ghcr.io/envsync-cloud/envsync-api:",
 	api_enterprise: "ghcr.io/envsync-cloud/envsync-api-enterprise:",
-	atrium: "ghcr.io/bravo68web/atrium:",
+	atrium: "ghcr.io/envsync-cloud/atrium:",
 	web: "ghcr.io/envsync-cloud/envsync-web-static:",
 	web_oss: "ghcr.io/envsync-cloud/envsync-web-oss-static:",
 	landing: "ghcr.io/envsync-cloud/envsync-landing-static:",
