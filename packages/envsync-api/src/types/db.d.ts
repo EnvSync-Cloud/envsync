@@ -861,6 +861,15 @@ export interface AiGatewayHostAllowlist extends BaseTable {
 	created_by: ColumnType<string>;
 }
 
+/** Member agent thread. Stores the gateway id, never the provider key. */
+export interface ByokConversation extends BaseTable {
+	org_id: ColumnType<string>;
+	member_id: ColumnType<string>;
+	gateway_id: ColumnType<string>;
+	project_id: ColumnType<string | null>;
+	title: ColumnType<string>;
+}
+
 /** Single-row claim table: exactly one first-visit setup can be in flight per install. */
 export interface FirstVisitClaim {
 	id: ColumnType<string>;
@@ -932,6 +941,7 @@ export interface BaseDatabase {
 	ai_gateway_price: AiGatewayPrice;
 	ai_gateway_usage: AiGatewayUsage;
 	ai_gateway_host_allowlist: AiGatewayHostAllowlist;
+	byok_conversation: ByokConversation;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;

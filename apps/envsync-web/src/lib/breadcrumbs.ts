@@ -39,6 +39,7 @@ const ROUTE_LABELS: Record<string, string> = {
   "agent-access": "Agent access",
   preferences: "Preferences",
   "agent-workspace": "Agent workspace",
+  agent: "Agent",
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

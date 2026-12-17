@@ -1,0 +1,298 @@
+import { useEffect, useState, type FormEvent } from "react";
+
+import { PageShell } from "@/components/PageShell";
+import { connectGateway, connectGatewayBody, loadWorkspace } from "@/api/byok-agent.api";
+import {
+  clearConnectKey,
+  composerEnabled,
+  initialAgentModel,
+  workspaceStatusCopy,
+  type AgentWorkspaceModel,
+} from "@/pages/Agent/agent-model";
+
+type AgentWorkspaceProps = {
+  /** Static states skip the probe effect so tests can render each data-state. */
+  model?: AgentWorkspaceModel;
+};
+
+function AgentWorkspaceView({
+  model,
+  onKeyDraft,
+  onField,
+  onConnect,
+  onRetry,
+  onSelectGateway,
+}: {
+  model: AgentWorkspaceModel;
+  onKeyDraft?: (value: string) => void;
+  onField?: (field: "connectName" | "connectProvider" | "connectModel" | "connectSpend", value: string) => void;
+  onConnect?: (event: FormEvent<HTMLFormElement>) => void;
+  onRetry?: () => void;
+  onSelectGateway?: (gatewayId: string) => void;
+}) {
+  const canManage = model.state === "permission" ? false : model.canManage;
+  const enabled = composerEnabled(model);
+  const showConnect = model.state === "no-key" && canManage;
+  const oneGateway = model.gateways.length === 1;
+
+  return (
+    <div
+      data-testid="agent-workspace"
+      data-state={model.state}
+      className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]"
+    >
+      <section className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
+        <div data-testid="agent-thread" className="min-h-36 space-y-2">
+          <h2 className="text-sm font-medium text-foreground">Thread</h2>
+          <p className="text-sm text-muted-foreground">{workspaceStatusCopy(model)}</p>
+          {model.state === "no-key" && !canManage ? (
+            <p className="text-sm text-muted-foreground">Ask an admin to connect a model.</p>
+          ) : null}
+          {model.messages.map((message) => (
+            <p key={message.id} className="text-sm text-foreground">
+              {message.content}
+            </p>
+          ))}
+          {model.state === "error-with-retry" ? (
+            <button
+              type="button"
+              data-testid="agent-retry"
+              className="rounded-md border border-border px-3 py-1.5 text-sm text-foreground"
+              onClick={onRetry}
+            >
+              Retry
+            </button>
+          ) : null}
+        </div>
+
+        <form
+          className="space-y-2 border-t border-border pt-3"
+          onSubmit={(event) => {
+            event.preventDefault();
+          }}
+        >
+          <label className="block text-sm font-medium text-foreground" htmlFor="agent-composer">
+            Composer
+          </label>
+          <textarea
+            id="agent-composer"
+            data-testid="agent-composer"
+            data-disabled={enabled ? "false" : "true"}
+            disabled={!enabled}
+            rows={3}
+            placeholder={enabled ? "Message the connected model" : "Connect a model to start"}
+            className="w-full rounded-md border border-border bg-background px-3 py-2 text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-60"
+          />
+          <button
+            type="submit"
+            data-testid="agent-send"
+            disabled={!enabled}
+            className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background disabled:cursor-not-allowed disabled:opacity-50"
+          >
+            Send
+          </button>
+        </form>
+
+        {showConnect ? (
+          <form
+            data-testid="agent-connect-sheet"
+            className="space-y-3 rounded-lg border border-border p-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              onConnect?.(event);
+            }}
+          >
+            <h3 className="text-sm font-medium text-foreground">Connect a model</h3>
+            <label className="block text-xs text-muted-foreground">
+              Name
+              <input
+                name="name"
+                value={model.connectName}
+                onChange={(event) => onField?.("connectName", event.currentTarget.value)}
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+              />
+            </label>
+            <label className="block text-xs text-muted-foreground">
+              Provider
+              <input
+                name="provider"
+                value={model.connectProvider}
+                onChange={(event) => onField?.("connectProvider", event.currentTarget.value)}
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+              />
+            </label>
+            <label className="block text-xs text-muted-foreground">
+              Model
+              <input
+                name="model"
+                value={model.connectModel}
+                onChange={(event) => onField?.("connectModel", event.currentTarget.value)}
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+              />
+            </label>
+            <label className="block text-xs text-muted-foreground">
+              Daily spend cap
+              <input
+                name="daily_spend_cap"
+                value={model.connectSpend}
+                onChange={(event) => onField?.("connectSpend", event.currentTarget.value)}
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+              />
+            </label>
+            <label className="block text-xs text-muted-foreground">
+              Provider key
+              <input
+                data-testid="agent-connect-key"
+                name="provider_key"
+                type="password"
+                autoComplete="off"
+                spellCheck={false}
+                value={model.keyDraft}
+                onChange={(event) => onKeyDraft?.(event.currentTarget.value)}
+                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+              />
+            </label>
+            <button
+              type="submit"
+              className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background"
+            >
+              Connect
+            </button>
+          </form>
+        ) : null}
+      </section>
+
+      <aside data-testid="agent-context" className="space-y-4 rounded-xl border border-border bg-card p-4">
+        <div>
+          <h2 className="text-sm font-medium text-foreground">Project context</h2>
+          <ul data-testid="agent-projects" className="mt-2 space-y-1">
+            {model.projects.length === 0 ? (
+              <li className="text-xs text-muted-foreground">No projects in this organization.</li>
+            ) : (
+              model.projects.map((project) => (
+                <li key={project.id} className="text-sm text-foreground">
+                  {project.name}
+                </li>
+              ))
+            )}
+          </ul>
+        </div>
+        <div>
+          <h3 className="text-sm font-medium text-foreground">Models</h3>
+          {oneGateway && model.probeOk ? (
+            <p className="mt-1 text-xs text-muted-foreground">Selected automatically</p>
+          ) : null}
+          {model.awaitingChoice ? (
+            <p className="mt-1 text-xs text-muted-foreground">Choose a model to start.</p>
+          ) : null}
+          <ul className="mt-2 space-y-2">
+            {model.gateways.map((gateway) => (
+              <li key={gateway.id}>
+                <button
+                  type="button"
+                  data-testid={`agent-gateway-${gateway.id}`}
+                  className="w-full rounded-md border border-border px-2 py-1.5 text-left"
+                  onClick={() => onSelectGateway?.(gateway.id)}
+                >
+                  <span className="block text-sm text-foreground">{gateway.name}</span>
+                  <span className="block text-xs text-muted-foreground">{gateway.key_hint ?? ""}</span>
+                </button>
+              </li>
+            ))}
+          </ul>
+        </div>
+      </aside>
+    </div>
+  );
+}
+
+export function AgentWorkspace({ model }: AgentWorkspaceProps) {
+  const [live, setLive] = useState(initialAgentModel);
+  const current = model ?? live;
+
+  useEffect(() => {
+    if (model) return;
+    let cancelled = false;
+    void (async () => {
+      const next = await loadWorkspace();
+      if (!cancelled) setLive(clearConnectKey(next));
+    })();
+    return () => {
+      cancelled = true;
+    };
+  }, [model]);
+
+  const refresh = () => {
+    setLive((prev) => ({ ...prev, state: "loading", probeOk: false, awaitingChoice: false }));
+    void loadWorkspace(current.selectedGatewayId ?? undefined).then((next) => {
+      setLive(clearConnectKey(next));
+    });
+  };
+
+  const onConnect = (event: FormEvent<HTMLFormElement>) => {
+    const form = new FormData(event.currentTarget);
+    const providerKey = String(form.get("provider_key") ?? "");
+    const request = connectGatewayBody({
+      name: String(form.get("name") ?? current.connectName),
+      provider: String(form.get("provider") ?? current.connectProvider),
+      model: String(form.get("model") ?? current.connectModel),
+      daily_spend_cap: String(form.get("daily_spend_cap") ?? current.connectSpend),
+      provider_key: providerKey,
+    });
+    setLive((prev) => clearConnectKey(prev));
+    void connectGateway(request)
+      .then(() => loadWorkspace())
+      .then((next) => setLive(clearConnectKey(next)))
+      .catch(() => {
+        setLive((prev) =>
+          clearConnectKey({
+            ...prev,
+            state: "error-with-retry",
+            probeOk: false,
+            awaitingChoice: false,
+          }),
+        );
+      });
+  };
+
+  return (
+    <AgentWorkspaceView
+      model={current}
+      onKeyDraft={
+        model
+          ? undefined
+          : (value) => {
+              setLive((prev) => ({ ...prev, keyDraft: value }));
+            }
+      }
+      onField={
+        model
+          ? undefined
+          : (field, value) => {
+              setLive((prev) => ({ ...prev, [field]: value }));
+            }
+      }
+      onConnect={model ? undefined : onConnect}
+      onRetry={model ? undefined : refresh}
+      onSelectGateway={
+        model
+          ? undefined
+          : (gatewayId) => {
+              setLive((prev) => ({ ...prev, state: "loading", selectedGatewayId: gatewayId }));
+              void loadWorkspace(gatewayId).then((next) => setLive(clearConnectKey(next)));
+            }
+      }
+    />
+  );
+}
+
+export default function AgentPage() {
+  return (
+    <PageShell
+      title="Agent"
+      description="Connect a model and work in the member workspace."
+    >
+      <AgentWorkspace />
+    </PageShell>
+  );
+}
