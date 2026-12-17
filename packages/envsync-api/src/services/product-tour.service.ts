@@ -24,7 +24,7 @@ export const PRODUCT_TOUR_STEPS: readonly TourStepCatalogEntry[] = [
 	{ id: "projects" },
 	{ id: "environments" },
 	{ id: "secrets" },
-	{ id: "agent-vault", features: ["agent_vault", "token_vault"] },
+	{ id: "agent-vault", features: ["agentic_vault"] },
 	{ id: "ai-gateway", features: ["ai_gateway"] },
 	{ id: "settings" },
 ];

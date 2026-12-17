@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 
 import { assertEntitled } from "envsync-api/ports/helpers";
-import { AuditLogService } from "envsync-api/ports/services";
+import { AuditLogService, EntitlementService } from "envsync-api/ports/services";
 import { EnterpriseIntegrationService } from "../services/enterprise-integration.service";
 import { EnterpriseProviderService } from "../services/enterprise-provider.service";
 
@@ -241,6 +241,9 @@ export class EnterpriseController {
 			Parameters<typeof EnterpriseIntegrationService.createManualSyncRun>[0],
 			"org_id" | "actor_user_id"
 		>;
+		if (payload.app_id) {
+			await EntitlementService.assertOrgFeature(org_id, "project_integrations");
+		}
 		const created = await EnterpriseIntegrationService.createManualSyncRun({
 			org_id,
 			actor_user_id: c.get("user_id"),

@@ -296,6 +296,26 @@ function variantOf(raw: FlagsmithFlag): string | null {
 	return variant;
 }
 
+export function parseIdentityFlagStates(
+	payload: unknown,
+): Record<string, { enabled: boolean; value: string | null }> | null {
+	if (!isIdentityDocument(payload)) return null;
+	const rows = Array.isArray(payload.flags) ? payload.flags : [];
+	const states: Record<string, { enabled: boolean; value: string | null }> = {};
+	for (const row of rows) {
+		if (!isRecord(row)) continue;
+		const raw = row as FlagsmithFlag;
+		const key = flagKeyOf(raw);
+		if (!key || hasControlChars(key)) continue;
+		const value = raw.feature_state_value;
+		states[key] = {
+			enabled: raw.enabled === true,
+			value: value == null ? null : typeof value === "string" ? value : String(value),
+		};
+	}
+	return states;
+}
+
 function toIdentityEvaluation(row: unknown): { key: string; evaluation: FlagEvaluation } | null {
 	if (!isRecord(row)) return null;
 	const raw = row as FlagsmithFlag;
@@ -355,6 +375,27 @@ export class HttpFlagsmithClient implements FlagsmithClient {
 		return catalogueRows(payload)
 			.map(row => toFlagDefinition(row))
 			.filter((definition): definition is FlagDefinition => definition !== null);
+	}
+
+	/**
+	 * Server-side entitlement read. Includes remote-config values.
+	 * `GET /api/feature_flag` does not use this method.
+	 */
+	async readIdentityStates(identityId: string): Promise<Record<string, { enabled: boolean; value: string | null }> | null> {
+		if (!identityId || identityId.length > MAX_IDENTITY_LENGTH || hasControlChars(identityId)) {
+			throw new FlagCatalogueUnavailableError("Flag identity is not usable.");
+		}
+		const payload = await this.request(
+			`/api/v1/identities/?identifier=${encodeURIComponent(identityId)}`,
+			{
+				method: "POST",
+				json: {
+					identifier: identityId,
+					traits: [{ trait_key: "org_id", trait_value: identityId }],
+				},
+			},
+		);
+		return parseIdentityFlagStates(payload);
 	}
 
 	async evaluateIdentity(identityId: string): Promise<Record<string, FlagEvaluation> | null> {

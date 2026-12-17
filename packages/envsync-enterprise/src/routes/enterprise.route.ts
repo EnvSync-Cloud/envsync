@@ -7,6 +7,7 @@ import { authMiddleware } from "envsync-api/ports/middlewares";
 import { cliMiddleware } from "envsync-api/ports/middlewares";
 import { enterpriseGuard } from "envsync-api/ports/middlewares";
 import { orgFeatureGuard } from "envsync-api/ports/middlewares";
+import { flagGuard } from "envsync-api/ports/middlewares";
 import { requirePermission } from "envsync-api/ports/middlewares";
 import { errorResponseSchema } from "envsync-api/ports/validators-common";
 import {
@@ -40,6 +41,10 @@ app.use(authMiddleware());
 app.use(cliMiddleware());
 app.use(enterpriseGuard("integrations"));
 app.use(orgFeatureGuard("integrations"));
+app.use("/apps/:app_id/bindings", flagGuard("project_integrations"));
+app.use("/apps/:app_id/bindings/*", flagGuard("project_integrations"));
+app.use("/apps/:app_id/env-type-mappings", flagGuard("project_integrations"));
+app.use("/apps/:app_id/env-type-mappings/*", flagGuard("project_integrations"));
 
 app.get(
 	"/providers",

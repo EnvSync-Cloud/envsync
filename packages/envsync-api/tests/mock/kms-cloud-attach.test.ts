@@ -266,7 +266,7 @@ describe("Hosted CMK cloud attach", () => {
 			token: seed.masterUser.token,
 		});
 		expect(denied.status).toBe(403);
-		expect(await denied.json()).toMatchObject({ code: "ORG_FEATURE_MISSING" });
+		expect(await denied.json()).toMatchObject({ code: "FEATURE_FLAG_DISABLED" });
 	});
 
 	test("break-glass with deleted CMK still rewraps when sidecar KEK is present", async () => {

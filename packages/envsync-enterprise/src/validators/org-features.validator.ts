@@ -19,6 +19,19 @@ export const putOrgFeatureGrantRequestSchema = z
 			example: ["change_requests", "saml"],
 			minItems: 0,
 		}),
+		limits: z.object({
+			max_projects: z.number().int().nullable().optional(),
+			max_members: z.number().int().nullable().optional(),
+			max_api_keys: z.number().int().nullable().optional(),
+			max_webhooks: z.number().int().nullable().optional(),
+			audit_retention_days: z.number().int().nullable().optional(),
+			max_orgs: z.number().int().nullable().optional(),
+		}).optional(),
+		controls: z.object({
+			agentic_vault: z.boolean().optional(),
+			mcp_server: z.boolean().optional(),
+			project_integrations: z.boolean().optional(),
+		}).optional(),
 		source: z.enum(["billing", "support", "seed"]).optional().openapi({ example: "billing" }),
 		updated_by: z.string().min(1).optional().openapi({ example: "platform" }),
 	})
@@ -38,6 +51,12 @@ export const orgFeatureGrantResponseSchema = z
 		plan: z.string().optional().openapi({ example: "plus" }),
 		features: z.array(z.string()).openapi({ example: ["saml", "kms"] }),
 		overlay_features: z.array(z.string()).openapi({ example: ["change_requests"] }),
+		controls: z.object({
+			agentic_vault: z.boolean(),
+			mcp_server: z.boolean(),
+			project_integrations: z.boolean(),
+		}),
+		limits: z.record(z.string(), z.union([z.number(), z.boolean(), z.null()])),
 		source: z.string().nullable().openapi({ example: "billing" }),
 		updated_by: z.string().nullable().openapi({ example: null }),
 		created_at: z.string().nullable().openapi({ example: "2026-09-13T00:00:00.000Z" }),

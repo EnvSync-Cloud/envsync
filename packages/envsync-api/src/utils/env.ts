@@ -164,6 +164,9 @@ export const BaseEnvSchema = z.object({
 	FLAGSMITH_API_URL: z.string().default("http://flagsmith:8000"),
 	FLAGSMITH_ADMIN_URL: z.string().default(""),
 	FLAGSMITH_SERVER_KEY_REF: z.string().default(""),
+	// Master API key used by SuperAdmin to write organisation identities.
+	// Never log this value. Customer requests do not read it.
+	FLAGSMITH_ADMIN_API_KEY: z.string().optional(),
 	// Fail safe: flags resolve to their defaults well inside two seconds.
 	FLAGSMITH_TIMEOUT_MS: z.coerce.number().int().min(100).max(2000).default(1500),
 	// OpenTelemetry configuration

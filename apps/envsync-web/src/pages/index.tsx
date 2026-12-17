@@ -3,12 +3,14 @@ import { Suspense, lazy, useMemo } from "react";
 import { RouteChangeTracker } from "@/telemetry";
 import { getWebRoutes } from "@/modules/load-modules";
 
-import { FeatureGate } from "@/components/FeatureGate";
 import { LegacyRedirect } from "@/components/LegacyRedirect";
+import { useAuthContext } from "@/contexts/auth";
+import { hasEntitledFeature } from "@/lib/entitlements";
 import RootLayout from "@/layout/root";
 import type { WebRouteDefinition } from "@/modules/types";
 
 const Showcase = lazy(() => import("./Showcase"));
+const NotFoundPage = lazy(() => import("./NotFound"));
 
 const webRoutes = getWebRoutes();
 
@@ -21,17 +23,26 @@ function RouteFallback() {
 }
 
 function RouteElement({ route }: { route: WebRouteDefinition }) {
+  const { user } = useAuthContext();
   const loader = route.loadComponent;
   const Component = useMemo(
     () => (loader ? lazy(loader) : () => null),
     [loader],
   );
+  const required = [route.requiredFeature, route.requiredFlag].filter(
+    (feature): feature is string => Boolean(feature),
+  );
+  if (required.some((feature) => !hasEntitledFeature(user, feature))) {
+    return (
+      <Suspense fallback={<RouteFallback />}>
+        <NotFoundPage />
+      </Suspense>
+    );
+  }
 
   return (
     <Suspense fallback={<RouteFallback />}>
-      <FeatureGate feature={route.requiredFeature}>
-        <Component />
-      </FeatureGate>
+      <Component />
     </Suspense>
   );
 }

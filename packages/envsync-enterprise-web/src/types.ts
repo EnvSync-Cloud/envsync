@@ -36,6 +36,7 @@ export interface WebRouteDefinition {
   index?: boolean;
   loadComponent: () => Promise<{ default: ComponentType }>;
   requiredFeature?: string;
+  requiredFlag?: string;
 }
 
 export type ScopeRule = (user: WhoAmIResponse) => boolean;
