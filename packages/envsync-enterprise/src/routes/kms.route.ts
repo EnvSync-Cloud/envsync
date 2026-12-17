@@ -18,6 +18,9 @@ import {
 	orgKmsJobParamSchema,
 	orgKmsJobResponseSchema,
 	orgKmsVerifyResponseSchema,
+	previewOrgKmsConfigResponseSchema,
+	commitOrgKmsConfigRequestSchema,
+	kmsEditConflictResponseSchema,
 	updateOrgKmsConfigRequestSchema,
 } from "../validators/kms.validator";
 import { registerCmkTenantWrappingProvider } from "../services/cmk.service";
@@ -125,6 +128,68 @@ manage.put(
 	}),
 	zValidator("json", updateOrgKmsConfigRequestSchema),
 	KmsController.updateConfig,
+);
+
+manage.post(
+	"/config/preview",
+	describeRoute({
+		operationId: "previewOrgKmsConfig",
+		summary: "Preview an organization KMS config edit",
+		description:
+			"Returns the non-secret field diff and any validation code. Writes nothing. wrapped_kek is never returned.",
+		tags: ["Enterprise CMK"],
+		responses: {
+			200: {
+				description: "Preview diff. validation_code is set when the edit would be rejected.",
+				content: { "application/json": { schema: resolver(previewOrgKmsConfigResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings, or cloud CMK is Hosted-only",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("json", updateOrgKmsConfigRequestSchema),
+	KmsController.previewConfig,
+);
+
+manage.post(
+	"/config/commit",
+	describeRoute({
+		operationId: "commitOrgKmsConfig",
+		summary: "Commit an organization KMS config edit",
+		description:
+			"Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. Success increments revision and appends kms_edit_revision.",
+		tags: ["Enterprise CMK"],
+		responses: {
+			200: {
+				description: "Organization KMS config updated",
+				content: { "application/json": { schema: resolver(orgKmsConfigResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings, or cloud CMK is Hosted-only",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			409: {
+				description: "Revision conflict. current is the non-secret view.",
+				content: { "application/json": { schema: resolver(kmsEditConflictResponseSchema) } },
+			},
+			422: {
+				description: "Detach or KEK rotation is required before this edit",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("json", commitOrgKmsConfigRequestSchema),
+	KmsController.commitConfig,
 );
 
 manage.post(

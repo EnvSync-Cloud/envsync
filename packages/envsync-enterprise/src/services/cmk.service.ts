@@ -1,6 +1,8 @@
 import { randomBytes } from "node:crypto";
+import type { Kysely } from "kysely";
 import { v4 as uuidv4 } from "uuid";
 
+import type { Database } from "envsync-api/ports";
 import { DB } from "envsync-api/ports/db";
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from "envsync-api/ports/errors";
 import { AppService, EditionPolicyService } from "envsync-api/ports/services";
@@ -43,7 +45,32 @@ export type OrgKmsConfigView = {
 	last_verified_at: string | null;
 	last_error: string | null;
 	implicit: boolean;
+	revision: number;
 };
+
+export type KmsConfigPlan = {
+	source: KmsSource;
+	status: KmsStatus;
+	key_ref: string | null;
+	region: string | null;
+	credential_secret_id: string | null;
+	resetToManaged: boolean;
+};
+
+type KmsConfigRowFields = {
+	org_id: string;
+	source: string;
+	status: string;
+	key_ref?: string | null;
+	region?: string | null;
+	credential_secret_id?: string | null;
+	kek_version: number;
+	last_verified_at?: Date | string | null;
+	last_error?: string | null;
+	revision?: number | null;
+};
+
+type ConfigWriter = Pick<Kysely<Database>, "insertInto" | "updateTable">;
 
 export type OrgKmsJobView = {
 	id: string;
@@ -158,20 +185,11 @@ function implicitManaged(orgId: string): OrgKmsConfigView {
 		last_verified_at: null,
 		last_error: null,
 		implicit: true,
+		revision: 0,
 	};
 }
 
-function mapConfigRow(row: {
-	org_id: string;
-	source: string;
-	status: string;
-	key_ref?: string | null;
-	region?: string | null;
-	credential_secret_id?: string | null;
-	kek_version: number;
-	last_verified_at?: Date | string | null;
-	last_error?: string | null;
-}): OrgKmsConfigView {
+function mapConfigRow(row: KmsConfigRowFields): OrgKmsConfigView {
 	return {
 		org_id: row.org_id,
 		source: row.source as KmsSource,
@@ -183,7 +201,13 @@ function mapConfigRow(row: {
 		last_verified_at: toIso(row.last_verified_at),
 		last_error: row.last_error ?? null,
 		implicit: false,
+		revision: row.revision ?? 0,
 	};
+}
+
+/** Non-secret config view. Never copies wrapped_kek or credential material. */
+export function toKmsConfigView(orgId: string, row: KmsConfigRowFields | null | undefined): OrgKmsConfigView {
+	return row ? mapConfigRow(row) : implicitManaged(orgId);
 }
 
 function mapJobRow(row: {
@@ -230,7 +254,12 @@ export class CmkService {
 		return { ...config, credentials };
 	}
 
-	public static async updateConfig(
+	/**
+	 * Decide the next non-secret config row. Does not write.
+	 * Same rules as the attach-path PUT: hosted-only cloud, detach before a
+	 * source change, rotate before a key_ref change on an attached CMK.
+	 */
+	public static async planConfigWrite(
 		orgId: string,
 		input: {
 			source: KmsSource;
@@ -238,11 +267,26 @@ export class CmkService {
 			region?: string | null;
 			credential_secret_id?: string | null;
 		},
-	): Promise<OrgKmsConfigView> {
-		await this.assertNoActiveJob(orgId);
-
+		existing: {
+			source: string;
+			status: string;
+			key_ref?: string | null;
+			region?: string | null;
+			credential_secret_id?: string | null;
+		} | null,
+	): Promise<KmsConfigPlan> {
 		if (input.source === "managed") {
-			return this.upsertManaged(orgId);
+			if (existing && existing.source !== "managed" && !isNeverAttachedConfig(existing)) {
+				throw new ValidationError("Detach to managed before clearing a cloud source.", "CMK_DETACH_REQUIRED");
+			}
+			return {
+				source: "managed",
+				status: "active",
+				key_ref: null,
+				region: null,
+				credential_secret_id: null,
+				resetToManaged: true,
+			};
 		}
 
 		if (!EditionPolicyService.isHosted()) {
@@ -256,10 +300,6 @@ export class CmkService {
 			await CmkCredentialService.getForOrg(orgId, input.credential_secret_id);
 		}
 
-		// Persist-as-pending until attach. Never promote managed→active cloud.
-		const now = new Date();
-		const db = await DB.getInstance();
-		const existing = await this.loadRow(orgId);
 		if (
 			existing
 			&& isCloudSource(existing.source)
@@ -281,40 +321,107 @@ export class CmkService {
 				);
 			}
 		}
-		const nextStatus = nextCloudPutStatus(existing, input.source);
+
+		// Persist-as-pending until attach. Never promote managed→active cloud.
+		return {
+			source: input.source,
+			status: nextCloudPutStatus(existing ?? undefined, input.source),
+			key_ref: input.key_ref ?? null,
+			region: input.region ?? null,
+			credential_secret_id: input.credential_secret_id ?? null,
+			resetToManaged: false,
+		};
+	}
+
+	/** Persist a planned config. Bumps revision. Does not copy key material into the plan. */
+	public static async applyConfigPlan(
+		db: ConfigWriter,
+		orgId: string,
+		existing: { revision?: number | null } | null,
+		plan: KmsConfigPlan,
+	): Promise<number> {
+		const now = new Date();
+		const nextRevision = (existing?.revision ?? 0) + 1;
 		if (existing) {
-			await db
-				.updateTable("org_kms_config")
-				.set({
-					source: input.source,
-					status: nextStatus,
-					key_ref: input.key_ref ?? null,
-					region: input.region ?? null,
-					credential_secret_id: input.credential_secret_id ?? null,
-					updated_at: now,
-				})
-				.where("org_id", "=", orgId)
-				.execute();
+			if (plan.resetToManaged) {
+				await db
+					.updateTable("org_kms_config")
+					.set({
+						source: plan.source,
+						status: plan.status,
+						key_ref: null,
+						region: null,
+						credential_secret_id: null,
+						wrapped_kek: null,
+						last_error: null,
+						revision: nextRevision,
+						updated_at: now,
+					})
+					.where("org_id", "=", orgId)
+					.execute();
+			} else {
+				await db
+					.updateTable("org_kms_config")
+					.set({
+						source: plan.source,
+						status: plan.status,
+						key_ref: plan.key_ref,
+						region: plan.region,
+						credential_secret_id: plan.credential_secret_id,
+						revision: nextRevision,
+						updated_at: now,
+					})
+					.where("org_id", "=", orgId)
+					.execute();
+			}
 		} else {
 			await db
 				.insertInto("org_kms_config")
 				.values({
 					org_id: orgId,
-					source: input.source,
-					status: "pending",
-					key_ref: input.key_ref ?? null,
-					region: input.region ?? null,
-					credential_secret_id: input.credential_secret_id ?? null,
+					source: plan.source,
+					status: plan.status,
+					key_ref: plan.key_ref,
+					region: plan.region,
+					credential_secret_id: plan.credential_secret_id,
 					wrapped_kek: null,
 					kek_version: 1,
 					last_verified_at: null,
 					last_error: null,
+					revision: nextRevision,
 					created_at: now,
 					updated_at: now,
 				})
 				.execute();
 		}
+		return nextRevision;
+	}
 
+	public static async updateConfig(
+		orgId: string,
+		input: {
+			source: KmsSource;
+			key_ref?: string | null;
+			region?: string | null;
+			credential_secret_id?: string | null;
+		},
+	): Promise<OrgKmsConfigView> {
+		await this.assertNoActiveJob(orgId);
+		const db = await DB.getInstance();
+		const plan = await db.transaction().execute(async trx => {
+			const locked = await trx
+				.selectFrom("org_kms_config")
+				.selectAll()
+				.where("org_id", "=", orgId)
+				.forUpdate()
+				.executeTakeFirst();
+			const next = await this.planConfigWrite(orgId, input, locked ?? null);
+			await this.applyConfigPlan(trx, orgId, locked ?? null, next);
+			return next;
+		});
+		if (plan.resetToManaged) {
+			this.clearKekCache(orgId);
+		}
 		infoLogs(`kms_source_changed org=${orgId} source=${input.source}`, LogTypes.LOGS, "CmkService");
 		return this.getConfig(orgId);
 	}
@@ -832,52 +939,7 @@ export class CmkService {
 		}
 	}
 
-	private static async upsertManaged(orgId: string): Promise<OrgKmsConfigView> {
-		const now = new Date();
-		const db = await DB.getInstance();
-		const existing = await this.loadRow(orgId);
-		if (existing) {
-			if (existing.source !== "managed" && !isNeverAttachedConfig(existing)) {
-				throw new ValidationError("Detach to managed before clearing a cloud source.", "CMK_DETACH_REQUIRED");
-			}
-			await db
-				.updateTable("org_kms_config")
-				.set({
-					source: "managed",
-					status: "active",
-					key_ref: null,
-					region: null,
-					credential_secret_id: null,
-					wrapped_kek: null,
-					last_error: null,
-					updated_at: now,
-				})
-				.where("org_id", "=", orgId)
-				.execute();
-			this.clearKekCache(orgId);
-		} else {
-			await db
-				.insertInto("org_kms_config")
-				.values({
-					org_id: orgId,
-					source: "managed",
-					status: "active",
-					key_ref: null,
-					region: null,
-					credential_secret_id: null,
-					wrapped_kek: null,
-					kek_version: 1,
-					last_verified_at: null,
-					last_error: null,
-					created_at: now,
-					updated_at: now,
-				})
-				.execute();
-		}
-		return this.getConfig(orgId);
-	}
-
-	private static async assertNoActiveJob(orgId: string) {
+	public static async assertNoActiveJob(orgId: string) {
 		const { CmkRewrapWorker } = await import("./cmk-rewrap.worker");
 		await CmkRewrapWorker.reclaimStaleJobs();
 		const db = await DB.getInstance();

@@ -5,6 +5,7 @@ import { AuditLogService, OrgService } from "envsync-api/ports/services";
 
 import { CmkCredentialService } from "../services/cmk-credential.service";
 import { CmkService, type KmsSource } from "../services/cmk.service";
+import { KmsEditConflictError, KmsEditService, type KmsConfigEditInput } from "../services/kms-edit.service";
 
 export class KmsController {
 	public static readonly getConfig = async (c: Context) => {
@@ -33,6 +34,47 @@ export class KmsController {
 			details: { source: updated.source, status: updated.status },
 		});
 		return c.json(updated);
+	};
+
+	public static readonly previewConfig = async (c: Context) => {
+		await assertEntitled("kms");
+		const orgId = c.get("org_id");
+		const body = c.req.valid("json" as never) as KmsConfigEditInput;
+		const preview = await KmsEditService.preview(orgId, body);
+		return c.json(preview);
+	};
+
+	public static readonly commitConfig = async (c: Context) => {
+		await assertEntitled("kms");
+		const orgId = c.get("org_id");
+		const userId = c.get("user_id");
+		const body = c.req.valid("json" as never) as KmsConfigEditInput & { revision: number };
+		try {
+			const result = await KmsEditService.commit(orgId, userId, body.revision, body);
+			await AuditLogService.notifyAuditSystem({
+				action: "kms_config_edited",
+				org_id: orgId,
+				user_id: userId,
+				message: "KMS config edited",
+				details: {
+					revision: result.config.revision,
+					field_changes: result.field_changes,
+				},
+			});
+			return c.json(result.config);
+		} catch (error) {
+			if (error instanceof KmsEditConflictError) {
+				return c.json(
+					{
+						error: error.message,
+						code: error.code,
+						current: error.current,
+					},
+					409,
+				);
+			}
+			throw error;
+		}
 	};
 
 	public static readonly createCredential = async (c: Context) => {
