@@ -816,6 +816,17 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"queue:",
 		"  type: memory",
 		"",
+		// Atrium exports traces only. JSON stdout is what filelog/docker ships to ClickStack.
+		"log:",
+		"  format: json",
+		"",
+		"telemetry:",
+		"  enabled: true",
+		"  service_name: atrium",
+		"  otlp_endpoint: http://otel-agent:4318/v1/traces",
+		"  insecure: true",
+		"  sample_ratio: 1",
+		"",
 		"org:",
 		// MCP login records one org_id. Ship this with an Atrium image that includes the organization selector.
 		"  enabled: true",
@@ -1822,6 +1833,12 @@ ${renderEnvList({
 		DJANGO_ALLOWED_HOSTS: "*",
 		ENV: "production",
 		ENABLE_ADMIN: "true",
+		LOG_FORMAT: "json",
+		ACCESS_LOG_LOCATION: "-",
+		OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-agent:4318",
+		OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
+		OTEL_SERVICE_NAME: "flagsmith",
+		OTEL_TRACING_EXCLUDED_URL_PATHS: "health",
 	})}
     healthcheck:
       test: ${JSON.stringify(FLAGSMITH_HEALTHCHECK_TEST)}

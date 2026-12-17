@@ -6,6 +6,7 @@ import { api } from "@/api";
 import type { MachineIdentity } from "@/api/agent-vault.api";
 import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
+import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   AlertDialog,
   AlertDialogAction,
@@ -131,9 +132,10 @@ export const AgentVault = () => {
   return (
     <PageShell
       title="Agent Vault"
-      description="Short-lived, device-bound identities for agents and CI. Deny-by-default policies decide what each identity may inject or read, and every use is audited."
+      description="Machine identities for agents and CI. Each use is audited."
       icon={ShieldCheck}
       isLoading={isPageLoading}
+      stickyActions
       actions={
         <Button onClick={() => setIsCreateOpen(true)} data-testid="create-machine-identity">
           <Plus className="mr-2 size-4" />
@@ -147,6 +149,24 @@ export const AgentVault = () => {
         </div>
       ) : null}
 
+      <Card className="border-border bg-card text-card-foreground">
+        <CardHeader>
+          <CardTitle className="text-base font-medium text-foreground">Identities</CardTitle>
+        </CardHeader>
+        <CardContent>
+          {identities.length === 0 ? (
+            <div className="rounded-xl border border-dashed border-border bg-card/40 py-12 text-center">
+              <ShieldCheck className="mx-auto mb-4 size-10 text-muted-foreground" />
+              <h3 className="mb-2 text-base font-medium text-foreground">No identities</h3>
+              <p className="mx-auto mb-6 max-w-md text-sm text-muted-foreground">
+                Create an identity so an agent or CI job can call the inject API.
+              </p>
+              <Button onClick={() => setIsCreateOpen(true)}>
+                <Plus className="mr-2 size-4" />
+                Create identity
+              </Button>
+            </div>
+          ) : (
       <Table>
         <TableHeader>
           <TableRow>
@@ -160,14 +180,7 @@ export const AgentVault = () => {
           </TableRow>
         </TableHeader>
         <TableBody>
-          {identities.length === 0 ? (
-            <TableRow>
-              <TableCell colSpan={7} className="text-muted-foreground">
-                No machine identities yet. Create one to let an agent or CI job call the inject API.
-              </TableCell>
-            </TableRow>
-          ) : (
-            identities.map((identity) => (
+          {identities.map((identity) => (
               <TableRow key={identity.id} data-testid="machine-identity-row">
                 <TableCell className="font-medium">{identity.name}</TableCell>
                 <TableCell>{identity.kind === "ci" ? "CI job" : "Agent"}</TableCell>
@@ -211,18 +224,20 @@ export const AgentVault = () => {
                   </div>
                 </TableCell>
               </TableRow>
-            ))
-          )}
+            ))}
         </TableBody>
       </Table>
+          )}
+        </CardContent>
+      </Card>
 
-      <section className="mt-8">
-        <div className="mb-3 flex flex-wrap items-center gap-2">
-          <h2 className="flex items-center gap-2 text-sm font-medium">
+      <Card className="border-border bg-card text-card-foreground">
+        <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
+          <CardTitle className="flex items-center gap-2 text-base font-medium text-foreground">
             <KeyRound className="size-4" />
             Audit log
-          </h2>
-          <div className="ml-auto flex flex-wrap gap-2">
+          </CardTitle>
+          <div className="flex flex-wrap gap-2">
             <Select value={auditIdentity} onValueChange={setAuditIdentity}>
               <SelectTrigger className="w-44" data-testid="audit-identity-filter">
                 <SelectValue placeholder="Identity" />
@@ -261,8 +276,8 @@ export const AgentVault = () => {
               </SelectContent>
             </Select>
           </div>
-        </div>
-
+        </CardHeader>
+        <CardContent>
         <Table>
           <TableHeader>
             <TableRow>
@@ -311,7 +326,8 @@ export const AgentVault = () => {
             )}
           </TableBody>
         </Table>
-      </section>
+        </CardContent>
+      </Card>
 
       <CreateIdentityDialog
         open={isCreateOpen}

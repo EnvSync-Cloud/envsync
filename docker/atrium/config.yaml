@@ -76,6 +76,16 @@ email:
 queue:
   type: memory
 
+log:
+  format: json
+
+telemetry:
+  enabled: true
+  service_name: atrium
+  otlp_endpoint: http://otel-agent:4318/v1/traces
+  insecure: true
+  sample_ratio: 1
+
 org:
   enabled: false
 
