@@ -177,6 +177,12 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/ai.route")).default,
 	},
 	{
+		// Member BYOK workspace. Mounted beside /ai so ai.route.ts stays untouched.
+		name: "byok_agent",
+		mountPath: "/ai/agent",
+		createRouter: async () => (await import("@/routes/byok-agent.route")).default,
+	},
+	{
 		name: "system",
 		mountPath: "/system",
 		createRouter: async () => (await import("@/routes/system.route")).default,

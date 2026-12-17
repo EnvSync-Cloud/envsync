@@ -34,6 +34,7 @@ export const orgAgentAccessPath = () => "/org/agent-access";
 export const orgAgentVaultPath = () => "/org/agent-vault";
 export const orgPreferencesPath = () => "/org/preferences";
 export const orgAgentWorkspacePath = () => "/org/agent-workspace";
+export const agentPath = () => "/agent";
 export const orgSettingsPath = () => "/org";
 export const orgIntegrationsPath = () => "/organisation/integrations";
 export const orgOidcPath = () => "/organisation/oidc";
