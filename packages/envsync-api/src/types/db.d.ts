@@ -493,8 +493,21 @@ export interface OrgKmsConfig {
 	kek_version: ColumnType<number>;
 	last_verified_at?: ColumnType<Date | null>;
 	last_error?: ColumnType<string | null>;
+	revision: ColumnType<number, number | undefined, number | undefined>;
 	created_at: ColumnType<Date>;
 	updated_at: ColumnType<Date>;
+}
+
+export interface KmsEditRevision {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	resource_type: ColumnType<string>;
+	resource_id: ColumnType<string>;
+	revision: ColumnType<number>;
+	actor_id: ColumnType<string | null>;
+	field_changes: ColumnType<JsonValue>;
+	sealed_envelope: ColumnType<Buffer | null>;
+	created_at: ColumnType<Date, Date | undefined, never>;
 }
 
 export interface OrgKmsRewrapJob {
@@ -912,6 +925,7 @@ export interface BaseDatabase {
 	log_forwarding_configs: LogForwardingConfig;
 	org_feature_grant: OrgFeatureGrant;
 	org_kms_config: OrgKmsConfig;
+	kms_edit_revision: KmsEditRevision;
 	org_kms_rewrap_job: OrgKmsRewrapJob;
 	org_acme_eab: OrgAcmeEab;
 	acme_accounts: AcmeAccount;

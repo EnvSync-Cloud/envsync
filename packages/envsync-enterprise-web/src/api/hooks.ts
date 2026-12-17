@@ -10,7 +10,7 @@ import type {
 } from "@envsync-cloud/envsync-ts-sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { enterpriseErrorMessage, getEnterpriseCmk, getEnterpriseSDK, isEnterpriseUiEnabled } from "./client";
+import { enterpriseErrorMessage, getEnterpriseCmk, getEnterpriseSDK, isEnterpriseUiEnabled, toEnterpriseApiError } from "./client";
 import type {
   EnterpriseProvider,
   EnvTypeMapping,
@@ -546,7 +546,54 @@ export async function getOrgKmsConfig() {
   try {
     return await getEnterpriseCmk().getOrgKmsConfig();
   } catch (error) {
-    throw new Error(enterpriseErrorMessage(error));
+    throw toEnterpriseApiError(error);
+  }
+}
+
+export type KmsConfigEditBody = {
+  source: "managed" | "aws-kms" | "gcp-kms" | "azure-kv";
+  key_ref?: string | null;
+  region?: string | null;
+  credential_secret_id?: string | null;
+};
+
+export type KmsConfigFieldChange = {
+  field: "source" | "status" | "key_ref" | "region" | "credential_secret_id";
+  before: string | null;
+  after: string | null;
+};
+
+export type KmsConfigPreview = {
+  revision: number;
+  before: {
+    source: string;
+    status: string;
+    key_ref: string | null;
+    region: string | null;
+    credential_secret_id: string | null;
+  };
+  after: {
+    source: string;
+    status: string;
+    key_ref: string | null;
+    region: string | null;
+    credential_secret_id: string | null;
+  };
+  diff: KmsConfigFieldChange[];
+  validation_code: string | null;
+  validation_message: string | null;
+};
+
+async function postKmsJson<T>(url: string, body: unknown): Promise<T> {
+  try {
+    return await getEnterpriseCmk().httpRequest.request({
+      method: "POST",
+      url,
+      body,
+      mediaType: "application/json",
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
   }
 }
 
@@ -594,6 +641,29 @@ export function useOrgKmsJob(jobId?: string | null) {
     refetchInterval: query => {
       const status = query.state.data?.status;
       return status === "pending" || status === "running" ? 2_000 : false;
+    },
+  });
+}
+
+export function usePreviewOrgKmsConfig() {
+  return useMutation({
+    mutationFn: async (payload: KmsConfigEditBody) => {
+      return postKmsJson<KmsConfigPreview>("/api/v1/manage/kms/config/preview", payload);
+    },
+  });
+}
+
+export function useCommitOrgKmsConfig() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: KmsConfigEditBody & { revision: number }) => {
+      return postKmsJson<{ source: string; status: string; revision: number }>(
+        "/api/v1/manage/kms/config/commit",
+        payload,
+      );
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "kms"] });
     },
   });
 }

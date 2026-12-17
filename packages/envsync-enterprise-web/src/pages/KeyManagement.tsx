@@ -2,35 +2,36 @@ import { useEffect, useMemo, useState } from "react";
 import { Link } from "react-router-dom";
 import { useQueryClient } from "@tanstack/react-query";
 import { toast } from "sonner";
-import { LockKeyhole, Plus, RefreshCw, ShieldCheck } from "lucide-react";
+import { LockKeyhole, RefreshCw, ShieldCheck } from "lucide-react";
 
 import {
   useAttachOrgKms,
+  useCommitOrgKmsConfig,
   useDetachOrgKms,
   useManagementSystemStatus,
   useOrgKmsApps,
   useOrgKmsConfig,
   useOrgKmsJob,
+  usePreviewOrgKmsConfig,
   useRotateOrgKmsKek,
-  useUpdateOrgKmsConfig,
   useVerifyOrgKms,
+  type KmsConfigEditBody,
+  type KmsConfigPreview,
 } from "../api/hooks";
-import { isEnterpriseUiEnabled } from "../api/client";
+import { EnterpriseApiError, isEnterpriseUiEnabled } from "../api/client";
+import { ConfigEdit, type ConfigEditPhase } from "../components/kms-edit/ConfigEdit";
 import { appDetailPath } from "@shell/lib/app-routes";
 import { CreateKmsCredentialModal } from "../components/CreateKmsCredentialModal";
 import {
   applyKmsConfigToForm,
   canAttachFromConfig,
   canShowDetach,
-  cloudConfigReady,
   configBlocksMutations,
   isCloudKmsSource,
   isHostedCmkUi,
   jobInFlight,
   jobProgressPercent,
-  keyRefPlaceholder,
   kmsSourceLabel,
-  KMS_SOURCE_OPTIONS,
   readStoredKmsJobId,
   safeJobProgressEntries,
   shouldShowJobCard,
@@ -42,7 +43,6 @@ import { trackAction } from "@shell/telemetry";
 import { runtimeConfig } from "@shell/utils/runtime-config";
 import { Badge } from "@shell/components/ui/badge";
 import { Button } from "@shell/components/ui/button";
-import { Input } from "@shell/components/ui/input";
 import { Progress } from "@shell/components/ui/progress";
 import {
   AlertDialog,
@@ -56,6 +56,24 @@ import {
 } from "@shell/components/ui/alert-dialog";
 
 type ConfirmAction = "attach" | "detach" | "rotate" | null;
+
+function configRevision(config: { revision?: number; implicit?: boolean } | null | undefined): number {
+  if (!config) return 0;
+  if (typeof config.revision === "number") return config.revision;
+  return config.implicit ? 0 : 1;
+}
+
+function editBody(form: KmsFormState, cloudSelected: boolean): KmsConfigEditBody {
+  if (!cloudSelected) {
+    return { source: "managed", key_ref: null, region: null, credential_secret_id: null };
+  }
+  return {
+    source: form.source,
+    key_ref: form.keyRef.trim() || null,
+    region: form.region.trim() || null,
+    credential_secret_id: form.credentialId || null,
+  };
+}
 
 function statusBadgeClass(status: string): string {
   switch (status) {
@@ -82,7 +100,8 @@ export default function KeyManagement() {
     isError: appsError,
     refetch: refetchApps,
   } = useOrgKmsApps();
-  const updateConfig = useUpdateOrgKmsConfig();
+  const previewConfig = usePreviewOrgKmsConfig();
+  const commitConfig = useCommitOrgKmsConfig();
   const verify = useVerifyOrgKms();
   const rotateKek = useRotateOrgKmsKek();
   const attach = useAttachOrgKms();
@@ -104,6 +123,11 @@ export default function KeyManagement() {
   const [createOpen, setCreateOpen] = useState(false);
   const [jobId, setJobId] = useState<string | null>(null);
   const [confirm, setConfirm] = useState<ConfirmAction>(null);
+  const [editingImplicit, setEditingImplicit] = useState(false);
+  const [preview, setPreview] = useState<KmsConfigPreview | null>(null);
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
+  const [conflict, setConflict] = useState<string | null>(null);
+  const [revisionOverride, setRevisionOverride] = useState<number | null>(null);
 
   useEffect(() => {
     if (!config) return;
@@ -111,6 +135,11 @@ export default function KeyManagement() {
     if (next.syncedOrgId !== syncedOrgId) {
       setSyncedOrgId(next.syncedOrgId);
       setForm(next.form);
+      setEditingImplicit(false);
+      setPreview(null);
+      setPreviewKey(null);
+      setConflict(null);
+      setRevisionOverride(null);
     }
     // Only seed on org change so credential-create refetch cannot wipe the new id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -142,13 +171,12 @@ export default function KeyManagement() {
     setJobId(null);
   };
 
-  const busy = updateConfig.isPending || verify.isPending || rotateKek.isPending
+  const busy = previewConfig.isPending || commitConfig.isPending || verify.isPending || rotateKek.isPending
     || attach.isPending || detach.isPending;
   const mutatingLocked = configBlocksMutations(config) || jobInFlight(job);
   const cloudSelected = isCloudKmsSource(form.source);
   const cloudAttached = isCloudKmsSource(config?.source);
   const credentials = config?.credentials ?? [];
-  const cloudSaveReady = cloudConfigReady(form);
   const attachReady = config ? canAttachFromConfig(config) : false;
   const detachReady = canShowDetach(config?.status);
   const showJob = shouldShowJobCard({ jobStatus: job?.status, configStatus: config?.status });
@@ -178,24 +206,72 @@ export default function KeyManagement() {
     }
   }, [confirm]);
 
-  const onSave = async () => {
+  const body = editBody(form, cloudSelected);
+  const bodyKey = JSON.stringify(body);
+  const revision = revisionOverride ?? configRevision(config as { revision?: number; implicit?: boolean } | undefined);
+  const previewFresh = preview !== null && previewKey === bodyKey && !preview.validation_code;
+  const forbidden = isError && error instanceof EnterpriseApiError && error.status === 403;
+  let phase: ConfigEditPhase = "editor";
+  if (isLoading) phase = "loading";
+  else if (forbidden) phase = "forbidden";
+  else if (isError || !config) phase = "error";
+  else if (config.implicit && !editingImplicit) phase = "implicit-managed";
+
+  const onPreview = async () => {
     try {
-      const next = await updateConfig.mutateAsync(
-        cloudSelected
-          ? {
-              source: form.source,
-              key_ref: form.keyRef.trim() || null,
-              region: form.region.trim() || null,
-              credential_secret_id: form.credentialId || null,
-            }
-          : { source: "managed" },
-      );
+      const result = await previewConfig.mutateAsync(body);
+      setPreview(result);
+      setPreviewKey(JSON.stringify(body));
+      setConflict(null);
+      if (typeof result.revision === "number") setRevisionOverride(result.revision);
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to preview key configuration");
+    }
+  };
+
+  const onCommit = async () => {
+    try {
+      const next = await commitConfig.mutateAsync({ ...body, revision });
+      setPreview(null);
+      setPreviewKey(null);
+      setConflict(null);
+      setRevisionOverride(null);
       toast.success(
         next.source === "managed"
           ? "Organization wrapping set to managed."
           : "Cloud key configuration saved. Verify, then attach to finish.",
       );
     } catch (err) {
+      if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
+        const current = (err.body as { current?: { revision?: number } } | null)?.current;
+        if (typeof current?.revision === "number") setRevisionOverride(current.revision);
+        setConflict(err.message);
+        return;
+      }
+      if (err instanceof EnterpriseApiError && err.code) {
+        setPreview({
+          revision,
+          before: {
+            source: config?.source ?? "managed",
+            status: config?.status ?? "active",
+            key_ref: config?.key_ref ?? null,
+            region: config?.region ?? null,
+            credential_secret_id: config?.credential_secret_id ?? null,
+          },
+          after: {
+            source: body.source,
+            status: config?.status ?? "active",
+            key_ref: body.key_ref ?? null,
+            region: body.region ?? null,
+            credential_secret_id: body.credential_secret_id ?? null,
+          },
+          diff: preview?.diff ?? [],
+          validation_code: err.code,
+          validation_message: err.message,
+        });
+        setPreviewKey(JSON.stringify(body));
+        return;
+      }
       toast.error(err instanceof Error ? err.message : "Failed to update key configuration");
     }
   };
@@ -271,17 +347,47 @@ export default function KeyManagement() {
         </div>
       </div>
 
-      {isError && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-          {error instanceof Error ? error.message : "Failed to load key configuration"}
-        </div>
-      )}
+      <ConfigEdit
+        phase={phase}
+        errorMessage={error instanceof Error ? error.message : "Failed to load key configuration"}
+        onRetry={() => {
+          void refetch();
+        }}
+        onStartEdit={() => setEditingImplicit(true)}
+        draft={{
+          source: form.source,
+          key_ref: form.keyRef,
+          region: form.region,
+          credential_secret_id: form.credentialId,
+        }}
+        onDraftChange={next => {
+          setForm({
+            source: next.source as KmsSource,
+            keyRef: next.key_ref,
+            region: next.region,
+            credentialId: next.credential_secret_id,
+          });
+        }}
+        credentials={credentials.map(credential => ({
+          id: credential.id,
+          label: credential.key,
+        }))}
+        hosted={hosted}
+        locked={mutatingLocked}
+        busy={busy}
+        canCommit={previewFresh && !mutatingLocked}
+        preview={preview}
+        conflict={conflict ? { message: conflict } : null}
+        onPreview={() => {
+          void onPreview();
+        }}
+        onCommit={() => {
+          void onCommit();
+        }}
+        onAddCredential={() => setCreateOpen(true)}
+      />
 
-      {isLoading || !config ? (
-        <div className="rounded-xl border border-border bg-card/50 p-8 text-sm text-muted-foreground">
-          Loading organization key status…
-        </div>
-      ) : (
+      {config && !forbidden && (
         <>
           <article className="rounded-xl border border-border bg-card/50 p-6 space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
@@ -339,156 +445,65 @@ export default function KeyManagement() {
             </div>
           </article>
 
-          {!hosted ? (
-            <article className="rounded-xl border border-border bg-card/50 p-6 space-y-2">
-              <h2 className="text-lg font-medium">Managed by this install (miniKMS)</h2>
-              <p className="text-sm text-muted-foreground">
-                Managed encryption.
-              </p>
-            </article>
-          ) : (
-            <article className="rounded-xl border border-border bg-card/50 p-6 space-y-5">
-              <div>
-                <h2 className="text-lg font-medium">Wrapping source</h2>
-                <p className="mt-1 text-sm text-muted-foreground">
-                  Managed encryption.
-                </p>
-              </div>
-
-              <label className="block space-y-1 text-sm">
-                <span className="text-muted-foreground">Provider</span>
-                <select
-                  className="block w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                  value={form.source}
-                  disabled={mutatingLocked}
-                  onChange={event => setForm(prev => ({ ...prev, source: event.target.value as KmsSource }))}
-                >
-                  {KMS_SOURCE_OPTIONS.map(option => (
-                    <option key={option.value} value={option.value}>
-                      {option.label}
-                    </option>
-                  ))}
-                </select>
-              </label>
-
-              {cloudSelected && (
-                <div className="grid gap-4 md:grid-cols-2">
-                  <label className="space-y-1 text-sm md:col-span-2">
-                    <span className="text-muted-foreground">Key reference</span>
-                    <Input
-                      value={form.keyRef}
-                      onChange={event => setForm(prev => ({ ...prev, keyRef: event.target.value }))}
-                      placeholder={keyRefPlaceholder(form.source)}
-                      disabled={mutatingLocked}
-                      autoComplete="off"
-                    />
-                  </label>
-                  <label className="space-y-1 text-sm">
-                    <span className="text-muted-foreground">Region</span>
-                    <Input
-                      value={form.region}
-                      onChange={event => setForm(prev => ({ ...prev, region: event.target.value }))}
-                      placeholder="us-east-1"
-                      disabled={mutatingLocked}
-                      autoComplete="off"
-                    />
-                  </label>
-                  <label className="space-y-1 text-sm">
-                    <span className="text-muted-foreground">Credential</span>
-                    <div className="flex gap-2">
-                      <select
-                        className="block w-full rounded-md border border-border bg-background px-3 py-2 text-sm"
-                        value={form.credentialId}
-                        disabled={mutatingLocked}
-                        onChange={event => setForm(prev => ({ ...prev, credentialId: event.target.value }))}
-                      >
-                        <option value="">Select a configured credential</option>
-                        {credentials.map(credential => (
-                          <option key={credential.id} value={credential.id}>
-                            {credential.key}
-                            {credential.configured ? " · configured" : ""}
-                          </option>
-                        ))}
-                      </select>
-                      <Button
-                        type="button"
-                        variant="outline"
-                        onClick={() => setCreateOpen(true)}
-                        disabled={mutatingLocked}
-                      >
-                        <Plus className="size-4" />
-                        Add
-                      </Button>
+          {credentials.length > 0 && (
+            <div className="space-y-2">
+              <h3 className="text-sm font-medium">Configured credentials</h3>
+              <ul className="space-y-2">
+                {credentials.map(credential => (
+                  <li
+                    key={credential.id}
+                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2 text-sm"
+                  >
+                    <div>
+                      <p className="font-medium">{credential.key}</p>
+                      {credential.description && (
+                        <p className="text-xs text-muted-foreground">{credential.description}</p>
+                      )}
                     </div>
-                  </label>
-                </div>
-              )}
+                    <Badge variant="outline">configured</Badge>
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
 
-              {credentials.length > 0 && (
-                <div className="space-y-2">
-                  <h3 className="text-sm font-medium">Configured credentials</h3>
-                  <ul className="space-y-2">
-                    {credentials.map(credential => (
-                      <li
-                        key={credential.id}
-                        className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2 text-sm"
-                      >
-                        <div>
-                          <p className="font-medium">{credential.key}</p>
-                          {credential.description && (
-                            <p className="text-xs text-muted-foreground">{credential.description}</p>
-                          )}
-                        </div>
-                        <Badge variant="outline">configured</Badge>
-                      </li>
-                    ))}
-                  </ul>
-                </div>
-              )}
-
-              <div className="flex flex-wrap gap-2">
-                <Button
-                  onClick={() => void onSave()}
-                  disabled={busy || mutatingLocked || (cloudSelected && !cloudSaveReady)}
-                >
-                  Save configuration
-                </Button>
-                {cloudAttached && config.status === "pending" && (
-                  <Button
-                    variant="outline"
-                    disabled={busy || mutatingLocked || !attachReady}
-                    onClick={() => setConfirm("attach")}
-                  >
-                    Attach
-                  </Button>
-                )}
-                {cloudAttached && config.status === "active" && (
-                  <Button
-                    variant="outline"
-                    disabled={busy || mutatingLocked}
-                    onClick={() => setConfirm("rotate")}
-                  >
-                    Rotate KEK
-                  </Button>
-                )}
-                {cloudAttached && detachReady && (
-                  <Button
-                    variant="outline"
-                    disabled={busy || mutatingLocked}
-                    onClick={() => setConfirm("detach")}
-                  >
-                    Detach to managed
-                  </Button>
-                )}
-              </div>
+          {hosted && (cloudAttached || detachReady) && (
+            <div className="flex flex-wrap gap-2">
               {cloudAttached && config.status === "pending" && (
-                <p className="text-xs text-muted-foreground">
-                  {attachReady
-                    ? "Verify succeeded. Attach rewraps project data keys under this cloud key."
-                    : "Save the key reference and credential, then Verify, then Attach. To abandon, save provider as Managed by EnvSync."}
-                </p>
+                <Button
+                  variant="outline"
+                  disabled={busy || mutatingLocked || !attachReady}
+                  onClick={() => setConfirm("attach")}
+                >
+                  Attach
+                </Button>
               )}
-            </article>
+              {cloudAttached && config.status === "active" && (
+                <Button
+                  variant="outline"
+                  disabled={busy || mutatingLocked}
+                  onClick={() => setConfirm("rotate")}
+                >
+                  Rotate KEK
+                </Button>
+              )}
+              {cloudAttached && detachReady && (
+                <Button
+                  variant="outline"
+                  disabled={busy || mutatingLocked}
+                  onClick={() => setConfirm("detach")}
+                >
+                  Detach to managed
+                </Button>
+              )}
+            </div>
+          )}
+          {hosted && cloudAttached && config.status === "pending" && (
+            <p className="text-xs text-muted-foreground">
+              {attachReady
+                ? "Verify succeeded. Attach rewraps project data keys under this cloud key."
+                : "Commit the key reference and credential, then Verify, then Attach. To abandon, commit provider as Managed by EnvSync."}
+            </p>
           )}
 
           {showJob && (
