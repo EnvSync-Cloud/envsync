@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/domain"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
@@ -15,6 +16,9 @@ import (
 
 type pullUseCase struct {
 	syncService services.SyncService
+	// rename, when set, replaces the temporary pull file. Tests set it to fail
+	// the replace. Nil uses os.Rename.
+	rename func(oldPath, newPath string) error
 }
 
 func NewPullUseCase() PullUseCase {
@@ -22,6 +26,12 @@ func NewPullUseCase() PullUseCase {
 	return &pullUseCase{
 		syncService: service,
 	}
+}
+
+// NewPullUseCaseWithService returns a pull use case that reads the remote
+// environment from service. Local writes still use the filesystem.
+func NewPullUseCaseWithService(service services.SyncService) PullUseCase {
+	return &pullUseCase{syncService: service}
 }
 
 func (uc *pullUseCase) Execute(ctx context.Context, opts SyncOptions) (result SyncResponse, err error) {
@@ -35,6 +45,20 @@ func (uc *pullUseCase) Execute(ctx context.Context, opts SyncOptions) (result Sy
 	// Check if the configuration file exists
 	if err := uc.checkConfigFileExists(opts.ConfigPath); err != nil {
 		return SyncResponse{}, NewFileSystemError("configuration file check failed", err)
+	}
+
+	outputPath := strings.TrimSpace(opts.OutputPath)
+	var (
+		outputExists bool
+		outputEnv    map[string]string
+	)
+	if outputPath != "" {
+		// Reject a bad destination before the remote environment is fetched.
+		var prepErr error
+		outputEnv, outputExists, prepErr = preparePullOutput(outputPath)
+		if prepErr != nil {
+			return SyncResponse{}, prepErr
+		}
 	}
 
 	syncService, err := serviceForOptions(uc.syncService, opts)
@@ -52,6 +76,10 @@ func (uc *pullUseCase) Execute(ctx context.Context, opts SyncOptions) (result Sy
 	remoteEnvMap := make(map[string]string)
 	for _, env := range remoteEnv {
 		remoteEnvMap[env.Key] = env.Value
+	}
+
+	if outputPath != "" {
+		return uc.finishPullOutput(outputPath, remoteEnvMap, outputEnv, outputExists, opts)
 	}
 
 	// Read local environment variables from the specified config file
