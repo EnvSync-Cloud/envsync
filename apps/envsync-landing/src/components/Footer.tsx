@@ -1,5 +1,6 @@
 import { Github } from "lucide-react";
 import { Link } from "react-router-dom";
+import { CookieChoicesLink } from "@/components/consent/CookieConsent";
 import LogoMark from "@/components/LogoMark";
 import { runtimeConfig } from "@/utils/runtime-config";
 
@@ -123,7 +124,10 @@ const Footer = ({ inkMark = false }: { inkMark?: boolean }) => {
           <p className="text-sm text-muted-foreground">
             &copy; {new Date().getFullYear()} EnvSync Cloud Private Limited. All rights reserved.
           </p>
-          <span className="font-mono text-xs leading-4 text-tertiary">{VERSION}</span>
+          <div className="flex items-center gap-4">
+            <CookieChoicesLink className={linkClasses} />
+            <span className="font-mono text-xs leading-4 text-tertiary">{VERSION}</span>
+          </div>
         </div>
       </div>
     </footer>

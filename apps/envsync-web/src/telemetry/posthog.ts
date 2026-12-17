@@ -1,9 +1,11 @@
 import posthog from "posthog-js";
 import { POSTHOG_BROWSER_INIT, rewritePosthogRequestUrl } from "envsync-analytics";
 
+import { allowsProductAnalytics } from "@/components/consent/consent-cookie";
 import { runtimeConfig } from "@/utils/runtime-config";
 
 let active = false;
+let optedOutThisPage = false;
 
 export function initPostHog(): void {
   const key =
@@ -12,7 +14,16 @@ export function initPostHog(): void {
     import.meta.env.VITE_POSTHOG_PROJECT_TOKEN;
   const host = runtimeConfig.posthogHost || import.meta.env.VITE_POSTHOG_HOST || "https://t.envsync.cloud/ph";
   const disabled = runtimeConfig.posthogDisabled ?? import.meta.env.VITE_POSTHOG_DISABLED === "true";
-  if (!key || disabled || active) return;
+  if (!key || disabled) return;
+  // Absent, reject, and any other value skip product analytics. Accept calls the existing init.
+  if (!allowsProductAnalytics()) return;
+  if (active) {
+    if (optedOutThisPage) {
+      posthog.opt_in_capturing();
+      optedOutThisPage = false;
+    }
+    return;
+  }
 
   posthog.init(key, {
     api_host: host,
@@ -32,6 +43,17 @@ export function initPostHog(): void {
 
 export function isPostHogActive(): boolean {
   return active;
+}
+
+export function optOutPostHog(): void {
+  if (!active) return;
+  posthog.opt_out_capturing();
+  optedOutThisPage = true;
+}
+
+export function resetPostHogForTests(): void {
+  active = false;
+  optedOutThisPage = false;
 }
 
 export function identifyPostHogUser(
