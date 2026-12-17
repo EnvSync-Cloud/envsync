@@ -1,5 +1,6 @@
 import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
+import { assertMemberVaultScope } from "@/services/vault-scope.service";
 
 export class KeyValidationService {
 	private static isNotFound(err: unknown) {
@@ -24,6 +25,7 @@ export class KeyValidationService {
 		user_id: string;
 		excludeTable?: "env_store" | "secret_store";
 	}) {
+		await assertMemberVaultScope(user_id, org_id, app_id);
 		const kms = await KMSClient.getInstance();
 		const sessionToken = await getVaultSessionToken(user_id, org_id, "vault:read");
 
@@ -92,6 +94,7 @@ export class KeyValidationService {
 		user_id: string;
 		excludeTable?: "env_store" | "secret_store";
 	}) {
+		await assertMemberVaultScope(user_id, org_id, app_id);
 		const kms = await KMSClient.getInstance();
 		const sessionToken = await getVaultSessionToken(user_id, org_id, "vault:read");
 		const conflicts: { key: string; type: string | null; message: string | null }[] = [];
