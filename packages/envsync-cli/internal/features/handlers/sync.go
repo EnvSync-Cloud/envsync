@@ -1,13 +1,17 @@
 package handlers
 
 import (
+	"bufio"
 	"context"
 	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/domain"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/sync"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/formatters"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/spinner"
@@ -32,9 +36,23 @@ func NewSyncHandler(
 }
 
 func (h *SyncHandler) Pull(ctx context.Context, cmd *cli.Command) error {
+	outputPath := strings.TrimSpace(cmd.String("output"))
 	opts := sync.SyncOptions{
 		ConfigPath: cmd.String("config"),
 		EnvName:    cmd.String("env"),
+		OutputPath: outputPath,
+		Force:      cmd.Bool("force"),
+	}
+	if outputPath != "" && outputPath != "-" && !opts.Force {
+		in := cmd.Reader
+		if in == nil {
+			in = os.Stdin
+		}
+		if file, ok := in.(*os.File); ok && spinner.IsTerminal(file) {
+			opts.ConfirmOverwrite = func(path string) (bool, error) {
+				return confirmOverwrite(cmd, file, path)
+			}
+		}
 	}
 
 	s := spinner.New("Fetching variables...", true, os.Stdout)
@@ -49,6 +67,10 @@ func (h *SyncHandler) Pull(ctx context.Context, cmd *cli.Command) error {
 		return h.formatUseCaseError(cmd, err)
 	}
 
+	if outputPath != "" {
+		return h.reportPullOutput(cmd.Writer, outputPath, diff)
+	}
+
 	if len(diff.Warnings) > 0 {
 		// Handle warnings, e.g., print or log them
 		for _, warning := range diff.Warnings {
@@ -60,6 +82,57 @@ func (h *SyncHandler) Pull(ctx context.Context, cmd *cli.Command) error {
 	h.formatter.FormatVariableDetails(len(diff.Added), len(diff.Updated), len(diff.Deleted))
 
 	return nil
+}
+
+// reportPullOutput prints the destination, the variable count, and key names.
+func (h *SyncHandler) reportPullOutput(w io.Writer, path string, diff sync.SyncResponse) error {
+	if w == nil {
+		w = os.Stdout
+	}
+	return h.formatter.FormatPullOutput(w, formatters.PullOutputSummary{
+		Path:          path,
+		VariableCount: diff.VariableCount,
+		UpToDate:      diff.UpToDate,
+		Added:         environmentKeys(diff.Added),
+		Changed:       environmentKeys(diff.Updated),
+		Removed:       environmentKeys(diff.Deleted),
+	})
+}
+
+func environmentKeys(vars []domain.EnvironmentVariable) []string {
+	if len(vars) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(vars))
+	for _, variable := range vars {
+		if variable.Key == "" {
+			continue
+		}
+		names = append(names, variable.Key)
+	}
+	return names
+}
+
+// confirmOverwrite asks before replacing an existing output file. An empty
+// answer keeps the file. The answer is not echoed back.
+func confirmOverwrite(cmd *cli.Command, in io.Reader, path string) (bool, error) {
+	w := cmd.ErrWriter
+	if w == nil {
+		w = os.Stderr
+	}
+	if _, err := fmt.Fprintf(w, "Overwrite %s? [y/N] ", path); err != nil {
+		return false, err
+	}
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true, nil
+	default:
+		return false, nil
+	}
 }
 
 func (h *SyncHandler) Push(ctx context.Context, cmd *cli.Command) error {
