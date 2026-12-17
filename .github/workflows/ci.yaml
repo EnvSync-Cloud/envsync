@@ -109,23 +109,6 @@ jobs:
     name: Mock Tests
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: ${{ secrets.WHARF_REGISTRY }}/postgres:17.12
-        credentials:
-          username: ${{ secrets.WHARF_USERNAME }}
-          password: ${{ secrets.WHARF_PASSWORD }}
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: envsync_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     env:
       DATABASE_HOST: localhost
       DATABASE_PORT: 5432
@@ -135,6 +118,30 @@ jobs:
       CACHE_ENV: development
     steps:
       - uses: actions/checkout@v4
+      - name: Log in to the private registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.WHARF_REGISTRY }}
+          username: ${{ secrets.WHARF_USERNAME }}
+          password: ${{ secrets.WHARF_PASSWORD }}
+      - name: Start Postgres service
+        env:
+          WHARF_REGISTRY: ${{ secrets.WHARF_REGISTRY }}
+        run: |
+          docker run -d --name postgres \
+            -p 5432:5432 \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_PASSWORD=postgres \
+            -e POSTGRES_DB=envsync_test \
+            "${WHARF_REGISTRY}/postgres:17.12"
+          for i in $(seq 1 30); do
+            if docker exec postgres pg_isready -U postgres >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs postgres
+          exit 1
       - name: Setup Bun Runtime
         uses: oven-sh/setup-bun@v2
       - run: bun i
