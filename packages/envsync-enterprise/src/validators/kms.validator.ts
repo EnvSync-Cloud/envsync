@@ -31,10 +31,70 @@ export const orgKmsCredentialResponseSchema = z
 		key: z.string().openapi({ example: "aws-kms-prod" }),
 		description: z.string().nullable().openapi({ example: "AWS access key for org CMK" }),
 		configured: z.literal(true).openapi({ example: true }),
+		revision: z.number().int().openapi({ example: 1 }),
 		created_at: z.string().openapi({ example: "2026-09-13T00:00:00.000Z" }),
 		updated_at: z.string().openapi({ example: "2026-09-13T00:00:00.000Z" }),
 	})
 	.openapi({ ref: "OrgKmsCredentialResponse" });
+
+const credentialEditFields = {
+	name: z.string().trim().min(1).openapi({ example: "aws-kms-prod" }),
+	description: z.string().nullable().optional().openapi({ example: "Cloud credential for organization wrapping" }),
+	value: z.string().optional(),
+};
+
+export const previewOrgKmsCredentialRequestSchema = z
+	.object(credentialEditFields)
+	.openapi({ ref: "PreviewOrgKmsCredentialRequest" });
+
+export const commitOrgKmsCredentialRequestSchema = z
+	.object({
+		...credentialEditFields,
+		revision: z.number().int().nonnegative().openapi({ example: 1 }),
+	})
+	.openapi({ ref: "CommitOrgKmsCredentialRequest" });
+
+export const orgKmsCredentialParamSchema = z
+	.object({
+		id: z.string().min(1).openapi({ example: "550e8400-e29b-41d4-a716-446655440000" }),
+	})
+	.openapi({ ref: "OrgKmsCredentialParam" });
+
+const kmsCredentialFieldEnum = z.enum(["name", "description"]);
+
+export const kmsCredentialFieldChangeSchema = z
+	.object({
+		field: kmsCredentialFieldEnum.openapi({ example: "name" }),
+		before: z.string().nullable().openapi({ example: "aws-kms-prod" }),
+		after: z.string().nullable().openapi({ example: "aws-kms-prod-renamed" }),
+	})
+	.openapi({ ref: "KmsCredentialFieldChange" });
+
+export const previewOrgKmsCredentialResponseSchema = z
+	.object({
+		revision: z.number().int().openapi({ example: 1 }),
+		before: orgKmsCredentialResponseSchema,
+		after: orgKmsCredentialResponseSchema,
+		diff: z.array(kmsCredentialFieldChangeSchema),
+		value_change: z.enum(["value unchanged", "value changed"]).openapi({ example: "value unchanged" }),
+		validation_code: z.string().nullable().openapi({ example: null }),
+		validation_message: z.string().nullable().openapi({ example: null }),
+	})
+	.openapi({ ref: "PreviewOrgKmsCredentialResponse" });
+
+export const commitOrgKmsCredentialResponseSchema = orgKmsCredentialResponseSchema
+	.extend({
+		value_change: z.enum(["value unchanged", "value changed"]).openapi({ example: "value changed" }),
+	})
+	.openapi({ ref: "CommitOrgKmsCredentialResponse" });
+
+export const kmsCredentialEditConflictResponseSchema = z
+	.object({
+		error: z.string().openapi({ example: "KMS credential changed since it was loaded." }),
+		code: z.literal("KMS_EDIT_CONFLICT").openapi({ example: "KMS_EDIT_CONFLICT" }),
+		current: orgKmsCredentialResponseSchema,
+	})
+	.openapi({ ref: "KmsCredentialEditConflictResponse" });
 
 export const orgKmsConfigResponseSchema = z
 	.object({
