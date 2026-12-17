@@ -1,11 +1,20 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useEffect, useRef, useState, type FormEvent } from "react";
 
 import { PageShell } from "@/components/PageShell";
-import { connectGateway, connectGatewayBody, loadWorkspace } from "@/api/byok-agent.api";
 import {
+  connectGateway,
+  connectGatewayBody,
+  createConversation,
+  loadWorkspace,
+  streamConversationMessage,
+} from "@/api/byok-agent.api";
+import {
+  applyAgentStreamEvent,
   clearConnectKey,
   composerEnabled,
+  failStream,
   initialAgentModel,
+  startUserMessage,
   workspaceStatusCopy,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
@@ -22,6 +31,7 @@ function AgentWorkspaceView({
   onConnect,
   onRetry,
   onSelectGateway,
+  onSend,
 }: {
   model: AgentWorkspaceModel;
   onKeyDraft?: (value: string) => void;
@@ -29,6 +39,7 @@ function AgentWorkspaceView({
   onConnect?: (event: FormEvent<HTMLFormElement>) => void;
   onRetry?: () => void;
   onSelectGateway?: (gatewayId: string) => void;
+  onSend?: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const canManage = model.state === "permission" ? false : model.canManage;
   const enabled = composerEnabled(model);
@@ -39,20 +50,42 @@ function AgentWorkspaceView({
     <div
       data-testid="agent-workspace"
       data-state={model.state}
+      data-streaming={model.openReply !== null ? "true" : "false"}
       className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]"
     >
       <section className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
         <div data-testid="agent-thread" className="min-h-36 space-y-2">
           <h2 className="text-sm font-medium text-foreground">Thread</h2>
-          <p className="text-sm text-muted-foreground">{workspaceStatusCopy(model)}</p>
+          <p data-testid="agent-status" className="text-sm text-muted-foreground">{workspaceStatusCopy(model)}</p>
           {model.state === "no-key" && !canManage ? (
             <p className="text-sm text-muted-foreground">Ask an admin to connect a model.</p>
           ) : null}
           {model.messages.map((message) => (
-            <p key={message.id} className="text-sm text-foreground">
-              {message.content}
-            </p>
+            <article
+              key={message.id}
+              data-testid="agent-message"
+              data-role={message.role}
+              data-status={message.status ?? "complete"}
+              className="rounded-md border border-border px-3 py-2 text-sm text-foreground"
+            >
+              <p className="text-xs text-muted-foreground">{message.role === "user" ? "You" : "Assistant"}</p>
+              <p className="whitespace-pre-wrap">{message.content}</p>
+              {message.status === "incomplete" ? (
+                <p className="text-xs text-muted-foreground">Incomplete reply</p>
+              ) : null}
+            </article>
           ))}
+          {model.openReply !== null ? (
+            <article
+              data-testid="agent-open-bubble"
+              data-streaming="true"
+              data-role="assistant"
+              className="rounded-md border border-dashed border-border px-3 py-2 text-sm text-foreground"
+            >
+              <p className="text-xs text-muted-foreground">Assistant</p>
+              <p className="whitespace-pre-wrap">{model.openReply}</p>
+            </article>
+          ) : null}
           {model.state === "error-with-retry" ? (
             <button
               type="button"
@@ -69,6 +102,8 @@ function AgentWorkspaceView({
           className="space-y-2 border-t border-border pt-3"
           onSubmit={(event) => {
             event.preventDefault();
+            if (!enabled) return;
+            onSend?.(event);
           }}
         >
           <label className="block text-sm font-medium text-foreground" htmlFor="agent-composer">
@@ -76,6 +111,7 @@ function AgentWorkspaceView({
           </label>
           <textarea
             id="agent-composer"
+            name="message"
             data-testid="agent-composer"
             data-disabled={enabled ? "false" : "true"}
             disabled={!enabled}
@@ -206,9 +242,16 @@ function AgentWorkspaceView({
   );
 }
 
+function composerText(form: HTMLFormElement) {
+  const field = form.elements.namedItem("message");
+  return field instanceof HTMLTextAreaElement ? field.value : "";
+}
+
 export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   const [live, setLive] = useState(initialAgentModel);
   const current = model ?? live;
+  const liveRef = useRef(current);
+  liveRef.current = current;
 
   useEffect(() => {
     if (model) return;
@@ -255,6 +298,36 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
       });
   };
 
+  const publish = (next: AgentWorkspaceModel) => {
+    liveRef.current = next;
+    setLive(next);
+  };
+
+  const sendText = (text: string) => {
+    const started = startUserMessage(liveRef.current, text);
+    publish(started);
+    void (async () => {
+      try {
+        let conversationId = started.conversationId;
+        if (!conversationId) {
+          const gatewayId = started.selectedGatewayId;
+          if (!gatewayId) throw new Error("no gateway");
+          const created = await createConversation({
+            gateway_id: gatewayId,
+            title: text.slice(0, 80),
+          });
+          conversationId = created.conversation.id;
+          publish({ ...liveRef.current, conversationId });
+        }
+        await streamConversationMessage(conversationId, text, (event) => {
+          publish(applyAgentStreamEvent(liveRef.current, event));
+        });
+      } catch {
+        publish(failStream(liveRef.current, "error"));
+      }
+    })();
+  };
+
   return (
     <AgentWorkspaceView
       model={current}
@@ -280,6 +353,17 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
           : (gatewayId) => {
               setLive((prev) => ({ ...prev, state: "loading", selectedGatewayId: gatewayId }));
               void loadWorkspace(gatewayId).then((next) => setLive(clearConnectKey(next)));
+            }
+      }
+      onSend={
+        model
+          ? undefined
+          : (event) => {
+              const text = composerText(event.currentTarget).trim();
+              if (!text) return;
+              const field = event.currentTarget.elements.namedItem("message");
+              if (field instanceof HTMLTextAreaElement) field.value = "";
+              sendText(text);
             }
       }
     />

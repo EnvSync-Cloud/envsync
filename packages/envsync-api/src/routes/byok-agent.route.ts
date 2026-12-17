@@ -53,4 +53,27 @@ app.post(
 	ByokAgentController.createConversation,
 );
 
+app.get(
+	"/conversations/:id",
+	describeRoute({
+		operationId: "getByokConversation",
+		summary: "Get an agent conversation",
+		description: "Messages for the signed-in member. Another member receives 404. No key material.",
+		tags: ["BYOK Agent"],
+	}),
+	ByokAgentController.getConversation,
+);
+
+app.post(
+	"/conversations/:id/messages",
+	describeRoute({
+		operationId: "streamByokMessage",
+		summary: "Stream an agent reply",
+		description:
+			"The member must own the conversation. The response is an SSE stream of token events and a final done event. The provider key is attached server-side and is never written to a frame.",
+		tags: ["BYOK Agent"],
+	}),
+	ByokAgentController.postMessage,
+);
+
 export default app;

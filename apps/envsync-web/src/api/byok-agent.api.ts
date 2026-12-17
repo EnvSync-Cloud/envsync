@@ -1,7 +1,9 @@
-import { ApiRequestError, apiRequest } from "@/api/base";
+import { ApiRequestError, apiFetch, apiRequest } from "@/api/base";
 import {
   clearConnectKey,
   modelFromProbe,
+  type AgentMessage,
+  type AgentStreamEvent,
   type AgentWorkspaceModel,
   type ByokProbeBody,
 } from "@/pages/Agent/agent-model";
@@ -66,7 +68,7 @@ export async function listConversations(): Promise<Array<{ id: string }>> {
 }
 
 export async function createConversation(input: { gateway_id: string; title?: string }) {
-  return apiRequest(BYOK_CONVERSATIONS_PATH, {
+  return apiRequest<{ conversation: { id: string } }>(BYOK_CONVERSATIONS_PATH, {
     method: "POST",
     body: JSON.stringify({
       gateway_id: input.gateway_id,
@@ -75,16 +77,117 @@ export async function createConversation(input: { gateway_id: string; title?: st
   });
 }
 
+export type ByokMessageDto = {
+  id: string;
+  role: string;
+  body: string;
+  status: string;
+};
+
+export async function getConversation(id: string) {
+  return apiRequest<{ messages?: ByokMessageDto[] }>(`${BYOK_CONVERSATIONS_PATH}/${id}`);
+}
+
+function messageFromApi(message: ByokMessageDto): AgentMessage {
+  return {
+    id: message.id,
+    role: message.role === "assistant" ? "assistant" : "user",
+    content: message.body,
+    status: message.status === "incomplete" ? "incomplete" : "complete",
+  };
+}
+
+function eventFromFrame(event: string, data: string): AgentStreamEvent | null {
+  let parsed: Record<string, unknown> = {};
+  try {
+    const value: unknown = JSON.parse(data);
+    if (value && typeof value === "object") parsed = value as Record<string, unknown>;
+  } catch {
+    return event === "error" ? { type: "error" } : null;
+  }
+  if (event === "token" && typeof parsed.text === "string") return { type: "token", text: parsed.text };
+  if (event === "done") {
+    const message = parsed.message;
+    const row = message && typeof message === "object" ? (message as Record<string, unknown>) : {};
+    return {
+      type: "done",
+      id: typeof row.id === "string" ? row.id : "assistant",
+      body: typeof row.body === "string" ? row.body : "",
+      status: row.status === "incomplete" ? "incomplete" : "complete",
+    };
+  }
+  if (event === "invalid_key") return { type: "invalid_key" };
+  if (event === "rate_limited") return { type: "rate_limited" };
+  if (event === "error") return { type: "error" };
+  return null;
+}
+
+async function readSse(response: Response, onEvent: (event: AgentStreamEvent) => void) {
+  const reader = response.body?.getReader();
+  if (!reader) return;
+  const decoder = new TextDecoder();
+  let buffer = "";
+  try {
+    for (;;) {
+      const next = await reader.read();
+      if (next.done) {
+        buffer += decoder.decode();
+      } else {
+        buffer += decoder.decode(next.value, { stream: true });
+      }
+      buffer = buffer.replace(/\r\n/g, "\n");
+      let mark = buffer.indexOf("\n\n");
+      while (mark !== -1) {
+        const raw = buffer.slice(0, mark);
+        buffer = buffer.slice(mark + 2);
+        let event = "message";
+        const data: string[] = [];
+        for (const line of raw.split("\n")) {
+          if (line.startsWith("event:")) event = line.slice("event:".length).trim();
+          if (line.startsWith("data:")) data.push(line.slice("data:".length).trim());
+        }
+        const parsed = eventFromFrame(event, data.join("\n"));
+        if (parsed) onEvent(parsed);
+        mark = buffer.indexOf("\n\n");
+      }
+      if (next.done) break;
+    }
+  } finally {
+    reader.releaseLock();
+  }
+}
+
+export async function streamConversationMessage(
+  conversationId: string,
+  body: string,
+  onEvent: (event: AgentStreamEvent) => void,
+) {
+  const response = await apiFetch(`${BYOK_CONVERSATIONS_PATH}/${conversationId}/messages`, {
+    method: "POST",
+    body: JSON.stringify({ body }),
+  });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => null);
+    const record = payload && typeof payload === "object" ? (payload as { error?: string; code?: string }) : {};
+    throw new ApiRequestError(record.error || "Request failed", response.status, record.code || "", payload);
+  }
+  await readSse(response, onEvent);
+}
+
 export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceModel> {
   const probed = await probeByokAgent(gatewayId);
   if (!probed.probeOk || !probed.selectedGatewayId) return probed;
   try {
     const existing = await listConversations();
-    if (existing.length === 0) {
-      await createConversation({ gateway_id: probed.selectedGatewayId });
+    let conversationId = existing[0]?.id ?? null;
+    if (!conversationId) {
+      const created = await createConversation({ gateway_id: probed.selectedGatewayId });
+      conversationId = created.conversation.id;
     }
+    const detail = await getConversation(conversationId);
+    const messages = (detail.messages ?? []).map(messageFromApi);
+    return clearConnectKey({ ...probed, conversationId, messages });
   } catch {
     return probed;
   }
-  return probed;
 }

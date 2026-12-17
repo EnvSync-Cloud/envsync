@@ -1,7 +1,7 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
-import { ByokAgentService, type ByokAgentCaller } from "@/services/byok-agent.service";
+import { ByokAgentService, type ByokAgentCaller, type ByokStreamEvent } from "@/services/byok-agent.service";
 
 function text(value: unknown): string {
 	return typeof value === "string" ? value : "";
@@ -53,4 +53,46 @@ export class ByokAgentController {
 		});
 		return c.json({ conversation }, 201);
 	};
+
+	public static readonly getConversation = async (c: Context) => {
+		const caller = callerOf(c);
+		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		const detail = await ByokAgentService.getConversation(caller, c.req.param("id"));
+		return c.json(detail);
+	};
+
+	public static readonly postMessage = async (c: Context) => {
+		const caller = callerOf(c);
+		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		const body = await bodyOf(c);
+		const events = await ByokAgentService.openStream(caller, c.req.param("id"), body);
+		const encoder = new TextEncoder();
+		const stream = new ReadableStream<Uint8Array>({
+			async start(controller) {
+				try {
+					for await (const event of events) {
+						controller.enqueue(encoder.encode(encodeSse(event)));
+					}
+				} catch {
+					controller.enqueue(encoder.encode(encodeSse({ event: "error", code: "stream_failed" })));
+				} finally {
+					controller.close();
+				}
+			},
+		});
+		return c.body(stream, 200, {
+			"content-type": "text/event-stream; charset=utf-8",
+			"cache-control": "no-cache, no-transform",
+			"x-accel-buffering": "no",
+		});
+	};
+}
+
+function encodeSse(event: ByokStreamEvent): string {
+	let data: Record<string, unknown>;
+	if (event.event === "token") data = { text: event.text };
+	else if (event.event === "done") data = { message: event.message };
+	else if (event.event === "error") data = { code: event.code };
+	else data = { code: event.event };
+	return `event: ${event.event}\ndata: ${JSON.stringify(data)}\n\n`;
 }
