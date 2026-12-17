@@ -9,6 +9,7 @@ import { AuthorizationService } from "@/services/authorization.service";
 import { ServiceTokenService } from "@/services/service_token.service";
 import { smartEncrypt, kmsDecrypt } from "@/helpers/key-store";
 import { resolveProjectEnvScope } from "@/helpers/project-env-scope";
+import { assertMemberVaultScope } from "@/services/vault-scope.service";
 import { secretOperations } from "@/libs/telemetry/metrics";
 
 
@@ -539,6 +540,7 @@ export class SecretController {
 			return c.json({ error: "org_id is required." }, 400);
 		}
 		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
+		await assertMemberVaultScope(user_id, org_id, app_id);
 
 		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
 		if (!canView) {
@@ -584,6 +586,7 @@ export class SecretController {
 			return c.json({ error: "key and org_id are required." }, 400);
 		}
 		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
+		await assertMemberVaultScope(user_id, org_id, app_id);
 
 		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
 		if (!canView) {
@@ -1481,6 +1484,7 @@ export class SecretController {
 			return c.json({ error: "org_id and keys are required." }, 400);
 		}
 		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
+		await assertMemberVaultScope(user_id, org_id, app_id);
 
 		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
 		if (!canView) {
