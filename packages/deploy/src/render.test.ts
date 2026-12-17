@@ -34,6 +34,7 @@ import {
 	minikmsRateLimitEnvironment,
 	POSTGRES_IMAGE,
 	REDIS_IMAGE,
+	RUSTFS_IMAGE,
 	ROLLING_UPDATE_MONITOR,
 	flagsmithAdminUrl,
 	coalesceFlagsmithDbPassword,
@@ -66,7 +67,7 @@ const config: DeployConfig = {
 	},
 	images: {
 		api: "ghcr.io/envsync-cloud/envsync-api:0.8.7",
-		atrium: "ghcr.io/bravo68web/atrium:0.2.0-rc.22",
+		atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.25",
 		web: "ghcr.io/envsync-cloud/envsync-web-static:0.8.7",
 		landing: "ghcr.io/envsync-cloud/envsync-landing-static:0.8.7",
 		clickstack: "ghcr.io/envsync-cloud/clickstack:0.8.7",
@@ -410,7 +411,7 @@ describe("renderStack", () => {
 		expect(atriumYaml).toContain("dcr_redirect_allowlist: []");
 		expect(atriumYaml).toContain("dcr_rate_limit_max: 10");
 		expect(atriumYaml).toContain("dcr_rate_limit_window_ms: 60000");
-		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.17");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");
 		expect(stackFull).toContain("MINIKMS_ROOT_CA_CERT_FILE=/run/secrets/minikms-root-ca-cert");
@@ -441,7 +442,7 @@ describe("renderStack", () => {
 		expect(stackFull).not.toContain("/opt/envsync/releases/landing/current:/srv/landing:ro");
 		expect(stackFull).toContain("/opt/envsync/deploy/atrium-config.yaml");
 		expect(stackFull).toContain("name: envsync_atrium_config_0_8_7");
-		expect(stackFull).toContain("ghcr.io/bravo68web/atrium:0.2.0-rc.22");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/atrium:0.2.0-rc.25");
 		expect(stackFull).not.toContain("keycloak");
 		expect(stackFull).not.toContain("--override true");
 		expect(stackFull).toContain("https://s3.enterprise.example.com/envsync-bucket");
@@ -984,7 +985,7 @@ function fullStack() {
 describe("fixture:minikms-ha-ac1", () => {
 	test("full stack gives miniKMS two replicas, start-first rollback, and a TCP healthcheck", () => {
 		const minikms = fullStack().services.minikms;
-		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
+		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.17");
 		expect(minikms.deploy.replicas).toBe(MINIKMS_REPLICAS);
 		expect(minikms.deploy.replicas).toBe(2);
 		expect(minikms.deploy.endpoint_mode).toBeUndefined();
@@ -1076,7 +1077,7 @@ describe("fixture:db-pin-ac3", () => {
 		expect(services.redis.image).toBe(REDIS_IMAGE);
 		expect(services.redis.image).toBe("redis:7.4.12");
 		expect(services.redis.deploy).toBeUndefined();
-		expect(services.rustfs.image).toBe("rustfs/rustfs:latest");
+		expect(services.rustfs.image).toBe(RUSTFS_IMAGE);
 		expect(services.openfga.image).toBe("openfga/openfga:v1.12.0");
 		expect(services.envsync_api_blue.deploy.update_config).toBeUndefined();
 		expect(services.envsync_api_blue.deploy.rollback_config).toBeUndefined();

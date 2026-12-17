@@ -346,8 +346,8 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 	return publicHttpsOriginVariants(config, host).map(origin => `${origin}${urlPath}`);
 }
 
-export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.22";
-export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.16";
+export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.25";
+export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.17";
 
 /** Pinned Postgres patch tag. Shared by every Postgres service and CLI helper. */
 export const POSTGRES_IMAGE = "postgres:17.12";
@@ -364,6 +364,15 @@ export const REDIS_IMAGE_DIGEST = "sha256:2e3eb11462c4e3759e6972678dd051d150ff54
  * It gets its own Postgres database and its admin stays internal by default.
  */
 export const FLAGSMITH_IMAGE = "flagsmith/flagsmith:2.299.0";
+
+/** Private registry that stores the pinned third-party images. */
+export const IMAGE_REGISTRY = "registry.envsync.cloud";
+/** RustFS 1.0.7 is the tag `latest` pointed at on 2026-12-17. */
+export const RUSTFS_IMAGE = `${IMAGE_REGISTRY}/rustfs/rustfs:1.0.7`;
+/** Mailpit v1.35.1 is the tag `latest` pointed at on 2026-12-17. */
+export const MAILPIT_IMAGE = `${IMAGE_REGISTRY}/axllent/mailpit:v1.35.1`;
+/** ClickStack 2.49.0 is the tag `latest` pointed at on 2026-12-17. */
+export const CLICKSTACK_IMAGE = `${IMAGE_REGISTRY}/clickhouse/clickstack-all-in-one:2.49.0`;
 export const FLAGSMITH_PORT = 8000;
 /** Flagsmith console/admin path. Not routed publicly unless expose_admin is on. */
 export const FLAGSMITH_ADMIN_PATH = "/admin/";
@@ -1614,7 +1623,7 @@ ${swarmRedisHealthcheck()}
     networks: [envsync]
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: ${RUSTFS_IMAGE}
 ${swarmLogging}
     environment:
 ${renderEnvList({

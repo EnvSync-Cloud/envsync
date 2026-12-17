@@ -140,10 +140,10 @@ function writeConfig() {
 		},
 		images: {
 			api: localApiImage,
-			atrium: "ghcr.io/bravo68web/atrium:0.2.0-rc.22",
+			atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.25",
 			web: localWebImage,
 			landing: localLandingImage,
-			clickstack: "clickhouse/clickstack-all-in-one:latest",
+			clickstack: "registry.envsync.cloud/clickhouse/clickstack-all-in-one:2.49.0",
 			traefik: "traefik:v3.6.6",
 			otel_agent: "otel/opentelemetry-collector-contrib:0.111.0",
 		},
