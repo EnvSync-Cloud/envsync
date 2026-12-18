@@ -19,12 +19,25 @@ test("enterprise agent vault migrations sort after executed core names", () => {
 	expect(enterprise).toContain("051_dynamic_secret_egress");
 	expect(enterprise).not.toContain("035_agent_vault");
 	expect(enterprise).not.toContain("036_dynamic_secret_egress");
-	expect(core.at(-1)).toBe("049_access_tree_oauth_pending_unique");
+	// 049 is the last core migration that had already executed. Later core
+	// files (050_byok_agent and anything after it) are allowed, including
+	// ones that sort between these enterprise names.
+	const executedCoreHead = "049_access_tree_oauth_pending_unique";
+	expect(core).toContain(executedCoreHead);
+	expect(core).toContain("035_session_devices");
+	expect(core).toContain("036_minikms_org_sessions");
 
 	const ordered = [...core, ...enterprise].sort((left, right) => left.localeCompare(right));
+	const executedCore = core.filter(name => name.localeCompare(executedCoreHead) <= 0);
+	for (const name of executedCore) {
+		expect(ordered.indexOf("050_agent_vault")).toBeGreaterThan(ordered.indexOf(name));
+		expect(ordered.indexOf("051_dynamic_secret_egress")).toBeGreaterThan(ordered.indexOf(name));
+	}
 	expect(ordered.indexOf("050_agent_vault")).toBeGreaterThan(ordered.indexOf("035_session_devices"));
-	expect(ordered.indexOf("050_agent_vault")).toBeGreaterThan(ordered.indexOf("049_access_tree_oauth_pending_unique"));
+	expect(ordered.indexOf("050_agent_vault")).toBeGreaterThan(ordered.indexOf(executedCoreHead));
+	expect(ordered.indexOf("051_dynamic_secret_egress")).toBeGreaterThan(ordered.indexOf("035_session_devices"));
+	expect(ordered.indexOf("051_dynamic_secret_egress")).toBeGreaterThan(ordered.indexOf(executedCoreHead));
 	expect(ordered.indexOf("051_dynamic_secret_egress")).toBeGreaterThan(ordered.indexOf("036_minikms_org_sessions"));
-	expect(ordered.indexOf("051_dynamic_secret_egress")).toBe(ordered.indexOf("050_agent_vault") + 1);
+	expect(ordered.indexOf("051_dynamic_secret_egress")).toBeGreaterThan(ordered.indexOf("050_agent_vault"));
 	expect(new Set(ordered).size).toBe(ordered.length);
 });
