@@ -9,7 +9,13 @@ import {
 	type KmsCredentialEditInput,
 } from "../services/cmk-credential.service";
 import { CmkService, type KmsSource } from "../services/cmk.service";
-import { KmsEditConflictError, KmsEditService, type KmsConfigEditInput } from "../services/kms-edit.service";
+import {
+	KmsEditConflictError,
+	KmsEditHistoryService,
+	KmsEditService,
+	KmsHistoryConflictError,
+	type KmsConfigEditInput,
+} from "../services/kms-edit.service";
 
 export class KmsController {
 	public static readonly getConfig = async (c: Context) => {
@@ -149,6 +155,50 @@ export class KmsController {
 			});
 		} catch (error) {
 			if (error instanceof KmsCredentialEditConflictError) {
+				return c.json(
+					{
+						error: error.message,
+						code: error.code,
+						current: error.current,
+					},
+					409,
+				);
+			}
+			throw error;
+		}
+	};
+
+	public static readonly listEdits = async (c: Context) => {
+		await assertEntitled("kms");
+		const orgId = c.get("org_id");
+		const query = c.req.valid("query" as never) as { resource: string; id: string };
+		const edits = await KmsEditHistoryService.list(orgId, query.resource, query.id);
+		return c.json({ edits });
+	};
+
+	public static readonly rollbackEdit = async (c: Context) => {
+		await assertEntitled("kms");
+		const orgId = c.get("org_id");
+		const userId = c.get("user_id");
+		const editId = c.req.param("id");
+		const body = c.req.valid("json" as never) as { revision: number };
+		try {
+			const result = await KmsEditHistoryService.rollback(orgId, userId, editId, body.revision);
+			await AuditLogService.notifyAuditSystem({
+				action: "kms_edit_rolled_back",
+				org_id: orgId,
+				user_id: userId,
+				message: "KMS edit rolled back",
+				details: {
+					resource: result.resource,
+					resource_id: result.id,
+					revision: result.revision,
+					rollback: true,
+				},
+			});
+			return c.json(result);
+		} catch (error) {
+			if (error instanceof KmsHistoryConflictError) {
 				return c.json(
 					{
 						error: error.message,

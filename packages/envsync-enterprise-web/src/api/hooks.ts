@@ -656,6 +656,79 @@ async function postKmsJson<T>(url: string, body: unknown): Promise<T> {
   }
 }
 
+async function getKmsJson<T>(url: string): Promise<T> {
+  try {
+    return await getEnterpriseCmk().httpRequest.request({
+      method: "GET",
+      url,
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
+export type KmsHistoryResource = "config" | "key" | "secret";
+
+export type KmsHistoryFieldChange = {
+  field?: string;
+  before?: string | null;
+  after?: string | null;
+  rollback?: boolean;
+};
+
+export type KmsHistoryEntry = {
+  id: string;
+  revision: number;
+  actor: string | null;
+  time: string;
+  field_changes: KmsHistoryFieldChange[];
+  restores_value: boolean;
+};
+
+export type KmsEditHistoryResponse = {
+  edits: KmsHistoryEntry[];
+};
+
+export type KmsRollbackResult = {
+  resource: KmsHistoryResource;
+  id: string;
+  revision: number;
+  field_changes: KmsHistoryFieldChange[];
+  key?: string;
+  description?: string | null;
+  source?: KmsConfigEditBody["source"];
+  status?: string;
+  key_ref?: string | null;
+  region?: string | null;
+  credential_secret_id?: string | null;
+};
+
+export function useKmsEditHistory(resource: KmsHistoryResource, id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["enterprise", "kms", "edits", resource, id],
+    queryFn: () =>
+      getKmsJson<KmsEditHistoryResponse>(
+        `/api/v1/manage/kms/edits?resource=${encodeURIComponent(resource)}&id=${encodeURIComponent(id)}`,
+      ),
+    enabled: isEnterpriseUiEnabled() && enabled && Boolean(id),
+  });
+}
+
+export function useRollbackKmsEdit() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { id: string; revision: number }) => {
+      return postKmsJson<KmsRollbackResult>(`/api/v1/manage/kms/edits/${encodeURIComponent(payload.id)}/rollback`, {
+        revision: payload.revision,
+      });
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "kms"] });
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "org-secrets"] });
+    },
+  });
+}
+
 export async function getOrgKmsJob(id: string) {
   try {
     return await getEnterpriseCmk().getOrgKmsJob(id);

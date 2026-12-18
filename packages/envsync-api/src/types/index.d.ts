@@ -240,7 +240,8 @@ type KmsAuditActions =
 	| "kms_dek_rewrap_enqueued"
 	| "kms_detach_enqueued"
 	| "kms_break_glass_detach"
-	| "kms_config_edited";
+	| "kms_config_edited"
+	| "kms_edit_rolled_back";
 
 type AuditActions =
 	| AppAuditActions

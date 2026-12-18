@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 export type CredentialEditPhase = "loading" | "empty" | "error" | "forbidden" | "editor";
 
 export type CredentialDraft = {
@@ -46,6 +48,7 @@ export type CredentialEditProps = {
   conflict?: { message?: string } | null;
   onPreview?: () => void;
   onCommit?: () => void;
+  history?: ReactNode;
 };
 
 const EMPTY_DRAFT: CredentialDraft = {
@@ -67,6 +70,7 @@ export function CredentialEdit({
   conflict = null,
   onPreview,
   onCommit,
+  history = null,
 }: CredentialEditProps) {
   if (phase === "loading") {
     return (
@@ -231,6 +235,7 @@ export function CredentialEdit({
           Commit changes
         </button>
       </div>
+      {history}
     </section>
   );
 }

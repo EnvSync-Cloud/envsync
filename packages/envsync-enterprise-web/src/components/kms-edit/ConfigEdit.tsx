@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 import { KMS_SOURCE_OPTIONS } from "../../lib/kms-ui";
 
 export type ConfigEditPhase = "loading" | "implicit-managed" | "error" | "forbidden" | "editor";
@@ -53,6 +55,7 @@ export type ConfigEditProps = {
   onPreview?: () => void;
   onCommit?: () => void;
   onAddCredential?: () => void;
+  history?: ReactNode;
 };
 
 const EMPTY_DRAFT: ConfigEditDraft = {
@@ -79,6 +82,7 @@ export function ConfigEdit({
   onPreview,
   onCommit,
   onAddCredential,
+  history = null,
 }: ConfigEditProps) {
   const sources = hosted
     ? KMS_SOURCE_OPTIONS
@@ -137,6 +141,7 @@ export function ConfigEdit({
             Edit configuration
           </button>
         )}
+        {history}
       </section>
     );
   }
@@ -289,6 +294,7 @@ export function ConfigEdit({
           Commit changes
         </button>
       </div>
+      {history}
     </section>
   );
 }

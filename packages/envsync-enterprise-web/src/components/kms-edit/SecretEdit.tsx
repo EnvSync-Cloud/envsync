@@ -1,3 +1,5 @@
+import type { ReactNode } from "react";
+
 export type SecretEditPhase = "loading" | "empty" | "error" | "forbidden" | "editor";
 
 export type SecretDraft = {
@@ -53,6 +55,7 @@ export type SecretEditProps = {
   previewLabel?: string;
   commitLabel?: string;
   valuePlaceholder?: string;
+  history?: ReactNode;
 };
 
 const EMPTY_DRAFT: SecretDraft = {
@@ -77,6 +80,7 @@ export function SecretEdit({
   previewLabel = "Preview changes",
   commitLabel = "Commit changes",
   valuePlaceholder = "Leave blank to keep the current value",
+  history = null,
 }: SecretEditProps) {
   if (phase === "loading") {
     return (
@@ -241,6 +245,7 @@ export function SecretEdit({
           {commitLabel}
         </button>
       </div>
+      {history}
     </section>
   );
 }
