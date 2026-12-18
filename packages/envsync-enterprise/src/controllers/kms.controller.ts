@@ -1,7 +1,8 @@
 import type { Context } from "hono";
 
 import { assertEntitled } from "envsync-api/ports/helpers";
-import { AuditLogService, OrgService } from "envsync-api/ports/services";
+import infoLogs, { LogTypes } from "envsync-api/ports/logger";
+import { AuditLogService, EntitlementService, OrgService } from "envsync-api/ports/services";
 
 import {
 	CmkCredentialService,
@@ -9,7 +10,13 @@ import {
 	type KmsCredentialEditInput,
 } from "../services/cmk-credential.service";
 import { CmkService, type KmsSource } from "../services/cmk.service";
-import { KmsEditConflictError, KmsEditService, type KmsConfigEditInput } from "../services/kms-edit.service";
+import {
+	KmsEditConflictError,
+	KmsEditHistoryService,
+	KmsEditService,
+	KmsHistoryConflictError,
+	type KmsConfigEditInput,
+} from "../services/kms-edit.service";
 
 export class KmsController {
 	public static readonly getConfig = async (c: Context) => {
@@ -149,6 +156,68 @@ export class KmsController {
 			});
 		} catch (error) {
 			if (error instanceof KmsCredentialEditConflictError) {
+				return c.json(
+					{
+						error: error.message,
+						code: error.code,
+						current: error.current,
+					},
+					409,
+				);
+			}
+			throw error;
+		}
+	};
+
+	public static readonly listEdits = async (c: Context) => {
+		await assertEntitled("kms");
+		const orgId = c.get("org_id");
+		const query = c.req.valid("query" as never) as { resource: string; id: string };
+		if (query.resource === "secret" || query.resource === "org_secret") {
+			await EntitlementService.assertOrgFeature(orgId, "integrations");
+		}
+		const edits = await KmsEditHistoryService.list(orgId, query.resource, query.id);
+		return c.json({ edits });
+	};
+
+	public static readonly rollbackEdit = async (c: Context) => {
+		await assertEntitled("kms");
+		const orgId = c.get("org_id");
+		const userId = c.get("user_id");
+		const editId = c.req.param("id");
+		const body = c.req.valid("json" as never) as { revision: number };
+		try {
+			const resourceType = await KmsEditHistoryService.peekResourceType(orgId, editId);
+			if (resourceType === "org_secret") {
+				await EntitlementService.assertOrgFeature(orgId, "integrations");
+			}
+			const result = await KmsEditHistoryService.rollback(orgId, userId, editId, body.revision);
+			try {
+				await AuditLogService.notifyAuditSystem({
+					action: "kms_edit_rolled_back",
+					org_id: orgId,
+					user_id: userId,
+					message: "KMS edit rolled back",
+					details: {
+						resource: result.resource,
+						resource_id: result.id,
+						revision: result.revision,
+						rollback: true,
+					},
+				});
+			} catch (error) {
+				const code = error && typeof error === "object" && "code" in error && typeof error.code === "string"
+					? error.code
+					: "AUDIT_FAILED";
+				infoLogs(
+					`kms_edit_rolled_back audit_failed org=${orgId} resource=${result.id} code=${code}`,
+					LogTypes.ERROR,
+					"KmsController",
+				);
+			}
+			return c.json(result);
+		} catch (error) {
+			if (error instanceof KmsHistoryConflictError) {
 				return c.json(
 					{
 						error: error.message,

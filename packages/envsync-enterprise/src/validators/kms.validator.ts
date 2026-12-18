@@ -205,3 +205,99 @@ export const orgKmsBreakGlassParamSchema = z
 		orgId: z.string().min(1).openapi({ example: "org_123" }),
 	})
 	.openapi({ ref: "OrgKmsBreakGlassParam" });
+
+export const listKmsEditsQuerySchema = z
+	.object({
+		resource: z
+			.enum(["config", "key", "secret", "org_kms_config", "kms_credential", "org_secret"])
+			.openapi({ example: "config" }),
+		id: z.string().min(1).openapi({ example: "org_123" }),
+	})
+	.openapi({ ref: "ListKmsEditsQuery" });
+
+export const kmsHistoryFieldChangeSchema = z
+	.object({
+		field: z.string().optional().openapi({ example: "source" }),
+		before: z.string().nullable().optional().openapi({ example: "managed" }),
+		after: z.string().nullable().optional().openapi({ example: "aws-kms" }),
+		rollback: z.literal(true).optional(),
+	})
+	.openapi({ ref: "KmsHistoryFieldChange" });
+
+export const kmsHistoryEntrySchema = z
+	.object({
+		id: z.string().openapi({ example: "550e8400-e29b-41d4-a716-446655440000" }),
+		revision: z.number().int().openapi({ example: 2 }),
+		actor: z.string().nullable().openapi({ example: "user_123" }),
+		time: z.string().openapi({ example: "2026-12-15T00:00:00.000Z" }),
+		field_changes: z.array(kmsHistoryFieldChangeSchema),
+		restores_value: z.boolean().openapi({ example: false }),
+	})
+	.openapi({ ref: "KmsHistoryEntry" });
+
+export const listKmsEditsResponseSchema = z
+	.object({
+		edits: z.array(kmsHistoryEntrySchema),
+	})
+	.openapi({ ref: "ListKmsEditsResponse" });
+
+export const rollbackKmsEditParamSchema = z
+	.object({
+		id: z.string().uuid().openapi({ example: "550e8400-e29b-41d4-a716-446655440000" }),
+	})
+	.openapi({ ref: "RollbackKmsEditParam" });
+
+export const rollbackKmsEditRequestSchema = z
+	.object({
+		revision: z.number().int().nonnegative().openapi({ example: 2 }),
+	})
+	.openapi({ ref: "RollbackKmsEditRequest" });
+
+export const rollbackKmsEditResponseSchema = z
+	.object({
+		resource: z.enum(["config", "key", "secret"]).openapi({ example: "key" }),
+		id: z.string().openapi({ example: "550e8400-e29b-41d4-a716-446655440000" }),
+		revision: z.number().int().openapi({ example: 3 }),
+		field_changes: z.array(kmsHistoryFieldChangeSchema),
+		key: z.string().optional().openapi({ example: "aws-kms-prod" }),
+		description: z.string().nullable().optional(),
+		source: kmsSourceEnum.optional(),
+		status: kmsStatusEnum.optional(),
+		key_ref: z.string().nullable().optional(),
+		region: z.string().nullable().optional(),
+		credential_secret_id: z.string().nullable().optional(),
+	})
+	.openapi({ ref: "RollbackKmsEditResponse" });
+
+const kmsHistoryConflictCurrentSchema = z
+	.object({
+		revision: z.number().int().openapi({ example: 2 }),
+		id: z.string().optional(),
+		org_id: z.string().optional(),
+		key: z.string().optional(),
+		description: z.string().nullable().optional(),
+		source: kmsSourceEnum.optional(),
+		status: kmsStatusEnum.optional(),
+		key_ref: z.string().nullable().optional(),
+		region: z.string().nullable().optional(),
+		credential_secret_id: z.string().nullable().optional(),
+	})
+	.openapi({ ref: "KmsHistoryConflictCurrent" });
+
+export const kmsHistoryConflictResponseSchema = z
+	.union([
+		z.object({
+			error: z.string().openapi({ example: "KMS credential changed since it was loaded." }),
+			code: z.literal("KMS_EDIT_CONFLICT").openapi({ example: "KMS_EDIT_CONFLICT" }),
+			current: kmsHistoryConflictCurrentSchema,
+		}),
+		z.object({
+			error: z.string().openapi({ example: "A KMS rewrap job is already in progress for this organization." }),
+			code: z.literal("KMS_JOB_IN_PROGRESS").openapi({ example: "KMS_JOB_IN_PROGRESS" }),
+		}),
+		z.object({
+			error: z.string().openapi({ example: "Another organization secret already uses this name." }),
+			code: z.literal("ORG_SECRET_KEY_CONFLICT").openapi({ example: "ORG_SECRET_KEY_CONFLICT" }),
+		}),
+	])
+	.openapi({ ref: "KmsHistoryConflictResponse" });

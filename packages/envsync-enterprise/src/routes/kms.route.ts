@@ -16,6 +16,9 @@ import {
 	createOrgKmsCredentialRequestSchema,
 	kmsCredentialEditConflictResponseSchema,
 	kmsEditConflictResponseSchema,
+	kmsHistoryConflictResponseSchema,
+	listKmsEditsQuerySchema,
+	listKmsEditsResponseSchema,
 	orgKmsAppsResponseSchema,
 	orgKmsBreakGlassParamSchema,
 	orgKmsConfigResponseSchema,
@@ -27,6 +30,9 @@ import {
 	previewOrgKmsConfigResponseSchema,
 	previewOrgKmsCredentialRequestSchema,
 	previewOrgKmsCredentialResponseSchema,
+	rollbackKmsEditParamSchema,
+	rollbackKmsEditRequestSchema,
+	rollbackKmsEditResponseSchema,
 	updateOrgKmsConfigRequestSchema,
 } from "../validators/kms.validator";
 import { registerCmkTenantWrappingProvider } from "../services/cmk.service";
@@ -294,6 +300,82 @@ manage.post(
 	zValidator("param", orgKmsCredentialParamSchema),
 	zValidator("json", commitOrgKmsCredentialRequestSchema),
 	KmsController.commitCredential,
+);
+
+manage.get(
+	"/edits",
+	describeRoute({
+		operationId: "listOrgKmsEdits",
+		summary: "List KMS edit history",
+		description:
+			"Returns at most 100 revisions, newest first: revision, actor, time, and field_changes for a config, key, or secret. The select list omits sealed_envelope and the stored wrapping snapshot. restores_value is true when a previous envelope is stored. The response never includes sealed_envelope, wrapped_kek, or secret bytes.",
+		tags: ["Enterprise CMK"],
+		responses: {
+			200: {
+				description: "Edit history. An empty edits array means the resource has no stored revisions.",
+				content: { "application/json": { schema: resolver(listKmsEditsResponseSchema) } },
+			},
+			400: {
+				description: "Unknown resource",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Resource not found in this organization",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("query", listKmsEditsQuerySchema),
+	KmsController.listEdits,
+);
+
+manage.post(
+	"/edits/:id/rollback",
+	describeRoute({
+		operationId: "rollbackOrgKmsEdit",
+		summary: "Roll back a KMS edit",
+		description:
+			"Requires the current resource revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the live row unchanged. A config rollback also refuses when the live source, status, wrapped KEK, or an active rewrap or attach job differs from the wrapping state stored with that revision. Wrapping drift is 409 KMS_EDIT_CONFLICT. An active job is 409 KMS_JOB_IN_PROGRESS. Neither writes. Success writes the stored non-secret fields back. Restoring managed clears wrapped_kek. A value change writes the stored sealed envelope back only when that envelope is sealed, then appends a revision whose field_changes include rollback: true. The response never includes sealed_envelope, wrapped_kek, or secret bytes.",
+		tags: ["Enterprise CMK"],
+		responses: {
+			200: {
+				description: "Resource restored. field_changes include rollback: true and no secret bytes.",
+				content: { "application/json": { schema: resolver(rollbackKmsEditResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Edit or resource not found",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			409: {
+				description:
+					"KMS_EDIT_CONFLICT: revision or wrapping drift. current is the non-secret view and the live row is unchanged. KMS_JOB_IN_PROGRESS: a rewrap or attach job is active. That response has no current and writes nothing.",
+				content: { "application/json": { schema: resolver(kmsHistoryConflictResponseSchema) } },
+			},
+			422: {
+				description: "Stored history cannot be restored",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", rollbackKmsEditParamSchema),
+	zValidator("json", rollbackKmsEditRequestSchema),
+	KmsController.rollbackEdit,
 );
 
 manage.post(

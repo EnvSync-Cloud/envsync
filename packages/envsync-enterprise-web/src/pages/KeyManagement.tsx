@@ -21,10 +21,13 @@ import {
   type KmsConfigPreview,
   type KmsCredentialEditBody,
   type KmsCredentialPreview,
+  type KmsRollbackResult,
 } from "../api/hooks";
 import { EnterpriseApiError, isEnterpriseUiEnabled } from "../api/client";
 import { ConfigEdit, type ConfigEditPhase } from "../components/kms-edit/ConfigEdit";
 import { CredentialEdit, type CredentialDraft, type CredentialEditPhase } from "../components/kms-edit/CredentialEdit";
+import { KmsHistoryControl } from "../components/kms-edit/KmsHistoryControl";
+import { editorConflictPatch } from "../components/kms-edit/history-restore";
 import { appDetailPath } from "@shell/lib/app-routes";
 import { CreateKmsCredentialModal } from "../components/CreateKmsCredentialModal";
 import {
@@ -307,9 +310,12 @@ export default function KeyManagement() {
     } catch (err) {
       if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
         const current = (err.body as { current?: { revision?: number } } | null)?.current;
-        if (typeof current?.revision === "number") {
-          setCredentialRevisions(prev => ({ ...prev, [id]: current.revision as number }));
+        const patch = editorConflictPatch(current);
+        if (patch.revision !== null) {
+          setCredentialRevisions(prev => ({ ...prev, [id]: patch.revision as number }));
         }
+        setCredentialPreviews(prev => ({ ...prev, [id]: null }));
+        setCredentialPreviewKeys(prev => ({ ...prev, [id]: "" }));
         setCredentialConflicts(prev => ({
           ...prev,
           [id]: err.message || "KMS credential changed since it was loaded.",
@@ -347,7 +353,10 @@ export default function KeyManagement() {
     } catch (err) {
       if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
         const current = (err.body as { current?: { revision?: number } } | null)?.current;
-        if (typeof current?.revision === "number") setRevisionOverride(current.revision);
+        const patch = editorConflictPatch(current);
+        if (patch.revision !== null) setRevisionOverride(patch.revision);
+        setPreview(null);
+        setPreviewKey(null);
         setConflict(err.message);
         return;
       }
@@ -488,6 +497,41 @@ export default function KeyManagement() {
           void onCommit();
         }}
         onAddCredential={() => setCreateOpen(true)}
+        history={
+          config && !forbidden ? (
+            <KmsHistoryControl
+              resource="config"
+              resourceId={config.org_id}
+              revision={revision}
+              onRestored={(result: KmsRollbackResult) => {
+                setRevisionOverride(result.revision);
+                setPreview(null);
+                setPreviewKey(null);
+                setConflict(null);
+                if (
+                  result.source === "managed" ||
+                  result.source === "aws-kms" ||
+                  result.source === "gcp-kms" ||
+                  result.source === "azure-kv"
+                ) {
+                  setForm({
+                    source: result.source,
+                    keyRef: result.key_ref ?? "",
+                    region: result.region ?? "",
+                    credentialId: result.credential_secret_id ?? "",
+                  });
+                }
+              }}
+              onConflict={current => {
+                const patch = editorConflictPatch(current);
+                if (patch.revision !== null) setRevisionOverride(patch.revision);
+                setPreview(null);
+                setPreviewKey(null);
+                setConflict("Organization KMS config changed since it was loaded.");
+              }}
+            />
+          ) : null
+        }
       />
 
       {credentialPhase === "editor" ? (
@@ -527,6 +571,39 @@ export default function KeyManagement() {
                 onCommit={() => {
                   void onCommitCredential(credential.id, payload, revision);
                 }}
+                history={
+                  <KmsHistoryControl
+                    resource="key"
+                    resourceId={credential.id}
+                    revision={revision}
+                    onRestored={result => {
+                      setCredentialRevisions(prev => ({ ...prev, [credential.id]: result.revision }));
+                      setCredentialDrafts(prev => ({
+                        ...prev,
+                        [credential.id]: {
+                          name: result.key ?? draft.name,
+                          description: result.description ?? "",
+                          value: "",
+                        },
+                      }));
+                      setCredentialPreviews(prev => ({ ...prev, [credential.id]: null }));
+                      setCredentialPreviewKeys(prev => ({ ...prev, [credential.id]: "" }));
+                      setCredentialConflicts(prev => ({ ...prev, [credential.id]: null }));
+                    }}
+                    onConflict={current => {
+                      const patch = editorConflictPatch(current);
+                      if (patch.revision !== null) {
+                        setCredentialRevisions(prev => ({ ...prev, [credential.id]: patch.revision as number }));
+                      }
+                      setCredentialPreviews(prev => ({ ...prev, [credential.id]: null }));
+                      setCredentialPreviewKeys(prev => ({ ...prev, [credential.id]: "" }));
+                      setCredentialConflicts(prev => ({
+                        ...prev,
+                        [credential.id]: "KMS credential changed since it was loaded.",
+                      }));
+                    }}
+                  />
+                }
               />
             );
           })}

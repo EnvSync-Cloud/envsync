@@ -1,9 +1,11 @@
-import { createHash } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { sql } from "kysely";
 
 import { CmkRewrapWorker } from "envsync-enterprise/services/cmk-rewrap.worker.ts";
 import { CmkService } from "envsync-enterprise/services/cmk.service.ts";
+import { KmsEditHistoryService, setBeforeOrgSecretNameCheck } from "envsync-enterprise/services/kms-edit.service.ts";
 import { isSealedString, openStringCredential } from "envsync-enterprise/services/credential-envelope.ts";
 import { EnterpriseIntegrationService } from "envsync-enterprise/services/enterprise-integration.service.ts";
 
@@ -127,12 +129,92 @@ beforeEach(async () => {
 });
 
 afterEach(() => {
+	setBeforeOrgSecretNameCheck(null);
 	CmkRewrapWorker.stop();
 	CmkService.clearKekCache();
 	EditionPolicyService.clearTestOverrides();
 });
 
 describe("Org secret edit lane", () => {
+	test("concurrent restores cannot give two secrets the same name", async () => {
+		const alpha = await createSecret("alpha");
+		const beta = await createSecret("beta");
+		const db = await getDB();
+		const now = new Date();
+		const editA = randomUUID();
+		const editB = randomUUID();
+		await db
+			.insertInto("kms_edit_revision")
+			.values([
+				{
+					id: editA,
+					org_id: seed.org.id,
+					resource_type: "org_secret",
+					resource_id: alpha.id,
+					revision: 1,
+					actor_id: seed.masterUser.id,
+					field_changes: sql`${JSON.stringify([{ field: "name", before: "shared-name", after: "alpha" }])}::jsonb`,
+					sealed_envelope: null,
+					created_at: now,
+				},
+				{
+					id: editB,
+					org_id: seed.org.id,
+					resource_type: "org_secret",
+					resource_id: beta.id,
+					revision: 1,
+					actor_id: seed.masterUser.id,
+					field_changes: sql`${JSON.stringify([{ field: "name", before: "shared-name", after: "beta" }])}::jsonb`,
+					sealed_envelope: null,
+					created_at: now,
+				},
+			])
+			.execute();
+
+		let releaseFirst: () => void = () => {};
+		const holdFirst = new Promise<void>(resolve => {
+			releaseFirst = resolve;
+		});
+		let paused = false;
+		setBeforeOrgSecretNameCheck(async () => {
+			if (paused) return;
+			paused = true;
+			await holdFirst;
+		});
+
+		const pending = Promise.allSettled([
+			KmsEditHistoryService.rollback(seed.org.id, seed.masterUser.id, editA, 1),
+			KmsEditHistoryService.rollback(seed.org.id, seed.masterUser.id, editB, 1),
+		]);
+		const started = Date.now();
+		for (;;) {
+			const found = await sql<{ n: number }>`
+				SELECT count(*)::int AS n FROM pg_locks WHERE locktype = 'advisory' AND NOT granted
+			`.execute(db);
+			if (Number(found.rows[0]?.n ?? 0) >= 1) break;
+			if (Date.now() - started > 5000) {
+				releaseFirst();
+				await pending;
+				throw new Error("second restore did not wait on the name lock");
+			}
+			await Bun.sleep(20);
+		}
+		releaseFirst();
+		const settled = await pending;
+		const codes = settled.map(item => (
+			item.status === "fulfilled" ? "ok" : (item.reason as { code?: string }).code
+		));
+		expect(codes.filter(code => code === "ok")).toHaveLength(1);
+		expect(codes.filter(code => code === "ORG_SECRET_KEY_CONFLICT")).toHaveLength(1);
+		const named = await db
+			.selectFrom("org_secret")
+			.select("id")
+			.where("org_id", "=", seed.org.id)
+			.where("key", "=", "shared-name")
+			.execute();
+		expect(named).toHaveLength(1);
+	});
+
 	test("secret preview hides the value", async () => {
 		const created = await createSecret("github-app", "prod");
 		const before = await storedRow(created.id);

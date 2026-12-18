@@ -10,6 +10,7 @@ import type {
 } from "@envsync-cloud/envsync-ts-sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { historyListPath, historyRollbackPath } from "../components/kms-edit/history-restore";
 import { enterpriseErrorMessage, getEnterpriseCmk, getEnterpriseSDK, isEnterpriseUiEnabled, toEnterpriseApiError } from "./client";
 import type {
   EnterpriseProvider,
@@ -654,6 +655,92 @@ async function postKmsJson<T>(url: string, body: unknown): Promise<T> {
   } catch (error) {
     throw toEnterpriseApiError(error);
   }
+}
+
+async function getKmsJson<T>(url: string): Promise<T> {
+  try {
+    return await getEnterpriseCmk().httpRequest.request({
+      method: "GET",
+      url,
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
+async function getEnterpriseJson<T>(url: string): Promise<T> {
+  try {
+    return await getEnterpriseSDK().enterprise.httpRequest.request({
+      method: "GET",
+      url,
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
+export type KmsHistoryResource = "config" | "key" | "secret";
+
+export type KmsHistoryFieldChange = {
+  field?: string;
+  before?: string | null;
+  after?: string | null;
+  rollback?: boolean;
+};
+
+export type KmsHistoryEntry = {
+  id: string;
+  revision: number;
+  actor: string | null;
+  time: string;
+  field_changes: KmsHistoryFieldChange[];
+  restores_value: boolean;
+};
+
+export type KmsEditHistoryResponse = {
+  edits: KmsHistoryEntry[];
+};
+
+export type KmsRollbackResult = {
+  resource: KmsHistoryResource;
+  id: string;
+  revision: number;
+  field_changes: KmsHistoryFieldChange[];
+  key?: string;
+  description?: string | null;
+  source?: KmsConfigEditBody["source"];
+  status?: string;
+  key_ref?: string | null;
+  region?: string | null;
+  credential_secret_id?: string | null;
+};
+
+export function useKmsEditHistory(resource: KmsHistoryResource, id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["enterprise", "kms", "edits", resource, id],
+    queryFn: () => {
+      const url = historyListPath(resource, id);
+      if (resource === "secret") return getEnterpriseJson<KmsEditHistoryResponse>(url);
+      return getKmsJson<KmsEditHistoryResponse>(url);
+    },
+    enabled: isEnterpriseUiEnabled() && enabled && Boolean(id),
+  });
+}
+
+export function useRollbackKmsEdit() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { id: string; revision: number; resource: KmsHistoryResource; resourceId: string }) => {
+      const url = historyRollbackPath(payload.resource, payload.id, payload.resourceId);
+      const body = { revision: payload.revision };
+      if (payload.resource === "secret") return postEnterpriseJson<KmsRollbackResult>(url, body);
+      return postKmsJson<KmsRollbackResult>(url, body);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "kms"] });
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "org-secrets"] });
+    },
+  });
 }
 
 export async function getOrgKmsJob(id: string) {

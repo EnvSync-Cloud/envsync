@@ -23,6 +23,8 @@ import {
 } from "../api/hooks";
 import { CreateOrgSecretModal } from "../components/CreateOrgSecretModal";
 import { CreateProviderConnectionModal } from "../components/CreateProviderConnectionModal";
+import { KmsHistoryControl } from "../components/kms-edit/KmsHistoryControl";
+import { editorConflictPatch } from "../components/kms-edit/history-restore";
 import { SecretEdit, type SecretDraft, type SecretEditPhase } from "../components/kms-edit/SecretEdit";
 import { SyncRunsList } from "../components/SyncRunsList";
 import { PageShell } from "@shell/components/PageShell";
@@ -67,6 +69,7 @@ export default function ProjectIntegrations() {
   const [secretPreviews, setSecretPreviews] = useState<Record<string, OrgSecretPreview | null>>({});
   const [secretPreviewKeys, setSecretPreviewKeys] = useState<Record<string, string>>({});
   const [secretConflicts, setSecretConflicts] = useState<Record<string, string | null>>({});
+  const [secretRevisions, setSecretRevisions] = useState<Record<string, number>>({});
 
   const { data: project } = useQuery({
     queryKey: ["app", appId],
@@ -101,6 +104,9 @@ export default function ProjectIntegrations() {
       setSecretPreviews(prev => ({ ...prev, [id]: result }));
       setSecretPreviewKeys(prev => ({ ...prev, [id]: payloadKey }));
       setSecretConflicts(prev => ({ ...prev, [id]: null }));
+      if (typeof result.revision === "number") {
+        setSecretRevisions(prev => ({ ...prev, [id]: result.revision }));
+      }
     } catch (err) {
       toast.error(publicSecretError(err, payload.value ?? ""));
     }
@@ -120,9 +126,16 @@ export default function ProjectIntegrations() {
       setSecretPreviews(prev => ({ ...prev, [id]: null }));
       setSecretPreviewKeys(prev => ({ ...prev, [id]: "" }));
       setSecretConflicts(prev => ({ ...prev, [id]: null }));
+      if (typeof saved.revision === "number") {
+        setSecretRevisions(prev => ({ ...prev, [id]: saved.revision }));
+      }
       toast.success("Organization secret updated. The value is not shown.");
     } catch (err) {
       if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
+        const current = (err.body as { current?: { revision?: number } } | null)?.current;
+        if (typeof current?.revision === "number") {
+          setSecretRevisions(prev => ({ ...prev, [id]: current.revision as number }));
+        }
         setSecretPreviews(prev => ({ ...prev, [id]: null }));
         setSecretPreviewKeys(prev => ({ ...prev, [id]: "" }));
         setSecretConflicts(prev => ({
@@ -316,7 +329,7 @@ export default function ProjectIntegrations() {
                 const previewFresh = rowPreview !== null
                   && secretPreviewKeys[secret.id] === payloadKey
                   && !rowPreview.validation_code;
-                const revision = rowPreview?.revision ?? listedRevision(secret);
+                const revision = secretRevisions[secret.id] ?? rowPreview?.revision ?? listedRevision(secret);
                 const rowConflict = secretConflicts[secret.id];
                 const open = openSecretId === secret.id;
                 return (
@@ -353,6 +366,39 @@ export default function ProjectIntegrations() {
                             if (!previewFresh || rowPreview === null) return;
                             void onCommitSecret(secret.id, payload, revision);
                           }}
+                          history={
+                            <KmsHistoryControl
+                              resource="secret"
+                              resourceId={secret.id}
+                              revision={revision}
+                              onRestored={result => {
+                                setSecretRevisions(prev => ({ ...prev, [secret.id]: result.revision }));
+                                setSecretDrafts(prev => ({
+                                  ...prev,
+                                  [secret.id]: {
+                                    name: result.key ?? draft.name,
+                                    description: result.description ?? "",
+                                    value: "",
+                                  },
+                                }));
+                                setSecretPreviews(prev => ({ ...prev, [secret.id]: null }));
+                                setSecretPreviewKeys(prev => ({ ...prev, [secret.id]: "" }));
+                                setSecretConflicts(prev => ({ ...prev, [secret.id]: null }));
+                              }}
+                              onConflict={current => {
+                                const patch = editorConflictPatch(current);
+                                if (patch.revision !== null) {
+                                  setSecretRevisions(prev => ({ ...prev, [secret.id]: patch.revision as number }));
+                                }
+                                setSecretPreviews(prev => ({ ...prev, [secret.id]: null }));
+                                setSecretPreviewKeys(prev => ({ ...prev, [secret.id]: "" }));
+                                setSecretConflicts(prev => ({
+                                  ...prev,
+                                  [secret.id]: "Organization secret changed since it was loaded.",
+                                }));
+                              }}
+                            />
+                          }
                         />
                       </div>
                     )}
