@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { sql } from "kysely";
+
 import { pinnedProviderFetch, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
 import { DB } from "@/libs/db";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
@@ -624,6 +626,10 @@ async function insertMessage(input: {
 	const now = new Date();
 	const id = randomUUID();
 	const toolCall = input.toolCall ?? null;
+	// pg encodes a JavaScript array as a Postgres array literal. jsonb rejects
+	// that literal (22P02) and the assistant row is never stored. JSON text
+	// cast to jsonb keeps one card an object and many cards an array.
+	const storedToolCall = toolCall === null ? null : sql`${JSON.stringify(toolCall)}::jsonb`;
 	await db
 		.insertInto("byok_message")
 		.values({
@@ -631,7 +637,7 @@ async function insertMessage(input: {
 			conversation_id: input.conversationId,
 			role: input.role,
 			body: input.body,
-			tool_call: toolCall,
+			tool_call: storedToolCall,
 			status: input.status,
 			created_at: now,
 		})
@@ -836,7 +842,7 @@ async function* streamReply(input: {
 	secret: string;
 	model: string;
 	prices: PriceRow[];
-	/** Configured daily cap. Charged when assistant text was stored without a usage object. */
+	/** Configured daily cap. Charged when a finished turn delivered text or tool cards without a usage object. */
 	dailySpendCap: string | number | null;
 	messages: Array<{ role: ByokMessageRole; content: string }>;
 	conversationId: string;
@@ -883,12 +889,12 @@ async function* streamReply(input: {
 	const recordStreamUsage = async () => {
 		if (usageRecorded) return;
 		usageRecorded = true;
-		const delivered = assembled.length > 0;
+		const delivered = assembled.length > 0 || (settledTools !== null && settledTools.length > 0);
 		const reason = finished ? null : delivered ? "stream_incomplete" : failureReason;
 		// Usage arrives on the last provider chunk. A disconnect, a dropped body,
 		// or a provider that omits usage would otherwise record cost 0 after the
-		// member already received assistant text, and the next spend check would
-		// still pass. Bill the configured cap in that case.
+		// member already received assistant text or tool cards, and the next
+		// spend check would still pass. Bill the configured cap in that case.
 		const estimatedCost = !sawUsage && delivered
 			? costWhenUsageMissing(input.dailySpendCap)
 			: estimateCost(input.prices, input.model, usage.input, usage.output);
@@ -954,7 +960,7 @@ async function* streamReply(input: {
 					finished = true;
 					break;
 				}
-				absorbToolDeltas(pendingTools, piece.tools);
+				absorbToolDeltas(pendingTools, piece.tools, secret);
 				if (piece.usage) {
 					usage = piece.usage;
 					sawUsage = true;
@@ -985,13 +991,13 @@ async function* streamReply(input: {
 				const results: ByokToolCard[] = [];
 				settledTools = results;
 				for (const [index, call] of calls.entries()) {
-					const running = runningToolCard(call.id || `tool-${index}`, call.name);
+					const running = runningToolCard(call.id, call.name, secret, `tool-${index}`);
 					yield { event: "tool", tool: running };
 					const result = await runReadOnlyTool({
 						orgId: input.orgId,
 						userId: input.userId,
 						id: running.id,
-						name: call.name,
+						name: running.name,
 						arguments: call.arguments,
 						secret,
 					});

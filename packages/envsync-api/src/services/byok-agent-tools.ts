@@ -1,5 +1,6 @@
+import { NotFoundError } from "@/libs/errors";
 import { AppService } from "@/services/app.service";
-import { assertMemberVaultScope } from "@/services/vault-scope.service";
+import { assertMemberVaultScope, isVaultScopeDenied } from "@/services/vault-scope.service";
 
 /**
  * Read-only project tools for one agent turn.
@@ -81,6 +82,23 @@ function clip(value: string, max: number): string {
 	return value.length > max ? value.slice(0, max) : value;
 }
 
+/** Remove the gateway key. An empty secret is not a needle. */
+function redact(value: string, secret: string): string {
+	if (secret.length === 0 || value.length === 0 || !value.includes(secret)) return value;
+	return value.split(secret).join("");
+}
+
+/**
+ * Provider tool-call id and name are untrusted and can echo the bearer token.
+ * Scrub before the card is emitted or stored. A field that is only the key
+ * becomes the fallback so the card still has a label.
+ */
+function toolIdentity(id: string, name: string, secret: string, fallbackId = "tool"): { id: string; name: string } {
+	const cleanId = redact(id, secret).trim() || redact(fallbackId, secret).trim() || "tool";
+	const cleanName = redact(name, secret).trim().slice(0, MAX_TOOL_NAME) || "tool";
+	return { id: cleanId, name: cleanName };
+}
+
 export function toolDeltasOf(payload: unknown): ByokToolDelta[] {
 	if (!payload || typeof payload !== "object") return [];
 	const choices = (payload as { choices?: unknown }).choices;
@@ -115,11 +133,13 @@ export function toolDeltasOf(payload: unknown): ByokToolDelta[] {
 export function absorbToolDeltas(
 	pending: Map<number, { id: string; name: string; arguments: string }>,
 	deltas: ByokToolDelta[],
+	secret = "",
 ): void {
 	for (const delta of deltas) {
 		const current = pending.get(delta.index) ?? { id: "", name: "", arguments: "" };
-		if (delta.id) current.id = clip(delta.id, 80);
-		if (delta.name) current.name = clip(delta.name, MAX_TOOL_NAME);
+		// Redact before the length cap. A clipped prefix of the key would otherwise survive.
+		if (delta.id) current.id = clip(redact(delta.id, secret), 80);
+		if (delta.name) current.name = clip(redact(delta.name, secret), MAX_TOOL_NAME);
 		if (delta.arguments && current.arguments.length < MAX_TOOL_ARGS) {
 			current.arguments = clip(current.arguments + delta.arguments, MAX_TOOL_ARGS);
 		}
@@ -127,9 +147,9 @@ export function absorbToolDeltas(
 	}
 }
 
-export function runningToolCard(id: string, name: string): ByokToolCard {
-	const trimmedName = name.trim().slice(0, MAX_TOOL_NAME);
-	return emptyCard(id.trim() || "tool", trimmedName || "tool", "running", null);
+export function runningToolCard(id: string, name: string, secret = "", fallbackId = "tool"): ByokToolCard {
+	const identity = toolIdentity(id, name, secret, fallbackId);
+	return emptyCard(identity.id, identity.name, "running", null);
 }
 
 function environmentNames(rows: Array<{ name?: string | null }>): string[] {
@@ -147,14 +167,29 @@ function projectCard(id: string, name: string, environments: string[]): ByokTool
 	return { id, name, environments };
 }
 
+/**
+ * Environment names are vault metadata. Project id and name already appear on
+ * the org catalog. A member without vault scope still sees those, with no
+ * environment names.
+ */
+async function environmentsForMember(userId: string, orgId: string, appId: string): Promise<string[]> {
+	try {
+		await assertMemberVaultScope(userId, orgId, appId);
+	} catch (error) {
+		if (isVaultScopeDenied(error) || error instanceof NotFoundError) return [];
+		throw error;
+	}
+	const envs = await AppService.getAppEnvTypes({ app_id: appId });
+	return environmentNames(envs);
+}
+
 /** Org catalog. Secret columns on the app row are not copied. */
-async function listProjectCards(orgId: string): Promise<ByokToolProject[]> {
+async function listProjectCards(orgId: string, userId: string): Promise<ByokToolProject[]> {
 	const apps = await AppService.getAllApps(orgId);
 	const cards: ByokToolProject[] = [];
 	for (const app of apps) {
 		if (app.org_id !== orgId) continue;
-		const envs = await AppService.getAppEnvTypes({ app_id: app.id });
-		cards.push(projectCard(app.id, app.name, environmentNames(envs)));
+		cards.push(projectCard(app.id, app.name, await environmentsForMember(userId, orgId, app.id)));
 	}
 	cards.sort((left, right) => left.name.localeCompare(right.name));
 	return cards;
@@ -200,13 +235,15 @@ async function readProjectCard(userId: string, orgId: string, projectId: string)
 }
 
 function scrubCard(card: ByokToolCard, secret: string): ByokToolCard {
-	if (secret.length === 0) return card;
+	const identity = toolIdentity(card.id, card.name, secret);
+	const safe = { ...card, id: identity.id, name: identity.name };
+	if (secret.length === 0) return safe;
 	try {
-		if (!JSON.stringify(card).includes(secret)) return card;
+		if (!JSON.stringify(safe).includes(secret)) return safe;
 	} catch {
-		return emptyCard(card.id, card.name, "error", "tool_error");
+		return emptyCard(identity.id, identity.name, "error", "tool_error");
 	}
-	return emptyCard(card.id, card.name, "error", "tool_error");
+	return emptyCard(identity.id, identity.name, "error", "tool_error");
 }
 
 export async function runReadOnlyTool(input: {
@@ -217,21 +254,21 @@ export async function runReadOnlyTool(input: {
 	arguments: string;
 	secret: string;
 }): Promise<ByokToolCard> {
-	const name = input.name.trim().slice(0, MAX_TOOL_NAME);
-	const id = input.id.trim() || "tool";
+	const identity = toolIdentity(input.id, input.name, input.secret);
+	const { id, name } = identity;
 	if (!ALLOWED_TOOLS.has(name)) {
-		return emptyCard(id, name || "tool", "error", "tool_not_allowed");
+		return scrubCard(emptyCard(id, name, "error", "tool_not_allowed"), input.secret);
 	}
 	try {
 		if (name === "list_projects") {
-			const projects = await listProjectCards(input.orgId);
+			const projects = await listProjectCards(input.orgId, input.userId);
 			return scrubCard({ ...emptyCard(id, name, "complete", null), projects }, input.secret);
 		}
 		const project = await readProjectCard(input.userId, input.orgId, projectIdFromArguments(input.arguments));
-		if (!project) return emptyCard(id, name, "error", "tool_error");
+		if (!project) return scrubCard(emptyCard(id, name, "error", "tool_error"), input.secret);
 		return scrubCard({ ...emptyCard(id, name, "complete", null), project }, input.secret);
 	} catch {
-		return emptyCard(id, name, "error", "tool_error");
+		return scrubCard(emptyCard(id, name, "error", "tool_error"), input.secret);
 	}
 }
 

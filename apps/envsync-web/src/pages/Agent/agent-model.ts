@@ -193,6 +193,14 @@ export function finishStream(
   };
 }
 
+/** A reply failure must not replace a loaded project list with the context-load error. */
+function contextStateForReplyFailure(model: AgentWorkspaceModel): AgentContextState {
+  if (model.contextState && model.contextState !== "error-with-retry") return model.contextState;
+  if (model.pinnedProjectId) return "pinned";
+  if (model.projects.length === 0) return "empty";
+  return "list";
+}
+
 /** Keep every stored turn. Invalid key and rate limit drop an unstored bubble. */
 export function failStream(
   model: AgentWorkspaceModel,
@@ -227,6 +235,7 @@ export function failStream(
     openReply: null,
     openTools: [],
     state: "error-with-retry",
+    contextState: contextStateForReplyFailure(model),
     probeOk: false,
     awaitingChoice: false,
     statusDetail: null,
@@ -257,6 +266,73 @@ export function rejectUnstoredTurn(
 /** A stream callback applies only while its send is still the current operation. */
 export function streamEventApplies(operationId: number, currentOperationId: number): boolean {
   return operationId === currentOperationId;
+}
+
+export type PinWriteResult =
+  | { ok: true; projectId: string | null; error?: undefined }
+  | { ok: false; projectId: string | null; error: unknown };
+
+/**
+ * One pin PATCH at a time for the conversation on screen.
+ * The next click waits until the earlier request finishes, so the last click
+ * is the last write. A load or gateway switch invalidates a result that
+ * belongs to the previous screen.
+ */
+export class ConversationPinQueue {
+  private seq = 0;
+  private chain: Promise<void> = Promise.resolve();
+  private confirmed: string | null = null;
+  private conversationId: string | null = null;
+
+  reset(conversationId: string | null, confirmedProjectId: string | null) {
+    this.seq += 1;
+    this.conversationId = conversationId;
+    this.confirmed = confirmedProjectId;
+  }
+
+  invalidate() {
+    this.seq += 1;
+  }
+
+  noteConversation(conversationId: string) {
+    if (this.conversationId === conversationId) return;
+    this.seq += 1;
+    this.conversationId = conversationId;
+    this.confirmed = null;
+  }
+
+  confirmedProjectId(): string | null {
+    return this.confirmed;
+  }
+
+  /** Resolves when every pin scheduled so far has finished. */
+  settled(): Promise<void> {
+    return this.chain;
+  }
+
+  pin(
+    conversationId: string,
+    projectId: string,
+    send: (conversationId: string, projectId: string) => Promise<string | null>,
+    settle: (result: PinWriteResult) => void,
+  ) {
+    if (this.conversationId !== null && this.conversationId !== conversationId) return;
+    if (this.conversationId === null) this.conversationId = conversationId;
+    const attempt = ++this.seq;
+    this.chain = this.chain.catch(() => undefined).then(async () => {
+      if (attempt !== this.seq || this.conversationId !== conversationId) return;
+      try {
+        const saved = await send(conversationId, projectId);
+        if (this.conversationId !== conversationId) return;
+        this.confirmed = saved;
+        if (attempt !== this.seq) return;
+        settle({ ok: true, projectId: saved });
+      } catch (error) {
+        if (attempt !== this.seq || this.conversationId !== conversationId) return;
+        settle({ ok: false, projectId: this.confirmed, error });
+      }
+    });
+  }
 }
 
 export function applyToolCard(model: AgentWorkspaceModel, card: AgentToolCard): AgentWorkspaceModel {

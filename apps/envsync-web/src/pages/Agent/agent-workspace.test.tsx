@@ -39,6 +39,7 @@ import {
   appendStreamToken,
   applyAgentStreamEvent,
   clearConnectKey,
+  ConversationPinQueue,
   failStream,
   finishStream,
   initialAgentModel,
@@ -334,7 +335,18 @@ describe("agent workspace", () => {
     expect(errored).toContain("How do I rotate this key?");
     expect(errored).toContain("Yes. It stays.");
     expect(errored).toContain("Continue");
+    expect(errored).toContain('data-context-state="list"');
+    expect(errored).toContain("Billing");
+    expect(errored.includes("The project context could not be loaded.")).toBe(false);
     expect(errored.includes(SENTINEL)).toBe(false);
+
+    const emptyFail = renderWorkspace(failStream(
+      { ...initialAgentModel(), state: "empty", probeOk: true, openReply: "Partial" },
+      "error",
+    ));
+    expect(emptyFail).toContain('data-context-state="empty"');
+    expect(emptyFail).toContain("No project yet");
+    expect(emptyFail.includes("The project context could not be loaded.")).toBe(false);
   });
 
   test("a stream event applies only to the operation that started it", () => {
@@ -518,5 +530,100 @@ describe("agent workspace", () => {
     expect(settled.includes('data-status="running"')).toBe(false);
     expect(settled.includes(CARD_SECRET)).toBe(false);
     expect(settled.includes(SENTINEL)).toBe(false);
+  });
+
+  test("pin writes are serialized and stay on their conversation", async () => {
+    const queue = new ConversationPinQueue();
+    queue.reset("c1", "a");
+    const sent: string[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => {
+      release = resolve;
+    });
+    const results: string[] = [];
+    const record = (result: { ok: boolean; projectId: string | null }) => {
+      results.push(`${result.ok ? "ok" : "err"}:${result.projectId ?? ""}`);
+    };
+
+    queue.pin("c1", "x", async () => {
+      sent.push("x");
+      await gate;
+      return "x";
+    }, record);
+    await Promise.resolve();
+    expect(sent).toEqual(["x"]);
+    queue.pin("c1", "y", async () => {
+      sent.push("y");
+      throw Object.assign(new Error("missing"), { status: 404 });
+    }, record);
+    expect(sent).toEqual(["x"]);
+    release();
+    await queue.settled();
+    expect(sent).toEqual(["x", "y"]);
+    expect(results).toEqual(["err:x"]);
+    expect(queue.confirmedProjectId()).toBe("x");
+
+    const failed = new ConversationPinQueue();
+    failed.reset("c1", "a");
+    let releaseFail: () => void = () => {};
+    const failGate = new Promise<void>((resolve) => {
+      releaseFail = resolve;
+    });
+    const failedResults: string[] = [];
+    failed.pin("c1", "x", async () => {
+      await failGate;
+      throw new Error("x failed");
+    }, (result) => {
+      failedResults.push(result.projectId ?? "");
+    });
+    await Promise.resolve();
+    failed.pin("c1", "y", async () => {
+      throw new Error("y failed");
+    }, (result) => {
+      failedResults.push(result.projectId ?? "none");
+    });
+    releaseFail();
+    await failed.settled();
+    expect(failedResults).toEqual(["a"]);
+    expect(failed.confirmedProjectId()).toBe("a");
+
+    const quick = new ConversationPinQueue();
+    quick.reset("c1", null);
+    const quickSent: string[] = [];
+    quick.pin("c1", "x", async () => {
+      quickSent.push("x");
+      return "x";
+    }, () => {});
+    quick.pin("c1", "y", async () => {
+      quickSent.push("y");
+      return "y";
+    }, () => {});
+    await quick.settled();
+    expect(quickSent).toEqual(["y"]);
+    expect(quick.confirmedProjectId()).toBe("y");
+
+    const switched = new ConversationPinQueue();
+    switched.reset("c1", "a");
+    let releaseSwitch: () => void = () => {};
+    const switchGate = new Promise<void>((resolve) => {
+      releaseSwitch = resolve;
+    });
+    const switchResults: string[] = [];
+    switched.pin("c1", "x", async () => {
+      await switchGate;
+      return "x";
+    }, () => {
+      switchResults.push("settled");
+    });
+    await Promise.resolve();
+    switched.reset("c2", "b");
+    releaseSwitch();
+    await switched.settled();
+    switched.pin("c1", "z", async () => "z", () => {
+      switchResults.push("stale");
+    });
+    await switched.settled();
+    expect(switchResults).toEqual([]);
+    expect(switched.confirmedProjectId()).toBe("b");
   });
 });

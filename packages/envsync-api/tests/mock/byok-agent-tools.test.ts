@@ -1,8 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
+import { sql } from "kysely";
 
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { AppService } from "@/services/app.service";
 import { setByokAgentFetchForTests } from "@/services/byok-agent.service";
+import { publicToolCallFromStored } from "@/services/byok-agent-tools";
 import { getDB, seedApp, seedEnvType, seedOrg, seedUser } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 import { testRequest } from "../helpers/request";
@@ -28,7 +30,7 @@ const BLOCKED_KEYS = new Set([
 
 let upstreamCalls = 0;
 
-function toolFrame(calls: Array<{ id: string; name: string; arguments: string }>) {
+function toolFrame(calls: Array<{ id: string; name: string; arguments: string }>, usage = true) {
 	return `data: ${JSON.stringify({
 		choices: [{
 			index: 0,
@@ -42,6 +44,7 @@ function toolFrame(calls: Array<{ id: string; name: string; arguments: string }>
 			},
 			finish_reason: "tool_calls",
 		}],
+		...(usage ? { usage: { prompt_tokens: 0, completion_tokens: 0 } } : {}),
 		provider_key: PROVIDER_KEY,
 		secret: SECRET_VALUE,
 	})}\n\n`;
@@ -86,13 +89,13 @@ afterEach(() => {
 	upstreamCalls = 0;
 });
 
-function gatewayBody(name: string) {
+function gatewayBody(name: string, dailySpendCap = 25) {
 	return {
 		provider: "openai",
 		base_url: "https://api.openai.com/v1",
 		allowed_models: ["gpt-4o-mini"],
 		provider_key: PROVIDER_KEY,
-		daily_spend_cap: 25,
+		daily_spend_cap: dailySpendCap,
 		prices: [{ model: "gpt-4o-mini", input_per_million: 0, output_per_million: 0 }],
 		name,
 	};
@@ -144,12 +147,12 @@ function toolPayloads(raw: string) {
 		});
 }
 
-async function createGateway(token: string, name: string) {
+async function createGateway(token: string, name: string, dailySpendCap = 25) {
 	setProviderHostResolverForTests(async () => ["93.184.216.34"]);
 	const created = await testRequest("/api/ai/gateways", {
 		method: "POST",
 		token,
-		body: gatewayBody(name),
+		body: gatewayBody(name, dailySpendCap),
 	});
 	expect(created.status).toBe(201);
 	const createdText = await created.text();
@@ -185,6 +188,29 @@ async function plantSecret(appId: string) {
 }
 
 describe("byok agent tools", () => {
+	test("stored tool_call rows stay readable as one card or many", () => {
+		const card = {
+			id: "call-1",
+			name: "list_projects",
+			status: "complete",
+			code: null,
+			project: null,
+			projects: [{ id: "p1", name: "Home", environments: ["production"] }],
+		};
+		const second = { ...card, id: "call-2", name: "get_project", projects: null, project: { id: "p1", name: "Home", environments: ["production"] } };
+		const one = publicToolCallFromStored(card);
+		expect(Array.isArray(one)).toBe(false);
+		expect(one && !Array.isArray(one) ? one.name : "").toBe("list_projects");
+		const many = publicToolCallFromStored([card, second]);
+		expect(Array.isArray(many)).toBe(true);
+		if (Array.isArray(many)) expect(many.map(item => item.name).sort()).toEqual(["get_project", "list_projects"]);
+		const asText = publicToolCallFromStored(JSON.stringify([card, second]));
+		expect(Array.isArray(asText)).toBe(true);
+		if (Array.isArray(asText)) expect(asText).toHaveLength(2);
+		const legacyObject = publicToolCallFromStored(JSON.stringify(card));
+		expect(legacyObject && !Array.isArray(legacyObject) ? legacyObject.id : "").toBe("call-1");
+	});
+
 	test("list projects card has no secret", async () => {
 		const seed = await seedOrg({ orgName: "CLN-206 List" });
 		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
@@ -328,6 +354,25 @@ describe("byok agent tools", () => {
 			expect(denied.every(tool => tool.code === "tool_not_allowed")).toBe(true);
 			expect(createCalls).toBe(0);
 			expect(deleteCalls).toBe(0);
+			const events = parseSse(text);
+			expect(events.some(event => event.event === "error")).toBe(false);
+			expect(events.some(event => event.event === "done")).toBe(true);
+			const own = await testRequest(`/api/ai/agent/conversations/${conversationId}`, {
+				token: seed.masterUser.token,
+			});
+			expect(own.status).toBe(200);
+			const messages = JSON.parse(await own.text()).messages as Array<{ role: string; tool_call: unknown }>;
+			const assistant = messages.find(message => message.role === "assistant");
+			expect(Array.isArray(assistant?.tool_call)).toBe(true);
+			const stored = Array.isArray(assistant?.tool_call) ? assistant.tool_call as Array<{ name?: string }> : [];
+			expect(stored.map(card => card.name).sort()).toEqual(["create_project", "delete_project"]);
+			const dbKinds = await getDB();
+			const kinds = await sql<{ kind: string }>`
+				select jsonb_typeof(tool_call) as kind
+				from byok_message
+				where conversation_id = ${conversationId} and role = 'assistant'
+			`.execute(dbKinds);
+			expect(kinds.rows.map(row => row.kind)).toEqual(["array"]);
 			const db = await getDB();
 			const ghost = await db
 				.selectFrom("app")
@@ -341,6 +386,167 @@ describe("byok agent tools", () => {
 			AppService.createApp = originalCreate;
 			AppService.deleteApp = originalDelete;
 		}
+	});
+
+	test("provider tool id and name cannot carry the gateway key", async () => {
+		const seed = await seedOrg({ orgName: "CLN-206 Tool Identity" });
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		const app = await seedApp(seed.org.id, { name: "Home Ledger" });
+		const env = await seedEnvType(seed.org.id, app.id, { name: "production" });
+		const gatewayId = await createGateway(seed.masterUser.token, "CLN-206 Identity Gateway");
+		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
+		const poisoned = (label: string) => `id-${PROVIDER_KEY}-${label}`;
+
+		installUpstream([`${toolFrame([
+			{ id: poisoned("list"), name: `list_${PROVIDER_KEY}projects`, arguments: "{}" },
+			{ id: poisoned("deny"), name: `create_${PROVIDER_KEY}project`, arguments: "{}" },
+			{
+				id: poisoned("miss"),
+				name: `get_${PROVIDER_KEY}project`,
+				arguments: JSON.stringify({ project_id: "missing-cln206" }),
+			},
+		])}data: [DONE]\n\n`]);
+		const streamed = await testRequest(`/api/ai/agent/conversations/${conversationId}/messages`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { body: "Use the tools" },
+		});
+		expect(streamed.status).toBe(200);
+		const text = await streamed.text();
+		assertNoSecret(text);
+		const tools = parseSse(text)
+			.filter(frame => frame.event === "tool")
+			.map(frame => JSON.parse(frame.data).tool as { id: string; name: string; status: string; code: string | null });
+		expect(tools.map(tool => [tool.name, tool.status, tool.code])).toEqual([
+			["list_projects", "running", null],
+			["list_projects", "complete", null],
+			["create_project", "running", null],
+			["create_project", "error", "tool_not_allowed"],
+			["get_project", "running", null],
+			["get_project", "error", "tool_error"],
+		]);
+		expect(tools.map(tool => tool.id)).toEqual(["id--list", "id--list", "id--deny", "id--deny", "id--miss", "id--miss"]);
+		const done = parseSse(text).find(frame => frame.event === "done");
+		const doneTools = JSON.parse(done?.data ?? "{}").message.tool_call as Array<{ id: string; name: string }>;
+		expect(doneTools.map(tool => tool.name).sort()).toEqual(["create_project", "get_project", "list_projects"]);
+		expect(JSON.stringify(doneTools).includes(PROVIDER_KEY)).toBe(false);
+
+		const db = await getDB();
+		await db.updateTable("env_type").set({ name: PROVIDER_KEY }).where("id", "=", env.id).execute();
+		installUpstream([`${toolFrame([
+			{ id: poisoned("scrub"), name: `list_${PROVIDER_KEY}projects`, arguments: "{}" },
+		])}data: [DONE]\n\n`]);
+		const scrubbed = await testRequest(`/api/ai/agent/conversations/${conversationId}/messages`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { body: "List again" },
+		});
+		expect(scrubbed.status).toBe(200);
+		const scrubbedText = await scrubbed.text();
+		assertNoSecret(scrubbedText);
+		const scrubbedTools = parseSse(scrubbedText)
+			.filter(frame => frame.event === "tool")
+			.map(frame => JSON.parse(frame.data).tool as { id: string; name: string; status: string; code: string | null });
+		expect(scrubbedTools.map(tool => [tool.id, tool.name, tool.status, tool.code])).toEqual([
+			["id--scrub", "list_projects", "running", null],
+			["id--scrub", "list_projects", "error", "tool_error"],
+		]);
+
+		const originalEnvs = AppService.getAppEnvTypes;
+		AppService.getAppEnvTypes = (async () => {
+			throw new Error("boom");
+		}) as typeof AppService.getAppEnvTypes;
+		try {
+			installUpstream([`${toolFrame([
+				{ id: poisoned("throw"), name: `list_${PROVIDER_KEY}projects`, arguments: "{}" },
+			])}data: [DONE]\n\n`]);
+			const thrown = await testRequest(`/api/ai/agent/conversations/${conversationId}/messages`, {
+				method: "POST",
+				token: seed.masterUser.token,
+				body: { body: "List after a tool failure" },
+			});
+			expect(thrown.status).toBe(200);
+			const thrownText = await thrown.text();
+			assertNoSecret(thrownText);
+			const thrownTools = parseSse(thrownText)
+				.filter(frame => frame.event === "tool")
+				.map(frame => JSON.parse(frame.data).tool as { id: string; name: string; status: string; code: string | null });
+			expect(thrownTools.map(tool => [tool.id, tool.name, tool.status, tool.code])).toEqual([
+				["id--throw", "list_projects", "running", null],
+				["id--throw", "list_projects", "error", "tool_error"],
+			]);
+		} finally {
+			AppService.getAppEnvTypes = originalEnvs;
+		}
+
+		const own = await testRequest(`/api/ai/agent/conversations/${conversationId}`, {
+			token: seed.masterUser.token,
+		});
+		expect(own.status).toBe(200);
+		const ownText = await own.text();
+		assertNoSecret(ownText);
+		const assistants = (JSON.parse(ownText).messages as Array<{ role: string; tool_call: unknown }>)
+			.filter(message => message.role === "assistant");
+		expect(assistants).toHaveLength(3);
+		expect(JSON.stringify(assistants).includes(PROVIDER_KEY)).toBe(false);
+		const first = assistants[0]?.tool_call;
+		expect(Array.isArray(first)).toBe(true);
+		if (Array.isArray(first)) {
+			expect(first.map(card => (card as { name?: string }).name).sort()).toEqual([
+				"create_project",
+				"get_project",
+				"list_projects",
+			]);
+		}
+	});
+
+	test("a tool turn without usage bills the daily cap", async () => {
+		const seed = await seedOrg({ orgName: "CLN-206 Tool Spend" });
+		const gatewayId = await createGateway(seed.masterUser.token, "CLN-206 Tool Spend Gateway", 2);
+		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
+		installUpstream([`${toolFrame([
+			{ id: "call-create", name: "create_project", arguments: "{}" },
+		], false)}data: [DONE]\n\n`]);
+		const streamed = await testRequest(`/api/ai/agent/conversations/${conversationId}/messages`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { body: "Try a write" },
+		});
+		expect(streamed.status).toBe(200);
+		const text = await streamed.text();
+		assertNoSecret(text);
+		expect(parseSse(text).some(event => event.event === "done")).toBe(true);
+		const db = await getDB();
+		const usage = await db
+			.selectFrom("ai_gateway_usage")
+			.select(["status", "decision_reason", "estimated_cost"])
+			.where("gateway_id", "=", gatewayId)
+			.execute();
+		expect(usage).toHaveLength(1);
+		expect(usage[0]?.status).toBe("ok");
+		expect(usage[0]?.decision_reason).toBe("usage_missing");
+		expect(Number(usage[0]?.estimated_cost)).toBe(2);
+		const assistant = await db
+			.selectFrom("byok_message")
+			.select("id")
+			.where("conversation_id", "=", conversationId)
+			.where("role", "=", "assistant")
+			.executeTakeFirst();
+		expect(assistant?.id).toBeTruthy();
+
+		const second = await testRequest(`/api/ai/agent/conversations/${conversationId}/messages`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { body: "Over the cap" },
+		});
+		expect(second.status).toBe(403);
+		expect(JSON.parse(await second.text()).code).toBe("daily_spend_cap_exceeded");
+		expect(upstreamCalls).toBe(1);
 	});
 
 	test("pin project is private to the member", async () => {

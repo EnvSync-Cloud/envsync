@@ -15,6 +15,7 @@ import {
   applyAgentStreamEvent,
   clearConnectKey,
   composerEnabled,
+  ConversationPinQueue,
   failStream,
   initialAgentModel,
   rejectUnstoredTurn,
@@ -317,14 +318,21 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   const current = model ?? live;
   const liveRef = useRef(current);
   const operationRef = useRef(0);
-  const pinSeqRef = useRef(0);
+  const pinQueueRef = useRef(new ConversationPinQueue());
   const sendAbortRef = useRef<AbortController | null>(null);
   liveRef.current = current;
 
   const beginOperation = useCallback(() => {
     sendAbortRef.current?.abort();
     sendAbortRef.current = null;
+    pinQueueRef.current.invalidate();
     return ++operationRef.current;
+  }, []);
+
+  const publishLoaded = useCallback((next: AgentWorkspaceModel) => {
+    const clean = clearConnectKey(next);
+    pinQueueRef.current.reset(clean.conversationId, clean.pinnedProjectId);
+    setLive(clean);
   }, []);
 
   useEffect(() => {
@@ -334,20 +342,20 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
     void (async () => {
       const next = await loadWorkspace();
       if (cancelled || !streamEventApplies(operationId, operationRef.current)) return;
-      setLive(clearConnectKey(next));
+      publishLoaded(next);
     })();
     return () => {
       cancelled = true;
       sendAbortRef.current?.abort();
     };
-  }, [model, beginOperation]);
+  }, [model, beginOperation, publishLoaded]);
 
   const refresh = () => {
     const operationId = beginOperation();
     setLive((prev) => ({ ...prev, state: "loading", probeOk: false, awaitingChoice: false }));
     void loadWorkspace(current.selectedGatewayId ?? undefined).then((next) => {
       if (!streamEventApplies(operationId, operationRef.current)) return;
-      setLive(clearConnectKey(next));
+      publishLoaded(next);
     });
   };
 
@@ -370,7 +378,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
       })
       .then((next) => {
         if (!next || !streamEventApplies(operationId, operationRef.current)) return;
-        setLive(clearConnectKey(next));
+        publishLoaded(next);
       })
       .catch(() => {
         if (!streamEventApplies(operationId, operationRef.current)) return;
@@ -409,6 +417,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
           });
           if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
           conversationId = created.conversation.id;
+          pinQueueRef.current.noteConversation(conversationId);
           publish({ ...liveRef.current, conversationId });
         }
         if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
@@ -455,7 +464,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
               setLive((prev) => ({ ...prev, state: "loading", selectedGatewayId: gatewayId }));
               void loadWorkspace(gatewayId).then((next) => {
                 if (!streamEventApplies(operationId, operationRef.current)) return;
-                setLive(clearConnectKey(next));
+                publishLoaded(next);
               });
             }
       }
@@ -476,27 +485,32 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
           : (projectId) => {
               const conversationId = liveRef.current.conversationId;
               if (!conversationId) return;
-              const seq = ++pinSeqRef.current;
-              const previous = liveRef.current.pinnedProjectId;
               setLive((prev) => ({ ...prev, pinnedProjectId: projectId }));
-              void pinConversationProject(conversationId, projectId)
-                .then((saved) => {
-                  if (seq !== pinSeqRef.current) return;
+              pinQueueRef.current.pin(
+                conversationId,
+                projectId,
+                async (id, pinned) => {
+                  const saved = await pinConversationProject(id, pinned);
+                  return saved.conversation.project_id;
+                },
+                (result) => {
+                  if (liveRef.current.conversationId !== conversationId) return;
+                  if (result.ok) {
+                    setLive((prev) => ({
+                      ...prev,
+                      pinnedProjectId: result.projectId,
+                      contextState: null,
+                    }));
+                    return;
+                  }
+                  const missing = result.error instanceof ApiRequestError && result.error.status === 404;
                   setLive((prev) => ({
                     ...prev,
-                    pinnedProjectId: saved.conversation.project_id,
-                    contextState: null,
-                  }));
-                })
-                .catch((error: unknown) => {
-                  if (seq !== pinSeqRef.current) return;
-                  const missing = error instanceof ApiRequestError && error.status === 404;
-                  setLive((prev) => ({
-                    ...prev,
-                    pinnedProjectId: previous,
+                    pinnedProjectId: result.projectId,
                     contextState: missing ? "error-with-retry" : prev.contextState,
                   }));
-                });
+                },
+              );
             }
       }
     />
