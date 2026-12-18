@@ -755,17 +755,16 @@ export class CmkService {
 	public static async detach(orgId: string, createdBy: string): Promise<OrgKmsJobView> {
 		await this.assertNoActiveJob(orgId);
 		const row = await this.loadRow(orgId);
-		if (!row || row.source === "managed") {
+		if (!row || row.source === "managed" || !isCloudSource(row.source)) {
 			await this.repairStrandedManaged(orgId);
 			throw new ValidationError("Organization is already on managed wrapping.", "CMK_ALREADY_MANAGED");
 		}
-		const cloud = await this.requireCloudRow(orgId);
-		const gate = gateFromRow(cloud);
+		const gate = gateFromRow(row);
 		if (this.beforeJobInsert) {
 			await this.beforeJobInsert();
 		}
 		return this.enqueueLockedJob(orgId, "detach_managed", createdBy, {
-			allow_warmup: cloud.status !== "unavailable",
+			allow_warmup: row.status !== "unavailable",
 		}, gate, "throw");
 	}
 
@@ -776,8 +775,11 @@ export class CmkService {
 			return alreadyManagedJob(orgId, createdBy);
 		}
 		await this.assertNoActiveJob(orgId);
-		const cloud = await this.requireCloudRow(orgId);
-		const gate = gateFromRow(cloud);
+		if (!isCloudSource(row.source)) {
+			await this.repairStrandedManaged(orgId);
+			return alreadyManagedJob(orgId, createdBy);
+		}
+		const gate = gateFromRow(row);
 		if (this.beforeJobInsert) {
 			await this.beforeJobInsert();
 		}
