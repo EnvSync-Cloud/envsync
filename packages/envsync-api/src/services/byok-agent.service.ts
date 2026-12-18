@@ -376,6 +376,29 @@ type StreamPiece =
 /** Pending SSE input larger than this is rejected instead of buffered without a bound. */
 export const MAX_PENDING_SSE_CHARS = 64 * 1024;
 
+/** Assembled assistant text. The proxy drops upstream bodies past this size. */
+export const MAX_ASSEMBLED_CHARS = 1024 * 1024;
+
+/**
+ * Charge when the provider never sends a usage object.
+ * Mirrors the non-streaming proxy: an unreadable body bills the daily cap,
+ * and an unreadable cap bills the numeric(18, 6) maximum.
+ */
+function costWhenUsageMissing(capRaw: string | number | null | undefined): string {
+	const capNumber = Number(capRaw);
+	if (Number.isFinite(capNumber) && capNumber > 0) return capNumber.toFixed(6);
+	return "999999999999.000000";
+}
+
+function takeAssembled(current: string, extra: string): { next: string; accepted: string; capped: boolean } {
+	if (extra.length === 0) return { next: current, accepted: "", capped: false };
+	const room = MAX_ASSEMBLED_CHARS - current.length;
+	if (room <= 0) return { next: current, accepted: "", capped: true };
+	if (extra.length <= room) return { next: current + extra, accepted: extra, capped: false };
+	const accepted = extra.slice(0, room);
+	return { next: current + accepted, accepted, capped: true };
+}
+
 function usageOf(payload: unknown): { input: number; output: number } | null {
 	if (!payload || typeof payload !== "object") return null;
 	const usage = (payload as { usage?: unknown }).usage;
@@ -429,6 +452,55 @@ function takePieces(buffer: string): { pieces: StreamPiece[]; rest: string; over
 	return { pieces, rest, overflow: false };
 }
 
+/**
+ * Pull complete frames out of `chunk` without appending an unterminated frame
+ * past {@link MAX_PENDING_SSE_CHARS}. A socket read bigger than that cap is
+ * accepted only while its frames finish inside the cap.
+ */
+function absorbSse(buffer: string, chunk: string): { pieces: StreamPiece[]; rest: string; overflow: boolean } {
+	const pieces: StreamPiece[] = [];
+	let pending = buffer;
+	let incoming = chunk;
+	while (incoming.length > 0) {
+		if (pending.length > MAX_PENDING_SSE_CHARS) {
+			return { pieces, rest: "", overflow: true };
+		}
+		const room = MAX_PENDING_SSE_CHARS - pending.length;
+		if (room >= incoming.length) {
+			const parsed = takePieces(pending + incoming);
+			return {
+				pieces: pieces.concat(parsed.pieces),
+				rest: parsed.overflow ? "" : parsed.rest,
+				overflow: parsed.overflow,
+			};
+		}
+		// Four extra characters cover a `\r\n\r\n` delimiter that finishes a
+		// legal frame sitting exactly on the cap. Content past the cap is not kept.
+		const take = Math.min(incoming.length, room + 4);
+		if (take <= 0) return { pieces, rest: "", overflow: true };
+		const window = pending + incoming.slice(0, take);
+		const parsed = takePieces(window);
+		if (parsed.overflow) {
+			return { pieces: pieces.concat(parsed.pieces), rest: "", overflow: true };
+		}
+		const consumed = window.length - pending.length;
+		if (consumed <= 0) {
+			return { pieces, rest: "", overflow: true };
+		}
+		// Comment frames finish without a token. Keep going as long as the
+		// unterminated tail still fits; only a tail past the cap is a drop.
+		pieces.push(...parsed.pieces);
+		pending = parsed.rest;
+		incoming = incoming.slice(consumed);
+	}
+	const parsed = takePieces(pending);
+	return {
+		pieces: pieces.concat(parsed.pieces),
+		rest: parsed.overflow ? "" : parsed.rest,
+		overflow: parsed.overflow,
+	};
+}
+
 async function* readPieces(response: Response): AsyncGenerator<StreamPiece | { kind: "drop" }> {
 	const body = response.body;
 	if (!body) {
@@ -438,6 +510,32 @@ async function* readPieces(response: Response): AsyncGenerator<StreamPiece | { k
 	const reader = body.getReader();
 	const decoder = new TextDecoder();
 	let buffer = "";
+
+	const apply = function* (chunk: string): Generator<StreamPiece | { kind: "drop" }> {
+		if (chunk.length === 0) return;
+		const absorbed = absorbSse(buffer, chunk);
+		buffer = absorbed.overflow ? "" : absorbed.rest;
+		for (const piece of absorbed.pieces) yield piece;
+		if (absorbed.overflow) yield { kind: "drop" };
+	};
+
+	// Decode a socket chunk in bounded slices so the pending frame is measured
+	// before the remainder is appended.
+	const applyBytes = function* (bytes: Uint8Array): Generator<StreamPiece | { kind: "drop" }> {
+		let offset = 0;
+		while (offset < bytes.byteLength) {
+			const room = MAX_PENDING_SSE_CHARS - buffer.length;
+			const step = Math.min(bytes.byteLength - offset, Math.max(room, 0) + 4, 16 * 1024);
+			const end = Math.min(bytes.byteLength, offset + Math.max(step, 1));
+			const decoded = decoder.decode(bytes.subarray(offset, end), { stream: true });
+			offset = end;
+			for (const item of apply(decoded)) {
+				yield item;
+				if (item.kind === "drop") return;
+			}
+		}
+	};
+
 	try {
 		for (;;) {
 			let next: Awaited<ReturnType<typeof reader.read>>;
@@ -450,31 +548,25 @@ async function* readPieces(response: Response): AsyncGenerator<StreamPiece | { k
 				return;
 			}
 			if (next.done) {
-				buffer += decoder.decode();
-				const pending = takePieces(buffer);
-				for (const piece of pending.pieces) yield piece;
-				if (pending.overflow) {
-					yield { kind: "drop" };
-					return;
+				for (const item of apply(decoder.decode())) {
+					yield item;
+					if (item.kind === "drop") return;
 				}
-				if (pending.rest.trim()) {
-					if (pending.rest.length > MAX_PENDING_SSE_CHARS) {
+				if (buffer.trim()) {
+					if (buffer.length > MAX_PENDING_SSE_CHARS) {
 						yield { kind: "drop" };
 						return;
 					}
-					const tail = pieceFrom(pending.rest);
+					const tail = pieceFrom(buffer);
 					if (tail) yield tail;
 					else yield { kind: "drop" };
 				}
 				return;
 			}
-			buffer += decoder.decode(next.value, { stream: true });
-			const pending = takePieces(buffer);
-			buffer = pending.rest;
-			for (const piece of pending.pieces) yield piece;
-			if (pending.overflow) {
-				yield { kind: "drop" };
-				return;
+			if (!next.value || next.value.byteLength === 0) continue;
+			for (const item of applyBytes(next.value)) {
+				yield item;
+				if (item.kind === "drop") return;
 			}
 		}
 	} finally {
@@ -722,6 +814,8 @@ async function* streamReply(input: {
 	secret: string;
 	model: string;
 	prices: PriceRow[];
+	/** Configured daily cap. Charged when assistant text was stored without a usage object. */
+	dailySpendCap: string | number | null;
 	messages: Array<{ role: ByokMessageRole; content: string }>;
 	conversationId: string;
 	signal: AbortSignal;
@@ -733,6 +827,7 @@ async function* streamReply(input: {
 	let finished = false;
 	let failureReason = "stream_failed";
 	let usage = { input: 0, output: 0 };
+	let sawUsage = false;
 	let pendingTail = "";
 	let storeInFlight: Promise<ByokMessagePublic | null> | null = null;
 	let usageRecorded = false;
@@ -741,8 +836,10 @@ async function* streamReply(input: {
 		if (storeInFlight) return storeInFlight;
 		const tail = redactor.flush();
 		if (tail) {
-			assembled += tail;
-			pendingTail = tail;
+			const taken = takeAssembled(assembled, tail);
+			assembled = taken.next;
+			pendingTail = taken.accepted;
+			if (taken.capped) finished = false;
 		}
 		if (!finished && assembled.length === 0) {
 			storeInFlight = Promise.resolve(null);
@@ -761,7 +858,16 @@ async function* streamReply(input: {
 	const recordStreamUsage = async () => {
 		if (usageRecorded) return;
 		usageRecorded = true;
-		const reason = finished ? null : assembled.length > 0 ? "stream_incomplete" : failureReason;
+		const delivered = assembled.length > 0;
+		const reason = finished ? null : delivered ? "stream_incomplete" : failureReason;
+		// Usage arrives on the last provider chunk. A disconnect, a dropped body,
+		// or a provider that omits usage would otherwise record cost 0 after the
+		// member already received assistant text, and the next spend check would
+		// still pass. Bill the configured cap in that case.
+		const estimatedCost = !sawUsage && delivered
+			? costWhenUsageMissing(input.dailySpendCap)
+			: estimateCost(input.prices, input.model, usage.input, usage.output);
+		const decisionReason = finished && !sawUsage && delivered ? "usage_missing" : reason;
 		await recordMemberUsage({
 			orgId: input.orgId,
 			gatewayId: input.gatewayId,
@@ -772,8 +878,8 @@ async function* streamReply(input: {
 			outputTokens: usage.output,
 			latencyMs: Math.max(0, Date.now() - startedAt),
 			status: finished ? "ok" : "error",
-			decisionReason: reason,
-			estimatedCost: estimateCost(input.prices, input.model, usage.input, usage.output),
+			decisionReason,
+			estimatedCost,
 		});
 	};
 
@@ -821,11 +927,19 @@ async function* streamReply(input: {
 					finished = true;
 					break;
 				}
-				if (piece.usage) usage = piece.usage;
+				if (piece.usage) {
+					usage = piece.usage;
+					sawUsage = true;
+				}
 				const text = redactor.push(piece.text);
 				if (text) {
-					assembled += text;
-					yield { event: "token", text };
+					const taken = takeAssembled(assembled, text);
+					assembled = taken.next;
+					if (taken.accepted) yield { event: "token", text: taken.accepted };
+					if (taken.capped) {
+						finished = false;
+						break;
+					}
 				}
 				if (piece.finished) finished = true;
 			}
@@ -1067,6 +1181,7 @@ export class ByokAgentService {
 			secret,
 			model,
 			prices: gateway.prices,
+			dailySpendCap: gateway.daily_spend_cap,
 			messages,
 			conversationId: conversation.id,
 			signal: signal ?? new AbortController().signal,

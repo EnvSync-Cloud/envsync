@@ -11,7 +11,7 @@ mock.module("@/helpers/jwt", () => ({
 }));
 
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
-import { ByokAgentService, MAX_PENDING_SSE_CHARS, setByokAgentFetchForTests } from "@/services/byok-agent.service";
+import { ByokAgentService, MAX_ASSEMBLED_CHARS, MAX_PENDING_SSE_CHARS, setByokAgentFetchForTests } from "@/services/byok-agent.service";
 import { getDB, seedOrg, seedUser } from "../helpers/db";
 import { testRequest } from "../helpers/request";
 
@@ -283,6 +283,106 @@ describe("byok agent stream", () => {
 		expect(ownText.includes(STREAM_KEY)).toBe(false);
 	});
 
+	test("a dropped stream without usage bills the daily cap", async () => {
+		const seed = await seedOrg({ orgName: "CLN-204 Dropped Spend" });
+		const gatewayId = await createGateway(seed.masterUser.token, "CLN-204 Dropped Spend", {
+			daily_spend_cap: 5,
+			prices: [{ model: "gpt-4o-mini", input_per_million: 1_000_000, output_per_million: 1_000_000 }],
+		});
+		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
+		installUpstream(200, [openaiDelta("Partial reply")], true);
+		const streamed = await postMessage(seed.masterUser.token, conversationId, "Keep going");
+		expect(streamed.status).toBe(200);
+		const text = await streamed.text();
+		expect(text.includes(STREAM_KEY)).toBe(false);
+		expect(parseSse(text).some(event => event.event === "token")).toBe(true);
+		expect(parseSse(text).some(event => event.event === "done")).toBe(false);
+
+		const db = await getDB();
+		const usage = await db
+			.selectFrom("ai_gateway_usage")
+			.select(["status", "decision_reason", "estimated_cost", "input_tokens", "output_tokens"])
+			.where("gateway_id", "=", gatewayId)
+			.execute();
+		expect(usage).toHaveLength(1);
+		expect(usage[0]?.status).toBe("error");
+		expect(usage[0]?.decision_reason).toBe("stream_incomplete");
+		expect(Number(usage[0]?.estimated_cost)).toBe(5);
+		expect(usage[0]?.input_tokens).toBe(0);
+		expect(usage[0]?.output_tokens).toBe(0);
+
+		installUpstream(200, [`${openaiDelta("Again")}data: [DONE]\n\n`]);
+		const second = await postMessage(seed.masterUser.token, conversationId, "Should be capped");
+		expect(second.status).toBe(403);
+		const secondText = await second.text();
+		expect(JSON.parse(secondText).code).toBe("daily_spend_cap_exceeded");
+		expect(secondText.includes(STREAM_KEY)).toBe(false);
+		expect(upstreamCalls).toBe(0);
+	});
+
+	test("a finished stream that omits usage bills the daily cap", async () => {
+		const seed = await seedOrg({ orgName: "CLN-204 Omitted Usage" });
+		const gatewayId = await createGateway(seed.masterUser.token, "CLN-204 Omitted Usage", {
+			daily_spend_cap: 3,
+			prices: [{ model: "gpt-4o-mini", input_per_million: 1_000_000, output_per_million: 1_000_000 }],
+		});
+		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
+		installUpstream(200, [`${openaiDelta("Done.")}data: [DONE]\n\n`]);
+		const streamed = await postMessage(seed.masterUser.token, conversationId, "No usage object");
+		expect(streamed.status).toBe(200);
+		const text = await streamed.text();
+		expect(parseSse(text).some(event => event.event === "done")).toBe(true);
+		expect(text.includes(STREAM_KEY)).toBe(false);
+
+		const db = await getDB();
+		const usage = await db
+			.selectFrom("ai_gateway_usage")
+			.select(["status", "decision_reason", "estimated_cost"])
+			.where("gateway_id", "=", gatewayId)
+			.execute();
+		expect(usage).toHaveLength(1);
+		expect(usage[0]?.status).toBe("ok");
+		expect(usage[0]?.decision_reason).toBe("usage_missing");
+		expect(Number(usage[0]?.estimated_cost)).toBe(3);
+
+		const second = await postMessage(seed.masterUser.token, conversationId, "Over the cap");
+		expect(second.status).toBe(403);
+		expect(JSON.parse(await second.text()).code).toBe("daily_spend_cap_exceeded");
+		expect(upstreamCalls).toBe(1);
+	});
+
+	test("an upstream error without assistant text does not bill the daily cap", async () => {
+		const seed = await seedOrg({ orgName: "CLN-204 Unbilled Error" });
+		const gatewayId = await createGateway(seed.masterUser.token, "CLN-204 Unbilled Error", {
+			daily_spend_cap: 4,
+			prices: [{ model: "gpt-4o-mini", input_per_million: 1_000_000, output_per_million: 0 }],
+		});
+		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
+		installUpstream(401, []);
+		const rejected = await postMessage(seed.masterUser.token, conversationId, "Bad key");
+		expect(rejected.status).toBe(200);
+		expect(parseSse(await rejected.text()).map(event => event.event)).toEqual(["invalid_key"]);
+
+		const db = await getDB();
+		const denied = await db
+			.selectFrom("ai_gateway_usage")
+			.select(["estimated_cost", "status"])
+			.where("gateway_id", "=", gatewayId)
+			.execute();
+		expect(denied).toHaveLength(1);
+		expect(Number(denied[0]?.estimated_cost)).toBe(0);
+
+		const pricedFrame = `data: ${JSON.stringify({
+			choices: [{ index: 0, delta: { content: "Ok." }, finish_reason: "stop" }],
+			usage: { prompt_tokens: 1, completion_tokens: 0 },
+		})}\n\ndata: [DONE]\n\n`;
+		installUpstream(200, [pricedFrame]);
+		const next = await postMessage(seed.masterUser.token, conversationId, "Still allowed");
+		expect(next.status).toBe(200);
+		expect(parseSse(await next.text()).some(event => event.event === "done")).toBe(true);
+		expect(upstreamCalls).toBe(1);
+	});
+
 	test("stream refuses a gateway auth group the member does not have", async () => {
 		const seed = await seedOrg({ orgName: "CLN-204 Auth Group" });
 		const gatewayId = await createGateway(seed.masterUser.token, "CLN-204 Developers", {
@@ -470,6 +570,59 @@ describe("byok agent stream", () => {
 		expect(events.some(event => event.event === "token" && event.data.includes("Split ok"))).toBe(true);
 		expect(events.some(event => event.event === "done")).toBe(true);
 		expect(splitText.includes(STREAM_KEY)).toBe(false);
+	});
+
+	test("one socket chunk larger than the pending cap still streams complete frames", async () => {
+		const { seed, conversationId } = await readyConversation("CLN-204 Wide Chunk");
+		const one = openaiDelta("A");
+		const count = Math.ceil((MAX_PENDING_SSE_CHARS + 1) / one.length) + 1;
+		const blob = `${one.repeat(count)}data: [DONE]\n\n`;
+		expect(blob.length).toBeGreaterThan(MAX_PENDING_SSE_CHARS);
+		installUpstream(200, [blob]);
+		const streamed = await postMessage(seed.masterUser.token, conversationId, "Wide chunk");
+		expect(streamed.status).toBe(200);
+		const text = await streamed.text();
+		expect(text.includes(STREAM_KEY)).toBe(false);
+		expect(parseSse(text).some(event => event.event === "done")).toBe(true);
+		const saved = await messageRows(conversationId);
+		const assistant = saved.find(row => row.role === "assistant");
+		expect(assistant?.body).toBe("A".repeat(count));
+		expect(assistant?.status).toBe("complete");
+	});
+
+	test("assembled assistant output stops at 1 MiB", async () => {
+		const seed = await seedOrg({ orgName: "CLN-204 Output Cap" });
+		const gatewayId = await createGateway(seed.masterUser.token, "CLN-204 Output Cap", {
+			daily_spend_cap: 6,
+		});
+		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
+		const piece = "a".repeat(32 * 1024);
+		const parts = Array.from({ length: 33 }, () => openaiDelta(piece));
+		parts.push("data: [DONE]\n\n");
+		installUpstream(200, parts);
+		const streamed = await postMessage(seed.masterUser.token, conversationId, "Fill the cap");
+		expect(streamed.status).toBe(200);
+		const text = await streamed.text();
+		expect(text.includes(STREAM_KEY)).toBe(false);
+		const events = parseSse(text);
+		expect(events.some(event => event.event === "done")).toBe(false);
+		expect(events.at(-1)?.event).toBe("error");
+		expect(JSON.parse(events.at(-1)?.data ?? "{}")).toEqual({ code: "incomplete" });
+		const saved = await messageRows(conversationId);
+		const assistant = saved.find(row => row.role === "assistant");
+		expect(assistant?.status).toBe("incomplete");
+		expect(assistant?.body.length).toBe(MAX_ASSEMBLED_CHARS);
+		expect(assistant?.body.includes(STREAM_KEY)).toBe(false);
+
+		const db = await getDB();
+		const usage = await db
+			.selectFrom("ai_gateway_usage")
+			.select(["estimated_cost", "status"])
+			.where("gateway_id", "=", gatewayId)
+			.execute();
+		expect(usage).toHaveLength(1);
+		expect(usage[0]?.status).toBe("error");
+		expect(Number(usage[0]?.estimated_cost)).toBe(6);
 	});
 
 	test("closing the generator keeps the partial reply", async () => {

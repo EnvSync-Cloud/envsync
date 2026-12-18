@@ -141,16 +141,43 @@ function isTerminalStreamEvent(event: AgentStreamEvent): boolean {
   return event.type === "done" || event.type === "invalid_key" || event.type === "rate_limited" || event.type === "error";
 }
 
+/**
+ * JSON refusal from POST .../messages, before any SSE bytes.
+ * The server has not stored the user turn. `null` means this is not that refusal
+ * (a stream failure still belongs to failStream).
+ */
+export function agentPostDenial(error: unknown): { message: string; authorizeUrl: string | null } | null {
+  if (!(error instanceof ApiRequestError)) return null;
+  const body = error.body && typeof error.body === "object" ? (error.body as Record<string, unknown>) : null;
+  const fromBody = body && typeof body.error === "string" ? body.error.trim() : "";
+  const message = (fromBody || error.message.trim() || "The request was denied.").slice(0, 500);
+  const authorizeUrl = body && typeof body.authorize_url === "string" ? body.authorize_url : null;
+  return { message, authorizeUrl };
+}
+
 /** Read agent SSE frames. EOF or a missing body without a terminal event is a failure. */
 export async function readAgentSse(
   body: ReadableStream<Uint8Array> | null,
   onEvent: (event: AgentStreamEvent) => void,
+  signal?: AbortSignal,
 ) {
+  if (signal?.aborted) {
+    const aborted = new Error("The operation was aborted.");
+    aborted.name = "AbortError";
+    throw aborted;
+  }
   if (!body) throw new Error(STREAM_ENDED);
   const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
   let sawTerminal = false;
+  const stop = () => {
+    void reader.cancel().catch(() => undefined);
+  };
+  if (signal) {
+    if (signal.aborted) stop();
+    else signal.addEventListener("abort", stop, { once: true });
+  }
   try {
     for (;;) {
       let next: Awaited<ReturnType<typeof reader.read>>;
@@ -189,7 +216,12 @@ export async function readAgentSse(
       }
     }
   } finally {
-    reader.releaseLock();
+    signal?.removeEventListener("abort", stop);
+    try {
+      reader.releaseLock();
+    } catch {
+      // cancel() may already have released the reader.
+    }
   }
 }
 
@@ -197,17 +229,19 @@ export async function streamConversationMessage(
   conversationId: string,
   body: string,
   onEvent: (event: AgentStreamEvent) => void,
+  signal?: AbortSignal,
 ) {
   const response = await apiFetch(`${BYOK_CONVERSATIONS_PATH}/${conversationId}/messages`, {
     method: "POST",
     body: JSON.stringify({ body }),
+    signal,
   });
   if (!response.ok) {
     const payload = await response.json().catch(() => null);
     const record = payload && typeof payload === "object" ? (payload as { error?: string; code?: string }) : {};
     throw new ApiRequestError(record.error || "Request failed", response.status, record.code || "", payload);
   }
-  await readAgentSse(response.body, onEvent);
+  await readAgentSse(response.body, onEvent, signal);
 }
 
 export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceModel> {

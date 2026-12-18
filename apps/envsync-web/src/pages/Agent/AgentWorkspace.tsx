@@ -1,7 +1,8 @@
-import { useEffect, useRef, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { PageShell } from "@/components/PageShell";
 import {
+  agentPostDenial,
   connectGateway,
   connectGatewayBody,
   createConversation,
@@ -14,6 +15,7 @@ import {
   composerEnabled,
   failStream,
   initialAgentModel,
+  rejectUnstoredTurn,
   startUserMessage,
   streamEventApplies,
   workspaceStatusCopy,
@@ -58,6 +60,16 @@ function AgentWorkspaceView({
         <div data-testid="agent-thread" className="min-h-36 space-y-2">
           <h2 className="text-sm font-medium text-foreground">Thread</h2>
           <p data-testid="agent-status" className="text-sm text-muted-foreground">{workspaceStatusCopy(model)}</p>
+          {model.authorizeUrl ? (
+            <a
+              data-testid="agent-authorize"
+              href={model.authorizeUrl}
+              className="text-sm text-foreground underline"
+              rel="noreferrer"
+            >
+              Continue sign-in
+            </a>
+          ) : null}
           {model.state === "no-key" && !canManage ? (
             <p className="text-sm text-muted-foreground">Ask an admin to connect a model.</p>
           ) : null}
@@ -253,11 +265,18 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   const current = model ?? live;
   const liveRef = useRef(current);
   const operationRef = useRef(0);
+  const sendAbortRef = useRef<AbortController | null>(null);
   liveRef.current = current;
+
+  const beginOperation = useCallback(() => {
+    sendAbortRef.current?.abort();
+    sendAbortRef.current = null;
+    return ++operationRef.current;
+  }, []);
 
   useEffect(() => {
     if (model) return;
-    const operationId = ++operationRef.current;
+    const operationId = beginOperation();
     let cancelled = false;
     void (async () => {
       const next = await loadWorkspace();
@@ -266,11 +285,12 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
     })();
     return () => {
       cancelled = true;
+      sendAbortRef.current?.abort();
     };
-  }, [model]);
+  }, [model, beginOperation]);
 
   const refresh = () => {
-    const operationId = ++operationRef.current;
+    const operationId = beginOperation();
     setLive((prev) => ({ ...prev, state: "loading", probeOk: false, awaitingChoice: false }));
     void loadWorkspace(current.selectedGatewayId ?? undefined).then((next) => {
       if (!streamEventApplies(operationId, operationRef.current)) return;
@@ -279,7 +299,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   };
 
   const onConnect = (event: FormEvent<HTMLFormElement>) => {
-    const operationId = ++operationRef.current;
+    const operationId = beginOperation();
     const form = new FormData(event.currentTarget);
     const providerKey = String(form.get("provider_key") ?? "");
     const request = connectGatewayBody({
@@ -318,6 +338,9 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   };
 
   const sendText = (text: string) => {
+    sendAbortRef.current?.abort();
+    const abort = new AbortController();
+    sendAbortRef.current = abort;
     const operationId = ++operationRef.current;
     const started = startUserMessage(liveRef.current, text);
     publish(started);
@@ -331,17 +354,22 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
             gateway_id: gatewayId,
             title: text.slice(0, 80),
           });
-          if (!streamEventApplies(operationId, operationRef.current)) return;
+          if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
           conversationId = created.conversation.id;
           publish({ ...liveRef.current, conversationId });
         }
-        if (!streamEventApplies(operationId, operationRef.current)) return;
+        if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
         await streamConversationMessage(conversationId, text, (event) => {
-          if (!streamEventApplies(operationId, operationRef.current)) return;
+          if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
           publish(applyAgentStreamEvent(liveRef.current, event));
-        });
-      } catch {
-        if (!streamEventApplies(operationId, operationRef.current)) return;
+        }, abort.signal);
+      } catch (error) {
+        if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
+        const denial = agentPostDenial(error);
+        if (denial) {
+          publish(rejectUnstoredTurn(liveRef.current, denial));
+          return;
+        }
         publish(failStream(liveRef.current, "error"));
       }
     })();
@@ -370,7 +398,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
         model
           ? undefined
           : (gatewayId) => {
-              const operationId = ++operationRef.current;
+              const operationId = beginOperation();
               setLive((prev) => ({ ...prev, state: "loading", selectedGatewayId: gatewayId }));
               void loadWorkspace(gatewayId).then((next) => {
                 if (!streamEventApplies(operationId, operationRef.current)) return;

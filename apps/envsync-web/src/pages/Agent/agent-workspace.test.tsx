@@ -42,6 +42,8 @@ import {
   finishStream,
   initialAgentModel,
   modelFromProbe,
+  rejectUnstoredTurn,
+  safeAuthorizeUrl,
   startUserMessage,
   streamEventApplies,
   type AgentWorkspaceModel,
@@ -344,5 +346,64 @@ describe("agent workspace", () => {
     expect(stale.openReply).toBe("");
     expect(stale.state).toBe("empty");
     expect(stale.messages.at(-1)?.content).toBe("Second reply");
+  });
+
+  test("a json denial drops the unstored user turn and shows the server message", () => {
+    const ready = {
+      ...modelFromProbe(200, {
+        code: "ok",
+        ok: true,
+        can_manage: true,
+        gateway: { id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" },
+        gateways: [{ id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" }],
+        projects: [],
+      }),
+      conversationId: "c-1",
+    };
+    const earlier = finishStream(startUserMessage(ready, "Earlier"), {
+      id: "asst-1",
+      body: "Answer",
+      status: "complete",
+    });
+    const started = startUserMessage(earlier, "Please answer");
+    expect(started.messages.at(-1)?.content).toBe("Please answer");
+
+    const stepUp = rejectUnstoredTurn(started, {
+      message: "Step-up authentication is required.",
+      authorizeUrl: "https://atrium.example/oauth/authorize?prompt=login",
+    });
+    expect(stepUp.messages.map((message) => message.content)).toEqual(["Earlier", "Answer"]);
+    expect(stepUp.openReply).toBe(null);
+    expect(stepUp.state).toBe("empty");
+    const stepHtml = renderWorkspace(stepUp);
+    expect(stepHtml).toContain("Step-up authentication is required.");
+    expect(stepHtml.includes("Please answer")).toBe(false);
+    expect(stepHtml.includes("The workspace could not be loaded.")).toBe(false);
+    expect(stepHtml).toContain('data-testid="agent-authorize"');
+    expect(stepHtml).toContain("https://atrium.example/oauth/authorize?prompt=login");
+    expect(stepHtml).toContain("Earlier");
+    expect(stepHtml).toContain("Answer");
+
+    const spend = rejectUnstoredTurn(started, {
+      message: "The daily spend cap has been reached.",
+    });
+    const spendHtml = renderWorkspace(spend);
+    expect(spendHtml).toContain("The daily spend cap has been reached.");
+    expect(spendHtml.includes("Please answer")).toBe(false);
+    expect(spendHtml.includes('data-testid="agent-authorize"')).toBe(false);
+
+    const group = rejectUnstoredTurn(started, {
+      message: "Your auth group may not use this gateway.",
+    });
+    expect(renderWorkspace(group)).toContain("Your auth group may not use this gateway.");
+    expect(group.messages.map((message) => message.content)).toEqual(["Earlier", "Answer"]);
+
+    expect(safeAuthorizeUrl("javascript:alert(1)")).toBe(null);
+    const blocked = rejectUnstoredTurn(started, {
+      message: "Step-up authentication is required.",
+      authorizeUrl: "javascript:alert(1)",
+    });
+    expect(blocked.authorizeUrl).toBe(null);
+    expect(renderWorkspace(blocked).includes("javascript:")).toBe(false);
   });
 });

@@ -52,6 +52,10 @@ export type AgentWorkspaceModel = {
   modelName: string | null;
   probeOk: boolean;
   awaitingChoice: boolean;
+  /** Server message for a send that was refused before the turn was stored. */
+  statusDetail: string | null;
+  /** Step-up link from a 403 denial. Only http(s) URLs are kept. */
+  authorizeUrl: string | null;
 };
 
 export type ByokProbeBody = {
@@ -82,7 +86,23 @@ export function initialAgentModel(): AgentWorkspaceModel {
     modelName: null,
     probeOk: false,
     awaitingChoice: false,
+    statusDetail: null,
+    authorizeUrl: null,
   };
+}
+
+/** Drop javascript: and other non-http(s) targets before they become a link. */
+export function safeAuthorizeUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 /** Clears the connect sheet. The provider key is not retained on the model. */
@@ -101,6 +121,8 @@ export function startUserMessage(model: AgentWorkspaceModel, text: string): Agen
     state: "empty",
     probeOk: true,
     awaitingChoice: false,
+    statusDetail: null,
+    authorizeUrl: null,
     openReply: "",
     messages: [
       ...model.messages,
@@ -125,6 +147,8 @@ export function finishStream(
   return {
     ...model,
     openReply: null,
+    statusDetail: null,
+    authorizeUrl: null,
     messages: [
       ...model.messages,
       {
@@ -149,6 +173,8 @@ export function failStream(
       probeOk: false,
       awaitingChoice: false,
       openReply: null,
+      statusDetail: null,
+      authorizeUrl: null,
     };
   }
   const messages = model.openReply
@@ -169,6 +195,27 @@ export function failStream(
     state: "error-with-retry",
     probeOk: false,
     awaitingChoice: false,
+    statusDetail: null,
+    authorizeUrl: null,
+  };
+}
+
+/**
+ * A JSON denial is returned before the user turn is stored.
+ * Drop the optimistic turn and show the server message instead of the generic load error.
+ */
+export function rejectUnstoredTurn(
+  model: AgentWorkspaceModel,
+  denial: { message: string; authorizeUrl?: string | null },
+): AgentWorkspaceModel {
+  const dropPendingUser = model.openReply === "" && model.messages.at(-1)?.role === "user";
+  const detail = denial.message.trim().slice(0, 500) || "The request was denied.";
+  return {
+    ...model,
+    messages: dropPendingUser ? model.messages.slice(0, -1) : model.messages,
+    openReply: null,
+    statusDetail: detail,
+    authorizeUrl: safeAuthorizeUrl(denial.authorizeUrl),
   };
 }
 
@@ -286,6 +333,7 @@ export function workspaceStatusCopy(model: AgentWorkspaceModel): string {
     case "empty":
       if (model.awaitingChoice) return "Choose a model to start.";
       if (model.openReply !== null) return "Reply in progress.";
+      if (model.statusDetail) return model.statusDetail;
       if (model.messages.length > 0) return "The thread is ready.";
       return "No messages yet.";
     default:

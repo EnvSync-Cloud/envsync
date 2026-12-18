@@ -23,7 +23,8 @@ mock.module("@envsync-cloud/envsync-ts-sdk", () => {
   );
 });
 
-import { conversationIdForGateway, readAgentSse } from "@/api/byok-agent.api";
+import { ApiRequestError } from "@/api/base";
+import { agentPostDenial, conversationIdForGateway, readAgentSse, streamConversationMessage } from "@/api/byok-agent.api";
 import type { AgentStreamEvent } from "@/pages/Agent/agent-model";
 
 const ENDED = "The reply stream ended before it finished.";
@@ -99,5 +100,63 @@ describe("byok agent stream client", () => {
       (event) => events.push(event),
     );
     expect(events).toEqual([{ type: "error" }]);
+  });
+
+  test("a json denial keeps the server message and authorize url", () => {
+    const denied = new ApiRequestError(
+      "Step-up authentication is required.",
+      403,
+      "STEP_UP_REQUIRED",
+      {
+        error: "Step-up authentication is required.",
+        code: "STEP_UP_REQUIRED",
+        authorize_url: "https://atrium.example/oauth/authorize?prompt=login",
+      },
+    );
+    expect(agentPostDenial(denied)).toEqual({
+      message: "Step-up authentication is required.",
+      authorizeUrl: "https://atrium.example/oauth/authorize?prompt=login",
+    });
+    expect(agentPostDenial(new Error("The reply stream ended before it finished."))).toBe(null);
+    expect(
+      agentPostDenial(
+        new ApiRequestError("The daily spend cap has been reached.", 403, "daily_spend_cap_exceeded", {
+          error: "The daily spend cap has been reached.",
+          code: "daily_spend_cap_exceeded",
+        }),
+      )?.message,
+    ).toBe("The daily spend cap has been reached.");
+    expect(
+      agentPostDenial(
+        new ApiRequestError("Your auth group may not use this gateway.", 403, "ai_gateway_forbidden", {
+          error: "Your auth group may not use this gateway.",
+          code: "ai_gateway_forbidden",
+        }),
+      )?.authorizeUrl,
+    ).toBe(null);
+  });
+
+  test("streamConversationMessage forwards an abort signal", async () => {
+    const controller = new AbortController();
+    const original = globalThis.fetch;
+    let seen: AbortSignal | null = null;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      seen = init?.signal ?? null;
+      return new Response(
+        JSON.stringify({
+          error: "The daily spend cap has been reached.",
+          code: "daily_spend_cap_exceeded",
+        }),
+        { status: 403, headers: { "content-type": "application/json" } },
+      );
+    }) as typeof fetch;
+    try {
+      await expect(
+        streamConversationMessage("conversation-1", "hello", () => undefined, controller.signal),
+      ).rejects.toBeInstanceOf(ApiRequestError);
+      expect(seen).toBe(controller.signal);
+    } finally {
+      globalThis.fetch = original;
+    }
   });
 });
