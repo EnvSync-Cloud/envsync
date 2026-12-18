@@ -24,6 +24,7 @@ const callSites: { file: string; call: CallName; class: CallClass; pending?: boo
 	{ file: "services/ai-gateway.service.ts", call: "encrypt", class: "user-request" },
 	{ file: "services/ai-gateway.service.ts", call: "encrypt", class: "user-request" },
 	{ file: "services/ai-gateway.service.ts", call: "decrypt", class: "user-request" },
+	{ file: "services/ai-gateway.service.ts", call: "decrypt", class: "user-request" },
 	{ file: "services/app.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/app.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/certificate.service.ts", call: "encrypt", class: "job" },
