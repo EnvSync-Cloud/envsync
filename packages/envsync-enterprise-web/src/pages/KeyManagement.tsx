@@ -27,6 +27,7 @@ import { EnterpriseApiError, isEnterpriseUiEnabled } from "../api/client";
 import { ConfigEdit, type ConfigEditPhase } from "../components/kms-edit/ConfigEdit";
 import { CredentialEdit, type CredentialDraft, type CredentialEditPhase } from "../components/kms-edit/CredentialEdit";
 import { KmsHistoryControl } from "../components/kms-edit/KmsHistoryControl";
+import { editorConflictPatch } from "../components/kms-edit/history-restore";
 import { appDetailPath } from "@shell/lib/app-routes";
 import { CreateKmsCredentialModal } from "../components/CreateKmsCredentialModal";
 import {
@@ -309,9 +310,12 @@ export default function KeyManagement() {
     } catch (err) {
       if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
         const current = (err.body as { current?: { revision?: number } } | null)?.current;
-        if (typeof current?.revision === "number") {
-          setCredentialRevisions(prev => ({ ...prev, [id]: current.revision as number }));
+        const patch = editorConflictPatch(current);
+        if (patch.revision !== null) {
+          setCredentialRevisions(prev => ({ ...prev, [id]: patch.revision as number }));
         }
+        setCredentialPreviews(prev => ({ ...prev, [id]: null }));
+        setCredentialPreviewKeys(prev => ({ ...prev, [id]: "" }));
         setCredentialConflicts(prev => ({
           ...prev,
           [id]: err.message || "KMS credential changed since it was loaded.",
@@ -349,7 +353,10 @@ export default function KeyManagement() {
     } catch (err) {
       if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
         const current = (err.body as { current?: { revision?: number } } | null)?.current;
-        if (typeof current?.revision === "number") setRevisionOverride(current.revision);
+        const patch = editorConflictPatch(current);
+        if (patch.revision !== null) setRevisionOverride(patch.revision);
+        setPreview(null);
+        setPreviewKey(null);
         setConflict(err.message);
         return;
       }
@@ -516,7 +523,10 @@ export default function KeyManagement() {
                 }
               }}
               onConflict={current => {
-                if (typeof current.revision === "number") setRevisionOverride(current.revision);
+                const patch = editorConflictPatch(current);
+                if (patch.revision !== null) setRevisionOverride(patch.revision);
+                setPreview(null);
+                setPreviewKey(null);
                 setConflict("Organization KMS config changed since it was loaded.");
               }}
             />
@@ -581,9 +591,12 @@ export default function KeyManagement() {
                       setCredentialConflicts(prev => ({ ...prev, [credential.id]: null }));
                     }}
                     onConflict={current => {
-                      if (typeof current.revision === "number") {
-                        setCredentialRevisions(prev => ({ ...prev, [credential.id]: current.revision as number }));
+                      const patch = editorConflictPatch(current);
+                      if (patch.revision !== null) {
+                        setCredentialRevisions(prev => ({ ...prev, [credential.id]: patch.revision as number }));
                       }
+                      setCredentialPreviews(prev => ({ ...prev, [credential.id]: null }));
+                      setCredentialPreviewKeys(prev => ({ ...prev, [credential.id]: "" }));
                       setCredentialConflicts(prev => ({
                         ...prev,
                         [credential.id]: "KMS credential changed since it was loaded.",

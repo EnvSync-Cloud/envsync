@@ -1,6 +1,7 @@
 import type { Context } from "hono";
 
 import { assertEntitled } from "envsync-api/ports/helpers";
+import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 import { AuditLogService, EntitlementService } from "envsync-api/ports/services";
 import { EnterpriseIntegrationService } from "../services/enterprise-integration.service";
 import { EnterpriseProviderService } from "../services/enterprise-provider.service";
@@ -214,18 +215,29 @@ export class EnterpriseController {
 				editId,
 				body.revision,
 			);
-			await AuditLogService.notifyAuditSystem({
-				action: "kms_edit_rolled_back",
-				org_id: orgId,
-				user_id: userId,
-				message: "KMS edit rolled back",
-				details: {
-					resource: result.resource,
-					resource_id: result.id,
-					revision: result.revision,
-					rollback: true,
-				},
-			});
+			try {
+				await AuditLogService.notifyAuditSystem({
+					action: "kms_edit_rolled_back",
+					org_id: orgId,
+					user_id: userId,
+					message: "KMS edit rolled back",
+					details: {
+						resource: result.resource,
+						resource_id: result.id,
+						revision: result.revision,
+						rollback: true,
+					},
+				});
+			} catch (error) {
+				const code = error && typeof error === "object" && "code" in error && typeof error.code === "string"
+					? error.code
+					: "AUDIT_FAILED";
+				infoLogs(
+					`kms_edit_rolled_back audit_failed org=${orgId} resource=${result.id} code=${code}`,
+					LogTypes.ERROR,
+					"EnterpriseController",
+				);
+			}
 			return c.json(result);
 		} catch (error) {
 			if (error instanceof KmsHistoryConflictError) {

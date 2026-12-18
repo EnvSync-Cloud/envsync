@@ -387,6 +387,22 @@ type OrgSecretQuerier = Pick<Kysely<Database>, "selectFrom">;
  * another non-kms key in the same org makes that lookup ambiguous.
  * A purpose=kms row may share the key. The row's own current key may stay.
  */
+/** Set by tests to pause after the name lock and before the uniqueness check. */
+let beforeOrgSecretNameCheck: (() => Promise<void>) | null = null;
+
+export function setBeforeOrgSecretNameCheck(hook: (() => Promise<void>) | null): void {
+	beforeOrgSecretNameCheck = hook;
+}
+
+export async function lockOrgSecretName(
+	trx: Kysely<Database>,
+	orgId: string,
+	key: string,
+): Promise<void> {
+	await sql`SELECT pg_advisory_xact_lock(hashtext(${orgId}), hashtext(${key}))`.execute(trx);
+	if (beforeOrgSecretNameCheck) await beforeOrgSecretNameCheck();
+}
+
 export async function orgSecretKeyConflict(
 	db: OrgSecretQuerier,
 	orgId: string,
@@ -581,6 +597,7 @@ export class OrgSecretEditService {
 			if (before.revision !== expectedRevision) {
 				throw new OrgSecretEditConflictError(before);
 			}
+			await lockOrgSecretName(trx, orgId, name);
 			const conflict = await orgSecretKeyConflict(trx, orgId, secretId, name, locked.key);
 			if (conflict) {
 				throw new ConflictError(conflict.message, conflict.code);
@@ -1052,6 +1069,17 @@ async function insertHistoryRow(
  * envelope back onto the live row, then leaves it out of the returned object.
  */
 export class KmsEditHistoryService {
+	public static async peekResourceType(orgId: string, editId: string): Promise<string | null> {
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("kms_edit_revision")
+			.select("resource_type")
+			.where("id", "=", editId)
+			.where("org_id", "=", orgId)
+			.executeTakeFirst();
+		return row?.resource_type ?? null;
+	}
+
 	public static async list(orgId: string, resource: string, resourceId: string): Promise<KmsHistoryEntry[]> {
 		const resourceType = resourceTypeOf(resource);
 		const db = await DB.getInstance();
@@ -1156,8 +1184,34 @@ export class KmsEditHistoryService {
 			throw new NotFoundError("KmsEdit", editId);
 		}
 
-		// Reclaim stale jobs before taking the config lock. The transaction checks again.
+		// A stale revision must not reclaim jobs. The transaction checks the revision again.
 		if (resourceType === CONFIG_RESOURCE) {
+			const preview = await db
+				.selectFrom("org_kms_config")
+				.select([
+					"org_id",
+					"source",
+					"status",
+					"key_ref",
+					"region",
+					"credential_secret_id",
+					"kek_version",
+					"last_verified_at",
+					"last_error",
+					"revision",
+				])
+				.where("org_id", "=", orgId)
+				.executeTakeFirst();
+			if (!preview) {
+				throw new NotFoundError("KmsConfig", orgId);
+			}
+			const previewView = toKmsConfigView(orgId, preview);
+			if (Number(previewView.revision) !== expectedRevision) {
+				throw new KmsHistoryConflictError(
+					{ ...previewView, revision: Number(previewView.revision) },
+					CONFLICT_MESSAGE[CONFIG_RESOURCE] ?? "KMS edit conflict.",
+				);
+			}
 			await CmkService.assertNoActiveJob(orgId);
 		}
 
@@ -1265,12 +1319,26 @@ export class KmsEditHistoryService {
 			|| (
 				patch.credential_secret_id !== undefined
 				&& (patch.credential_secret_id ?? null) !== (locked.credential_secret_id ?? null)
+			)
+			|| (
+				patch.region !== undefined
+				&& (patch.region ?? null) !== (locked.region ?? null)
 			);
 		if (dekOnTenant && (touchesWrapping || nextSource === "managed")) {
 			throw wrappingConflict(orgId, locked);
 		}
 
 		const clearKek = nextSource === "managed";
+		if (clearKek) {
+			const cloudFields = ["key_ref", "region", "credential_secret_id"] as const;
+			for (const field of cloudFields) {
+				const live = locked[field] ?? null;
+				const existing = applied.find(change => change.field === field);
+				if (existing) existing.restored = null;
+				else if (live !== null) applied.push({ field, live, restored: null });
+				patch[field] = null;
+			}
+		}
 		const now = new Date();
 		const nextRevision = liveRevision + 1;
 		const fieldChanges = rollbackFieldChanges(applied, false);
@@ -1387,6 +1455,7 @@ export class KmsEditHistoryService {
 
 		const restored = applyNamedRestore(locked, changesToRestore(history.field_changes));
 		if (resourceType === SECRET_RESOURCE && restored.key !== locked.key) {
+			await lockOrgSecretName(trx, orgId, restored.key);
 			const nameConflict = await orgSecretKeyConflict(trx, orgId, resourceId, restored.key, locked.key);
 			if (nameConflict) {
 				throw new ConflictError(nameConflict.message, nameConflict.code);

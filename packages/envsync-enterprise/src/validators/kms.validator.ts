@@ -243,7 +243,7 @@ export const listKmsEditsResponseSchema = z
 
 export const rollbackKmsEditParamSchema = z
 	.object({
-		id: z.string().min(1).openapi({ example: "550e8400-e29b-41d4-a716-446655440000" }),
+		id: z.string().uuid().openapi({ example: "550e8400-e29b-41d4-a716-446655440000" }),
 	})
 	.openapi({ ref: "RollbackKmsEditParam" });
 
@@ -269,23 +269,35 @@ export const rollbackKmsEditResponseSchema = z
 	})
 	.openapi({ ref: "RollbackKmsEditResponse" });
 
-export const kmsHistoryConflictResponseSchema = z
+const kmsHistoryConflictCurrentSchema = z
 	.object({
-		error: z.string().openapi({ example: "KMS credential changed since it was loaded." }),
-		code: z.literal("KMS_EDIT_CONFLICT").openapi({ example: "KMS_EDIT_CONFLICT" }),
-		current: z
-			.object({
-				revision: z.number().int().openapi({ example: 2 }),
-				id: z.string().optional(),
-				org_id: z.string().optional(),
-				key: z.string().optional(),
-				description: z.string().nullable().optional(),
-				source: kmsSourceEnum.optional(),
-				status: kmsStatusEnum.optional(),
-				key_ref: z.string().nullable().optional(),
-				region: z.string().nullable().optional(),
-				credential_secret_id: z.string().nullable().optional(),
-			})
-			.openapi({ ref: "KmsHistoryConflictCurrent" }),
+		revision: z.number().int().openapi({ example: 2 }),
+		id: z.string().optional(),
+		org_id: z.string().optional(),
+		key: z.string().optional(),
+		description: z.string().nullable().optional(),
+		source: kmsSourceEnum.optional(),
+		status: kmsStatusEnum.optional(),
+		key_ref: z.string().nullable().optional(),
+		region: z.string().nullable().optional(),
+		credential_secret_id: z.string().nullable().optional(),
 	})
+	.openapi({ ref: "KmsHistoryConflictCurrent" });
+
+export const kmsHistoryConflictResponseSchema = z
+	.union([
+		z.object({
+			error: z.string().openapi({ example: "KMS credential changed since it was loaded." }),
+			code: z.literal("KMS_EDIT_CONFLICT").openapi({ example: "KMS_EDIT_CONFLICT" }),
+			current: kmsHistoryConflictCurrentSchema,
+		}),
+		z.object({
+			error: z.string().openapi({ example: "A KMS rewrap job is already in progress for this organization." }),
+			code: z.literal("KMS_JOB_IN_PROGRESS").openapi({ example: "KMS_JOB_IN_PROGRESS" }),
+		}),
+		z.object({
+			error: z.string().openapi({ example: "Another organization secret already uses this name." }),
+			code: z.literal("ORG_SECRET_KEY_CONFLICT").openapi({ example: "ORG_SECRET_KEY_CONFLICT" }),
+		}),
+	])
 	.openapi({ ref: "KmsHistoryConflictResponse" });

@@ -70,13 +70,8 @@ export function historyPreviewLines(entry: HistoryEntry | null): string[] {
       continue;
     }
     if (change.field && TEXT_FIELDS.has(change.field)) {
-      const before = safeText(change.before);
-      const after = safeText(change.after);
-      const beforeText = before ?? (change.before === null ? "—" : null);
-      const afterText = after ?? (change.after === null ? "—" : null);
-      if (beforeText || afterText) {
-        lines.push(`${change.field}: ${beforeText ?? "—"} → ${afterText ?? "—"}`);
-      }
+      const beforeText = safeText(change.before) ?? (change.before === null ? "—" : null);
+      if (beforeText) lines.push(`restore ${change.field} to ${beforeText}`);
     }
   }
   if (restoreValue) lines.push("restore value");

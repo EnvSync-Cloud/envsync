@@ -5,7 +5,14 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ConfigEdit } from "../src/components/kms-edit/ConfigEdit";
 import { CredentialEdit } from "../src/components/kms-edit/CredentialEdit";
 import { HistoryDrawer, type HistoryEntry } from "../src/components/kms-edit/HistoryDrawer";
-import { historyListPath, historyRollbackPath, initialRestore, reduceRestore } from "../src/components/kms-edit/history-restore";
+import {
+  editorConflictPatch,
+  historyListPath,
+  historyReloadClearsConflict,
+  historyRollbackPath,
+  initialRestore,
+  reduceRestore,
+} from "../src/components/kms-edit/history-restore";
 import { SecretEdit } from "../src/components/kms-edit/SecretEdit";
 
 const SENTINEL = "SENTINEL_KMS_HISTORY_DRAWER";
@@ -73,7 +80,8 @@ describe("KMS edit history drawer", () => {
     expect(ready).toContain("data-kms-history-preview");
     expect(ready).toContain("restore name to alpha");
     expect(ready).toContain("restore value");
-    expect(ready).toContain("source: managed → aws-kms");
+    expect(ready).toContain("restore source to managed");
+    expect(ready).not.toContain("managed → aws-kms");
     expect(ready).toContain("Review restore");
     assertNoBytes(ready);
 
@@ -192,5 +200,17 @@ describe("KMS edit history drawer", () => {
     expect(rollback.includes("/api/v1/manage/kms/edits")).toBe(false);
     expect(historyListPath("config", "org_1")).toBe("/api/v1/manage/kms/edits?resource=config&id=org_1");
     expect(historyRollbackPath("key", "edit_1", "cred_1")).toBe("/api/v1/manage/kms/edits/edit_1/rollback");
+  });
+
+  test("a history reload clears a conflict only after the post-conflict fetch settles", () => {
+    expect(historyReloadClearsConflict({ required: 1, completed: 0 })).toBe(false);
+    expect(historyReloadClearsConflict({ required: 1, completed: 1 })).toBe(true);
+    expect(historyReloadClearsConflict({ required: 2, completed: 1 })).toBe(false);
+  });
+
+  test("an editor conflict drops the preview and keeps a numeric revision", () => {
+    expect(editorConflictPatch({ revision: 4 })).toEqual({ revision: 4, clearPreview: true });
+    expect(editorConflictPatch({})).toEqual({ revision: null, clearPreview: true });
+    expect(editorConflictPatch(null)).toEqual({ revision: null, clearPreview: true });
   });
 });

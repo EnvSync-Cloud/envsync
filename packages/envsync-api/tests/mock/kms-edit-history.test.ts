@@ -1005,4 +1005,283 @@ describe("KMS edit history", () => {
 		expect(listed.raw.includes("wrapping_state")).toBe(false);
 		expect(Number(listed.body.edits?.[0]?.revision)).toBe(101);
 	});
+
+	test("attached config rollback refuses a region change", async () => {
+		const db = await getDB();
+		const now = new Date();
+		const kek = Buffer.from(WRAPPED_SENTINEL);
+		const kekSha = createHash("sha256").update(kek).digest("hex");
+		await db
+			.insertInto("org_kms_config")
+			.values({
+				org_id: seed.org.id,
+				source: "aws-kms",
+				status: "active",
+				key_ref: KEY_A,
+				region: REGION,
+				credential_secret_id: null,
+				wrapped_kek: kek,
+				kek_version: 1,
+				last_verified_at: null,
+				last_error: null,
+				revision: 2,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		const editId = randomUUID();
+		await db
+			.insertInto("kms_edit_revision")
+			.values({
+				id: editId,
+				org_id: seed.org.id,
+				resource_type: "org_kms_config",
+				resource_id: seed.org.id,
+				revision: 2,
+				actor_id: seed.masterUser.id,
+				field_changes: sql`${JSON.stringify([
+					{ field: "region", before: "eu-west-1", after: REGION },
+					{ field: "wrapping_state", source: "aws-kms", status: "active", kek_sha256: kekSha },
+				])}::jsonb`,
+				sealed_envelope: null,
+				created_at: now,
+			})
+			.execute();
+
+		const rolled = await testRequest(`/api/v1/manage/kms/edits/${editId}/rollback`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { revision: 2 },
+		});
+		expect(rolled.status).toBe(409);
+		const raw = await rolled.text();
+		expect(hidesMaterial(raw, [WRAPPED_SENTINEL, kekSha])).toBe(true);
+		expect(JSON.parse(raw).code).toBe("KMS_EDIT_CONFLICT");
+		const after = await configState();
+		expect(after.region).toBe(REGION);
+		expect(after.revision).toBe(2);
+		expect(after.kekBytes).toBe(kek.length);
+		expect((await historyCount("org_kms_config", seed.org.id)).length).toBe(1);
+	});
+
+	test("restoring managed clears cloud fields the history row does not mention", async () => {
+		const credential = await createCredential(
+			"aws-cmk",
+			JSON.stringify({ access_key_id: "AKIATEST", secret_access_key: "secret" }),
+		);
+		const db = await getDB();
+		const now = new Date();
+		await db
+			.insertInto("org_kms_config")
+			.values({
+				org_id: seed.org.id,
+				source: "aws-kms",
+				status: "pending",
+				key_ref: KEY_A,
+				region: REGION,
+				credential_secret_id: credential.id,
+				wrapped_kek: null,
+				kek_version: 1,
+				last_verified_at: null,
+				last_error: null,
+				revision: 2,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		const editId = randomUUID();
+		await db
+			.insertInto("kms_edit_revision")
+			.values({
+				id: editId,
+				org_id: seed.org.id,
+				resource_type: "org_kms_config",
+				resource_id: seed.org.id,
+				revision: 2,
+				actor_id: seed.masterUser.id,
+				field_changes: sql`${JSON.stringify([
+					{ field: "source", before: "managed", after: "aws-kms" },
+					{ field: "wrapping_state", source: "aws-kms", status: "pending", kek_sha256: null },
+				])}::jsonb`,
+				sealed_envelope: null,
+				created_at: now,
+			})
+			.execute();
+
+		const rolled = await testRequest(`/api/v1/manage/kms/edits/${editId}/rollback`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { revision: 2 },
+		});
+		expect(rolled.status).toBe(200);
+		const raw = await rolled.text();
+		expect(hidesMaterial(raw, [WRAPPED_SENTINEL])).toBe(true);
+		expect(raw.includes("wrapping_state")).toBe(false);
+		const after = await configState();
+		expect(after.source).toBe("managed");
+		expect(after.status).toBe("pending");
+		expect(after.key_ref).toBeNull();
+		expect(after.region).toBeNull();
+		expect(after.credential_secret_id).toBeNull();
+		expect(after.kekBytes).toBe(0);
+	});
+
+	test("a stale config rollback does not reclaim a running rewrap job", async () => {
+		const db = await getDB();
+		const now = new Date();
+		await db
+			.insertInto("org_kms_config")
+			.values({
+				org_id: seed.org.id,
+				source: "aws-kms",
+				status: "pending",
+				key_ref: KEY_A,
+				region: REGION,
+				credential_secret_id: null,
+				wrapped_kek: null,
+				kek_version: 1,
+				last_verified_at: null,
+				last_error: null,
+				revision: 3,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		const editId = randomUUID();
+		await db
+			.insertInto("kms_edit_revision")
+			.values({
+				id: editId,
+				org_id: seed.org.id,
+				resource_type: "org_kms_config",
+				resource_id: seed.org.id,
+				revision: 3,
+				actor_id: seed.masterUser.id,
+				field_changes: sql`${JSON.stringify([{ field: "region", before: null, after: REGION }])}::jsonb`,
+				sealed_envelope: null,
+				created_at: now,
+			})
+			.execute();
+		const jobId = randomUUID();
+		await db
+			.insertInto("org_kms_rewrap_job")
+			.values({
+				id: jobId,
+				org_id: seed.org.id,
+				app_id: null,
+				kind: "dek_rewrap",
+				status: "running",
+				progress: { target: "TENANT_KEK" },
+				error_message: null,
+				created_by: seed.masterUser.id,
+				created_at: new Date(Date.now() - 3 * 60 * 60 * 1000),
+				updated_at: new Date(Date.now() - 3 * 60 * 60 * 1000),
+			})
+			.execute();
+
+		const rolled = await testRequest(`/api/v1/manage/kms/edits/${editId}/rollback`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { revision: 1 },
+		});
+		expect(rolled.status).toBe(409);
+		expect(JSON.parse(await rolled.text()).code).toBe("KMS_EDIT_CONFLICT");
+		const job = await db
+			.selectFrom("org_kms_rewrap_job")
+			.select("status")
+			.where("id", "=", jobId)
+			.executeTakeFirst();
+		expect(job?.status).toBe("running");
+		expect((await configState()).revision).toBe(3);
+	});
+
+	test("kms history cannot list or roll back an org secret without integrations", async () => {
+		await insertConfig();
+		const committed = await commitCloudConfig(1, KEY_A);
+		expect(committed.status).toBe(200);
+		const created = await createOrgSecret("github-app");
+		const named = await testRequest(`/api/v1/manage/enterprise/org-secrets/${created.id}/commit`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "github-app-renamed", description: "prod", revision: 1 },
+		});
+		expect(named.status).toBe(200);
+		const listed = await secretHistory(created.id);
+		const editId = listed.body.edits?.[0]?.id;
+		const stamp = "2026-12-18T00:00:00.000Z";
+		OrgFeatureGrantService.setTestOverrides({
+			grant: {
+				org_id: seed.org.id,
+				plan: "developer",
+				features: ["kms"],
+				limits: null,
+				overlay_features: [],
+				source: "seed",
+				updated_by: "test",
+				created_at: stamp,
+				updated_at: stamp,
+			},
+		});
+
+		const secretList = await historyFor("secret", created.id);
+		expect(secretList.status).toBe(403);
+		expect(JSON.parse(secretList.raw).code).toBe("FEATURE_FLAG_DISABLED");
+		const blocked = await testRequest(`/api/v1/manage/kms/edits/${editId}/rollback`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { revision: 2 },
+		});
+		expect(blocked.status).toBe(403);
+		expect(JSON.parse(await blocked.text()).code).toBe("FEATURE_FLAG_DISABLED");
+		const db = await getDB();
+		const secret = await db
+			.selectFrom("org_secret")
+			.select(["key", "revision"])
+			.where("id", "=", created.id)
+			.executeTakeFirst();
+		expect(secret?.key).toBe("github-app-renamed");
+		expect(Number(secret?.revision)).toBe(2);
+		const configList = await historyFor("config", seed.org.id);
+		expect(configList.status).toBe(200);
+
+		OrgFeatureGrantService.setTestOverrides({
+			grant: {
+				org_id: seed.org.id,
+				plan: "developer",
+				features: ["kms", "integrations"],
+				limits: null,
+				overlay_features: [],
+				source: "seed",
+				updated_by: "test",
+				created_at: stamp,
+				updated_at: stamp,
+			},
+		});
+		const allowed = await historyFor("secret", created.id);
+		expect(allowed.status).toBe(200);
+		expect(allowed.body.edits?.[0]?.id).toBe(editId);
+	});
+
+	test("a non-uuid rollback id is rejected before it reaches the database", async () => {
+		await insertConfig();
+		const before = await configState();
+		const rolled = await testRequest("/api/v1/manage/kms/edits/not-an-edit-id/rollback", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { revision: before.revision },
+		});
+		expect(rolled.status).toBe(400);
+		expect((await configState()).revision).toBe(before.revision);
+
+		const secret = await createOrgSecret("github-app");
+		const secretRolled = await testRequest(
+			`/api/v1/manage/enterprise/org-secrets/${secret.id}/edits/not-an-edit-id/rollback`,
+			{
+				method: "POST",
+				token: seed.masterUser.token,
+				body: { revision: 1 },
+			},
+		);
+		expect(secretRolled.status).toBe(400);
+	});
 });

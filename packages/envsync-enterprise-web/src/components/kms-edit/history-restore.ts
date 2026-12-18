@@ -28,6 +28,21 @@ export const HISTORY_CONFLICT_NOTICE =
 export const HISTORY_JOB_NOTICE =
   "A rewrap is in progress. Restore is unavailable until it finishes.";
 
+/** A refetch started before the conflict, or one that has not settled, does not clear it. */
+export function historyReloadClearsConflict(reload: { required: number; completed: number }): boolean {
+  return reload.required > 0 && reload.completed === reload.required;
+}
+
+/** A 409 adopts the live revision and drops the preview that authorized Commit. */
+export function editorConflictPatch(
+  current: { revision?: number } | null | undefined,
+): { revision: number | null; clearPreview: true } {
+  return {
+    revision: typeof current?.revision === "number" ? current.revision : null,
+    clearPreview: true,
+  };
+}
+
 export function initialRestore(revision: number): RestoreState {
   return { loadedRevision: revision, conflictEditId: null, confirming: false };
 }

@@ -308,7 +308,8 @@ app.post(
 				content: { "application/json": { schema: resolver(errorResponseSchema) } },
 			},
 			409: {
-				description: "Revision conflict. current is the non-secret view. The live row is unchanged.",
+				description:
+					"KMS_EDIT_CONFLICT: revision drift. current is the non-secret view and the live row is unchanged. ORG_SECRET_KEY_CONFLICT: the restored name is already used by another non-kms secret. That response has no current and writes nothing.",
 				content: { "application/json": { schema: resolver(kmsHistoryConflictResponseSchema) } },
 			},
 			422: {

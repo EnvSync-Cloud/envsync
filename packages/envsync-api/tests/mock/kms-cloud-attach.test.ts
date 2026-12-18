@@ -1,4 +1,4 @@
-import { createCipheriv, createDecipheriv, createHash, randomBytes } from "node:crypto";
+import { createCipheriv, createDecipheriv, createHash, randomBytes, randomUUID } from "node:crypto";
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 
 import { CmkCloudProvider } from "envsync-enterprise/services/cmk-cloud.provider.ts";
@@ -34,18 +34,22 @@ function hostedGrant(features: string[]) {
 	};
 }
 
-function createTestCloudAdapter(options?: { failUnwrap?: boolean; onWrap?: () => void; onUnwrap?: () => void }) {
+function createTestCloudAdapter(options?: {
+	failUnwrap?: boolean;
+	onWrap?: () => void | Promise<void>;
+	onUnwrap?: () => void | Promise<void>;
+}) {
 	const key = createHash("sha256").update("envsync-test-cmk").digest();
 	return {
 		wrap: async ({ plaintext }: { plaintext: Buffer }) => {
-			options?.onWrap?.();
+			await options?.onWrap?.();
 			const iv = randomBytes(12);
 			const cipher = createCipheriv("aes-256-gcm", key, iv);
 			const enc = Buffer.concat([cipher.update(plaintext), cipher.final()]);
 			return Buffer.concat([iv, cipher.getAuthTag(), enc]);
 		},
 		unwrap: async ({ ciphertext }: { ciphertext: Buffer }) => {
-			options?.onUnwrap?.();
+			await options?.onUnwrap?.();
 			if (options?.failUnwrap) {
 				throw new Error("AccessDeniedException");
 			}
@@ -109,6 +113,8 @@ afterEach(() => {
 	resetMockKmsTenantWrapping();
 	CmkCloudProvider.setTestAdapter(null);
 	CmkService.clearKekCache();
+	CmkService.beforeAttachWrite = null;
+	CmkService.beforeJobInsert = null;
 	EditionPolicyService.clearTestOverrides();
 	OrgFeatureGrantService.clearTestOverrides();
 });
@@ -587,5 +593,262 @@ describe("Hosted CMK cloud attach", () => {
 				plaintext: randomBytes(32),
 			}),
 		).rejects.toMatchObject({ code: "CMK_CREDENTIAL_INVALID" });
+	});
+
+	test("attach during first wrap does not persist a KEK after the row returns to managed", async () => {
+		await seedHostedCloudConfig();
+		const db = await getDB();
+		CmkCloudProvider.setTestAdapter(
+			createTestCloudAdapter({
+				onWrap: async () => {
+					await db
+						.updateTable("org_kms_config")
+						.set({
+							source: "managed",
+							status: "active",
+							wrapped_kek: null,
+							revision: 2,
+							updated_at: new Date(),
+						})
+						.where("org_id", "=", seed.org.id)
+						.execute();
+				},
+			}),
+		);
+
+		await expect(CmkService.attach(seed.org.id, seed.masterUser.id)).rejects.toMatchObject({
+			code: "CMK_CONFIG_CHANGED",
+		});
+		const row = await CmkService.loadRow(seed.org.id);
+		expect(row?.source).toBe("managed");
+		expect(row?.status).toBe("active");
+		expect(row?.wrapped_kek == null || Buffer.from(row.wrapped_kek).length === 0).toBe(true);
+		const jobs = await db
+			.selectFrom("org_kms_rewrap_job")
+			.select("id")
+			.where("org_id", "=", seed.org.id)
+			.where("status", "in", ["pending", "running"])
+			.execute();
+		expect(jobs).toHaveLength(0);
+	});
+
+	test("attach after the checked row moves does not enqueue a rewrap", async () => {
+		await seedHostedCloudConfig();
+		CmkCloudProvider.setTestAdapter(createTestCloudAdapter());
+		await CmkService.verify(seed.org.id);
+		CmkService.beforeAttachWrite = async () => {
+			const db = await getDB();
+			await db
+				.updateTable("org_kms_config")
+				.set({
+					source: "managed",
+					status: "active",
+					wrapped_kek: null,
+					key_ref: null,
+					region: null,
+					credential_secret_id: null,
+					updated_at: new Date(),
+				})
+				.where("org_id", "=", seed.org.id)
+				.execute();
+			await db
+				.updateTable("org_kms_config")
+				.set({ revision: 2 })
+				.where("org_id", "=", seed.org.id)
+				.execute();
+		};
+
+		await expect(CmkService.attach(seed.org.id, seed.masterUser.id)).rejects.toMatchObject({
+			code: "CMK_CONFIG_CHANGED",
+		});
+		const row = await CmkService.loadRow(seed.org.id);
+		expect(row?.source).toBe("managed");
+		expect(row?.status).toBe("active");
+		expect(row?.wrapped_kek == null || Buffer.from(row.wrapped_kek).length === 0).toBe(true);
+		const db = await getDB();
+		const jobs = await db
+			.selectFrom("org_kms_rewrap_job")
+			.select("id")
+			.where("org_id", "=", seed.org.id)
+			.where("status", "in", ["pending", "running"])
+			.execute();
+		expect(jobs).toHaveLength(0);
+	});
+
+	test("detach refuses to enqueue when the checked row changes", async () => {
+		await seedHostedCloudConfig();
+		CmkCloudProvider.setTestAdapter(createTestCloudAdapter());
+		await CmkService.verify(seed.org.id);
+		const db = await getDB();
+		await db
+			.updateTable("org_kms_config")
+			.set({ status: "active", updated_at: new Date() })
+			.where("org_id", "=", seed.org.id)
+			.execute();
+		const nextKey = "arn:aws:kms:us-east-1:123:key/moved";
+		CmkService.beforeJobInsert = async () => {
+			await db
+				.updateTable("org_kms_config")
+				.set({ revision: 9, key_ref: nextKey, updated_at: new Date() })
+				.where("org_id", "=", seed.org.id)
+				.execute();
+		};
+
+		await expect(CmkService.detach(seed.org.id, seed.masterUser.id)).rejects.toMatchObject({
+			code: "CMK_CONFIG_CHANGED",
+		});
+		const row = await CmkService.loadRow(seed.org.id);
+		expect(row?.key_ref).toBe(nextKey);
+		expect(row?.revision).toBe(9);
+		const jobs = await db
+			.selectFrom("org_kms_rewrap_job")
+			.select("id")
+			.where("org_id", "=", seed.org.id)
+			.execute();
+		expect(jobs).toHaveLength(0);
+	});
+
+	test("rotate-kek does not store a new ciphertext when revision moves during the wrap", async () => {
+		await seedHostedCloudConfig();
+		CmkCloudProvider.setTestAdapter(createTestCloudAdapter());
+		await CmkService.verify(seed.org.id);
+		const before = await CmkService.loadRow(seed.org.id);
+		if (!before?.wrapped_kek) throw new Error("wrapped kek missing");
+		const snapshot = Buffer.from(before.wrapped_kek);
+		CmkCloudProvider.setTestAdapter(
+			createTestCloudAdapter({
+				onWrap: async () => {
+					const db = await getDB();
+					await db
+						.updateTable("org_kms_config")
+						.set({ revision: Number(before.revision ?? 1) + 1, updated_at: new Date() })
+						.where("org_id", "=", seed.org.id)
+						.execute();
+				},
+			}),
+		);
+
+		await expect(CmkService.rotateKek(seed.org.id)).rejects.toMatchObject({ code: "CMK_CONFIG_CHANGED" });
+		const after = await CmkService.loadRow(seed.org.id);
+		expect(Buffer.from(after?.wrapped_kek ?? []).equals(snapshot)).toBe(true);
+	});
+
+	test("a dek rewrap that finds managed wrapping clears rotating and the wrapped kek", async () => {
+		const db = await getDB();
+		const now = new Date();
+		await db
+			.insertInto("org_kms_config")
+			.values({
+				org_id: seed.org.id,
+				source: "managed",
+				status: "rotating",
+				key_ref: null,
+				region: null,
+				credential_secret_id: null,
+				wrapped_kek: Buffer.from("stranded-kek"),
+				kek_version: 1,
+				last_verified_at: null,
+				last_error: null,
+				revision: 4,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+		const calls: string[] = [];
+		setMockKmsTenantRewrap({
+			supports: true,
+			setWrapping: async () => {
+				calls.push("set");
+			},
+			rewrap: async () => {
+				calls.push("rewrap");
+			},
+		});
+		await db
+			.insertInto("org_kms_rewrap_job")
+			.values({
+				id: randomUUID(),
+				org_id: seed.org.id,
+				app_id: null,
+				kind: "dek_rewrap",
+				status: "pending",
+				progress: {
+					admission: { source: "aws-kms", status: "pending", revision: 4, kek_sha256: null },
+				},
+				error_message: null,
+				created_by: seed.masterUser.id,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+
+		await CmkRewrapWorker.processPendingJobs();
+		const row = await CmkService.loadRow(seed.org.id);
+		expect(row?.source).toBe("managed");
+		expect(row?.status).toBe("active");
+		expect(row?.wrapped_kek == null || Buffer.from(row.wrapped_kek).length === 0).toBe(true);
+		expect(calls).toEqual([]);
+		const job = await db
+			.selectFrom("org_kms_rewrap_job")
+			.select(["status"])
+			.where("org_id", "=", seed.org.id)
+			.executeTakeFirst();
+		expect(job?.status).toBe("succeeded");
+	});
+
+	test("a detach job with a stale admission does not rewrap", async () => {
+		await seedHostedCloudConfig();
+		CmkCloudProvider.setTestAdapter(createTestCloudAdapter());
+		await CmkService.verify(seed.org.id);
+		const db = await getDB();
+		const before = await CmkService.loadRow(seed.org.id);
+		const calls: string[] = [];
+		setMockKmsTenantRewrap({
+			supports: true,
+			rewrap: async () => {
+				calls.push("rewrap");
+			},
+			setWrapping: async () => {
+				calls.push("set");
+			},
+		});
+		const now = new Date();
+		await db
+			.insertInto("org_kms_rewrap_job")
+			.values({
+				id: randomUUID(),
+				org_id: seed.org.id,
+				app_id: null,
+				kind: "detach_managed",
+				status: "pending",
+				progress: {
+					allow_warmup: false,
+					admission: {
+						source: "aws-kms",
+						status: "pending",
+						revision: Number(before?.revision ?? 1) + 20,
+						kek_sha256: null,
+					},
+				},
+				error_message: null,
+				created_by: seed.masterUser.id,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+
+		await CmkRewrapWorker.processPendingJobs();
+		const row = await CmkService.loadRow(seed.org.id);
+		expect(row?.source).toBe("aws-kms");
+		expect(row?.key_ref).toBe(before?.key_ref);
+		expect(row?.wrapped_kek && Buffer.from(row.wrapped_kek).length > 0).toBe(true);
+		expect(calls).toEqual([]);
+		const job = await db
+			.selectFrom("org_kms_rewrap_job")
+			.select(["status", "progress"])
+			.where("org_id", "=", seed.org.id)
+			.executeTakeFirst();
+		expect(job?.status).toBe("failed");
+		expect(job?.progress).toMatchObject({ code: "CMK_CONFIG_CHANGED" });
 	});
 });

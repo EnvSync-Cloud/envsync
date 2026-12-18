@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 
 import { DB } from "envsync-api/ports/db";
-import { NotFoundError, ValidationError } from "envsync-api/ports/errors";
+import { ConflictError, NotFoundError, ValidationError } from "envsync-api/ports/errors";
 import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 import { AppService } from "envsync-api/ports/services";
 import { EnvTypeService } from "envsync-api/ports/services";
@@ -11,7 +11,13 @@ import {
 	sealStringCredential,
 } from "./credential-envelope";
 import { EnterpriseProviderService } from "./enterprise-provider.service";
-import { diffOrgSecret, insertOrgSecretEditRevision, prepareOrgSecretValue } from "./kms-edit.service";
+import {
+	diffOrgSecret,
+	insertOrgSecretEditRevision,
+	lockOrgSecretName,
+	orgSecretKeyConflict,
+	prepareOrgSecretValue,
+} from "./kms-edit.service";
 
 function integrationSecretAad(orgId: string, secretId: string): string {
 	return `org:${orgId}:integration-secret:${secretId}`;
@@ -150,7 +156,14 @@ export class EnterpriseIntegrationService {
 			updated_at: new Date(),
 		};
 
-		await db.insertInto("org_secret").values(row).executeTakeFirstOrThrow();
+		await db.transaction().execute(async trx => {
+			await lockOrgSecretName(trx, input.org_id, input.key);
+			const conflict = await orgSecretKeyConflict(trx, input.org_id, id, input.key, "\u0000");
+			if (conflict) {
+				throw new ConflictError(conflict.message, conflict.code);
+			}
+			await trx.insertInto("org_secret").values(row).executeTakeFirstOrThrow();
+		});
 		return toPublicOrgSecret(row);
 	}
 

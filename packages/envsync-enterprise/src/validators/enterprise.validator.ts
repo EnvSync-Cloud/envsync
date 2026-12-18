@@ -141,8 +141,8 @@ export const orgSecretParamSchema = z.object({
 }).openapi({ ref: "OrgSecretParam" });
 
 export const orgSecretHistoryRollbackParamSchema = z.object({
-	id: z.string().min(1),
-	editId: z.string().min(1),
+	id: z.string().uuid(),
+	editId: z.string().uuid(),
 }).openapi({ ref: "OrgSecretHistoryRollbackParam" });
 
 export const previewOrgSecretRequestSchema = z.object(orgSecretEditFields).openapi({

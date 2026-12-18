@@ -24,6 +24,7 @@ import {
 import { CreateOrgSecretModal } from "../components/CreateOrgSecretModal";
 import { CreateProviderConnectionModal } from "../components/CreateProviderConnectionModal";
 import { KmsHistoryControl } from "../components/kms-edit/KmsHistoryControl";
+import { editorConflictPatch } from "../components/kms-edit/history-restore";
 import { SecretEdit, type SecretDraft, type SecretEditPhase } from "../components/kms-edit/SecretEdit";
 import { SyncRunsList } from "../components/SyncRunsList";
 import { PageShell } from "@shell/components/PageShell";
@@ -103,6 +104,9 @@ export default function ProjectIntegrations() {
       setSecretPreviews(prev => ({ ...prev, [id]: result }));
       setSecretPreviewKeys(prev => ({ ...prev, [id]: payloadKey }));
       setSecretConflicts(prev => ({ ...prev, [id]: null }));
+      if (typeof result.revision === "number") {
+        setSecretRevisions(prev => ({ ...prev, [id]: result.revision }));
+      }
     } catch (err) {
       toast.error(publicSecretError(err, payload.value ?? ""));
     }
@@ -382,9 +386,12 @@ export default function ProjectIntegrations() {
                                 setSecretConflicts(prev => ({ ...prev, [secret.id]: null }));
                               }}
                               onConflict={current => {
-                                if (typeof current.revision === "number") {
-                                  setSecretRevisions(prev => ({ ...prev, [secret.id]: current.revision as number }));
+                                const patch = editorConflictPatch(current);
+                                if (patch.revision !== null) {
+                                  setSecretRevisions(prev => ({ ...prev, [secret.id]: patch.revision as number }));
                                 }
+                                setSecretPreviews(prev => ({ ...prev, [secret.id]: null }));
+                                setSecretPreviewKeys(prev => ({ ...prev, [secret.id]: "" }));
                                 setSecretConflicts(prev => ({
                                   ...prev,
                                   [secret.id]: "Organization secret changed since it was loaded.",

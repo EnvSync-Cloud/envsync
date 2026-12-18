@@ -11,6 +11,7 @@ import { HistoryDrawer, type HistoryDrawerPhase } from "./HistoryDrawer";
 import {
   HISTORY_CONFLICT_NOTICE,
   HISTORY_JOB_NOTICE,
+  historyReloadClearsConflict,
   initialRestore,
   reduceRestore,
   type RestoreEvent,
@@ -41,8 +42,10 @@ export function KmsHistoryControl({
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
   const [restore, setRestore] = useState(() => initialRestore(revision));
+  const [reloadTick, setReloadTick] = useState(0);
   const armFresh = useRef(false);
-  const conflictFetch = useRef(0);
+  const requiredReload = useRef(0);
+  const completedReload = useRef(0);
   const enabled = isEnterpriseUiEnabled();
   const history = useKmsEditHistory(resource, resourceId, open && enabled);
   const rollback = useRollbackKmsEdit();
@@ -53,7 +56,8 @@ export function KmsHistoryControl({
   if (seenIdentity !== identity) {
     setSeenIdentity(identity);
     armFresh.current = false;
-    conflictFetch.current = 0;
+    requiredReload.current = 0;
+    completedReload.current = 0;
     setSelectedId(null);
     setNotice(null);
     setRestore(initialRestore(revision));
@@ -71,12 +75,15 @@ export function KmsHistoryControl({
   };
 
   useEffect(() => {
-    if (!restore.conflictEditId || !armFresh.current || !open || !history.data) return;
-    if ((history.dataUpdatedAt ?? 0) <= conflictFetch.current) return;
+    if (!restore.conflictEditId || !armFresh.current || !open) return;
+    if (!historyReloadClearsConflict({
+      required: requiredReload.current,
+      completed: completedReload.current,
+    })) return;
     armFresh.current = false;
     setRestore(current => reduceRestore(current, { type: "fresh-load", revision }).state);
     setNotice(null);
-  }, [open, history.data, history.dataUpdatedAt, restore.conflictEditId, revision]);
+  }, [open, restore.conflictEditId, revision, reloadTick]);
 
   let phase: HistoryDrawerPhase = "ready";
   if (!enabled || history.isError) phase = "error";
@@ -113,7 +120,7 @@ export function KmsHistoryControl({
     } catch (err) {
       if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
         armFresh.current = false;
-        conflictFetch.current = history.dataUpdatedAt ?? 0;
+        requiredReload.current += 1;
         setRestore(current => reduceRestore(current, { type: "conflict", editId: entry.id }).state);
         const current = (err.body as { current?: { revision?: number; key?: string; description?: string | null } } | null)
           ?.current;
@@ -143,7 +150,14 @@ export function KmsHistoryControl({
             return;
           }
           setOpen(true);
-          if (armFresh.current) void history.refetch();
+          if (armFresh.current) {
+            const generation = requiredReload.current;
+            void history.refetch().then(() => {
+              if (generation !== requiredReload.current) return;
+              completedReload.current = generation;
+              setReloadTick(value => value + 1);
+            }, () => undefined);
+          }
         }}
       >
         {open ? "Hide history" : "History"}
