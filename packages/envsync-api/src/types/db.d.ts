@@ -879,9 +879,24 @@ export interface AiGatewayHostAllowlist extends BaseTable {
 export interface ByokConversation extends BaseTable {
 	org_id: ColumnType<string>;
 	member_id: ColumnType<string>;
-	gateway_id: ColumnType<string>;
+	/** Null after the gateway is removed so the transcript is kept. */
+	gateway_id: ColumnType<string | null>;
 	project_id: ColumnType<string | null>;
 	title: ColumnType<string>;
+}
+
+export type ByokMessageRole = "user" | "assistant";
+export type ByokMessageStatus = "complete" | "incomplete";
+
+/** One turn in a member agent thread. tool_call stays null until a later cut. */
+export interface ByokMessage {
+	id: ColumnType<string>;
+	conversation_id: ColumnType<string>;
+	role: ColumnType<ByokMessageRole>;
+	body: ColumnType<string>;
+	tool_call: ColumnType<JsonValue | null>;
+	status: ColumnType<ByokMessageStatus>;
+	created_at: ColumnType<Date>;
 }
 
 /** Single-row claim table: exactly one first-visit setup can be in flight per install. */
@@ -957,6 +972,7 @@ export interface BaseDatabase {
 	ai_gateway_usage: AiGatewayUsage;
 	ai_gateway_host_allowlist: AiGatewayHostAllowlist;
 	byok_conversation: ByokConversation;
+	byok_message: ByokMessage;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;

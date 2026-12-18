@@ -1,11 +1,23 @@
-import { useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { PageShell } from "@/components/PageShell";
-import { connectGateway, connectGatewayBody, loadWorkspace } from "@/api/byok-agent.api";
 import {
+  agentPostDenial,
+  connectGateway,
+  connectGatewayBody,
+  createConversation,
+  loadWorkspace,
+  streamConversationMessage,
+} from "@/api/byok-agent.api";
+import {
+  applyAgentStreamEvent,
   clearConnectKey,
   composerEnabled,
+  failStream,
   initialAgentModel,
+  rejectUnstoredTurn,
+  startUserMessage,
+  streamEventApplies,
   workspaceStatusCopy,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
@@ -22,6 +34,7 @@ function AgentWorkspaceView({
   onConnect,
   onRetry,
   onSelectGateway,
+  onSend,
 }: {
   model: AgentWorkspaceModel;
   onKeyDraft?: (value: string) => void;
@@ -29,6 +42,7 @@ function AgentWorkspaceView({
   onConnect?: (event: FormEvent<HTMLFormElement>) => void;
   onRetry?: () => void;
   onSelectGateway?: (gatewayId: string) => void;
+  onSend?: (event: FormEvent<HTMLFormElement>) => void;
 }) {
   const canManage = model.state === "permission" ? false : model.canManage;
   const enabled = composerEnabled(model);
@@ -39,20 +53,52 @@ function AgentWorkspaceView({
     <div
       data-testid="agent-workspace"
       data-state={model.state}
+      data-streaming={model.openReply !== null ? "true" : "false"}
       className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]"
     >
       <section className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
         <div data-testid="agent-thread" className="min-h-36 space-y-2">
           <h2 className="text-sm font-medium text-foreground">Thread</h2>
-          <p className="text-sm text-muted-foreground">{workspaceStatusCopy(model)}</p>
+          <p data-testid="agent-status" className="text-sm text-muted-foreground">{workspaceStatusCopy(model)}</p>
+          {model.authorizeUrl ? (
+            <a
+              data-testid="agent-authorize"
+              href={model.authorizeUrl}
+              className="text-sm text-foreground underline"
+              rel="noreferrer"
+            >
+              Continue sign-in
+            </a>
+          ) : null}
           {model.state === "no-key" && !canManage ? (
             <p className="text-sm text-muted-foreground">Ask an admin to connect a model.</p>
           ) : null}
           {model.messages.map((message) => (
-            <p key={message.id} className="text-sm text-foreground">
-              {message.content}
-            </p>
+            <article
+              key={message.id}
+              data-testid="agent-message"
+              data-role={message.role}
+              data-status={message.status ?? "complete"}
+              className="rounded-md border border-border px-3 py-2 text-sm text-foreground"
+            >
+              <p className="text-xs text-muted-foreground">{message.role === "user" ? "You" : "Assistant"}</p>
+              <p className="whitespace-pre-wrap">{message.content}</p>
+              {message.status === "incomplete" ? (
+                <p className="text-xs text-muted-foreground">Incomplete reply</p>
+              ) : null}
+            </article>
           ))}
+          {model.openReply !== null ? (
+            <article
+              data-testid="agent-open-bubble"
+              data-streaming="true"
+              data-role="assistant"
+              className="rounded-md border border-dashed border-border px-3 py-2 text-sm text-foreground"
+            >
+              <p className="text-xs text-muted-foreground">Assistant</p>
+              <p className="whitespace-pre-wrap">{model.openReply}</p>
+            </article>
+          ) : null}
           {model.state === "error-with-retry" ? (
             <button
               type="button"
@@ -69,6 +115,8 @@ function AgentWorkspaceView({
           className="space-y-2 border-t border-border pt-3"
           onSubmit={(event) => {
             event.preventDefault();
+            if (!enabled) return;
+            onSend?.(event);
           }}
         >
           <label className="block text-sm font-medium text-foreground" htmlFor="agent-composer">
@@ -76,6 +124,7 @@ function AgentWorkspaceView({
           </label>
           <textarea
             id="agent-composer"
+            name="message"
             data-testid="agent-composer"
             data-disabled={enabled ? "false" : "true"}
             disabled={!enabled}
@@ -206,30 +255,51 @@ function AgentWorkspaceView({
   );
 }
 
+function composerText(form: HTMLFormElement) {
+  const field = form.elements.namedItem("message");
+  return field instanceof HTMLTextAreaElement ? field.value : "";
+}
+
 export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   const [live, setLive] = useState(initialAgentModel);
   const current = model ?? live;
+  const liveRef = useRef(current);
+  const operationRef = useRef(0);
+  const sendAbortRef = useRef<AbortController | null>(null);
+  liveRef.current = current;
+
+  const beginOperation = useCallback(() => {
+    sendAbortRef.current?.abort();
+    sendAbortRef.current = null;
+    return ++operationRef.current;
+  }, []);
 
   useEffect(() => {
     if (model) return;
+    const operationId = beginOperation();
     let cancelled = false;
     void (async () => {
       const next = await loadWorkspace();
-      if (!cancelled) setLive(clearConnectKey(next));
+      if (cancelled || !streamEventApplies(operationId, operationRef.current)) return;
+      setLive(clearConnectKey(next));
     })();
     return () => {
       cancelled = true;
+      sendAbortRef.current?.abort();
     };
-  }, [model]);
+  }, [model, beginOperation]);
 
   const refresh = () => {
+    const operationId = beginOperation();
     setLive((prev) => ({ ...prev, state: "loading", probeOk: false, awaitingChoice: false }));
     void loadWorkspace(current.selectedGatewayId ?? undefined).then((next) => {
+      if (!streamEventApplies(operationId, operationRef.current)) return;
       setLive(clearConnectKey(next));
     });
   };
 
   const onConnect = (event: FormEvent<HTMLFormElement>) => {
+    const operationId = beginOperation();
     const form = new FormData(event.currentTarget);
     const providerKey = String(form.get("provider_key") ?? "");
     const request = connectGatewayBody({
@@ -241,9 +311,16 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
     });
     setLive((prev) => clearConnectKey(prev));
     void connectGateway(request)
-      .then(() => loadWorkspace())
-      .then((next) => setLive(clearConnectKey(next)))
+      .then(() => {
+        if (!streamEventApplies(operationId, operationRef.current)) return null;
+        return loadWorkspace();
+      })
+      .then((next) => {
+        if (!next || !streamEventApplies(operationId, operationRef.current)) return;
+        setLive(clearConnectKey(next));
+      })
       .catch(() => {
+        if (!streamEventApplies(operationId, operationRef.current)) return;
         setLive((prev) =>
           clearConnectKey({
             ...prev,
@@ -253,6 +330,49 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
           }),
         );
       });
+  };
+
+  const publish = (next: AgentWorkspaceModel) => {
+    liveRef.current = next;
+    setLive(next);
+  };
+
+  const sendText = (text: string) => {
+    sendAbortRef.current?.abort();
+    const abort = new AbortController();
+    sendAbortRef.current = abort;
+    const operationId = ++operationRef.current;
+    const started = startUserMessage(liveRef.current, text);
+    publish(started);
+    void (async () => {
+      try {
+        let conversationId = started.conversationId;
+        if (!conversationId) {
+          const gatewayId = started.selectedGatewayId;
+          if (!gatewayId) throw new Error("no gateway");
+          const created = await createConversation({
+            gateway_id: gatewayId,
+            title: text.slice(0, 80),
+          });
+          if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
+          conversationId = created.conversation.id;
+          publish({ ...liveRef.current, conversationId });
+        }
+        if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
+        await streamConversationMessage(conversationId, text, (event) => {
+          if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
+          publish(applyAgentStreamEvent(liveRef.current, event));
+        }, abort.signal);
+      } catch (error) {
+        if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
+        const denial = agentPostDenial(error);
+        if (denial) {
+          publish(rejectUnstoredTurn(liveRef.current, denial));
+          return;
+        }
+        publish(failStream(liveRef.current, "error"));
+      }
+    })();
   };
 
   return (
@@ -278,8 +398,23 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
         model
           ? undefined
           : (gatewayId) => {
+              const operationId = beginOperation();
               setLive((prev) => ({ ...prev, state: "loading", selectedGatewayId: gatewayId }));
-              void loadWorkspace(gatewayId).then((next) => setLive(clearConnectKey(next)));
+              void loadWorkspace(gatewayId).then((next) => {
+                if (!streamEventApplies(operationId, operationRef.current)) return;
+                setLive(clearConnectKey(next));
+              });
+            }
+      }
+      onSend={
+        model
+          ? undefined
+          : (event) => {
+              const text = composerText(event.currentTarget).trim();
+              if (!text) return;
+              const field = event.currentTarget.elements.namedItem("message");
+              if (field instanceof HTMLTextAreaElement) field.value = "";
+              sendText(text);
             }
       }
     />

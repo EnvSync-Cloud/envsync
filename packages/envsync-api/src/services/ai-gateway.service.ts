@@ -519,6 +519,53 @@ export class AiGatewayService {
 		return opened.plaintext;
 	}
 
+	/**
+	 * One committed gateway row and its prices. Decrypt only through openKey().
+	 * URL, model policy, and ciphertext come from that row, so a rotation cannot
+	 * pair a new bearer with the previous endpoint.
+	 */
+	public static async readInvocation(
+		orgId: string,
+		gatewayId: string,
+	): Promise<{ gateway: AiGatewayPublic; openKey: () => Promise<string> } | null> {
+		const db = await DB.getInstance();
+		const snapshot = await db.transaction().setIsolationLevel("repeatable read").execute(async trx => {
+			const row = await trx
+				.selectFrom("ai_gateway")
+				.selectAll()
+				.where("org_id", "=", orgId)
+				.where("id", "=", gatewayId)
+				.executeTakeFirst();
+			if (!row) return null;
+			const prices = await trx
+				.selectFrom("ai_gateway_price")
+				.select(["model", "input_per_million", "output_per_million"])
+				.where("gateway_id", "=", row.id)
+				.orderBy("model", "asc")
+				.execute();
+			return { row, prices };
+		});
+		if (!snapshot) return null;
+		const gateway = await this.toPublic(snapshot.row, snapshot.prices);
+		const ciphertext = snapshot.row.key_ciphertext;
+		const keyVersionId = snapshot.row.key_version_id;
+		const id = snapshot.row.id;
+		return {
+			gateway,
+			openKey: async () => {
+				const kms = await KMSClient.getInstance();
+				const opened = await kms.decrypt(
+					orgId,
+					AI_GATEWAY_KMS_SCOPE,
+					ciphertext,
+					`ai-gateway:${id}`,
+					keyVersionId,
+				);
+				return opened.plaintext;
+			},
+		};
+	}
+
 	private static async getRow(orgId: string, id: string) {
 		const db = await DB.getInstance();
 		const row = await db
@@ -546,14 +593,21 @@ export class AiGatewayService {
 		created_by: string;
 		created_at: Date;
 		updated_at: Date;
-	}): Promise<AiGatewayPublic> {
-		const db = await DB.getInstance();
-		const prices = await db
-			.selectFrom("ai_gateway_price")
-			.select(["model", "input_per_million", "output_per_million"])
-			.where("gateway_id", "=", row.id)
-			.orderBy("model", "asc")
-			.execute();
+	}, knownPrices?: Array<{
+		model: string;
+		input_per_million: string | number;
+		output_per_million: string | number;
+	}>): Promise<AiGatewayPublic> {
+		let prices = knownPrices;
+		if (!prices) {
+			const db = await DB.getInstance();
+			prices = await db
+				.selectFrom("ai_gateway_price")
+				.select(["model", "input_per_million", "output_per_million"])
+				.where("gateway_id", "=", row.id)
+				.orderBy("model", "asc")
+				.execute();
+		}
 		let models: string[] = [];
 		if (Array.isArray(row.allowed_models)) models = row.allowed_models as string[];
 		else if (typeof row.allowed_models === "string") {

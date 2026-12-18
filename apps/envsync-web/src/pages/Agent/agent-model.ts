@@ -23,7 +23,16 @@ export type AgentMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
+  status?: "complete" | "incomplete";
 };
+
+/** Client view of one SSE frame from the agent reply stream. */
+export type AgentStreamEvent =
+  | { type: "token"; text: string }
+  | { type: "done"; id: string; body: string; status?: "complete" | "incomplete" }
+  | { type: "invalid_key" }
+  | { type: "rate_limited" }
+  | { type: "error" };
 
 export type AgentWorkspaceModel = {
   state: AgentWorkspaceState;
@@ -31,6 +40,9 @@ export type AgentWorkspaceModel = {
   gateways: AgentGatewayCard[];
   projects: AgentProjectCard[];
   messages: AgentMessage[];
+  /** Null when no reply is in flight. An empty string is an open bubble waiting for tokens. */
+  openReply: string | null;
+  conversationId: string | null;
   keyDraft: string;
   connectName: string;
   connectProvider: string;
@@ -40,6 +52,10 @@ export type AgentWorkspaceModel = {
   modelName: string | null;
   probeOk: boolean;
   awaitingChoice: boolean;
+  /** Server message for a send that was refused before the turn was stored. */
+  statusDetail: string | null;
+  /** Step-up link from a 403 denial. Only http(s) URLs are kept. */
+  authorizeUrl: string | null;
 };
 
 export type ByokProbeBody = {
@@ -59,6 +75,8 @@ export function initialAgentModel(): AgentWorkspaceModel {
     gateways: [],
     projects: [],
     messages: [],
+    openReply: null,
+    conversationId: null,
     keyDraft: "",
     connectName: "Workspace model",
     connectProvider: "openai",
@@ -68,7 +86,23 @@ export function initialAgentModel(): AgentWorkspaceModel {
     modelName: null,
     probeOk: false,
     awaitingChoice: false,
+    statusDetail: null,
+    authorizeUrl: null,
   };
+}
+
+/** Drop javascript: and other non-http(s) targets before they become a link. */
+export function safeAuthorizeUrl(value: unknown): string | null {
+  if (typeof value !== "string") return null;
+  const trimmed = value.trim();
+  if (!trimmed) return null;
+  try {
+    const url = new URL(trimmed);
+    if (url.protocol !== "https:" && url.protocol !== "http:") return null;
+    return url.toString();
+  } catch {
+    return null;
+  }
 }
 
 /** Clears the connect sheet. The provider key is not retained on the model. */
@@ -77,7 +111,134 @@ export function clearConnectKey(model: AgentWorkspaceModel): AgentWorkspaceModel
 }
 
 export function composerEnabled(model: AgentWorkspaceModel): boolean {
-  return model.state === "empty" && model.probeOk && !model.awaitingChoice;
+  return model.state === "empty" && model.probeOk && !model.awaitingChoice && model.openReply === null;
+}
+
+export function startUserMessage(model: AgentWorkspaceModel, text: string): AgentWorkspaceModel {
+  const content = text.trim();
+  return {
+    ...model,
+    state: "empty",
+    probeOk: true,
+    awaitingChoice: false,
+    statusDetail: null,
+    authorizeUrl: null,
+    openReply: "",
+    messages: [
+      ...model.messages,
+      {
+        id: `user-${model.messages.length + 1}`,
+        role: "user",
+        content,
+        status: "complete",
+      },
+    ],
+  };
+}
+
+export function appendStreamToken(model: AgentWorkspaceModel, token: string): AgentWorkspaceModel {
+  return { ...model, openReply: `${model.openReply ?? ""}${token}` };
+}
+
+export function finishStream(
+  model: AgentWorkspaceModel,
+  message: { id: string; body: string; status?: "complete" | "incomplete" },
+): AgentWorkspaceModel {
+  return {
+    ...model,
+    openReply: null,
+    statusDetail: null,
+    authorizeUrl: null,
+    messages: [
+      ...model.messages,
+      {
+        id: message.id,
+        role: "assistant",
+        content: message.body,
+        status: message.status ?? "complete",
+      },
+    ],
+  };
+}
+
+/** Keep every stored turn. Invalid key and rate limit drop an unstored bubble. */
+export function failStream(
+  model: AgentWorkspaceModel,
+  kind: "invalid_key" | "rate_limited" | "error",
+): AgentWorkspaceModel {
+  if (kind === "invalid_key" || kind === "rate_limited") {
+    return {
+      ...model,
+      state: kind === "invalid_key" ? "invalid-key" : "rate-limited",
+      probeOk: false,
+      awaitingChoice: false,
+      openReply: null,
+      statusDetail: null,
+      authorizeUrl: null,
+    };
+  }
+  const messages = model.openReply
+    ? [
+        ...model.messages,
+        {
+          id: `partial-${model.messages.length + 1}`,
+          role: "assistant" as const,
+          content: model.openReply,
+          status: "incomplete" as const,
+        },
+      ]
+    : model.messages;
+  return {
+    ...model,
+    messages,
+    openReply: null,
+    state: "error-with-retry",
+    probeOk: false,
+    awaitingChoice: false,
+    statusDetail: null,
+    authorizeUrl: null,
+  };
+}
+
+/**
+ * A JSON denial is returned before the user turn is stored.
+ * Drop the optimistic turn and show the server message instead of the generic load error.
+ */
+export function rejectUnstoredTurn(
+  model: AgentWorkspaceModel,
+  denial: { message: string; authorizeUrl?: string | null },
+): AgentWorkspaceModel {
+  const dropPendingUser = model.openReply === "" && model.messages.at(-1)?.role === "user";
+  const detail = denial.message.trim().slice(0, 500) || "The request was denied.";
+  return {
+    ...model,
+    messages: dropPendingUser ? model.messages.slice(0, -1) : model.messages,
+    openReply: null,
+    statusDetail: detail,
+    authorizeUrl: safeAuthorizeUrl(denial.authorizeUrl),
+  };
+}
+
+/** A stream callback applies only while its send is still the current operation. */
+export function streamEventApplies(operationId: number, currentOperationId: number): boolean {
+  return operationId === currentOperationId;
+}
+
+export function applyAgentStreamEvent(model: AgentWorkspaceModel, event: AgentStreamEvent): AgentWorkspaceModel {
+  switch (event.type) {
+    case "token":
+      return appendStreamToken(model, event.text);
+    case "done":
+      return finishStream(model, { id: event.id, body: event.body, status: event.status });
+    case "invalid_key":
+      return failStream(model, "invalid_key");
+    case "rate_limited":
+      return failStream(model, "rate_limited");
+    case "error":
+      return failStream(model, "error");
+    default:
+      return model;
+  }
 }
 
 function cardOf(value: unknown): AgentGatewayCard | null {
@@ -170,7 +331,11 @@ export function workspaceStatusCopy(model: AgentWorkspaceModel): string {
     case "permission":
       return "You do not have permission to use the AI gateway.";
     case "empty":
-      return model.awaitingChoice ? "Choose a model to start." : "No messages yet.";
+      if (model.awaitingChoice) return "Choose a model to start.";
+      if (model.openReply !== null) return "Reply in progress.";
+      if (model.statusDetail) return model.statusDetail;
+      if (model.messages.length > 0) return "The thread is ready.";
+      return "No messages yet.";
     default:
       return "No messages yet.";
   }

@@ -36,9 +36,16 @@ import { coreWebModules } from "@/modules/core-modules";
 import { getWebRoutes } from "@/modules/load-modules";
 import Dashboard from "@/pages/Dashboard";
 import {
+  appendStreamToken,
   clearConnectKey,
+  failStream,
+  finishStream,
   initialAgentModel,
   modelFromProbe,
+  rejectUnstoredTurn,
+  safeAuthorizeUrl,
+  startUserMessage,
+  streamEventApplies,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
 import AgentPage, { AgentWorkspace } from "@/pages/Agent/AgentWorkspace";
@@ -240,5 +247,163 @@ describe("agent workspace", () => {
     expect(forbidden).toContain("You do not have permission to use the AI gateway.");
     expect(forbidden.includes('data-testid="agent-connect-key"')).toBe(false);
     expect(forbidden.includes('data-testid="agent-connect-sheet"')).toBe(false);
+  });
+
+  test("streaming reply stays in the thread", () => {
+    const ready = modelFromProbe(200, {
+      code: "ok",
+      ok: true,
+      can_manage: true,
+      gateway: { id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" },
+      gateways: [{ id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" }],
+      projects: [{ id: "proj-1", name: "Billing" }],
+    });
+
+    let streaming = startUserMessage(ready, "How do I rotate this key?");
+    streaming = appendStreamToken(streaming, "Open ");
+    streaming = appendStreamToken(streaming, "the thread.");
+    const openHtml = renderWorkspace(streaming);
+    expect(openHtml).toContain('data-testid="agent-open-bubble"');
+    expect(openHtml).toContain('data-streaming="true"');
+    expect(openHtml).toContain("How do I rotate this key?");
+    expect(openHtml).toContain("Open the thread.");
+    expect(openHtml).toContain("Reply in progress.");
+    expect(hasDisabledAttribute(composerTag(openHtml))).toBe(true);
+    expect(openHtml.includes(SENTINEL)).toBe(false);
+
+    let thread = finishStream(streaming, {
+      id: "asst-1",
+      body: "Open the thread.",
+      status: "complete",
+    });
+    const finished = renderWorkspace(thread);
+    expect(finished.includes('data-testid="agent-open-bubble"')).toBe(false);
+    expect(finished).toContain('data-role="assistant"');
+    expect(finished).toContain('data-status="complete"');
+    expect(finished).toContain("Open the thread.");
+    expect(finished).toContain("How do I rotate this key?");
+
+    thread = startUserMessage(thread, "Will it stay?");
+    thread = appendStreamToken(thread, "Yes. ");
+    thread = appendStreamToken(thread, "It stays.");
+    const secondOpen = renderWorkspace(thread);
+    expect(secondOpen).toContain('data-testid="agent-open-bubble"');
+    expect(secondOpen).toContain("Yes. It stays.");
+    expect(secondOpen).toContain("Open the thread.");
+    thread = finishStream(thread, { id: "asst-2", body: "Yes. It stays.", status: "complete" });
+    const twoTurn = renderWorkspace(thread);
+    expect(twoTurn.match(/data-role="user"/g)?.length).toBe(2);
+    expect(twoTurn.match(/data-role="assistant"/g)?.length).toBe(2);
+    expect(twoTurn).toContain("How do I rotate this key?");
+    expect(twoTurn).toContain("Open the thread.");
+    expect(twoTurn).toContain("Will it stay?");
+    expect(twoTurn).toContain("Yes. It stays.");
+    expect(twoTurn).toContain("The thread is ready.");
+    expect(twoTurn.includes(SENTINEL)).toBe(false);
+    expect(twoTurn.includes('data-testid="agent-open-bubble"')).toBe(false);
+
+    const invalid = renderWorkspace(failStream(thread, "invalid_key"));
+    expect(invalid).toContain('data-state="invalid-key"');
+    expect(invalid).toContain("The provider key was rejected.");
+    expect(invalid).toContain("How do I rotate this key?");
+    expect(invalid).toContain("Yes. It stays.");
+    expect(invalid.includes(SENTINEL)).toBe(false);
+
+    const limited = renderWorkspace(failStream(thread, "rate_limited"));
+    expect(limited).toContain('data-state="rate-limited"');
+    expect(limited).toContain("The provider is rate limiting requests.");
+    expect(limited).toContain("How do I rotate this key?");
+    expect(limited).toContain("Open the thread.");
+    expect(limited).toContain("Will it stay?");
+    expect(limited).toContain("Yes. It stays.");
+    expect(limited.includes('data-testid="agent-retry"')).toBe(false);
+    expect(limited.includes(SENTINEL)).toBe(false);
+
+    let dropped = startUserMessage(thread, "Continue");
+    dropped = appendStreamToken(dropped, "Partial");
+    dropped = failStream(dropped, "error");
+    const errored = renderWorkspace(dropped);
+    expect(errored).toContain('data-state="error-with-retry"');
+    expect(errored).toContain('data-testid="agent-retry"');
+    expect(errored).toContain("The workspace could not be loaded.");
+    expect(errored).toContain('data-status="incomplete"');
+    expect(errored).toContain("Partial");
+    expect(errored).toContain("Incomplete reply");
+    expect(errored).toContain("How do I rotate this key?");
+    expect(errored).toContain("Yes. It stays.");
+    expect(errored).toContain("Continue");
+    expect(errored.includes(SENTINEL)).toBe(false);
+  });
+
+  test("a stream event applies only to the operation that started it", () => {
+    expect(streamEventApplies(1, 1)).toBe(true);
+    expect(streamEventApplies(1, 2)).toBe(false);
+    const started = startUserMessage(
+      { ...initialAgentModel(), state: "empty", probeOk: true, conversationId: "c-1" },
+      "Second reply",
+    );
+    const stale = streamEventApplies(1, 2) ? failStream(started, "error") : started;
+    expect(stale.openReply).toBe("");
+    expect(stale.state).toBe("empty");
+    expect(stale.messages.at(-1)?.content).toBe("Second reply");
+  });
+
+  test("a json denial drops the unstored user turn and shows the server message", () => {
+    const ready = {
+      ...modelFromProbe(200, {
+        code: "ok",
+        ok: true,
+        can_manage: true,
+        gateway: { id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" },
+        gateways: [{ id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" }],
+        projects: [],
+      }),
+      conversationId: "c-1",
+    };
+    const earlier = finishStream(startUserMessage(ready, "Earlier"), {
+      id: "asst-1",
+      body: "Answer",
+      status: "complete",
+    });
+    const started = startUserMessage(earlier, "Please answer");
+    expect(started.messages.at(-1)?.content).toBe("Please answer");
+
+    const stepUp = rejectUnstoredTurn(started, {
+      message: "Step-up authentication is required.",
+      authorizeUrl: "https://atrium.example/oauth/authorize?prompt=login",
+    });
+    expect(stepUp.messages.map((message) => message.content)).toEqual(["Earlier", "Answer"]);
+    expect(stepUp.openReply).toBe(null);
+    expect(stepUp.state).toBe("empty");
+    const stepHtml = renderWorkspace(stepUp);
+    expect(stepHtml).toContain("Step-up authentication is required.");
+    expect(stepHtml.includes("Please answer")).toBe(false);
+    expect(stepHtml.includes("The workspace could not be loaded.")).toBe(false);
+    expect(stepHtml).toContain('data-testid="agent-authorize"');
+    expect(stepHtml).toContain("https://atrium.example/oauth/authorize?prompt=login");
+    expect(stepHtml).toContain("Earlier");
+    expect(stepHtml).toContain("Answer");
+
+    const spend = rejectUnstoredTurn(started, {
+      message: "The daily spend cap has been reached.",
+    });
+    const spendHtml = renderWorkspace(spend);
+    expect(spendHtml).toContain("The daily spend cap has been reached.");
+    expect(spendHtml.includes("Please answer")).toBe(false);
+    expect(spendHtml.includes('data-testid="agent-authorize"')).toBe(false);
+
+    const group = rejectUnstoredTurn(started, {
+      message: "Your auth group may not use this gateway.",
+    });
+    expect(renderWorkspace(group)).toContain("Your auth group may not use this gateway.");
+    expect(group.messages.map((message) => message.content)).toEqual(["Earlier", "Answer"]);
+
+    expect(safeAuthorizeUrl("javascript:alert(1)")).toBe(null);
+    const blocked = rejectUnstoredTurn(started, {
+      message: "Step-up authentication is required.",
+      authorizeUrl: "javascript:alert(1)",
+    });
+    expect(blocked.authorizeUrl).toBe(null);
+    expect(renderWorkspace(blocked).includes("javascript:")).toBe(false);
   });
 });
