@@ -878,7 +878,8 @@ export interface AiGatewayHostAllowlist extends BaseTable {
 export interface ByokConversation extends BaseTable {
 	org_id: ColumnType<string>;
 	member_id: ColumnType<string>;
-	gateway_id: ColumnType<string>;
+	/** Null after the gateway is removed so the transcript is kept. */
+	gateway_id: ColumnType<string | null>;
 	project_id: ColumnType<string | null>;
 	title: ColumnType<string>;
 }

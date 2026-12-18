@@ -62,9 +62,22 @@ export async function probeByokAgent(gatewayId?: string): Promise<AgentWorkspace
   }
 }
 
-export async function listConversations(): Promise<Array<{ id: string }>> {
-  const body = await apiRequest<{ conversations?: Array<{ id: string }> }>(BYOK_CONVERSATIONS_PATH);
+export type ListedByokConversation = {
+  id: string;
+  gateway_id: string | null;
+};
+
+export async function listConversations(): Promise<ListedByokConversation[]> {
+  const body = await apiRequest<{ conversations?: ListedByokConversation[] }>(BYOK_CONVERSATIONS_PATH);
   return body?.conversations ?? [];
+}
+
+/** First conversation whose gateway is the one on screen. The list is newest first. */
+export function conversationIdForGateway(
+  conversations: Array<{ id: string; gateway_id?: string | null }>,
+  selectedGatewayId: string,
+): string | null {
+  return conversations.find((conversation) => conversation.gateway_id === selectedGatewayId)?.id ?? null;
 }
 
 export async function createConversation(input: { gateway_id: string; title?: string }) {
@@ -122,14 +135,31 @@ function eventFromFrame(event: string, data: string): AgentStreamEvent | null {
   return null;
 }
 
-async function readSse(response: Response, onEvent: (event: AgentStreamEvent) => void) {
-  const reader = response.body?.getReader();
-  if (!reader) return;
+const STREAM_ENDED = "The reply stream ended before it finished.";
+
+function isTerminalStreamEvent(event: AgentStreamEvent): boolean {
+  return event.type === "done" || event.type === "invalid_key" || event.type === "rate_limited" || event.type === "error";
+}
+
+/** Read agent SSE frames. EOF or a missing body without a terminal event is a failure. */
+export async function readAgentSse(
+  body: ReadableStream<Uint8Array> | null,
+  onEvent: (event: AgentStreamEvent) => void,
+) {
+  if (!body) throw new Error(STREAM_ENDED);
+  const reader = body.getReader();
   const decoder = new TextDecoder();
   let buffer = "";
+  let sawTerminal = false;
   try {
     for (;;) {
-      const next = await reader.read();
+      let next: Awaited<ReturnType<typeof reader.read>>;
+      try {
+        next = await reader.read();
+      } catch (error) {
+        if (sawTerminal) return;
+        throw error;
+      }
       if (next.done) {
         buffer += decoder.decode();
       } else {
@@ -147,10 +177,16 @@ async function readSse(response: Response, onEvent: (event: AgentStreamEvent) =>
           if (line.startsWith("data:")) data.push(line.slice("data:".length).trim());
         }
         const parsed = eventFromFrame(event, data.join("\n"));
-        if (parsed) onEvent(parsed);
+        if (parsed) {
+          onEvent(parsed);
+          if (isTerminalStreamEvent(parsed)) sawTerminal = true;
+        }
         mark = buffer.indexOf("\n\n");
       }
-      if (next.done) break;
+      if (next.done) {
+        if (!sawTerminal) throw new Error(STREAM_ENDED);
+        return;
+      }
     }
   } finally {
     reader.releaseLock();
@@ -171,7 +207,7 @@ export async function streamConversationMessage(
     const record = payload && typeof payload === "object" ? (payload as { error?: string; code?: string }) : {};
     throw new ApiRequestError(record.error || "Request failed", response.status, record.code || "", payload);
   }
-  await readSse(response, onEvent);
+  await readAgentSse(response.body, onEvent);
 }
 
 export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceModel> {
@@ -179,7 +215,7 @@ export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceM
   if (!probed.probeOk || !probed.selectedGatewayId) return probed;
   try {
     const existing = await listConversations();
-    let conversationId = existing[0]?.id ?? null;
+    let conversationId = conversationIdForGateway(existing, probed.selectedGatewayId);
     if (!conversationId) {
       const created = await createConversation({ gateway_id: probed.selectedGatewayId });
       conversationId = created.conversation.id;

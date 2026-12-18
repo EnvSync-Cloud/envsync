@@ -1,10 +1,26 @@
 import type { Context } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 
+import { ForbiddenError } from "@/libs/errors";
+import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
 import { ByokAgentService, type ByokAgentCaller, type ByokStreamEvent } from "@/services/byok-agent.service";
 
 function text(value: unknown): string {
 	return typeof value === "string" ? value : "";
+}
+
+function verifiedClaims(c: Context): Record<string, unknown> | null {
+	const payload = c.get("verified_jwt");
+	if (!payload || typeof payload !== "object" || Array.isArray(payload)) return null;
+	return payload as Record<string, unknown>;
+}
+
+function elevatedUntilOf(c: Context): Date | null {
+	const payload = verifiedClaims(c);
+	if (payload && typeof payload.elevated_until === "number") {
+		return new Date(payload.elevated_until * 1000);
+	}
+	return null;
 }
 
 function callerOf(c: Context): ByokAgentCaller | null {
@@ -12,7 +28,13 @@ function callerOf(c: Context): ByokAgentCaller | null {
 	const orgId = text(c.get("org_id"));
 	const roleId = text(c.get("role_id"));
 	if (!userId || !orgId || !roleId) return null;
-	return { userId, orgId, roleId };
+	return {
+		userId,
+		orgId,
+		roleId,
+		roleName: text(c.get("role_name")),
+		elevatedUntil: elevatedUntilOf(c),
+	};
 }
 
 async function bodyOf(c: Context): Promise<Record<string, unknown>> {
@@ -65,19 +87,52 @@ export class ByokAgentController {
 		const caller = callerOf(c);
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
 		const body = await bodyOf(c);
-		const events = await ByokAgentService.openStream(caller, c.req.param("id"), body);
+		const abort = new AbortController();
+		let events: AsyncGenerator<ByokStreamEvent, void, void>;
+		try {
+			events = await ByokAgentService.openStream(caller, c.req.param("id"), body, abort.signal);
+		} catch (error) {
+			if (error instanceof ForbiddenError && error.code === "STEP_UP_REQUIRED") {
+				return c.json(
+					{
+						error: error.message,
+						code: "STEP_UP_REQUIRED",
+						authorize_url: stepUpAuthorizeUrl(),
+					},
+					403,
+				);
+			}
+			throw error;
+		}
 		const encoder = new TextEncoder();
 		const stream = new ReadableStream<Uint8Array>({
 			async start(controller) {
 				try {
 					for await (const event of events) {
-						controller.enqueue(encoder.encode(encodeSse(event)));
+						try {
+							controller.enqueue(encoder.encode(encodeSse(event)));
+						} catch {
+							// The client is gone. Keep pulling so the generator can store the partial reply.
+							abort.abort();
+						}
 					}
 				} catch {
-					controller.enqueue(encoder.encode(encodeSse({ event: "error", code: "stream_failed" })));
+					abort.abort();
+					try {
+						controller.enqueue(encoder.encode(encodeSse({ event: "error", code: "stream_failed" })));
+					} catch {
+						// The response is already closed.
+					}
 				} finally {
-					controller.close();
+					try {
+						controller.close();
+					} catch {
+						// The consumer already closed the stream.
+					}
 				}
+			},
+			cancel() {
+				abort.abort();
 			},
 		});
 		return c.body(stream, 200, {

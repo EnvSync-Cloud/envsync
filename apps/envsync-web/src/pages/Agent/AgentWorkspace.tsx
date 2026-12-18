@@ -15,6 +15,7 @@ import {
   failStream,
   initialAgentModel,
   startUserMessage,
+  streamEventApplies,
   workspaceStatusCopy,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
@@ -251,14 +252,17 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   const [live, setLive] = useState(initialAgentModel);
   const current = model ?? live;
   const liveRef = useRef(current);
+  const operationRef = useRef(0);
   liveRef.current = current;
 
   useEffect(() => {
     if (model) return;
+    const operationId = ++operationRef.current;
     let cancelled = false;
     void (async () => {
       const next = await loadWorkspace();
-      if (!cancelled) setLive(clearConnectKey(next));
+      if (cancelled || !streamEventApplies(operationId, operationRef.current)) return;
+      setLive(clearConnectKey(next));
     })();
     return () => {
       cancelled = true;
@@ -266,13 +270,16 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   }, [model]);
 
   const refresh = () => {
+    const operationId = ++operationRef.current;
     setLive((prev) => ({ ...prev, state: "loading", probeOk: false, awaitingChoice: false }));
     void loadWorkspace(current.selectedGatewayId ?? undefined).then((next) => {
+      if (!streamEventApplies(operationId, operationRef.current)) return;
       setLive(clearConnectKey(next));
     });
   };
 
   const onConnect = (event: FormEvent<HTMLFormElement>) => {
+    const operationId = ++operationRef.current;
     const form = new FormData(event.currentTarget);
     const providerKey = String(form.get("provider_key") ?? "");
     const request = connectGatewayBody({
@@ -284,9 +291,16 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
     });
     setLive((prev) => clearConnectKey(prev));
     void connectGateway(request)
-      .then(() => loadWorkspace())
-      .then((next) => setLive(clearConnectKey(next)))
+      .then(() => {
+        if (!streamEventApplies(operationId, operationRef.current)) return null;
+        return loadWorkspace();
+      })
+      .then((next) => {
+        if (!next || !streamEventApplies(operationId, operationRef.current)) return;
+        setLive(clearConnectKey(next));
+      })
       .catch(() => {
+        if (!streamEventApplies(operationId, operationRef.current)) return;
         setLive((prev) =>
           clearConnectKey({
             ...prev,
@@ -304,6 +318,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   };
 
   const sendText = (text: string) => {
+    const operationId = ++operationRef.current;
     const started = startUserMessage(liveRef.current, text);
     publish(started);
     void (async () => {
@@ -316,13 +331,17 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
             gateway_id: gatewayId,
             title: text.slice(0, 80),
           });
+          if (!streamEventApplies(operationId, operationRef.current)) return;
           conversationId = created.conversation.id;
           publish({ ...liveRef.current, conversationId });
         }
+        if (!streamEventApplies(operationId, operationRef.current)) return;
         await streamConversationMessage(conversationId, text, (event) => {
+          if (!streamEventApplies(operationId, operationRef.current)) return;
           publish(applyAgentStreamEvent(liveRef.current, event));
         });
       } catch {
+        if (!streamEventApplies(operationId, operationRef.current)) return;
         publish(failStream(liveRef.current, "error"));
       }
     })();
@@ -351,8 +370,12 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
         model
           ? undefined
           : (gatewayId) => {
+              const operationId = ++operationRef.current;
               setLive((prev) => ({ ...prev, state: "loading", selectedGatewayId: gatewayId }));
-              void loadWorkspace(gatewayId).then((next) => setLive(clearConnectKey(next)));
+              void loadWorkspace(gatewayId).then((next) => {
+                if (!streamEventApplies(operationId, operationRef.current)) return;
+                setLive(clearConnectKey(next));
+              });
             }
       }
       onSend={

@@ -43,6 +43,7 @@ import {
   initialAgentModel,
   modelFromProbe,
   startUserMessage,
+  streamEventApplies,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
 import AgentPage, { AgentWorkspace } from "@/pages/Agent/AgentWorkspace";
@@ -330,5 +331,18 @@ describe("agent workspace", () => {
     expect(errored).toContain("Yes. It stays.");
     expect(errored).toContain("Continue");
     expect(errored.includes(SENTINEL)).toBe(false);
+  });
+
+  test("a stream event applies only to the operation that started it", () => {
+    expect(streamEventApplies(1, 1)).toBe(true);
+    expect(streamEventApplies(1, 2)).toBe(false);
+    const started = startUserMessage(
+      { ...initialAgentModel(), state: "empty", probeOk: true, conversationId: "c-1" },
+      "Second reply",
+    );
+    const stale = streamEventApplies(1, 2) ? failStream(started, "error") : started;
+    expect(stale.openReply).toBe("");
+    expect(stale.state).toBe("empty");
+    expect(stale.messages.at(-1)?.content).toBe("Second reply");
   });
 });

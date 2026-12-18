@@ -172,6 +172,11 @@ export function failStream(
   };
 }
 
+/** A stream callback applies only while its send is still the current operation. */
+export function streamEventApplies(operationId: number, currentOperationId: number): boolean {
+  return operationId === currentOperationId;
+}
+
 export function applyAgentStreamEvent(model: AgentWorkspaceModel, event: AgentStreamEvent): AgentWorkspaceModel {
   switch (event.type) {
     case "token":

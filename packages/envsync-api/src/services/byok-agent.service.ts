@@ -9,6 +9,7 @@ import {
 	callerCanUseAiGateway,
 	type AiGatewayPublic,
 } from "@/services/ai-gateway.service";
+import { AiUsageService, estimateCost } from "@/services/ai-usage.service";
 import { RoleService } from "@/services/role.service";
 
 /**
@@ -24,6 +25,10 @@ export type ByokAgentCaller = {
 	userId: string;
 	orgId: string;
 	roleId: string;
+	/** Role name compared with the gateway auth group. Case is ignored. */
+	roleName: string;
+	/** Set when the verified token carries a live elevated_until claim. */
+	elevatedUntil?: Date | null;
 };
 
 export type ByokGatewayCard = {
@@ -47,7 +52,7 @@ export type ByokConversationPublic = {
 	id: string;
 	org_id: string;
 	member_id: string;
-	gateway_id: string;
+	gateway_id: string | null;
 	project_id: string | null;
 	title: string;
 	created_at: string;
@@ -78,7 +83,7 @@ type OwnedConversation = {
 	id: string;
 	org_id: string;
 	member_id: string;
-	gateway_id: string;
+	gateway_id: string | null;
 	project_id: string | null;
 	title: string;
 	created_at: Date;
@@ -290,6 +295,41 @@ function stripSecret(text: string, secret: string): string {
 	return text.split(secret).join("");
 }
 
+/**
+ * Longest suffix of `text` that is a proper prefix of `secret`.
+ * A full match is not held; the caller strips complete copies first.
+ */
+function suffixPrefixLength(text: string, secret: string): number {
+	const max = Math.min(secret.length - 1, text.length);
+	for (let size = max; size > 0; size -= 1) {
+		if (secret.startsWith(text.slice(text.length - size))) return size;
+	}
+	return 0;
+}
+
+/**
+ * Redact the provider key across fragment boundaries.
+ * Text that could still complete the key stays held until a later fragment or flush.
+ */
+function createSecretRedactor(secret: string) {
+	let hold = "";
+	return {
+		push(chunk: string): string {
+			if (secret.length === 0) return chunk;
+			const combined = hold + chunk;
+			const stripped = combined.includes(secret) ? combined.split(secret).join("") : combined;
+			const keep = suffixPrefixLength(stripped, secret);
+			hold = stripped.slice(stripped.length - keep);
+			return stripped.slice(0, stripped.length - keep);
+		},
+		flush(): string {
+			const out = hold;
+			hold = "";
+			return out;
+		},
+	};
+}
+
 function completionsUrl(baseUrl: string): string {
 	const trimmed = baseUrl.trim().replace(/\/+$/, "");
 	if (trimmed.endsWith(CHAT_TAIL)) return trimmed;
@@ -330,10 +370,26 @@ function finishedOf(payload: unknown): boolean {
 }
 
 type StreamPiece =
-	| { kind: "token"; text: string; finished: boolean }
+	| { kind: "token"; text: string; finished: boolean; usage: { input: number; output: number } | null }
 	| { kind: "done" };
 
-function pieceFrom(raw: string, secret: string): StreamPiece | null {
+/** Pending SSE input larger than this is rejected instead of buffered without a bound. */
+export const MAX_PENDING_SSE_CHARS = 64 * 1024;
+
+function usageOf(payload: unknown): { input: number; output: number } | null {
+	if (!payload || typeof payload !== "object") return null;
+	const usage = (payload as { usage?: unknown }).usage;
+	if (!usage || typeof usage !== "object") return null;
+	const row = usage as { prompt_tokens?: unknown; input_tokens?: unknown; completion_tokens?: unknown; output_tokens?: unknown };
+	const input = Number(row.prompt_tokens ?? row.input_tokens ?? 0);
+	const output = Number(row.completion_tokens ?? row.output_tokens ?? 0);
+	return {
+		input: Number.isFinite(input) && input > 0 ? input : 0,
+		output: Number.isFinite(output) && output > 0 ? output : 0,
+	};
+}
+
+function pieceFrom(raw: string): StreamPiece | null {
 	const data: string[] = [];
 	for (const line of raw.split("\n")) {
 		const trimmed = line.trim();
@@ -347,30 +403,33 @@ function pieceFrom(raw: string, secret: string): StreamPiece | null {
 		const json: unknown = JSON.parse(payload);
 		return {
 			kind: "token",
-			text: stripSecret(contentOf(json), secret),
+			text: contentOf(json),
 			finished: finishedOf(json),
+			usage: usageOf(json),
 		};
 	} catch {
 		return null;
 	}
 }
 
-function takePieces(buffer: string, secret: string): { pieces: StreamPiece[]; rest: string } {
+function takePieces(buffer: string): { pieces: StreamPiece[]; rest: string; overflow: boolean } {
 	const normalized = buffer.replace(/\r\n/g, "\n");
 	const pieces: StreamPiece[] = [];
 	let rest = normalized;
 	let mark = rest.indexOf("\n\n");
 	while (mark !== -1) {
 		const raw = rest.slice(0, mark);
+		if (raw.length > MAX_PENDING_SSE_CHARS) return { pieces, rest, overflow: true };
 		rest = rest.slice(mark + 2);
-		const piece = pieceFrom(raw, secret);
+		const piece = pieceFrom(raw);
 		if (piece) pieces.push(piece);
 		mark = rest.indexOf("\n\n");
 	}
-	return { pieces, rest };
+	if (rest.length > MAX_PENDING_SSE_CHARS) return { pieces, rest, overflow: true };
+	return { pieces, rest, overflow: false };
 }
 
-async function* readPieces(response: Response, secret: string): AsyncGenerator<StreamPiece | { kind: "drop" }> {
+async function* readPieces(response: Response): AsyncGenerator<StreamPiece | { kind: "drop" }> {
 	const body = response.body;
 	if (!body) {
 		yield { kind: "drop" };
@@ -385,32 +444,44 @@ async function* readPieces(response: Response, secret: string): AsyncGenerator<S
 			try {
 				next = await reader.read();
 			} catch {
-				const pending = takePieces(buffer, secret);
+				const pending = takePieces(buffer);
 				for (const piece of pending.pieces) yield piece;
 				yield { kind: "drop" };
 				return;
 			}
 			if (next.done) {
 				buffer += decoder.decode();
-				const pending = takePieces(buffer, secret);
+				const pending = takePieces(buffer);
 				for (const piece of pending.pieces) yield piece;
+				if (pending.overflow) {
+					yield { kind: "drop" };
+					return;
+				}
 				if (pending.rest.trim()) {
-					const tail = pieceFrom(pending.rest, secret);
+					if (pending.rest.length > MAX_PENDING_SSE_CHARS) {
+						yield { kind: "drop" };
+						return;
+					}
+					const tail = pieceFrom(pending.rest);
 					if (tail) yield tail;
 					else yield { kind: "drop" };
 				}
 				return;
 			}
 			buffer += decoder.decode(next.value, { stream: true });
-			const pending = takePieces(buffer, secret);
+			const pending = takePieces(buffer);
 			buffer = pending.rest;
 			for (const piece of pending.pieces) yield piece;
+			if (pending.overflow) {
+				yield { kind: "drop" };
+				return;
+			}
 		}
 	} finally {
 		try {
-			reader.releaseLock();
+			await reader.cancel();
 		} catch {
-			// cancel() may already have released the reader.
+			// The reader may already be closed.
 		}
 	}
 }
@@ -487,7 +558,13 @@ async function listMessages(conversationId: string): Promise<ByokMessagePublic[]
 	}));
 }
 
-async function postChat(orgId: string, baseUrl: string, secret: string, payload: unknown): Promise<Response> {
+async function postChat(
+	orgId: string,
+	baseUrl: string,
+	secret: string,
+	payload: unknown,
+	signal: AbortSignal,
+): Promise<Response> {
 	const target = await assertGatewayBaseUrlAllowed(orgId, baseUrl);
 	const url = completionsUrl(target.toString());
 	const hosts = await AiGatewayService.listAllowlistHosts(orgId);
@@ -501,6 +578,7 @@ async function postChat(orgId: string, baseUrl: string, secret: string, payload:
 		},
 		body: JSON.stringify(payload),
 		redirect: "manual",
+		signal,
 	};
 	const fetchChat = currentFetch();
 	if (hosts.includes(hostname)) {
@@ -509,78 +587,278 @@ async function postChat(orgId: string, baseUrl: string, secret: string, payload:
 	return safeProviderFetch(fetchChat, url, init, "base URL");
 }
 
+type PriceRow = { model: string; input_per_million: string | number; output_per_million: string | number };
+
+async function recordMemberUsage(input: {
+	orgId: string;
+	gatewayId: string;
+	userId: string;
+	provider: string;
+	model: string;
+	inputTokens: number;
+	outputTokens: number;
+	latencyMs: number;
+	status: "ok" | "denied" | "error";
+	decisionReason: string | null;
+	estimatedCost: string;
+}): Promise<void> {
+	await AiUsageService.record({
+		orgId: input.orgId,
+		gatewayId: input.gatewayId,
+		identity: { type: "user", id: input.userId, label: null },
+		provider: input.provider,
+		model: input.model || "unknown",
+		inputTokens: input.inputTokens,
+		outputTokens: input.outputTokens,
+		latencyMs: input.latencyMs,
+		status: input.status,
+		decisionReason: input.decisionReason,
+		estimatedCost: input.estimatedCost,
+	});
+}
+
+/** Policy denial. Records a zero-cost usage row and never reads the provider key. */
+async function denyInvocation(input: {
+	caller: ByokAgentCaller;
+	gateway: AiGatewayPublic;
+	model: string;
+	reason: string;
+	code: string;
+	message: string;
+}): Promise<never> {
+	await recordMemberUsage({
+		orgId: input.caller.orgId,
+		gatewayId: input.gateway.id,
+		userId: input.caller.userId,
+		provider: input.gateway.provider,
+		model: input.model,
+		inputTokens: 0,
+		outputTokens: 0,
+		latencyMs: 0,
+		status: "denied",
+		decisionReason: input.reason,
+		estimatedCost: "0.000000",
+	});
+	throw new ForbiddenError(input.message, input.code);
+}
+
+/**
+ * Same invocation policy as the AI proxy: auth group, then step-up.
+ * Managing the gateway waives the auth group only, not step-up.
+ */
+async function assertMayInvoke(caller: ByokAgentCaller, gateway: AiGatewayPublic, model: string): Promise<void> {
+	if (gateway.auth_group) {
+		const manages = await canManageGateway(caller.roleId);
+		const role = caller.roleName.trim().toLowerCase();
+		const group = gateway.auth_group.trim().toLowerCase();
+		if (!manages && role !== group) {
+			await denyInvocation({
+				caller,
+				gateway,
+				model,
+				reason: "auth_group_denied",
+				code: "ai_gateway_forbidden",
+				message: "Your auth group may not use this gateway.",
+			});
+		}
+	}
+	if (gateway.step_up_required) {
+		const elevated = Boolean(caller.elevatedUntil && caller.elevatedUntil.getTime() > Date.now());
+		if (!elevated) {
+			await denyInvocation({
+				caller,
+				gateway,
+				model,
+				reason: "step_up_required",
+				code: "STEP_UP_REQUIRED",
+				message: "Step-up authentication is required.",
+			});
+		}
+	}
+}
+
+/** Price and daily cap, both before any outbound completion. */
+async function assertSpendAllowed(caller: ByokAgentCaller, gateway: AiGatewayPublic, model: string): Promise<void> {
+	if (!gateway.prices.some(price => price.model === model)) {
+		await denyInvocation({
+			caller,
+			gateway,
+			model,
+			reason: "price_missing",
+			code: "model_price_missing",
+			message: "No price is configured for this model.",
+		});
+	}
+	const capRaw = gateway.daily_spend_cap;
+	if (capRaw === null || capRaw === undefined || capRaw === "") {
+		await denyInvocation({
+			caller,
+			gateway,
+			model,
+			reason: "spend_cap_missing",
+			code: "daily_spend_cap_required",
+			message: "This gateway has no daily spend cap.",
+		});
+	}
+	const spentToday = await AiUsageService.dailySpend(gateway.id, new Date());
+	if (Number(spentToday) >= Number(capRaw)) {
+		await denyInvocation({
+			caller,
+			gateway,
+			model,
+			reason: "spend_cap_exceeded",
+			code: "daily_spend_cap_exceeded",
+			message: "The daily spend cap has been reached.",
+		});
+	}
+}
+
 async function* streamReply(input: {
 	orgId: string;
+	userId: string;
+	gatewayId: string;
+	provider: string;
 	baseUrl: string;
 	secret: string;
 	model: string;
+	prices: PriceRow[];
 	messages: Array<{ role: ByokMessageRole; content: string }>;
 	conversationId: string;
+	signal: AbortSignal;
 }): AsyncGenerator<ByokStreamEvent> {
 	const secret = input.secret;
-	let response: Response;
-	try {
-		response = await postChat(input.orgId, input.baseUrl, secret, {
-			model: input.model,
-			stream: true,
-			messages: input.messages,
-		});
-	} catch {
-		yield { event: "error", code: "stream_failed" };
-		return;
-	}
-
-	const status = response.status;
-	if (status === 401 || status === 429 || status < 200 || status >= 300) {
-		await response.body?.cancel().catch(() => undefined);
-		if (status === 401) yield { event: "invalid_key" };
-		else if (status === 429) yield { event: "rate_limited" };
-		else yield { event: "error", code: "stream_failed" };
-		return;
-	}
-
+	const redactor = createSecretRedactor(secret);
+	const startedAt = Date.now();
 	let assembled = "";
 	let finished = false;
-	try {
-		for await (const piece of readPieces(response, secret)) {
-			if (piece.kind === "drop") break;
-			if (piece.kind === "done") {
-				finished = true;
-				break;
-			}
-			const text = stripSecret(piece.text, secret);
-			if (text) {
-				assembled += text;
-				yield { event: "token", text };
-			}
-			if (piece.finished) finished = true;
-		}
-	} catch {
-		// A failed read keeps whatever text already arrived. No error text is forwarded.
-	}
+	let failureReason = "stream_failed";
+	let usage = { input: 0, output: 0 };
+	let pendingTail = "";
+	let storeInFlight: Promise<ByokMessagePublic | null> | null = null;
+	let usageRecorded = false;
 
-	if (!finished) {
-		if (assembled.length > 0) {
-			await insertMessage({
-				conversationId: input.conversationId,
-				role: "assistant",
-				body: stripSecret(assembled, secret),
-				status: "incomplete",
-			});
-			yield { event: "error", code: "incomplete" };
+	const ensureStored = (): Promise<ByokMessagePublic | null> => {
+		if (storeInFlight) return storeInFlight;
+		const tail = redactor.flush();
+		if (tail) {
+			assembled += tail;
+			pendingTail = tail;
+		}
+		if (!finished && assembled.length === 0) {
+			storeInFlight = Promise.resolve(null);
+			return storeInFlight;
+		}
+		const status: ByokMessageStatus = finished ? "complete" : "incomplete";
+		storeInFlight = insertMessage({
+			conversationId: input.conversationId,
+			role: "assistant",
+			body: stripSecret(assembled, secret),
+			status,
+		});
+		return storeInFlight;
+	};
+
+	const recordStreamUsage = async () => {
+		if (usageRecorded) return;
+		usageRecorded = true;
+		const reason = finished ? null : assembled.length > 0 ? "stream_incomplete" : failureReason;
+		await recordMemberUsage({
+			orgId: input.orgId,
+			gatewayId: input.gatewayId,
+			userId: input.userId,
+			provider: input.provider,
+			model: input.model,
+			inputTokens: usage.input,
+			outputTokens: usage.output,
+			latencyMs: Math.max(0, Date.now() - startedAt),
+			status: finished ? "ok" : "error",
+			decisionReason: reason,
+			estimatedCost: estimateCost(input.prices, input.model, usage.input, usage.output),
+		});
+	};
+
+	try {
+		let response: Response;
+		try {
+			response = await postChat(input.orgId, input.baseUrl, secret, {
+				model: input.model,
+				stream: true,
+				stream_options: { include_usage: true },
+				messages: input.messages,
+			}, input.signal);
+		} catch {
+			failureReason = "stream_failed";
+			yield { event: "error", code: "stream_failed" };
 			return;
 		}
-		yield { event: "error", code: "stream_failed" };
-		return;
-	}
 
-	const message = await insertMessage({
-		conversationId: input.conversationId,
-		role: "assistant",
-		body: stripSecret(assembled, secret),
-		status: "complete",
-	});
-	yield { event: "done", message };
+		const stopUpstream = () => {
+			void response.body?.cancel().catch(() => undefined);
+		};
+		if (input.signal.aborted) stopUpstream();
+		else input.signal.addEventListener("abort", stopUpstream, { once: true });
+
+		const status = response.status;
+		if (status === 401 || status === 429 || status < 200 || status >= 300) {
+			await response.body?.cancel().catch(() => undefined);
+			if (status === 401) {
+				failureReason = "upstream_401";
+				yield { event: "invalid_key" };
+			} else if (status === 429) {
+				failureReason = "upstream_429";
+				yield { event: "rate_limited" };
+			} else {
+				failureReason = `upstream_${status}`;
+				yield { event: "error", code: "stream_failed" };
+			}
+			return;
+		}
+
+		try {
+			for await (const piece of readPieces(response)) {
+				if (piece.kind === "drop") break;
+				if (piece.kind === "done") {
+					finished = true;
+					break;
+				}
+				if (piece.usage) usage = piece.usage;
+				const text = redactor.push(piece.text);
+				if (text) {
+					assembled += text;
+					yield { event: "token", text };
+				}
+				if (piece.finished) finished = true;
+			}
+		} catch {
+			// A failed read keeps whatever text already arrived. No error text is forwarded.
+			failureReason = "stream_incomplete";
+		}
+
+		const message = await ensureStored();
+		if (!finished) {
+			if (message) {
+				if (pendingTail) yield { event: "token", text: pendingTail };
+				yield { event: "error", code: "incomplete" };
+				return;
+			}
+			yield { event: "error", code: "stream_failed" };
+			return;
+		}
+		if (!message) {
+			yield { event: "error", code: "stream_failed" };
+			return;
+		}
+		if (pendingTail) yield { event: "token", text: pendingTail };
+		yield { event: "done", message };
+	} finally {
+		// return() from a disconnected consumer still lands here, so the partial row is kept.
+		try {
+			await ensureStored();
+		} catch {
+			// The insert error is already the caller's failure. Do not add the provider key to it.
+		}
+		await recordStreamUsage();
+	}
 }
 
 export class ByokAgentService {
@@ -733,26 +1011,37 @@ export class ByokAgentService {
 	}
 
 	/**
-	 * Own the conversation, store the user turn, then stream the reply.
-	 * The generator attaches the provider key only on the upstream request.
+	 * Own the conversation, apply the gateway invocation policy, store the user
+	 * turn, then stream the reply. Policy denials happen before the key is
+	 * opened and before a turn is stored. The generator attaches the provider
+	 * key only on the upstream request.
 	 */
 	public static async openStream(
 		caller: ByokAgentCaller,
 		conversationId: string,
 		input: Record<string, unknown>,
+		signal?: AbortSignal,
 	): Promise<AsyncGenerator<ByokStreamEvent, void, void>> {
 		const conversation = await requireOwned(caller, conversationId);
 		await requireUse(caller);
 		const text = messageText(input);
-		const gateways = await AiGatewayService.list(caller.orgId);
-		const gateway = gateways.find(item => item.id === conversation.gateway_id);
-		if (!gateway?.base_url) throw new ConflictError("No provider key is connected.", "no_key");
+		if (!conversation.gateway_id) {
+			throw new ConflictError("No provider key is connected.", "no_key");
+		}
+		const snapshot = await AiGatewayService.readInvocation(caller.orgId, conversation.gateway_id);
+		if (!snapshot) throw new ConflictError("No provider key is connected.", "no_key");
+		const gateway = snapshot.gateway;
 		const model = gateway.allowed_models.find(item => item.trim().length > 0) ?? "";
+		// Auth group and step-up before model and spend, so a forbidden member
+		// is refused even when the gateway has no usable model.
+		await assertMayInvoke(caller, gateway, model || "unknown");
 		if (!model) throw new ValidationError("No model is configured.", "model_required");
+		await assertSpendAllowed(caller, gateway, model);
+		if (!gateway.base_url) throw new ConflictError("No provider key is connected.", "no_key");
 
 		let secret = "";
 		try {
-			secret = await AiGatewayService.readProviderKey(caller.orgId, gateway.id);
+			secret = await snapshot.openKey();
 		} catch {
 			throw new ConflictError("No provider key is connected.", "no_key");
 		}
@@ -771,11 +1060,16 @@ export class ByokAgentService {
 		}));
 		return streamReply({
 			orgId: caller.orgId,
+			userId: caller.userId,
+			gatewayId: gateway.id,
+			provider: gateway.provider,
 			baseUrl: gateway.base_url,
 			secret,
 			model,
+			prices: gateway.prices,
 			messages,
 			conversationId: conversation.id,
+			signal: signal ?? new AbortController().signal,
 		});
 	}
 
