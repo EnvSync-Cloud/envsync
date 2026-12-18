@@ -64,13 +64,25 @@ app.get(
 	ByokAgentController.getConversation,
 );
 
+app.patch(
+	"/conversations/:id",
+	describeRoute({
+		operationId: "pinByokConversationProject",
+		summary: "Pin a project on an agent conversation",
+		description:
+			"Stores project_id for the signed-in member. Another member receives 404. The body is the project id only.",
+		tags: ["BYOK Agent"],
+	}),
+	ByokAgentController.pinProject,
+);
+
 app.post(
 	"/conversations/:id/messages",
 	describeRoute({
 		operationId: "streamByokMessage",
 		summary: "Stream an agent reply",
 		description:
-			"The member must own the conversation. The response is an SSE stream of token events and a final done event. The provider key is attached server-side and is never written to a frame.",
+			"The member must own the conversation. The response is an SSE stream of token events, read-only project tool events, and a final done event. The provider key is attached server-side and is never written to a frame.",
 		tags: ["BYOK Agent"],
 	}),
 	ByokAgentController.postMessage,

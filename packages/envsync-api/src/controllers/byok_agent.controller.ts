@@ -83,6 +83,16 @@ export class ByokAgentController {
 		return c.json(detail);
 	};
 
+	public static readonly pinProject = async (c: Context) => {
+		const caller = callerOf(c);
+		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		const body = await bodyOf(c);
+		const conversation = await ByokAgentService.pinProject(caller, c.req.param("id"), {
+			project_id: body.project_id,
+		});
+		return c.json({ conversation });
+	};
+
 	public static readonly postMessage = async (c: Context) => {
 		const caller = callerOf(c);
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
@@ -146,6 +156,7 @@ export class ByokAgentController {
 function encodeSse(event: ByokStreamEvent): string {
 	let data: Record<string, unknown>;
 	if (event.event === "token") data = { text: event.text };
+	else if (event.event === "tool") data = { tool: event.tool };
 	else if (event.event === "done") data = { message: event.message };
 	else if (event.event === "error") data = { code: event.code };
 	else data = { code: event.event };

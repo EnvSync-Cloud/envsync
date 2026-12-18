@@ -11,6 +11,17 @@ import {
 } from "@/services/ai-gateway.service";
 import { AiUsageService, estimateCost } from "@/services/ai-usage.service";
 import { RoleService } from "@/services/role.service";
+import {
+	absorbToolDeltas,
+	publicToolCall,
+	publicToolCallFromStored,
+	READ_ONLY_TOOLS,
+	runningToolCard,
+	runReadOnlyTool,
+	toolDeltasOf,
+	type ByokToolCard,
+	type ByokToolDelta,
+} from "@/services/byok-agent-tools";
 
 /**
  * Member workspace for a bring-your-own-key model.
@@ -18,7 +29,8 @@ import { RoleService } from "@/services/role.service";
  * The provider key is the sealed AI gateway key. This service reads it only to
  * authorize the probe request and the reply stream. No result object, error
  * message, log line, or SSE frame receives the key. Responses carry key_hint
- * only on the probe. Stream frames carry text and message rows only.
+ * only on the probe. Stream frames carry text, read-only project cards, and
+ * message rows. A project card has a name, an id, and environment names.
  */
 
 export type ByokAgentCaller = {
@@ -67,13 +79,14 @@ export type ByokMessagePublic = {
 	conversation_id: string;
 	role: ByokMessageRole;
 	body: string;
-	tool_call: null;
+	tool_call: ByokToolCard | ByokToolCard[] | null;
 	status: ByokMessageStatus;
 	created_at: string;
 };
 
 export type ByokStreamEvent =
 	| { event: "token"; text: string }
+	| { event: "tool"; tool: ByokToolCard }
 	| { event: "done"; message: ByokMessagePublic }
 	| { event: "invalid_key" }
 	| { event: "rate_limited" }
@@ -370,7 +383,13 @@ function finishedOf(payload: unknown): boolean {
 }
 
 type StreamPiece =
-	| { kind: "token"; text: string; finished: boolean; usage: { input: number; output: number } | null }
+	| {
+		kind: "token";
+		text: string;
+		finished: boolean;
+		usage: { input: number; output: number } | null;
+		tools: ByokToolDelta[];
+	}
 	| { kind: "done" };
 
 /** Pending SSE input larger than this is rejected instead of buffered without a bound. */
@@ -429,6 +448,7 @@ function pieceFrom(raw: string): StreamPiece | null {
 			text: contentOf(json),
 			finished: finishedOf(json),
 			usage: usageOf(json),
+			tools: toolDeltasOf(json),
 		};
 	} catch {
 		return null;
@@ -598,10 +618,12 @@ async function insertMessage(input: {
 	role: ByokMessageRole;
 	body: string;
 	status: ByokMessageStatus;
+	toolCall?: ByokToolCard | ByokToolCard[] | null;
 }): Promise<ByokMessagePublic> {
 	const db = await DB.getInstance();
 	const now = new Date();
 	const id = randomUUID();
+	const toolCall = input.toolCall ?? null;
 	await db
 		.insertInto("byok_message")
 		.values({
@@ -609,7 +631,7 @@ async function insertMessage(input: {
 			conversation_id: input.conversationId,
 			role: input.role,
 			body: input.body,
-			tool_call: null,
+			tool_call: toolCall,
 			status: input.status,
 			created_at: now,
 		})
@@ -624,7 +646,7 @@ async function insertMessage(input: {
 		conversation_id: input.conversationId,
 		role: input.role,
 		body: input.body,
-		tool_call: null,
+		tool_call: toolCall,
 		status: input.status,
 		created_at: now.toISOString(),
 	};
@@ -634,7 +656,7 @@ async function listMessages(conversationId: string): Promise<ByokMessagePublic[]
 	const db = await DB.getInstance();
 	const rows = await db
 		.selectFrom("byok_message")
-		.select(["id", "conversation_id", "role", "body", "status", "created_at"])
+		.select(["id", "conversation_id", "role", "body", "tool_call", "status", "created_at"])
 		.where("conversation_id", "=", conversationId)
 		.orderBy("created_at", "asc")
 		.orderBy("id", "asc")
@@ -644,7 +666,7 @@ async function listMessages(conversationId: string): Promise<ByokMessagePublic[]
 		conversation_id: row.conversation_id,
 		role: roleOf(row.role),
 		body: row.body,
-		tool_call: null,
+		tool_call: publicToolCallFromStored(row.tool_call),
 		status: statusOf(row.status),
 		created_at: iso(row.created_at),
 	}));
@@ -831,6 +853,8 @@ async function* streamReply(input: {
 	let pendingTail = "";
 	let storeInFlight: Promise<ByokMessagePublic | null> | null = null;
 	let usageRecorded = false;
+	let settledTools: ByokToolCard[] | null = null;
+	const pendingTools = new Map<number, { id: string; name: string; arguments: string }>();
 
 	const ensureStored = (): Promise<ByokMessagePublic | null> => {
 		if (storeInFlight) return storeInFlight;
@@ -851,6 +875,7 @@ async function* streamReply(input: {
 			role: "assistant",
 			body: stripSecret(assembled, secret),
 			status,
+			toolCall: publicToolCall(settledTools),
 		});
 		return storeInFlight;
 	};
@@ -891,6 +916,8 @@ async function* streamReply(input: {
 				stream: true,
 				stream_options: { include_usage: true },
 				messages: input.messages,
+				tools: READ_ONLY_TOOLS,
+				tool_choice: "auto",
 			}, input.signal);
 		} catch {
 			failureReason = "stream_failed";
@@ -927,6 +954,7 @@ async function* streamReply(input: {
 					finished = true;
 					break;
 				}
+				absorbToolDeltas(pendingTools, piece.tools);
 				if (piece.usage) {
 					usage = piece.usage;
 					sawUsage = true;
@@ -946,6 +974,31 @@ async function* streamReply(input: {
 		} catch {
 			// A failed read keeps whatever text already arrived. No error text is forwarded.
 			failureReason = "stream_incomplete";
+		}
+
+		if (finished && pendingTools.size > 0) {
+			const calls = [...pendingTools.entries()]
+				.sort((left, right) => left[0] - right[0])
+				.map(([, call]) => call)
+				.filter(call => call.name.trim().length > 0);
+			if (calls.length > 0) {
+				const results: ByokToolCard[] = [];
+				settledTools = results;
+				for (const [index, call] of calls.entries()) {
+					const running = runningToolCard(call.id || `tool-${index}`, call.name);
+					yield { event: "tool", tool: running };
+					const result = await runReadOnlyTool({
+						orgId: input.orgId,
+						userId: input.userId,
+						id: running.id,
+						name: call.name,
+						arguments: call.arguments,
+						secret,
+					});
+					results.push(result);
+					yield { event: "tool", tool: result };
+				}
+			}
 		}
 
 		const message = await ensureStored();
@@ -1222,5 +1275,29 @@ export class ByokAgentService {
 			created_at: now.toISOString(),
 			updated_at: now.toISOString(),
 		};
+	}
+
+	/**
+	 * Store the conversation's project. Another member misses requireOwned and
+	 * receives 404 before the row is updated.
+	 */
+	public static async pinProject(
+		caller: ByokAgentCaller,
+		conversationId: string,
+		input: { project_id?: unknown },
+	): Promise<ByokConversationPublic> {
+		const conversation = await requireOwned(caller, conversationId);
+		await requireUse(caller);
+		const projectId = await projectIdOf(caller.orgId, input.project_id);
+		const db = await DB.getInstance();
+		const now = new Date();
+		await db
+			.updateTable("byok_conversation")
+			.set({ project_id: projectId, updated_at: now })
+			.where("id", "=", conversation.id)
+			.where("org_id", "=", caller.orgId)
+			.where("member_id", "=", caller.userId)
+			.execute();
+		return toConversation({ ...conversation, project_id: projectId, updated_at: now });
 	}
 }

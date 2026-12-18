@@ -888,7 +888,7 @@ export interface ByokConversation extends BaseTable {
 export type ByokMessageRole = "user" | "assistant";
 export type ByokMessageStatus = "complete" | "incomplete";
 
-/** One turn in a member agent thread. tool_call stays null until a later cut. */
+/** One turn in a member agent thread. tool_call is a read-only project card, or null. */
 export interface ByokMessage {
 	id: ColumnType<string>;
 	conversation_id: ColumnType<string>;

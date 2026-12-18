@@ -37,6 +37,7 @@ import { getWebRoutes } from "@/modules/load-modules";
 import Dashboard from "@/pages/Dashboard";
 import {
   appendStreamToken,
+  applyAgentStreamEvent,
   clearConnectKey,
   failStream,
   finishStream,
@@ -46,6 +47,7 @@ import {
   safeAuthorizeUrl,
   startUserMessage,
   streamEventApplies,
+  toolCardFromApi,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
 import AgentPage, { AgentWorkspace } from "@/pages/Agent/AgentWorkspace";
@@ -405,5 +407,116 @@ describe("agent workspace", () => {
     });
     expect(blocked.authorizeUrl).toBe(null);
     expect(renderWorkspace(blocked).includes("javascript:")).toBe(false);
+  });
+
+  test("tool card and context panel", () => {
+    const CARD_SECRET = "sk-sentinel-cln206-card-secret";
+    const ready = modelFromProbe(200, {
+      code: "ok",
+      ok: true,
+      can_manage: true,
+      gateway: { id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" },
+      gateways: [{ id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" }],
+      projects: [],
+    });
+
+    const emptyHtml = renderWorkspace(ready);
+    expect(emptyHtml).toContain('data-testid="agent-context"');
+    expect(emptyHtml).toContain('data-context-state="empty"');
+    expect(emptyHtml).toContain("No project yet");
+    expect(emptyHtml.includes(CARD_SECRET)).toBe(false);
+
+    const loadingHtml = renderWorkspace(initialAgentModel());
+    expect(loadingHtml).toContain('data-context-state="loading"');
+    expect(loadingHtml).toContain("Loading projects.");
+    expect(loadingHtml.includes("No project yet")).toBe(false);
+
+    const errorHtml = renderWorkspace(modelFromProbe(502, { code: "probe_failed", can_manage: true }));
+    expect(errorHtml).toContain('data-context-state="error-with-retry"');
+    expect(errorHtml).toContain('data-testid="agent-context-retry"');
+    expect(errorHtml).toContain("The project context could not be loaded.");
+    expect(errorHtml.includes("No project yet")).toBe(false);
+
+    const pinnedHtml = renderWorkspace({
+      ...ready,
+      projects: [
+        { id: "proj-1", name: "Billing" },
+        { id: "proj-2", name: "Ledger" },
+      ],
+      pinnedProjectId: "proj-1",
+    });
+    expect(pinnedHtml).toContain('data-context-state="pinned"');
+    expect(pinnedHtml).toContain('data-testid="agent-pin-proj-1"');
+    expect(pinnedHtml).toContain('data-pinned="true"');
+    expect(pinnedHtml).toContain('data-testid="agent-pin-proj-2"');
+    expect(pinnedHtml).toContain('data-pinned="false"');
+    expect(pinnedHtml).toContain("Billing");
+    expect(pinnedHtml).toContain("Pinned");
+    expect(pinnedHtml.includes("No project yet")).toBe(false);
+
+    const parsed = toolCardFromApi({
+      id: "call-1",
+      name: "get_project",
+      status: "complete",
+      project: {
+        id: "proj-north",
+        name: "Northwind",
+        environments: ["production"],
+        secret: CARD_SECRET,
+        public_key: CARD_SECRET,
+      },
+      projects: null,
+      secret: CARD_SECRET,
+      public_key: CARD_SECRET,
+    });
+    expect(parsed).not.toBeNull();
+    expect(JSON.stringify(parsed).includes(CARD_SECRET)).toBe(false);
+
+    let thread = startUserMessage(ready, "Show the project");
+    thread = applyAgentStreamEvent(thread, {
+      type: "tool",
+      tool: {
+        id: "call-1",
+        name: "get_project",
+        status: "running",
+        code: null,
+        project: null,
+        projects: null,
+      },
+    });
+    const runningHtml = renderWorkspace(thread);
+    expect(runningHtml).toContain('data-testid="agent-tool-card"');
+    expect(runningHtml).toContain('data-status="running"');
+    expect(runningHtml).toContain("Running get_project");
+    expect(runningHtml.indexOf("Show the project")).toBeLessThan(runningHtml.indexOf('data-testid="agent-tool-card"'));
+    expect(runningHtml.includes("Northwind")).toBe(false);
+    expect(runningHtml.includes(CARD_SECRET)).toBe(false);
+
+    thread = applyAgentStreamEvent(thread, { type: "tool", tool: parsed! });
+    const namedHtml = renderWorkspace(thread);
+    expect(namedHtml).toContain('data-status="complete"');
+    expect(namedHtml).toContain("Northwind");
+    expect(namedHtml).toContain("proj-north");
+    expect(namedHtml).toContain("production");
+    expect(namedHtml.includes(CARD_SECRET)).toBe(false);
+    expect(namedHtml.includes("public_key")).toBe(false);
+
+    thread = applyAgentStreamEvent(thread, {
+      type: "done",
+      id: "asst-1",
+      body: "The project is ready.",
+      status: "complete",
+    });
+    const settled = renderWorkspace(thread);
+    const userAt = settled.indexOf("Show the project");
+    const cardAt = settled.indexOf('data-testid="agent-tool-card"');
+    const assistantAt = settled.indexOf("The project is ready.");
+    expect(userAt).toBeGreaterThan(-1);
+    expect(userAt).toBeLessThan(cardAt);
+    expect(cardAt).toBeLessThan(assistantAt);
+    expect(settled).toContain("Northwind");
+    expect(settled.includes('data-status="running"')).toBe(false);
+    expect(settled.includes(CARD_SECRET)).toBe(false);
+    expect(settled.includes(SENTINEL)).toBe(false);
   });
 });

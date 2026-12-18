@@ -19,17 +19,36 @@ export type AgentProjectCard = {
   name: string;
 };
 
+export type AgentContextState = "loading" | "empty" | "error-with-retry" | "pinned" | "list";
+
+export type AgentToolProject = {
+  id: string;
+  name: string;
+  environments: string[];
+};
+
+export type AgentToolCard = {
+  id: string;
+  name: string;
+  status: "running" | "complete" | "error";
+  code: string | null;
+  project: AgentToolProject | null;
+  projects: AgentToolProject[] | null;
+};
+
 export type AgentMessage = {
   id: string;
   role: "user" | "assistant";
   content: string;
   status?: "complete" | "incomplete";
+  toolCalls?: AgentToolCard[];
 };
 
 /** Client view of one SSE frame from the agent reply stream. */
 export type AgentStreamEvent =
   | { type: "token"; text: string }
-  | { type: "done"; id: string; body: string; status?: "complete" | "incomplete" }
+  | { type: "tool"; tool: AgentToolCard }
+  | { type: "done"; id: string; body: string; status?: "complete" | "incomplete"; tools?: AgentToolCard[] }
   | { type: "invalid_key" }
   | { type: "rate_limited" }
   | { type: "error" };
@@ -42,6 +61,12 @@ export type AgentWorkspaceModel = {
   messages: AgentMessage[];
   /** Null when no reply is in flight. An empty string is an open bubble waiting for tokens. */
   openReply: string | null;
+  /** Tool cards for the turn that has not been stored yet. */
+  openTools: AgentToolCard[];
+  /** Project stored on the conversation. Null when nothing is pinned. */
+  pinnedProjectId: string | null;
+  /** Set when the context panel should ignore the derived state. */
+  contextState: AgentContextState | null;
   conversationId: string | null;
   keyDraft: string;
   connectName: string;
@@ -76,6 +101,9 @@ export function initialAgentModel(): AgentWorkspaceModel {
     projects: [],
     messages: [],
     openReply: null,
+    openTools: [],
+    pinnedProjectId: null,
+    contextState: null,
     conversationId: null,
     keyDraft: "",
     connectName: "Workspace model",
@@ -124,6 +152,7 @@ export function startUserMessage(model: AgentWorkspaceModel, text: string): Agen
     statusDetail: null,
     authorizeUrl: null,
     openReply: "",
+    openTools: [],
     messages: [
       ...model.messages,
       {
@@ -144,9 +173,11 @@ export function finishStream(
   model: AgentWorkspaceModel,
   message: { id: string; body: string; status?: "complete" | "incomplete" },
 ): AgentWorkspaceModel {
+  const toolCalls = model.openTools.filter((card) => card.status !== "running");
   return {
     ...model,
     openReply: null,
+    openTools: [],
     statusDetail: null,
     authorizeUrl: null,
     messages: [
@@ -156,6 +187,7 @@ export function finishStream(
         role: "assistant",
         content: message.body,
         status: message.status ?? "complete",
+        toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
       },
     ],
   };
@@ -173,6 +205,7 @@ export function failStream(
       probeOk: false,
       awaitingChoice: false,
       openReply: null,
+      openTools: [],
       statusDetail: null,
       authorizeUrl: null,
     };
@@ -192,6 +225,7 @@ export function failStream(
     ...model,
     messages,
     openReply: null,
+    openTools: [],
     state: "error-with-retry",
     probeOk: false,
     awaitingChoice: false,
@@ -214,6 +248,7 @@ export function rejectUnstoredTurn(
     ...model,
     messages: dropPendingUser ? model.messages.slice(0, -1) : model.messages,
     openReply: null,
+    openTools: [],
     statusDetail: detail,
     authorizeUrl: safeAuthorizeUrl(denial.authorizeUrl),
   };
@@ -224,12 +259,77 @@ export function streamEventApplies(operationId: number, currentOperationId: numb
   return operationId === currentOperationId;
 }
 
+export function applyToolCard(model: AgentWorkspaceModel, card: AgentToolCard): AgentWorkspaceModel {
+  const openTools = model.openTools.filter((item) => item.id !== card.id);
+  return { ...model, openTools: [...openTools, card] };
+}
+
+export function resolveContextState(model: AgentWorkspaceModel): AgentContextState {
+  if (model.contextState) return model.contextState;
+  if (model.state === "loading") return "loading";
+  if (model.state === "error-with-retry") return "error-with-retry";
+  if (model.pinnedProjectId) return "pinned";
+  if (model.projects.length === 0) return "empty";
+  return "list";
+}
+
+function projectFromApi(value: unknown): AgentToolProject | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.name !== "string") return null;
+  const environments = Array.isArray(row.environments)
+    ? row.environments.filter((item): item is string => typeof item === "string")
+    : [];
+  return { id: row.id, name: row.name, environments };
+}
+
+/** Copies the card fields the thread is allowed to show. Secret keys are dropped. */
+export function toolCardFromApi(value: unknown): AgentToolCard | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.name !== "string") return null;
+  const status = row.status === "running" || row.status === "error" || row.status === "complete"
+    ? row.status
+    : "complete";
+  const projects = Array.isArray(row.projects)
+    ? row.projects.flatMap((item) => {
+      const project = projectFromApi(item);
+      return project ? [project] : [];
+    })
+    : null;
+  return {
+    id: row.id,
+    name: row.name,
+    status,
+    code: typeof row.code === "string" ? row.code : null,
+    project: projectFromApi(row.project),
+    projects: projects && projects.length > 0 ? projects : null,
+  };
+}
+
+export function toolCardsFromApi(value: unknown): AgentToolCard[] {
+  if (Array.isArray(value)) {
+    return value.flatMap((item) => {
+      const card = toolCardFromApi(item);
+      return card ? [card] : [];
+    });
+  }
+  const card = toolCardFromApi(value);
+  return card ? [card] : [];
+}
+
 export function applyAgentStreamEvent(model: AgentWorkspaceModel, event: AgentStreamEvent): AgentWorkspaceModel {
   switch (event.type) {
     case "token":
       return appendStreamToken(model, event.text);
-    case "done":
-      return finishStream(model, { id: event.id, body: event.body, status: event.status });
+    case "tool":
+      return applyToolCard(model, event.tool);
+    case "done": {
+      const settled = model.openTools.some((card) => card.status !== "running")
+        ? model
+        : (event.tools ?? []).reduce((next, card) => applyToolCard(next, card), model);
+      return finishStream(settled, { id: event.id, body: event.body, status: event.status });
+    }
     case "invalid_key":
       return failStream(model, "invalid_key");
     case "rate_limited":
