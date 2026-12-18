@@ -2,6 +2,7 @@ import { ApiRequestError, apiFetch, apiRequest } from "@/api/base";
 import {
   clearConnectKey,
   modelFromProbe,
+  toolCardsFromApi,
   type AgentMessage,
   type AgentStreamEvent,
   type AgentWorkspaceModel,
@@ -90,23 +91,39 @@ export async function createConversation(input: { gateway_id: string; title?: st
   });
 }
 
+export async function pinConversationProject(conversationId: string, projectId: string) {
+  return apiRequest<{ conversation: { id: string; project_id: string | null } }>(
+    `${BYOK_CONVERSATIONS_PATH}/${conversationId}`,
+    {
+      method: "PATCH",
+      body: JSON.stringify({ project_id: projectId }),
+    },
+  );
+}
+
 export type ByokMessageDto = {
   id: string;
   role: string;
   body: string;
   status: string;
+  tool_call?: unknown;
 };
 
 export async function getConversation(id: string) {
-  return apiRequest<{ messages?: ByokMessageDto[] }>(`${BYOK_CONVERSATIONS_PATH}/${id}`);
+  return apiRequest<{
+    conversation?: { project_id?: string | null };
+    messages?: ByokMessageDto[];
+  }>(`${BYOK_CONVERSATIONS_PATH}/${id}`);
 }
 
 function messageFromApi(message: ByokMessageDto): AgentMessage {
+  const toolCalls = toolCardsFromApi(message.tool_call);
   return {
     id: message.id,
     role: message.role === "assistant" ? "assistant" : "user",
     content: message.body,
     status: message.status === "incomplete" ? "incomplete" : "complete",
+    toolCalls: toolCalls.length > 0 ? toolCalls : undefined,
   };
 }
 
@@ -122,12 +139,19 @@ function eventFromFrame(event: string, data: string): AgentStreamEvent | null {
   if (event === "done") {
     const message = parsed.message;
     const row = message && typeof message === "object" ? (message as Record<string, unknown>) : {};
+    const tools = toolCardsFromApi(row.tool_call);
     return {
       type: "done",
       id: typeof row.id === "string" ? row.id : "assistant",
       body: typeof row.body === "string" ? row.body : "",
       status: row.status === "incomplete" ? "incomplete" : "complete",
+      tools: tools.length > 0 ? tools : undefined,
     };
+  }
+  if (event === "tool") {
+    const tools = toolCardsFromApi(parsed.tool ?? parsed);
+    const tool = tools[0];
+    return tool ? { type: "tool", tool } : null;
   }
   if (event === "invalid_key") return { type: "invalid_key" };
   if (event === "rate_limited") return { type: "rate_limited" };
@@ -256,8 +280,13 @@ export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceM
     }
     const detail = await getConversation(conversationId);
     const messages = (detail.messages ?? []).map(messageFromApi);
-    return clearConnectKey({ ...probed, conversationId, messages });
+    return clearConnectKey({
+      ...probed,
+      conversationId,
+      messages,
+      pinnedProjectId: detail.conversation?.project_id ?? null,
+    });
   } catch {
-    return probed;
+    return clearConnectKey({ ...probed, contextState: "error-with-retry" });
   }
 }

@@ -1,5 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
+import { ApiRequestError } from "@/api/base";
 import { PageShell } from "@/components/PageShell";
 import {
   agentPostDenial,
@@ -7,20 +8,24 @@ import {
   connectGatewayBody,
   createConversation,
   loadWorkspace,
+  pinConversationProject,
   streamConversationMessage,
 } from "@/api/byok-agent.api";
 import {
   applyAgentStreamEvent,
   clearConnectKey,
   composerEnabled,
+  ConversationPinQueue,
   failStream,
   initialAgentModel,
   rejectUnstoredTurn,
+  resolveContextState,
   startUserMessage,
   streamEventApplies,
   workspaceStatusCopy,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
+import { ToolCard } from "@/pages/Agent/ToolCard";
 
 type AgentWorkspaceProps = {
   /** Static states skip the probe effect so tests can render each data-state. */
@@ -35,6 +40,7 @@ function AgentWorkspaceView({
   onRetry,
   onSelectGateway,
   onSend,
+  onPin,
 }: {
   model: AgentWorkspaceModel;
   onKeyDraft?: (value: string) => void;
@@ -43,11 +49,14 @@ function AgentWorkspaceView({
   onRetry?: () => void;
   onSelectGateway?: (gatewayId: string) => void;
   onSend?: (event: FormEvent<HTMLFormElement>) => void;
+  onPin?: (projectId: string) => void;
 }) {
   const canManage = model.state === "permission" ? false : model.canManage;
   const enabled = composerEnabled(model);
   const showConnect = model.state === "no-key" && canManage;
   const oneGateway = model.gateways.length === 1;
+  const contextState = resolveContextState(model);
+  const showProjects = contextState === "list" || contextState === "pinned";
 
   return (
     <div
@@ -74,19 +83,26 @@ function AgentWorkspaceView({
             <p className="text-sm text-muted-foreground">Ask an admin to connect a model.</p>
           ) : null}
           {model.messages.map((message) => (
-            <article
-              key={message.id}
-              data-testid="agent-message"
-              data-role={message.role}
-              data-status={message.status ?? "complete"}
-              className="rounded-md border border-border px-3 py-2 text-sm text-foreground"
-            >
-              <p className="text-xs text-muted-foreground">{message.role === "user" ? "You" : "Assistant"}</p>
-              <p className="whitespace-pre-wrap">{message.content}</p>
-              {message.status === "incomplete" ? (
-                <p className="text-xs text-muted-foreground">Incomplete reply</p>
-              ) : null}
-            </article>
+            <Fragment key={message.id}>
+              {(message.toolCalls ?? []).map((card) => (
+                <ToolCard key={card.id} card={card} />
+              ))}
+              <article
+                data-testid="agent-message"
+                data-role={message.role}
+                data-status={message.status ?? "complete"}
+                className="rounded-md border border-border px-3 py-2 text-sm text-foreground"
+              >
+                <p className="text-xs text-muted-foreground">{message.role === "user" ? "You" : "Assistant"}</p>
+                <p className="whitespace-pre-wrap">{message.content}</p>
+                {message.status === "incomplete" ? (
+                  <p className="text-xs text-muted-foreground">Incomplete reply</p>
+                ) : null}
+              </article>
+            </Fragment>
+          ))}
+          {model.openTools.map((card) => (
+            <ToolCard key={card.id} card={card} />
           ))}
           {model.openReply !== null ? (
             <article
@@ -211,20 +227,57 @@ function AgentWorkspaceView({
         ) : null}
       </section>
 
-      <aside data-testid="agent-context" className="space-y-4 rounded-xl border border-border bg-card p-4">
+      <aside
+        data-testid="agent-context"
+        data-context-state={contextState}
+        className="space-y-4 rounded-xl border border-border bg-card p-4"
+      >
         <div>
           <h2 className="text-sm font-medium text-foreground">Project context</h2>
-          <ul data-testid="agent-projects" className="mt-2 space-y-1">
-            {model.projects.length === 0 ? (
-              <li className="text-xs text-muted-foreground">No projects in this organization.</li>
-            ) : (
-              model.projects.map((project) => (
-                <li key={project.id} className="text-sm text-foreground">
-                  {project.name}
-                </li>
-              ))
-            )}
-          </ul>
+          {contextState === "loading" ? (
+            <p data-testid="agent-context-loading" className="mt-2 text-xs text-muted-foreground">Loading projects.</p>
+          ) : null}
+          {contextState === "error-with-retry" ? (
+            <div className="mt-2 space-y-2">
+              <p data-testid="agent-context-error" className="text-xs text-muted-foreground">
+                The project context could not be loaded.
+              </p>
+              <button
+                type="button"
+                data-testid="agent-context-retry"
+                className="rounded-md border border-border px-3 py-1.5 text-sm text-foreground"
+                onClick={onRetry}
+              >
+                Retry
+              </button>
+            </div>
+          ) : null}
+          {contextState === "empty" ? (
+            <p data-testid="agent-context-empty" className="mt-2 text-xs text-muted-foreground">No project yet</p>
+          ) : null}
+          {showProjects ? (
+            <ul data-testid="agent-projects" className="mt-2 space-y-1">
+              {model.projects.map((project) => {
+                const pinned = project.id === model.pinnedProjectId;
+                return (
+                  <li key={project.id}>
+                    <button
+                      type="button"
+                      data-testid={`agent-pin-${project.id}`}
+                      data-project-id={project.id}
+                      data-pinned={pinned ? "true" : "false"}
+                      aria-pressed={pinned}
+                      className="w-full rounded-md border border-border px-2 py-1.5 text-left text-sm text-foreground"
+                      onClick={() => onPin?.(project.id)}
+                    >
+                      <span>{project.name}</span>
+                      {pinned ? <span className="ml-2 text-xs text-muted-foreground">Pinned</span> : null}
+                    </button>
+                  </li>
+                );
+              })}
+            </ul>
+          ) : null}
         </div>
         <div>
           <h3 className="text-sm font-medium text-foreground">Models</h3>
@@ -265,13 +318,21 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   const current = model ?? live;
   const liveRef = useRef(current);
   const operationRef = useRef(0);
+  const pinQueueRef = useRef(new ConversationPinQueue());
   const sendAbortRef = useRef<AbortController | null>(null);
   liveRef.current = current;
 
   const beginOperation = useCallback(() => {
     sendAbortRef.current?.abort();
     sendAbortRef.current = null;
+    pinQueueRef.current.invalidate();
     return ++operationRef.current;
+  }, []);
+
+  const publishLoaded = useCallback((next: AgentWorkspaceModel) => {
+    const clean = clearConnectKey(next);
+    pinQueueRef.current.reset(clean.conversationId, clean.pinnedProjectId);
+    setLive(clean);
   }, []);
 
   useEffect(() => {
@@ -281,20 +342,20 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
     void (async () => {
       const next = await loadWorkspace();
       if (cancelled || !streamEventApplies(operationId, operationRef.current)) return;
-      setLive(clearConnectKey(next));
+      publishLoaded(next);
     })();
     return () => {
       cancelled = true;
       sendAbortRef.current?.abort();
     };
-  }, [model, beginOperation]);
+  }, [model, beginOperation, publishLoaded]);
 
   const refresh = () => {
     const operationId = beginOperation();
     setLive((prev) => ({ ...prev, state: "loading", probeOk: false, awaitingChoice: false }));
     void loadWorkspace(current.selectedGatewayId ?? undefined).then((next) => {
       if (!streamEventApplies(operationId, operationRef.current)) return;
-      setLive(clearConnectKey(next));
+      publishLoaded(next);
     });
   };
 
@@ -317,7 +378,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
       })
       .then((next) => {
         if (!next || !streamEventApplies(operationId, operationRef.current)) return;
-        setLive(clearConnectKey(next));
+        publishLoaded(next);
       })
       .catch(() => {
         if (!streamEventApplies(operationId, operationRef.current)) return;
@@ -356,6 +417,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
           });
           if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
           conversationId = created.conversation.id;
+          pinQueueRef.current.noteConversation(conversationId);
           publish({ ...liveRef.current, conversationId });
         }
         if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
@@ -402,7 +464,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
               setLive((prev) => ({ ...prev, state: "loading", selectedGatewayId: gatewayId }));
               void loadWorkspace(gatewayId).then((next) => {
                 if (!streamEventApplies(operationId, operationRef.current)) return;
-                setLive(clearConnectKey(next));
+                publishLoaded(next);
               });
             }
       }
@@ -415,6 +477,40 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
               const field = event.currentTarget.elements.namedItem("message");
               if (field instanceof HTMLTextAreaElement) field.value = "";
               sendText(text);
+            }
+      }
+      onPin={
+        model
+          ? undefined
+          : (projectId) => {
+              const conversationId = liveRef.current.conversationId;
+              if (!conversationId) return;
+              setLive((prev) => ({ ...prev, pinnedProjectId: projectId }));
+              pinQueueRef.current.pin(
+                conversationId,
+                projectId,
+                async (id, pinned) => {
+                  const saved = await pinConversationProject(id, pinned);
+                  return saved.conversation.project_id;
+                },
+                (result) => {
+                  if (liveRef.current.conversationId !== conversationId) return;
+                  if (result.ok) {
+                    setLive((prev) => ({
+                      ...prev,
+                      pinnedProjectId: result.projectId,
+                      contextState: null,
+                    }));
+                    return;
+                  }
+                  const missing = result.error instanceof ApiRequestError && result.error.status === 404;
+                  setLive((prev) => ({
+                    ...prev,
+                    pinnedProjectId: result.projectId,
+                    contextState: missing ? "error-with-retry" : prev.contextState,
+                  }));
+                },
+              );
             }
       }
     />
