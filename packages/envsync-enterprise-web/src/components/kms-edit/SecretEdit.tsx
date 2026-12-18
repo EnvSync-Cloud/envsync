@@ -12,7 +12,7 @@ export type SecretFieldChange = {
   after: string | null;
 };
 
-const VISIBLE_DIFF_FIELDS = new Set(["name", "description"]);
+const VISIBLE_DIFF_FIELDS = new Set(["name", "description", "provider_refs", "rotation_policy", "metadata"]);
 
 function visibleCell(value: unknown): string {
   if (value === null || value === undefined || value === "") return "—";

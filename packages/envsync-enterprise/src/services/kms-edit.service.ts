@@ -1,9 +1,10 @@
-import { sql } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { v4 as uuidv4 } from "uuid";
 
+import type { Database } from "envsync-api/ports";
 import { DB } from "envsync-api/ports/db";
-import { AppError, NotFoundError } from "envsync-api/ports/errors";
-import { sealStringCredential } from "./credential-envelope";
+import { AppError, ConflictError, NotFoundError } from "envsync-api/ports/errors";
+import { isSealedString, sealStringCredential } from "./credential-envelope";
 
 import {
 	CmkService,
@@ -309,8 +310,13 @@ function normalizeSecretDescription(value: string | null | undefined, current: s
 	return trimmed.length > 0 ? trimmed : null;
 }
 
+/** A blank or whitespace-only value keeps the current secret. Real spaces in a value are kept. */
+export function orgSecretValueChanged(value: string | null | undefined): boolean {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
 function secretValueChangeOf(value: string | null | undefined): OrgSecretValueChange {
-	return typeof value === "string" && value.length > 0 ? SECRET_VALUE_CHANGED : SECRET_VALUE_UNCHANGED;
+	return orgSecretValueChanged(value) ? SECRET_VALUE_CHANGED : SECRET_VALUE_UNCHANGED;
 }
 
 function toOrgSecretView(row: {
@@ -335,7 +341,118 @@ function toOrgSecretView(row: {
 	};
 }
 
-function diffOrgSecret(
+export const ORG_SECRET_KEY_CONFLICT = "ORG_SECRET_KEY_CONFLICT";
+
+const ORG_SECRET_KEY_CONFLICT_MESSAGE = "Another organization secret already uses this name.";
+
+type OrgSecretQuerier = Pick<Kysely<Database>, "selectFrom">;
+
+/**
+ * Non-kms secrets are resolved by key with no unique index. Renaming onto
+ * another non-kms key in the same org makes that lookup ambiguous.
+ * A purpose=kms row may share the key. The row's own current key may stay.
+ */
+export async function orgSecretKeyConflict(
+	db: OrgSecretQuerier,
+	orgId: string,
+	secretId: string,
+	nextKey: string,
+	currentKey: string,
+): Promise<{ code: typeof ORG_SECRET_KEY_CONFLICT; message: string } | null> {
+	if (nextKey === currentKey) return null;
+	const rows = await db
+		.selectFrom("org_secret")
+		.select(["id", "metadata"])
+		.where("org_id", "=", orgId)
+		.where("key", "=", nextKey)
+		.where("id", "!=", secretId)
+		.execute();
+	if (!rows.some(row => !isKmsPurpose(row.metadata))) return null;
+	return { code: ORG_SECRET_KEY_CONFLICT, message: ORG_SECRET_KEY_CONFLICT_MESSAGE };
+}
+
+export type PreparedOrgSecretValue = {
+	nextValue: string;
+	sealedEnvelope: Buffer | null;
+	valueChanged: boolean;
+};
+
+function assertSealed(stored: string, code: string): string {
+	if (!isSealedString(stored)) {
+		throw new AppError("Refusing to store an unsealed organization secret.", 500, code);
+	}
+	return stored;
+}
+
+/**
+ * A legacy plaintext row is sealed before it is archived or left as the live value.
+ * History receives only that sealed form, and only when the secret material changes.
+ */
+export async function prepareOrgSecretValue(
+	orgId: string,
+	secretId: string,
+	currentValue: string,
+	nextPlaintext: string | null | undefined,
+): Promise<PreparedOrgSecretValue> {
+	const aad = integrationSecretAad(orgId, secretId);
+	if (orgSecretValueChanged(nextPlaintext) && typeof nextPlaintext === "string") {
+		const previous = assertSealed(
+			isSealedString(currentValue)
+				? currentValue
+				: await sealStringCredential(orgId, aad, currentValue),
+			"CREDENTIAL_ENVELOPE_INVALID",
+		);
+		return {
+			nextValue: assertSealed(
+				await sealStringCredential(orgId, aad, nextPlaintext),
+				"CREDENTIAL_ENVELOPE_INVALID",
+			),
+			sealedEnvelope: Buffer.from(previous, "utf8"),
+			valueChanged: true,
+		};
+	}
+	return {
+		nextValue: assertSealed(
+			isSealedString(currentValue)
+				? currentValue
+				: await sealStringCredential(orgId, aad, currentValue),
+			"CREDENTIAL_ENVELOPE_INVALID",
+		),
+		sealedEnvelope: null,
+		valueChanged: false,
+	};
+}
+
+export async function insertOrgSecretEditRevision(
+	trx: Kysely<Database>,
+	row: {
+		orgId: string;
+		secretId: string;
+		revision: number;
+		actorId: string | null;
+		fieldChanges: OrgSecretFieldChange[];
+		sealedEnvelope: Buffer | null;
+		createdAt: Date;
+	},
+): Promise<void> {
+	await sql`
+		INSERT INTO kms_edit_revision (
+			id, org_id, resource_type, resource_id, revision, actor_id, field_changes, sealed_envelope, created_at
+		) VALUES (
+			${uuidv4()},
+			${row.orgId},
+			'org_secret',
+			${row.secretId},
+			${row.revision},
+			${row.actorId},
+			${JSON.stringify(row.fieldChanges)}::jsonb,
+			${row.sealedEnvelope},
+			${row.createdAt}
+		)
+	`.execute(trx);
+}
+
+export function diffOrgSecret(
 	before: Pick<OrgSecretEditView, "key" | "description">,
 	after: Pick<OrgSecretEditView, "key" | "description">,
 ): OrgSecretFieldChange[] {
@@ -386,21 +503,24 @@ export class OrgSecretEditService {
 			key: name,
 			description: normalizeSecretDescription(input.description, before.description),
 		};
+		const db = await DB.getInstance();
+		const conflict = await orgSecretKeyConflict(db, orgId, secretId, name, row.key);
 		return {
 			revision: before.revision,
 			before,
 			after,
 			diff: diffOrgSecret(before, after),
 			value_change: secretValueChangeOf(input.value),
-			validation_code: null,
-			validation_message: null,
+			validation_code: conflict?.code ?? null,
+			validation_message: conflict?.message ?? null,
 		};
 	}
 
 	/**
 	 * Commit name, description, and an optional new value when `expectedRevision` is current.
-	 * A new value is sealed with the integration AAD. The previous sealed value is stored in
-	 * kms_edit_revision.sealed_envelope and is not returned.
+	 * A new value is sealed with the integration AAD. The previous value is sealed before it is
+	 * stored in kms_edit_revision.sealed_envelope. A name-only edit seals a legacy live value.
+	 * The HTTP result never includes the value or the envelope.
 	 */
 	public static async commit(
 		orgId: string,
@@ -409,7 +529,6 @@ export class OrgSecretEditService {
 		expectedRevision: number,
 		input: OrgSecretEditInput,
 	): Promise<OrgSecretCommitResult> {
-		const valueChange = secretValueChangeOf(input.value);
 		const db = await DB.getInstance();
 		return db.transaction().execute(async trx => {
 			const locked = await trx
@@ -427,14 +546,14 @@ export class OrgSecretEditService {
 			if (before.revision !== expectedRevision) {
 				throw new OrgSecretEditConflictError(before);
 			}
+			const conflict = await orgSecretKeyConflict(trx, orgId, secretId, name, locked.key);
+			if (conflict) {
+				throw new ConflictError(conflict.message, conflict.code);
+			}
 
 			const description = normalizeSecretDescription(input.description, before.description);
-			let nextValue = locked.value;
-			let sealed: Buffer | null = null;
-			if (valueChange === SECRET_VALUE_CHANGED && typeof input.value === "string") {
-				nextValue = await sealStringCredential(orgId, integrationSecretAad(orgId, secretId), input.value);
-				sealed = Buffer.from(locked.value, "utf8");
-			}
+			const prepared = await prepareOrgSecretValue(orgId, secretId, locked.value, input.value);
+			const valueChange = prepared.valueChanged ? SECRET_VALUE_CHANGED : SECRET_VALUE_UNCHANGED;
 
 			const now = new Date();
 			const nextRevision = before.revision + 1;
@@ -443,7 +562,7 @@ export class OrgSecretEditService {
 				.set({
 					key: name,
 					description,
-					value: nextValue,
+					value: prepared.nextValue,
 					revision: nextRevision,
 					updated_at: now,
 				})
@@ -459,21 +578,15 @@ export class OrgSecretEditService {
 				updated_at: secretToIso(now),
 			};
 			const fieldChanges = diffOrgSecret(before, after);
-			await sql`
-				INSERT INTO kms_edit_revision (
-					id, org_id, resource_type, resource_id, revision, actor_id, field_changes, sealed_envelope, created_at
-				) VALUES (
-					${uuidv4()},
-					${orgId},
-					'org_secret',
-					${secretId},
-					${nextRevision},
-					${actorId},
-					${JSON.stringify(fieldChanges)}::jsonb,
-					${sealed},
-					${now}
-				)
-			`.execute(trx);
+			await insertOrgSecretEditRevision(trx, {
+				orgId,
+				secretId,
+				revision: nextRevision,
+				actorId,
+				fieldChanges,
+				sealedEnvelope: prepared.sealedEnvelope,
+				createdAt: now,
+			});
 
 			return {
 				secret: after,

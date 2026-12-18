@@ -7,6 +7,7 @@ import { ChevronRight, Link2, PlugZap, Plus } from "lucide-react";
 import { sdk } from "@shell/api";
 import { EnterpriseApiError } from "../api/client";
 import {
+  orgSecretEditValue,
   orgSecretPayloadKey,
   useCommitOrgSecret,
   useCreateManualSyncRun,
@@ -43,10 +44,11 @@ function listedRevision(secret: object): number {
 
 function secretEditBody(draft: SecretDraft): OrgSecretEditBody {
   const description = draft.description.trim();
+  const value = orgSecretEditValue(draft.value);
   return {
     name: draft.name.trim(),
     description: description.length > 0 ? description : null,
-    ...(draft.value.length > 0 ? { value: draft.value } : {}),
+    ...(value !== undefined ? { value } : {}),
   };
 }
 

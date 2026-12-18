@@ -243,15 +243,7 @@ export type OrgSecretCommitResult = {
   value_change: "value unchanged" | "value changed";
 };
 
-/** Fingerprint of a secret edit. The value itself is not stored in the key. */
-export function orgSecretPayloadKey(payload: OrgSecretEditBody): string {
-  const value = payload.value ?? "";
-  let hash = 5381;
-  for (let index = 0; index < value.length; index += 1) {
-    hash = ((hash << 5) + hash) ^ value.charCodeAt(index);
-  }
-  return `${payload.name}\n${payload.description ?? ""}\n${value.length}:${hash >>> 0}`;
-}
+export { orgSecretCreatePreviewKey, orgSecretEditValue, orgSecretPayloadKey } from "../lib/org-secret-edit";
 
 async function postEnterpriseJson<T>(url: string, body: unknown): Promise<T> {
   try {

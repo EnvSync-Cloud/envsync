@@ -1,7 +1,7 @@
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 
-import { orgSecretPayloadKey, useCreateOrgSecret, type OrgSecretEditBody } from "../api/hooks";
+import { orgSecretCreatePreviewKey, orgSecretEditValue, useCreateOrgSecret, type OrgSecretEditBody } from "../api/hooks";
 import type { EnterpriseProvider } from "../api/types";
 import { SecretEdit, type SecretDraft } from "./kms-edit/SecretEdit";
 import { Button } from "@shell/components/ui/button";
@@ -57,17 +57,24 @@ export function CreateOrgSecretModal({
     description: form.description,
     value: form.value,
   };
+  const editedValue = orgSecretEditValue(form.value);
   const createBody: OrgSecretEditBody = {
     name: form.key.trim(),
     description: form.description.trim() || null,
-    ...(form.value.length > 0 ? { value: form.value } : {}),
+    ...(editedValue !== undefined ? { value: editedValue } : {}),
   };
-  const payloadKey = orgSecretPayloadKey({
+  const providerRefs = form.providerRefs.trim();
+  const metadataRaw = form.metadataRaw.trim();
+  const payloadKey = orgSecretCreatePreviewKey({
     name: createBody.name,
     description: createBody.description,
-    value: form.value,
+    value: editedValue,
+    providerRefs,
+    rotationPolicy: form.rotationPolicy,
+    metadataRaw,
   });
-  const previewFresh = previewKey === payloadKey && form.key.trim().length > 0 && form.value.trim().length > 0;
+  const previewFresh = previewKey === payloadKey && form.key.trim().length > 0 && editedValue !== undefined;
+  const metadataSet = metadataRaw.length > 0 && metadataRaw !== "{}";
   const createPreview = previewFresh
     ? {
         diff: [
@@ -75,6 +82,9 @@ export function CreateOrgSecretModal({
           ...(createBody.description
             ? [{ field: "description", before: null, after: createBody.description }]
             : []),
+          { field: "provider_refs", before: null, after: providerRefs.length > 0 ? providerRefs : null },
+          { field: "rotation_policy", before: null, after: form.rotationPolicy },
+          ...(metadataSet ? [{ field: "metadata", before: null, after: "included" }] : []),
         ],
         value_change: "value will be stored" as const,
       }

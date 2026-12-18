@@ -3,6 +3,7 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
 import { SecretEdit } from "../src/components/kms-edit/SecretEdit";
+import { orgSecretCreatePreviewKey, orgSecretEditValue, orgSecretPayloadKey } from "../src/lib/org-secret-edit";
 
 const SENTINEL = "SENTINEL_ORG_SECRET_VALUE";
 
@@ -94,6 +95,54 @@ describe("Org secret edit lane", () => {
     expect(createPreview).toContain("github-app");
     assertNoSecret(createPreview);
 
-    assertNoSecret([loading, empty, errored, forbidden, editor, createPreview].join("\n"));
+    const extraFields = markup(
+      createElement(SecretEdit, {
+        phase: "editor",
+        draft: { name: "github-app", description: "", value: "" },
+        preview: {
+          diff: [
+            { field: "provider_refs", before: null, after: "github" },
+            { field: "rotation_policy", before: null, after: "manual" },
+            { field: "metadata", before: null, after: "included" },
+            { field: "value", before: SENTINEL, after: SENTINEL },
+          ],
+          value_change: "value will be stored",
+        },
+      }),
+    );
+    expect(extraFields).toContain("provider_refs");
+    expect(extraFields).toContain("github");
+    expect(extraFields).toContain("rotation_policy");
+    expect(extraFields).toContain("manual");
+    expect(extraFields).toContain("metadata");
+    expect(extraFields).toContain("included");
+    assertNoSecret(extraFields);
+
+    assertNoSecret([loading, empty, errored, forbidden, editor, createPreview, extraFields].join("\n"));
+  });
+
+  test("whitespace is not a new value and create preview tracks the other fields", () => {
+    expect(orgSecretEditValue("   ")).toBeUndefined();
+    expect(orgSecretEditValue(" \n\t ")).toBeUndefined();
+    expect(orgSecretEditValue("  kept  ")).toBe("  kept  ");
+    const omitted = orgSecretPayloadKey({ name: "github", description: null });
+    const spaced = orgSecretPayloadKey({ name: "github", description: null, value: orgSecretEditValue("   ") });
+    expect(spaced).toBe(omitted);
+    expect(omitted.includes(SENTINEL)).toBe(false);
+
+    const base = {
+      name: "github",
+      description: null as string | null,
+      value: SENTINEL,
+      providerRefs: "github",
+      rotationPolicy: "manual",
+      metadataRaw: "{}",
+    };
+    const first = orgSecretCreatePreviewKey(base);
+    expect(first.includes(SENTINEL)).toBe(false);
+    expect(orgSecretCreatePreviewKey({ ...base, providerRefs: "vercel" })).not.toBe(first);
+    expect(orgSecretCreatePreviewKey({ ...base, rotationPolicy: "scheduled" })).not.toBe(first);
+    expect(orgSecretCreatePreviewKey({ ...base, metadataRaw: "{\"owner\":\"ops\"}" })).not.toBe(first);
+    expect(orgSecretCreatePreviewKey(base)).toBe(first);
   });
 });

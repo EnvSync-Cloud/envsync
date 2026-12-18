@@ -113,7 +113,12 @@ export class EnterpriseController {
 		await assertEntitled("integrations");
 		const org_id = c.get("org_id");
 		const payload = c.req.valid("json" as never);
-		const updated = await EnterpriseIntegrationService.updateOrgSecret(c.req.param("id"), org_id, payload);
+		const updated = await EnterpriseIntegrationService.updateOrgSecret(
+			c.req.param("id"),
+			org_id,
+			payload,
+			c.get("user_id"),
+		);
 		await AuditLogService.notifyAuditSystem({
 			action: "enterprise_org_secret_updated",
 			org_id,

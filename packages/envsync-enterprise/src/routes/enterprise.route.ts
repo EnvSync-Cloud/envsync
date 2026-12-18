@@ -163,6 +163,8 @@ app.patch(
 	describeRoute({
 		operationId: "updateEnterpriseOrgSecret",
 		summary: "Update Enterprise Org Secret",
+		description:
+			"Success increments revision and appends kms_edit_revision, same as commit. A new value is sealed, and the previous value is sealed before it is stored in sealed_envelope. A legacy plaintext row is sealed even when the value is omitted. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is rejected. A later commit that still holds the previous revision is 409 KMS_EDIT_CONFLICT.",
 		tags: ["Enterprise"],
 		responses: {
 			200: { description: "Org secret updated", content: { "application/json": { schema: resolver(orgSecretSchema) } } },
@@ -180,7 +182,7 @@ app.post(
 		operationId: "previewEnterpriseOrgSecret",
 		summary: "Preview an organization secret edit",
 		description:
-			"Returns the name and description diff. A new value is reported as the words value changed or value unchanged. Writes nothing. The plaintext and sealed envelope are never returned. A purpose=kms row is not found on this route.",
+			"Returns the name and description diff. A new value is reported as the words value changed or value unchanged. Whitespace-only values are value unchanged. A rename onto another non-kms secret name in the same org sets validation_code ORG_SECRET_KEY_CONFLICT and writes nothing. The plaintext and sealed envelope are never returned. A purpose=kms row is not found on this route.",
 		tags: ["Enterprise"],
 		responses: {
 			200: {
@@ -213,7 +215,7 @@ app.post(
 		operationId: "commitEnterpriseOrgSecret",
 		summary: "Commit an organization secret edit",
 		description:
-			"Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. Success increments revision. A new value is sealed and the previous sealed value is stored in kms_edit_revision.sealed_envelope. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is not found on this route.",
+			"Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. A rename onto another non-kms secret name in the same org is 409 ORG_SECRET_KEY_CONFLICT and leaves the row unchanged. Success increments revision. A new value is sealed, and the previous value is sealed before it is stored in kms_edit_revision.sealed_envelope. A name-only edit seals a legacy plaintext live value and stores no envelope. Whitespace-only values do not rotate the secret. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is not found on this route.",
 		tags: ["Enterprise"],
 		responses: {
 			200: {
@@ -229,7 +231,8 @@ app.post(
 				content: { "application/json": { schema: resolver(errorResponseSchema) } },
 			},
 			409: {
-				description: "Revision conflict. current is the non-secret view.",
+				description:
+					"KMS_EDIT_CONFLICT returns current, the non-secret view. ORG_SECRET_KEY_CONFLICT means the new name is already used by another non-kms secret in this org. Neither response includes the value or sealed_envelope, and neither writes.",
 				content: { "application/json": { schema: resolver(orgSecretEditConflictResponseSchema) } },
 			},
 			500: {
