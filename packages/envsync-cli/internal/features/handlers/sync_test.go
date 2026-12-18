@@ -100,6 +100,12 @@ func TestPullAndPushWithoutEnvUseConfigFile(t *testing.T) {
 			if got := client.got[0].EnvName; got != "" {
 				t.Fatalf("use case got environment %q, want empty", got)
 			}
+			if got := client.got[0].OutputPath; got != "" {
+				t.Fatalf("use case got output %q, want empty", got)
+			}
+			if client.got[0].Force {
+				t.Fatal("use case got force, want false")
+			}
 
 			// Without --config the default config file is selected.
 			defaults := &fakeSyncClient{}
@@ -112,7 +118,40 @@ func TestPullAndPushWithoutEnvUseConfigFile(t *testing.T) {
 			if got := defaults.got[0].EnvName; got != "" {
 				t.Fatalf("use case got environment %q, want empty", got)
 			}
+			if got := defaults.got[0].OutputPath; got != "" {
+				t.Fatalf("use case got output %q, want empty", got)
+			}
+			if defaults.got[0].Force {
+				t.Fatal("use case got force, want false")
+			}
 		})
+	}
+}
+
+// --output and --force are pull flags. They reach the use case with --env.
+func TestPullOutputAndForceReachUseCase(t *testing.T) {
+	client := &fakeSyncClient{}
+	c := syncCommands[0]
+
+	out, errOut, err := runSync(t, c, client, "--env", "staging", "--output", ".env.staging", "--force")
+	if err != nil {
+		t.Fatalf("pull --output --force failed: %v\nstdout: %s\nstderr: %s", err, out, errOut)
+	}
+	if len(client.got) != 1 {
+		t.Fatalf("use case called %d times, want 1", len(client.got))
+	}
+	got := client.got[0]
+	if got.EnvName != "staging" || got.OutputPath != ".env.staging" || !got.Force {
+		t.Fatalf("use case got env %q output %q force %v", got.EnvName, got.OutputPath, got.Force)
+	}
+}
+
+// push does not grow an --output flag.
+func TestPushRejectsOutputFlag(t *testing.T) {
+	c := syncCommands[1]
+	_, _, err := runSync(t, c, &fakeSyncClient{}, "--output", ".env.staging")
+	if err == nil {
+		t.Fatal("push --output exited zero")
 	}
 }
 

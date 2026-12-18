@@ -9,6 +9,8 @@ import { DeleteEnvVarModal } from "@/components/env-vars/DeleteEnvVarModal";
 import { BulkImportModal } from "@/components/env-vars/BulkImportModal";
 import { ProjectEnvironmentsLoadingPage } from "./loading";
 import { ProjectEnvironmentsErrorPage } from "./error";
+import { ProjectSecretsPermission } from "./permission";
+import { isVaultScopeDenied } from "./permission-state";
 import { useProjectEnvironments } from "@/hooks/useProjectEnvironments";
 import {
   EnvironmentVariable,
@@ -239,6 +241,10 @@ export const ProjectEnvironments = () => {
 
   if (isLoading) {
     return <ProjectEnvironmentsLoadingPage />;
+  }
+
+  if (appId && isVaultScopeDenied(error)) {
+    return <ProjectSecretsPermission appId={appId} />;
   }
 
   if (error) {

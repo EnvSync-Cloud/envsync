@@ -493,8 +493,21 @@ export interface OrgKmsConfig {
 	kek_version: ColumnType<number>;
 	last_verified_at?: ColumnType<Date | null>;
 	last_error?: ColumnType<string | null>;
+	revision: ColumnType<number, number | undefined, number | undefined>;
 	created_at: ColumnType<Date>;
 	updated_at: ColumnType<Date>;
+}
+
+export interface KmsEditRevision {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	resource_type: ColumnType<string>;
+	resource_id: ColumnType<string>;
+	revision: ColumnType<number>;
+	actor_id: ColumnType<string | null>;
+	field_changes: ColumnType<JsonValue>;
+	sealed_envelope: ColumnType<Buffer | null>;
+	created_at: ColumnType<Date, Date | undefined, never>;
 }
 
 export interface OrgKmsRewrapJob {
@@ -861,6 +874,15 @@ export interface AiGatewayHostAllowlist extends BaseTable {
 	created_by: ColumnType<string>;
 }
 
+/** Member agent thread. Stores the gateway id, never the provider key. */
+export interface ByokConversation extends BaseTable {
+	org_id: ColumnType<string>;
+	member_id: ColumnType<string>;
+	gateway_id: ColumnType<string>;
+	project_id: ColumnType<string | null>;
+	title: ColumnType<string>;
+}
+
 /** Single-row claim table: exactly one first-visit setup can be in flight per install. */
 export interface FirstVisitClaim {
 	id: ColumnType<string>;
@@ -912,6 +934,7 @@ export interface BaseDatabase {
 	log_forwarding_configs: LogForwardingConfig;
 	org_feature_grant: OrgFeatureGrant;
 	org_kms_config: OrgKmsConfig;
+	kms_edit_revision: KmsEditRevision;
 	org_kms_rewrap_job: OrgKmsRewrapJob;
 	org_acme_eab: OrgAcmeEab;
 	acme_accounts: AcmeAccount;
@@ -932,6 +955,7 @@ export interface BaseDatabase {
 	ai_gateway_price: AiGatewayPrice;
 	ai_gateway_usage: AiGatewayUsage;
 	ai_gateway_host_allowlist: AiGatewayHostAllowlist;
+	byok_conversation: ByokConversation;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;

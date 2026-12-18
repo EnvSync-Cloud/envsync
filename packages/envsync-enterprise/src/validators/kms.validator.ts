@@ -48,9 +48,49 @@ export const orgKmsConfigResponseSchema = z
 		last_verified_at: z.string().nullable().openapi({ example: null }),
 		last_error: z.string().nullable().openapi({ example: null }),
 		implicit: z.boolean().openapi({ example: true }),
+		revision: z.number().int().openapi({ example: 1 }),
 		credentials: z.array(orgKmsCredentialResponseSchema).optional(),
 	})
 	.openapi({ ref: "OrgKmsConfigResponse" });
+
+const kmsConfigFieldEnum = z.enum(["source", "status", "key_ref", "region", "credential_secret_id"]);
+
+export const kmsConfigFieldChangeSchema = z
+	.object({
+		field: kmsConfigFieldEnum.openapi({ example: "source" }),
+		before: z.string().nullable().openapi({ example: "managed" }),
+		after: z.string().nullable().openapi({ example: "aws-kms" }),
+	})
+	.openapi({ ref: "KmsConfigFieldChange" });
+
+export const previewOrgKmsConfigResponseSchema = z
+	.object({
+		revision: z.number().int().openapi({ example: 1 }),
+		before: orgKmsConfigResponseSchema,
+		after: orgKmsConfigResponseSchema,
+		diff: z.array(kmsConfigFieldChangeSchema),
+		validation_code: z.string().nullable().openapi({ example: null }),
+		validation_message: z.string().nullable().openapi({ example: null }),
+	})
+	.openapi({ ref: "PreviewOrgKmsConfigResponse" });
+
+export const commitOrgKmsConfigRequestSchema = z
+	.object({
+		source: kmsSourceEnum.openapi({ example: "aws-kms" }),
+		key_ref: z.string().min(1).nullable().optional().openapi({ example: "arn:aws:kms:us-east-1:123:key/abc" }),
+		region: z.string().min(1).nullable().optional().openapi({ example: "us-east-1" }),
+		credential_secret_id: z.string().min(1).nullable().optional().openapi({ example: "secret_123" }),
+		revision: z.number().int().nonnegative().openapi({ example: 1 }),
+	})
+	.openapi({ ref: "CommitOrgKmsConfigRequest" });
+
+export const kmsEditConflictResponseSchema = z
+	.object({
+		error: z.string().openapi({ example: "Organization KMS config changed since it was loaded." }),
+		code: z.literal("KMS_EDIT_CONFLICT").openapi({ example: "KMS_EDIT_CONFLICT" }),
+		current: orgKmsConfigResponseSchema,
+	})
+	.openapi({ ref: "KmsEditConflictResponse" });
 
 export const orgKmsVerifyResponseSchema = z
 	.object({
