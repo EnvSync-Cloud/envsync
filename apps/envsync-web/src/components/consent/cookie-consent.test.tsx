@@ -2,19 +2,29 @@ import { beforeEach, expect, mock, test } from "bun:test";
 import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 
+let capturingOptedOut = false;
+
 const init = mock(() => {});
-const optOut = mock(() => {});
-const optIn = mock(() => {});
+const optOut = mock(() => {
+  capturingOptedOut = true;
+});
+const optIn = mock(() => {
+  capturingOptedOut = false;
+});
+const hasOptedOut = mock(() => capturingOptedOut);
 const register = mock(() => {});
+const identify = mock(() => {});
+const group = mock(() => {});
 
 mock.module("posthog-js", () => ({
   default: {
     init,
     opt_out_capturing: optOut,
     opt_in_capturing: optIn,
+    has_opted_out_capturing: hasOptedOut,
     register,
-    identify: mock(() => {}),
-    group: mock(() => {}),
+    identify,
+    group,
     capture: mock(() => {}),
   },
 }));
@@ -64,7 +74,7 @@ const jar = installCookieJar();
 const { CookieConsent, CookieConsentFooter } = await import("./CookieConsent");
 const { applyCookieChoice, requestCookieChoices, resetConsentUiForTests } = await import("./consent-actions");
 const { CONSENT_MAX_AGE_SECONDS, readConsentChoice } = await import("./consent-cookie");
-const { initPostHog, resetPostHogForTests } = await import("../../telemetry/posthog");
+const { identifyPostHogUser, initPostHog, resetPostHogForTests } = await import("../../telemetry/posthog");
 const { runtimeConfig } = await import("../../utils/runtime-config");
 
 const TEST_KEY = "unit-test-posthog-key";
@@ -79,14 +89,26 @@ function tag(html: string, testId: string): string {
   return match?.[0] ?? "";
 }
 
+const IDENTITY = {
+  email: "ada@example.com",
+  name: "Ada",
+  orgId: "org-1",
+  org: "Analytical Engines",
+  roleName: "admin",
+};
+
 beforeEach(() => {
   jar.clear();
+  capturingOptedOut = false;
   resetConsentUiForTests();
   resetPostHogForTests();
   init.mockClear();
   optOut.mockClear();
   optIn.mockClear();
+  hasOptedOut.mockClear();
   register.mockClear();
+  identify.mockClear();
+  group.mockClear();
   runtimeConfig.posthogKey = TEST_KEY;
   runtimeConfig.posthogDisabled = false;
 });
@@ -156,6 +178,59 @@ test("a bad cookie asks again", () => {
   expect(tag(html, "cookie-consent-reject")).toContain('aria-checked="false"');
   initPostHog();
   expect(init).not.toHaveBeenCalled();
+});
+
+test("accept after reject opts back in across a reload", () => {
+  applyCookieChoice("accept");
+  expect(init).toHaveBeenCalledTimes(1);
+  expect(optIn).not.toHaveBeenCalled();
+
+  applyCookieChoice("reject");
+  expect(optOut).toHaveBeenCalledTimes(1);
+  expect(capturingOptedOut).toBe(true);
+
+  // Reload clears the module flags. The SDK opt-out stays in its own store.
+  resetPostHogForTests();
+  init.mockClear();
+  optIn.mockClear();
+  optOut.mockClear();
+  hasOptedOut.mockClear();
+
+  applyCookieChoice("accept");
+  expect(readConsentChoice()).toBe("accept");
+  expect(init).toHaveBeenCalledTimes(1);
+  expect(hasOptedOut).toHaveBeenCalled();
+  expect(optIn).toHaveBeenCalledTimes(1);
+  expect(capturingOptedOut).toBe(false);
+});
+
+test("identify and group send nothing after reject", () => {
+  identifyPostHogUser("user-1", IDENTITY);
+  expect(identify).not.toHaveBeenCalled();
+  expect(group).not.toHaveBeenCalled();
+
+  applyCookieChoice("accept");
+  identifyPostHogUser("user-1", IDENTITY);
+  expect(identify).toHaveBeenCalledTimes(1);
+  expect(identify).toHaveBeenCalledWith("user-1", {
+    email: IDENTITY.email,
+    name: IDENTITY.name,
+    role_name: IDENTITY.roleName,
+  });
+  expect(group).toHaveBeenCalledTimes(1);
+  expect(group).toHaveBeenCalledWith("organization", IDENTITY.orgId, { name: IDENTITY.org });
+
+  applyCookieChoice("reject");
+  identify.mockClear();
+  group.mockClear();
+  identifyPostHogUser("user-1", IDENTITY);
+  expect(identify).not.toHaveBeenCalled();
+  expect(group).not.toHaveBeenCalled();
+
+  applyCookieChoice("accept");
+  identifyPostHogUser("user-1", IDENTITY);
+  expect(identify).toHaveBeenCalledTimes(1);
+  expect(group).toHaveBeenCalledTimes(1);
 });
 
 test("switching to reject opts out when analytics was started", () => {

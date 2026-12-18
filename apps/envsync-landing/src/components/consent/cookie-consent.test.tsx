@@ -3,9 +3,16 @@ import { createElement, type ReactElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { StaticRouter } from "react-router-dom/server.js";
 
+let capturingOptedOut = false;
+
 const init = mock(() => {});
-const optOut = mock(() => {});
-const optIn = mock(() => {});
+const optOut = mock(() => {
+  capturingOptedOut = true;
+});
+const optIn = mock(() => {
+  capturingOptedOut = false;
+});
+const hasOptedOut = mock(() => capturingOptedOut);
 const register = mock(() => {});
 
 mock.module("posthog-js", () => ({
@@ -13,6 +20,7 @@ mock.module("posthog-js", () => ({
     init,
     opt_out_capturing: optOut,
     opt_in_capturing: optIn,
+    has_opted_out_capturing: hasOptedOut,
     register,
     identify: mock(() => {}),
     group: mock(() => {}),
@@ -90,11 +98,13 @@ function openedShelf(): string {
 
 beforeEach(() => {
   jar.clear();
+  capturingOptedOut = false;
   resetConsentUiForTests();
   resetPostHogForTests();
   init.mockClear();
   optOut.mockClear();
   optIn.mockClear();
+  hasOptedOut.mockClear();
   register.mockClear();
   runtimeConfig.posthogKey = TEST_KEY;
   runtimeConfig.posthogDisabled = false;
@@ -144,4 +154,28 @@ test("landing shelf matches the dashboard choice", () => {
   expect(footer).toContain(">Cookie choices</a>");
   expect(footer).toContain('data-testid="cookie-choices"');
   expect(footer).not.toContain(TEST_KEY);
+});
+
+test("accept after reject opts back in across a reload", () => {
+  applyCookieChoice("accept");
+  expect(init).toHaveBeenCalledTimes(1);
+  expect(optIn).not.toHaveBeenCalled();
+
+  applyCookieChoice("reject");
+  expect(optOut).toHaveBeenCalledTimes(1);
+  expect(capturingOptedOut).toBe(true);
+
+  // Reload clears the module flags. The SDK opt-out stays in its own store.
+  resetPostHogForTests();
+  init.mockClear();
+  optIn.mockClear();
+  optOut.mockClear();
+  hasOptedOut.mockClear();
+
+  applyCookieChoice("accept");
+  expect(readConsentChoice()).toBe("accept");
+  expect(init).toHaveBeenCalledTimes(1);
+  expect(hasOptedOut).toHaveBeenCalled();
+  expect(optIn).toHaveBeenCalledTimes(1);
+  expect(capturingOptedOut).toBe(false);
 });

@@ -7,6 +7,13 @@ import { runtimeConfig } from "@/utils/runtime-config";
 let active = false;
 let optedOutThisPage = false;
 
+/** posthog-js keeps an explicit opt-out in localStorage. init() reloads it and does not clear it. */
+function resumeCapturing(): void {
+  if (!optedOutThisPage && !posthog.has_opted_out_capturing()) return;
+  posthog.opt_in_capturing();
+  optedOutThisPage = false;
+}
+
 export function initPostHog(): void {
   const key =
     runtimeConfig.posthogKey ||
@@ -18,10 +25,7 @@ export function initPostHog(): void {
   // Absent, reject, and any other value skip product analytics. Accept calls the existing init.
   if (!allowsProductAnalytics()) return;
   if (active) {
-    if (optedOutThisPage) {
-      posthog.opt_in_capturing();
-      optedOutThisPage = false;
-    }
+    resumeCapturing();
     return;
   }
 
@@ -37,6 +41,7 @@ export function initPostHog(): void {
     product: "envsync-landing",
   });
   active = true;
+  resumeCapturing();
 }
 
 export function isPostHogActive(): boolean {
