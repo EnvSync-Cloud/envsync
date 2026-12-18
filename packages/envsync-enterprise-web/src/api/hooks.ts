@@ -10,6 +10,7 @@ import type {
 } from "@envsync-cloud/envsync-ts-sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
+import { historyListPath, historyRollbackPath } from "../components/kms-edit/history-restore";
 import { enterpriseErrorMessage, getEnterpriseCmk, getEnterpriseSDK, isEnterpriseUiEnabled, toEnterpriseApiError } from "./client";
 import type {
   EnterpriseProvider,
@@ -667,6 +668,17 @@ async function getKmsJson<T>(url: string): Promise<T> {
   }
 }
 
+async function getEnterpriseJson<T>(url: string): Promise<T> {
+  try {
+    return await getEnterpriseSDK().enterprise.httpRequest.request({
+      method: "GET",
+      url,
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
 export type KmsHistoryResource = "config" | "key" | "secret";
 
 export type KmsHistoryFieldChange = {
@@ -706,10 +718,11 @@ export type KmsRollbackResult = {
 export function useKmsEditHistory(resource: KmsHistoryResource, id: string, enabled: boolean) {
   return useQuery({
     queryKey: ["enterprise", "kms", "edits", resource, id],
-    queryFn: () =>
-      getKmsJson<KmsEditHistoryResponse>(
-        `/api/v1/manage/kms/edits?resource=${encodeURIComponent(resource)}&id=${encodeURIComponent(id)}`,
-      ),
+    queryFn: () => {
+      const url = historyListPath(resource, id);
+      if (resource === "secret") return getEnterpriseJson<KmsEditHistoryResponse>(url);
+      return getKmsJson<KmsEditHistoryResponse>(url);
+    },
     enabled: isEnterpriseUiEnabled() && enabled && Boolean(id),
   });
 }
@@ -717,10 +730,11 @@ export function useKmsEditHistory(resource: KmsHistoryResource, id: string, enab
 export function useRollbackKmsEdit() {
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: async (payload: { id: string; revision: number }) => {
-      return postKmsJson<KmsRollbackResult>(`/api/v1/manage/kms/edits/${encodeURIComponent(payload.id)}/rollback`, {
-        revision: payload.revision,
-      });
+    mutationFn: async (payload: { id: string; revision: number; resource: KmsHistoryResource; resourceId: string }) => {
+      const url = historyRollbackPath(payload.resource, payload.id, payload.resourceId);
+      const body = { revision: payload.revision };
+      if (payload.resource === "secret") return postEnterpriseJson<KmsRollbackResult>(url, body);
+      return postKmsJson<KmsRollbackResult>(url, body);
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["enterprise", "kms"] });

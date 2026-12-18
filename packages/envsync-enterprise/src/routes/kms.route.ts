@@ -308,7 +308,7 @@ manage.get(
 		operationId: "listOrgKmsEdits",
 		summary: "List KMS edit history",
 		description:
-			"Returns revision, actor, time, and field_changes for a config, key, or secret. The select list omits sealed_envelope. restores_value is true when a previous envelope is stored. The response never includes sealed_envelope, wrapped_kek, or secret bytes.",
+			"Returns at most 100 revisions, newest first: revision, actor, time, and field_changes for a config, key, or secret. The select list omits sealed_envelope and the stored wrapping snapshot. restores_value is true when a previous envelope is stored. The response never includes sealed_envelope, wrapped_kek, or secret bytes.",
 		tags: ["Enterprise CMK"],
 		responses: {
 			200: {
@@ -343,7 +343,7 @@ manage.post(
 		operationId: "rollbackOrgKmsEdit",
 		summary: "Roll back a KMS edit",
 		description:
-			"Requires the current resource revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the live row unchanged. Success writes the stored non-secret fields back. A value change writes the stored sealed envelope back onto the live row, then appends a revision whose field_changes include rollback: true. The response never includes sealed_envelope, wrapped_kek, or secret bytes.",
+			"Requires the current resource revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the live row unchanged. A config rollback also refuses when the live source, status, wrapped KEK, or an active rewrap or attach job differs from the wrapping state stored with that revision. Wrapping drift is 409 KMS_EDIT_CONFLICT. An active job is 409 KMS_JOB_IN_PROGRESS. Neither writes. Success writes the stored non-secret fields back. Restoring managed clears wrapped_kek. A value change writes the stored sealed envelope back only when that envelope is sealed, then appends a revision whose field_changes include rollback: true. The response never includes sealed_envelope, wrapped_kek, or secret bytes.",
 		tags: ["Enterprise CMK"],
 		responses: {
 			200: {
@@ -359,7 +359,8 @@ manage.post(
 				content: { "application/json": { schema: resolver(errorResponseSchema) } },
 			},
 			409: {
-				description: "Revision conflict. current is the non-secret view. The live row is unchanged.",
+				description:
+					"KMS_EDIT_CONFLICT: revision or wrapping drift. current is the non-secret view and the live row is unchanged. KMS_JOB_IN_PROGRESS: a rewrap or attach job is active. That response has no current and writes nothing.",
 				content: { "application/json": { schema: resolver(kmsHistoryConflictResponseSchema) } },
 			},
 			422: {

@@ -5,6 +5,8 @@ import { AuditLogService, EntitlementService } from "envsync-api/ports/services"
 import { EnterpriseIntegrationService } from "../services/enterprise-integration.service";
 import { EnterpriseProviderService } from "../services/enterprise-provider.service";
 import {
+	KmsEditHistoryService,
+	KmsHistoryConflictError,
 	OrgSecretEditConflictError,
 	OrgSecretEditService,
 	type OrgSecretEditInput,
@@ -176,6 +178,57 @@ export class EnterpriseController {
 			});
 		} catch (error) {
 			if (error instanceof OrgSecretEditConflictError) {
+				return c.json(
+					{
+						error: error.message,
+						code: error.code,
+						current: error.current,
+					},
+					409,
+				);
+			}
+			throw error;
+		}
+	};
+
+	public static readonly listOrgSecretEdits = async (c: Context) => {
+		await assertEntitled("integrations");
+		const orgId = c.get("org_id");
+		const secretId = c.req.param("id");
+		const edits = await KmsEditHistoryService.list(orgId, "secret", secretId);
+		return c.json({ edits });
+	};
+
+	public static readonly rollbackOrgSecretEdit = async (c: Context) => {
+		await assertEntitled("integrations");
+		const orgId = c.get("org_id");
+		const userId = c.get("user_id");
+		const secretId = c.req.param("id");
+		const editId = c.req.param("editId");
+		const body = c.req.valid("json" as never) as { revision: number };
+		try {
+			const result = await KmsEditHistoryService.rollbackOrgSecret(
+				orgId,
+				userId,
+				secretId,
+				editId,
+				body.revision,
+			);
+			await AuditLogService.notifyAuditSystem({
+				action: "kms_edit_rolled_back",
+				org_id: orgId,
+				user_id: userId,
+				message: "KMS edit rolled back",
+				details: {
+					resource: result.resource,
+					resource_id: result.id,
+					revision: result.revision,
+					rollback: true,
+				},
+			});
+			return c.json(result);
+		} catch (error) {
+			if (error instanceof KmsHistoryConflictError) {
 				return c.json(
 					{
 						error: error.message,

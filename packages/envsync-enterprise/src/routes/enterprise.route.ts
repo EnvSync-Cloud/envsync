@@ -32,6 +32,7 @@ import {
 	commitOrgSecretRequestSchema,
 	commitOrgSecretResponseSchema,
 	orgSecretEditConflictResponseSchema,
+	orgSecretHistoryRollbackParamSchema,
 	orgSecretParamSchema,
 	previewOrgSecretRequestSchema,
 	previewOrgSecretResponseSchema,
@@ -40,6 +41,12 @@ import {
 	updateOrgSecretRequestSchema,
 	updateProviderConnectionRequestSchema,
 } from "../validators/enterprise.validator";
+import {
+	kmsHistoryConflictResponseSchema,
+	listKmsEditsResponseSchema,
+	rollbackKmsEditRequestSchema,
+	rollbackKmsEditResponseSchema,
+} from "../validators/kms.validator";
 
 const app = enterpriseRouter();
 
@@ -245,6 +252,79 @@ app.post(
 	zValidator("json", commitOrgSecretRequestSchema),
 	requirePermission("can_manage_org_settings", "org"),
 	EnterpriseController.commitOrgSecret,
+);
+
+app.get(
+	"/org-secrets/:id/edits",
+	describeRoute({
+		operationId: "listEnterpriseOrgSecretEdits",
+		summary: "List organization secret edit history",
+		description:
+			"Returns at most 100 revisions, newest first, for one non-kms org secret. Requires can_manage_org_settings and stays inside the caller's organization. The select list omits sealed_envelope. restores_value is true when a previous envelope is stored. The response never includes sealed_envelope or secret bytes. Config and credential history stay on the KMS routes.",
+		tags: ["Enterprise"],
+		responses: {
+			200: {
+				description: "Edit history. An empty edits array means the secret has no stored revisions.",
+				content: { "application/json": { schema: resolver(listKmsEditsResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings, or integrations are not entitled",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Org secret not found in this organization",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgSecretParamSchema),
+	requirePermission("can_manage_org_settings", "org"),
+	EnterpriseController.listOrgSecretEdits,
+);
+
+app.post(
+	"/org-secrets/:id/edits/:editId/rollback",
+	describeRoute({
+		operationId: "rollbackEnterpriseOrgSecretEdit",
+		summary: "Roll back an organization secret edit",
+		description:
+			"Requires the current secret revision and can_manage_org_settings. The secret must belong to the caller's organization. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. A config or credential edit id is not found on this route. Success writes the stored name and description back. A value change writes the stored sealed envelope back only when that envelope is sealed, then appends a revision whose field_changes include rollback: true. The response never includes sealed_envelope or secret bytes.",
+		tags: ["Enterprise"],
+		responses: {
+			200: {
+				description: "Secret restored. field_changes include rollback: true and no secret bytes.",
+				content: { "application/json": { schema: resolver(rollbackKmsEditResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings, or integrations are not entitled",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Edit or org secret not found in this organization",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			409: {
+				description: "Revision conflict. current is the non-secret view. The live row is unchanged.",
+				content: { "application/json": { schema: resolver(kmsHistoryConflictResponseSchema) } },
+			},
+			422: {
+				description: "Stored history cannot be restored",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgSecretHistoryRollbackParamSchema),
+	zValidator("json", rollbackKmsEditRequestSchema),
+	requirePermission("can_manage_org_settings", "org"),
+	EnterpriseController.rollbackOrgSecretEdit,
 );
 
 app.get(

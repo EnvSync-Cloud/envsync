@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { EnterpriseApiError, isEnterpriseUiEnabled } from "../../api/client";
 import {
@@ -8,6 +8,13 @@ import {
   type KmsRollbackResult,
 } from "../../api/hooks";
 import { HistoryDrawer, type HistoryDrawerPhase } from "./HistoryDrawer";
+import {
+  HISTORY_CONFLICT_NOTICE,
+  HISTORY_JOB_NOTICE,
+  initialRestore,
+  reduceRestore,
+  type RestoreEvent,
+} from "./history-restore";
 
 const LANE_LABEL: Record<KmsHistoryResource, string> = {
   config: "Configuration",
@@ -32,40 +39,91 @@ export function KmsHistoryControl({
 }: KmsHistoryControlProps) {
   const [open, setOpen] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
-  const [confirming, setConfirming] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
+  const [restore, setRestore] = useState(() => initialRestore(revision));
+  const armFresh = useRef(false);
+  const conflictFetch = useRef(0);
   const enabled = isEnterpriseUiEnabled();
   const history = useKmsEditHistory(resource, resourceId, open && enabled);
   const rollback = useRollbackKmsEdit();
   const entries = history.data?.edits ?? [];
 
+  const identity = `${resource}:${resourceId}`;
+  const [seenIdentity, setSeenIdentity] = useState(identity);
+  if (seenIdentity !== identity) {
+    setSeenIdentity(identity);
+    armFresh.current = false;
+    conflictFetch.current = 0;
+    setSelectedId(null);
+    setNotice(null);
+    setRestore(initialRestore(revision));
+  } else {
+    const synced = reduceRestore(restore, { type: "sync", revision });
+    if (synced.state !== restore) {
+      setRestore(synced.state);
+    }
+  }
+
+  const apply = (event: RestoreEvent) => {
+    const step = reduceRestore(restore, event);
+    setRestore(step.state);
+    return step;
+  };
+
+  useEffect(() => {
+    if (!restore.conflictEditId || !armFresh.current || !open || !history.data) return;
+    if ((history.dataUpdatedAt ?? 0) <= conflictFetch.current) return;
+    armFresh.current = false;
+    setRestore(current => reduceRestore(current, { type: "fresh-load", revision }).state);
+    setNotice(null);
+  }, [open, history.data, history.dataUpdatedAt, restore.conflictEditId, revision]);
+
   let phase: HistoryDrawerPhase = "ready";
   if (!enabled || history.isError) phase = "error";
   else if (!history.data) phase = "loading";
   else if (entries.length === 0) phase = "empty";
-  else if (confirming) phase = "confirm";
+  else if (restore.confirming) phase = "confirm";
 
   const close = () => {
+    if (restore.conflictEditId) armFresh.current = true;
     setOpen(false);
-    setConfirming(false);
-    setNotice(null);
+    apply({ type: "cancel" });
+    if (!restore.conflictEditId) setNotice(null);
   };
 
   const onConfirm = async () => {
     const entry = entries.find(item => item.id === selectedId) ?? entries[0];
     if (!entry) return;
+    const step = apply({ type: "confirm", editId: entry.id, revision });
+    if (step.effect.type !== "send") {
+      setNotice(HISTORY_CONFLICT_NOTICE);
+      return;
+    }
     try {
-      const result = await rollback.mutateAsync({ id: entry.id, revision });
-      setConfirming(false);
+      const result = await rollback.mutateAsync({
+        id: step.effect.editId,
+        revision: step.effect.revision,
+        resource,
+        resourceId,
+      });
+      setRestore(current => reduceRestore(current, { type: "restored" }).state);
       setNotice(null);
       setSelectedId(null);
       onRestored?.(result);
     } catch (err) {
       if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
+        armFresh.current = false;
+        conflictFetch.current = history.dataUpdatedAt ?? 0;
+        setRestore(current => reduceRestore(current, { type: "conflict", editId: entry.id }).state);
         const current = (err.body as { current?: { revision?: number; key?: string; description?: string | null } } | null)
           ?.current;
         onConflict?.(current ?? {});
-        setNotice("This resource changed since it was loaded.");
+        setNotice(HISTORY_CONFLICT_NOTICE);
+        return;
+      }
+      if (err instanceof EnterpriseApiError && err.code === "KMS_JOB_IN_PROGRESS") {
+        setRestore(current => reduceRestore(current, { type: "locked" }).state);
+        setNotice(HISTORY_JOB_NOTICE);
         return;
       }
       setNotice("Restore failed.");
@@ -80,8 +138,12 @@ export function KmsHistoryControl({
         aria-expanded={open}
         aria-label={`${LANE_LABEL[resource]} history`}
         onClick={() => {
-          if (open) close();
-          else setOpen(true);
+          if (open) {
+            close();
+            return;
+          }
+          setOpen(true);
+          if (armFresh.current) void history.refetch();
         }}
       >
         {open ? "Hide history" : "History"}
@@ -99,19 +161,25 @@ export function KmsHistoryControl({
           }}
           onSelect={id => {
             setSelectedId(id);
-            setConfirming(false);
-            setNotice(null);
+            apply({ type: "cancel" });
+            if (!restore.conflictEditId) setNotice(null);
           }}
           onAskConfirm={() => {
+            const entry = entries.find(item => item.id === selectedId) ?? entries[0];
+            if (!entry) return;
+            const step = apply({ type: "ask", editId: entry.id });
+            if (step.effect.type === "blocked") {
+              setNotice(HISTORY_CONFLICT_NOTICE);
+              return;
+            }
             setNotice(null);
-            setConfirming(true);
           }}
           onConfirm={() => {
             void onConfirm();
           }}
           onCancel={() => {
-            setConfirming(false);
-            setNotice(null);
+            apply({ type: "cancel" });
+            if (!restore.conflictEditId) setNotice(null);
           }}
           onClose={close}
         />

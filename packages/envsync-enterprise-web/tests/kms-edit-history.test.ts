@@ -5,6 +5,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { ConfigEdit } from "../src/components/kms-edit/ConfigEdit";
 import { CredentialEdit } from "../src/components/kms-edit/CredentialEdit";
 import { HistoryDrawer, type HistoryEntry } from "../src/components/kms-edit/HistoryDrawer";
+import { historyListPath, historyRollbackPath, initialRestore, reduceRestore } from "../src/components/kms-edit/history-restore";
 import { SecretEdit } from "../src/components/kms-edit/SecretEdit";
 
 const SENTINEL = "SENTINEL_KMS_HISTORY_DRAWER";
@@ -130,5 +131,66 @@ describe("KMS edit history drawer", () => {
     assertNoBytes(secretLane);
 
     assertNoBytes([loading, empty, errored, ready, confirm, configLane, keyLane, secretLane].join("\n"));
+  });
+
+  test("a conflict blocks the next restore until a fresh load", () => {
+    let state = initialRestore(2);
+    let step = reduceRestore(state, { type: "confirm", editId: "edit_1", revision: 2 });
+    expect(step.effect).toEqual({ type: "send", editId: "edit_1", revision: 2 });
+    state = step.state;
+
+    step = reduceRestore(state, { type: "conflict", editId: "edit_1" });
+    expect(step.state.confirming).toBe(false);
+    expect(step.state.conflictEditId).toBe("edit_1");
+    expect(step.state.loadedRevision).toBe(2);
+    state = step.state;
+
+    step = reduceRestore(state, { type: "sync", revision: 3 });
+    expect(step.state.loadedRevision).toBe(2);
+    state = step.state;
+
+    step = reduceRestore(state, { type: "ask", editId: "edit_1" });
+    expect(step.effect).toEqual({ type: "blocked" });
+    expect(step.state.confirming).toBe(false);
+    state = step.state;
+
+    step = reduceRestore(state, { type: "confirm", editId: "edit_1", revision: 3 });
+    expect(step.effect).toEqual({ type: "blocked" });
+    expect(step.state.loadedRevision).toBe(2);
+    expect(step.state.confirming).toBe(false);
+    state = step.state;
+
+    step = reduceRestore(state, { type: "fresh-load", revision: 3 });
+    expect(step.state.conflictEditId).toBeNull();
+    expect(step.state.loadedRevision).toBe(3);
+    state = step.state;
+
+    step = reduceRestore(state, { type: "ask", editId: "edit_1" });
+    expect(step.state.confirming).toBe(true);
+    state = step.state;
+    step = reduceRestore(state, { type: "confirm", editId: "edit_1", revision: 99 });
+    expect(step.effect).toEqual({ type: "send", editId: "edit_1", revision: 3 });
+  });
+
+  test("a rewrap lock leaves confirm without adopting a new revision", () => {
+    const state = { ...initialRestore(2), confirming: true };
+    const locked = reduceRestore(state, { type: "locked" });
+    expect(locked.state.confirming).toBe(false);
+    expect(locked.state.conflictEditId).toBeNull();
+    expect(locked.state.loadedRevision).toBe(2);
+    const again = reduceRestore(locked.state, { type: "ask", editId: "edit_1" });
+    expect(again.state.confirming).toBe(true);
+    expect(again.effect).toEqual({ type: "none" });
+  });
+
+  test("secret history does not use the kms edits route", () => {
+    const list = historyListPath("secret", "sec_1");
+    const rollback = historyRollbackPath("secret", "edit_1", "sec_1");
+    expect(list).toBe("/api/v1/manage/enterprise/org-secrets/sec_1/edits");
+    expect(rollback).toBe("/api/v1/manage/enterprise/org-secrets/sec_1/edits/edit_1/rollback");
+    expect(list.includes("/api/v1/manage/kms/edits")).toBe(false);
+    expect(rollback.includes("/api/v1/manage/kms/edits")).toBe(false);
+    expect(historyListPath("config", "org_1")).toBe("/api/v1/manage/kms/edits?resource=config&id=org_1");
+    expect(historyRollbackPath("key", "edit_1", "cred_1")).toBe("/api/v1/manage/kms/edits/edit_1/rollback");
   });
 });

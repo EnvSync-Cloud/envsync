@@ -1,3 +1,5 @@
+import { createHash } from "node:crypto";
+
 import { sql, type Kysely } from "kysely";
 import { v4 as uuidv4 } from "uuid";
 
@@ -8,6 +10,7 @@ import { isSealedString, sealStringCredential } from "./credential-envelope";
 
 import {
 	CmkService,
+	isNeverAttachedConfig,
 	toKmsConfigView,
 	type KmsConfigPlan,
 	type KmsSource,
@@ -15,6 +18,30 @@ import {
 } from "./cmk.service";
 
 const DIFF_FIELDS = ["source", "status", "key_ref", "region", "credential_secret_id"] as const;
+
+/** Not a public diff field. List and rollback responses strip it. */
+const WRAPPING_STATE_FIELD = "wrapping_state";
+
+const JOB_IN_PROGRESS_MESSAGE = "A KMS rewrap job is already in progress for this organization.";
+
+function kekIsPresent(value: Buffer | Uint8Array | null | undefined): boolean {
+	return Boolean(value && value.length > 0);
+}
+
+/** Hash of the wrapped KEK ciphertext. The history response never returns this. */
+function kekFingerprint(value: Buffer | Uint8Array | null | undefined): string | null {
+	if (!kekIsPresent(value) || !value) return null;
+	return createHash("sha256").update(value).digest("hex");
+}
+
+function wrappingStateChange(snapshot: { source: string; status: string; kekSha256: string | null }) {
+	return {
+		field: WRAPPING_STATE_FIELD,
+		source: snapshot.source,
+		status: snapshot.status,
+		kek_sha256: snapshot.kekSha256,
+	};
+}
 
 export type KmsConfigEditInput = {
 	source: KmsSource;
@@ -188,6 +215,14 @@ export class KmsEditService {
 			const plan = await CmkService.planConfigWrite(orgId, input, locked ?? null);
 			const nextRevision = await CmkService.applyConfigPlan(trx, orgId, locked ?? null, plan);
 			const changes = diffSnapshots(snapshotOf(current), snapshotOfPlan(plan));
+			const storedChanges = [
+				...changes,
+				wrappingStateChange({
+					source: plan.source,
+					status: plan.status,
+					kekSha256: plan.resetToManaged ? null : kekFingerprint(locked?.wrapped_kek),
+				}),
+			];
 			await sql`
 				INSERT INTO kms_edit_revision (
 					id, org_id, resource_type, resource_id, revision, actor_id, field_changes, sealed_envelope, created_at
@@ -198,7 +233,7 @@ export class KmsEditService {
 					${orgId},
 					${nextRevision},
 					${actorId},
-					${JSON.stringify(changes)}::jsonb,
+					${JSON.stringify(storedChanges)}::jsonb,
 					NULL,
 					${new Date()}
 				)
@@ -600,6 +635,7 @@ export class OrgSecretEditService {
 const CONFIG_RESOURCE = "org_kms_config";
 const CREDENTIAL_RESOURCE = "kms_credential";
 const SECRET_RESOURCE = "org_secret";
+const HISTORY_LIST_LIMIT = 100;
 
 const RESOURCE_ALIASES: Record<string, typeof CONFIG_RESOURCE | typeof CREDENTIAL_RESOURCE | typeof SECRET_RESOURCE> = {
 	config: CONFIG_RESOURCE,
@@ -819,6 +855,93 @@ function invalidHistory(): never {
 	throw new AppError("Stored history cannot be restored.", 422, "KMS_EDIT_INVALID");
 }
 
+type WrappingSnapshot = {
+	source: string;
+	status: string;
+	kekSha256: string | null;
+};
+
+function afterValue(value: unknown, field: string): string | null | undefined {
+	const parsed = parseJson(value);
+	if (!Array.isArray(parsed)) return undefined;
+	let found: string | null | undefined;
+	for (const item of parsed) {
+		if (!item || typeof item !== "object") continue;
+		const row = item as Record<string, unknown>;
+		if (row.field !== field) continue;
+		if (typeof row.after === "string" || row.after === null) found = row.after;
+	}
+	return found;
+}
+
+function readWrappingSnapshot(value: unknown): WrappingSnapshot | null {
+	const parsed = parseJson(value);
+	if (!Array.isArray(parsed)) return null;
+	for (const item of parsed) {
+		if (!item || typeof item !== "object") continue;
+		const row = item as Record<string, unknown>;
+		if (row.field !== WRAPPING_STATE_FIELD) continue;
+		if (typeof row.source !== "string" || typeof row.status !== "string") return null;
+		if (typeof row.kek_sha256 !== "string" && row.kek_sha256 !== null) return null;
+		return {
+			source: row.source,
+			status: row.status,
+			kekSha256: row.kek_sha256,
+		};
+	}
+	return null;
+}
+
+/**
+ * Wrapping state the history row says it left behind.
+ * Rows written before snapshots exist can only be restored while the live row
+ * is still never-attached and has no wrapped KEK. An attached row is a conflict.
+ */
+function describedWrapping(
+	fieldChanges: unknown,
+	live: { source: string; status: string; wrapped_kek?: Buffer | Uint8Array | null },
+): WrappingSnapshot {
+	const stored = readWrappingSnapshot(fieldChanges);
+	if (stored) return stored;
+	if (!isNeverAttachedConfig(live) || kekIsPresent(live.wrapped_kek)) {
+		const liveHash = kekFingerprint(live.wrapped_kek);
+		return {
+			source: live.source === "managed" ? "aws-kms" : "managed",
+			status: live.status === "pending" ? "active" : "pending",
+			kekSha256: liveHash === null ? "present" : null,
+		};
+	}
+	const sourceAfter = afterValue(fieldChanges, "source");
+	const statusAfter = afterValue(fieldChanges, "status");
+	return {
+		source: typeof sourceAfter === "string" ? sourceAfter : live.source,
+		status: typeof statusAfter === "string" ? statusAfter : live.status,
+		kekSha256: null,
+	};
+}
+
+function wrappingConflict(
+	orgId: string,
+	locked: {
+		org_id: string;
+		source: string;
+		status: string;
+		key_ref?: string | null;
+		region?: string | null;
+		credential_secret_id?: string | null;
+		kek_version: number;
+		last_verified_at?: Date | string | null;
+		last_error?: string | null;
+		revision?: number | null;
+	},
+): never {
+	const current = toKmsConfigView(orgId, locked);
+	throw new KmsHistoryConflictError(
+		{ ...current, revision: Number(current.revision) },
+		"Organization KMS wrapping changed since this revision was saved.",
+	);
+}
+
 function applyConfigRestore(
 	row: {
 		source: string;
@@ -901,7 +1024,7 @@ async function insertHistoryRow(
 		resourceId: string;
 		revision: number;
 		actorId: string | null;
-		fieldChanges: KmsHistoryFieldChange[];
+		fieldChanges: readonly object[];
 		sealedEnvelope: Buffer | null;
 		createdAt: Date;
 	},
@@ -964,6 +1087,7 @@ export class KmsEditHistoryService {
 				AND resource_type = ${resourceType}
 				AND resource_id = ${resourceId}
 			ORDER BY revision DESC, created_at DESC
+			LIMIT ${HISTORY_LIST_LIMIT}
 		`.execute(db);
 
 		return listed.rows.map(row => ({
@@ -977,16 +1101,35 @@ export class KmsEditHistoryService {
 	}
 
 	/**
+	 * Org-secret lane only. Config and credential rows stay on the KMS routes.
+	 * A config edit id is not found here, so a plan without kms cannot roll wrapping back.
+	 */
+	public static async rollbackOrgSecret(
+		orgId: string,
+		actorId: string,
+		secretId: string,
+		editId: string,
+		expectedRevision: number,
+	): Promise<KmsRollbackResult> {
+		return this.rollback(orgId, actorId, editId, expectedRevision, {
+			resourceType: SECRET_RESOURCE,
+			resourceId: secretId,
+		});
+	}
+
+	/**
 	 * Restore the stored non-secret fields on a history row.
 	 * A value change writes that row's sealed envelope back onto the live secret.
 	 * The new history row records rollback: true and, when a value moved, the displaced envelope.
 	 * A stale expected revision throws and writes nothing.
+	 * Config rollback also refuses when wrapping or an active rewrap job has moved.
 	 */
 	public static async rollback(
 		orgId: string,
 		actorId: string,
 		editId: string,
 		expectedRevision: number,
+		scope?: { resourceType: typeof SECRET_RESOURCE; resourceId: string },
 	): Promise<KmsRollbackResult> {
 		const db = await DB.getInstance();
 		const located = await db
@@ -999,6 +1142,9 @@ export class KmsEditHistoryService {
 			throw new NotFoundError("KmsEdit", editId);
 		}
 		const resourceType = located.resource_type;
+		if (scope && (resourceType !== scope.resourceType || located.resource_id !== scope.resourceId)) {
+			throw new NotFoundError("KmsEdit", editId);
+		}
 		if (resourceType === CONFIG_RESOURCE && located.resource_id !== orgId) {
 			throw new NotFoundError("KmsConfig", located.resource_id);
 		}
@@ -1008,6 +1154,11 @@ export class KmsEditHistoryService {
 			resourceType !== SECRET_RESOURCE
 		) {
 			throw new NotFoundError("KmsEdit", editId);
+		}
+
+		// Reclaim stale jobs before taking the config lock. The transaction checks again.
+		if (resourceType === CONFIG_RESOURCE) {
+			await CmkService.assertNoActiveJob(orgId);
 		}
 
 		const written = await db.transaction().execute(async trx => {
@@ -1047,6 +1198,7 @@ export class KmsEditHistoryService {
 				"key_ref",
 				"region",
 				"credential_secret_id",
+				"wrapped_kek",
 				"kek_version",
 				"last_verified_at",
 				"last_error",
@@ -1067,6 +1219,19 @@ export class KmsEditHistoryService {
 			);
 		}
 
+		// Attach updates this row in the same transaction as the job insert, so the
+		// config lock above waits it out. A job that is already committed blocks the restore.
+		const activeJob = await trx
+			.selectFrom("org_kms_rewrap_job")
+			.select("id")
+			.where("org_id", "=", orgId)
+			.where("status", "in", ["pending", "running"])
+			.forUpdate()
+			.executeTakeFirst();
+		if (activeJob) {
+			throw new ConflictError(JOB_IN_PROGRESS_MESSAGE, "KMS_JOB_IN_PROGRESS");
+		}
+
 		const history = await trx
 			.selectFrom("kms_edit_revision")
 			.select(["field_changes"])
@@ -1079,14 +1244,42 @@ export class KmsEditHistoryService {
 			throw new NotFoundError("KmsEdit", editId);
 		}
 
+		// revision is not bumped by attach or KEK rewrap. Compare the wrapping
+		// state this history row recorded, and refuse when the live row has moved.
+		const described = describedWrapping(history.field_changes, locked);
+		if (
+			locked.source !== described.source
+			|| locked.status !== described.status
+			|| kekFingerprint(locked.wrapped_kek) !== described.kekSha256
+		) {
+			throw wrappingConflict(orgId, locked);
+		}
+
 		const { patch, applied } = applyConfigRestore(locked, changesToRestore(history.field_changes));
+		const nextSource = patch.source ?? locked.source;
+		const dekOnTenant = !isNeverAttachedConfig({ source: described.source, status: described.status });
+		const touchesWrapping =
+			(patch.source !== undefined && patch.source !== locked.source)
+			|| (patch.status !== undefined && patch.status !== locked.status)
+			|| (patch.key_ref !== undefined && (patch.key_ref ?? null) !== (locked.key_ref ?? null))
+			|| (
+				patch.credential_secret_id !== undefined
+				&& (patch.credential_secret_id ?? null) !== (locked.credential_secret_id ?? null)
+			);
+		if (dekOnTenant && (touchesWrapping || nextSource === "managed")) {
+			throw wrappingConflict(orgId, locked);
+		}
+
+		const clearKek = nextSource === "managed";
 		const now = new Date();
 		const nextRevision = liveRevision + 1;
 		const fieldChanges = rollbackFieldChanges(applied, false);
+		const nextStatus = patch.status ?? locked.status;
 		await trx
 			.updateTable("org_kms_config")
 			.set({
 				...patch,
+				...(clearKek ? { wrapped_kek: null, last_error: null } : {}),
 				revision: nextRevision,
 				updated_at: now,
 			})
@@ -1098,14 +1291,26 @@ export class KmsEditHistoryService {
 			resourceId: orgId,
 			revision: nextRevision,
 			actorId,
-			fieldChanges,
+			fieldChanges: [
+				...fieldChanges,
+				wrappingStateChange({
+					source: nextSource,
+					status: nextStatus,
+					kekSha256: clearKek ? null : kekFingerprint(locked.wrapped_kek),
+				}),
+			],
 			sealedEnvelope: null,
 			createdAt: now,
 		});
 
-		const view = toKmsConfigView(orgId, { ...locked, ...patch, revision: nextRevision });
+		const view = toKmsConfigView(orgId, {
+			...locked,
+			...patch,
+			revision: nextRevision,
+			last_error: clearKek ? null : locked.last_error,
+		});
 		return {
-			clearCache: patch.source !== undefined && patch.source !== locked.source,
+			clearCache: (patch.source !== undefined && patch.source !== locked.source) || clearKek,
 			result: {
 				resource: "config",
 				id: orgId,
@@ -1189,6 +1394,9 @@ export class KmsEditHistoryService {
 		}
 
 		const restoredEnvelope = envelopeText(history.sealed_envelope);
+		if (restoredEnvelope !== null && !isSealedString(restoredEnvelope)) {
+			invalidHistory();
+		}
 		const displaced = restoredEnvelope === null ? null : Buffer.from(liveValue.value, "utf8");
 		const now = new Date();
 		const nextRevision = revision + 1;
