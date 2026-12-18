@@ -6,6 +6,7 @@ import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@ta
 import { AuthContextProvider } from "@/contexts/auth";
 import { isReloginError, redirectToLogin } from "@/api";
 
+import { CookieConsent } from "@/components/consent/CookieConsent";
 import Routes from "@/pages";
 
 const queryClient = new QueryClient({
@@ -35,6 +36,7 @@ const App = () => (
             <Sonner />
             <Routes />
           </div>
+          <CookieConsent />
         </NuqsAdapter>
       </TooltipProvider>
     </AuthContextProvider>

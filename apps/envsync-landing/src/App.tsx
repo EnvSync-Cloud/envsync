@@ -9,6 +9,7 @@ import {
   Route,
   RouterProvider,
 } from "react-router-dom";
+import { CookieConsent } from "@/components/consent/CookieConsent";
 import { RouteChangeTracker } from "@/telemetry";
 import Index from "./pages/Index";
 import About from "./pages/About";
@@ -71,6 +72,7 @@ const App = () => (
   <QueryClientProvider client={queryClient}>
     <TooltipProvider>
       <RouterProvider router={router} />
+      <CookieConsent />
       <Toaster />
       <Sonner />
     </TooltipProvider>
