@@ -33,7 +33,7 @@ export async function listOrgSecrets(): Promise<OrgSecret[]> {
   try {
     return await getEnterpriseSDK().enterprise.listEnterpriseOrgSecrets();
   } catch (error) {
-    throw new Error(enterpriseErrorMessage(error));
+    throw toEnterpriseApiError(error);
   }
 }
 
@@ -214,6 +214,65 @@ export function useUpdateOrgSecret() {
       } catch (error) {
         throw new Error(enterpriseErrorMessage(error));
       }
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "org-secrets"] });
+    },
+  });
+}
+
+export type OrgSecretEditBody = {
+  name: string;
+  description?: string | null;
+  value?: string;
+};
+
+export type OrgSecretPreview = {
+  revision: number;
+  diff: Array<{ field: string; before: string | null; after: string | null }>;
+  value_change: "value unchanged" | "value changed";
+  validation_code: string | null;
+  validation_message: string | null;
+};
+
+export type OrgSecretCommitResult = {
+  id: string;
+  key: string;
+  description: string | null;
+  revision: number;
+  value_change: "value unchanged" | "value changed";
+};
+
+export { orgSecretCreatePreviewKey, orgSecretEditValue, orgSecretPayloadKey } from "../lib/org-secret-edit";
+
+async function postEnterpriseJson<T>(url: string, body: unknown): Promise<T> {
+  try {
+    return await getEnterpriseSDK().enterprise.httpRequest.request({
+      method: "POST",
+      url,
+      body,
+      mediaType: "application/json",
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
+export function usePreviewOrgSecret() {
+  return useMutation({
+    mutationFn: async (payload: { id: string } & OrgSecretEditBody) => {
+      const { id, ...body } = payload;
+      return postEnterpriseJson<OrgSecretPreview>(`/api/v1/manage/enterprise/org-secrets/${id}/preview`, body);
+    },
+  });
+}
+
+export function useCommitOrgSecret() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { id: string; revision: number } & OrgSecretEditBody) => {
+      const { id, ...body } = payload;
+      return postEnterpriseJson<OrgSecretCommitResult>(`/api/v1/manage/enterprise/org-secrets/${id}/commit`, body);
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["enterprise", "org-secrets"] });

@@ -11,6 +11,7 @@ import {
 	sealStringCredential,
 } from "./credential-envelope";
 import { EnterpriseProviderService } from "./enterprise-provider.service";
+import { diffOrgSecret, insertOrgSecretEditRevision, prepareOrgSecretValue } from "./kms-edit.service";
 
 function integrationSecretAad(orgId: string, secretId: string): string {
 	return `org:${orgId}:integration-secret:${secretId}`;
@@ -153,50 +154,73 @@ export class EnterpriseIntegrationService {
 		return toPublicOrgSecret(row);
 	}
 
-	public static async updateOrgSecret(id: string, org_id: string, input: {
-		value?: string;
-		description?: string | null;
-		metadata?: Record<string, unknown>;
-	}) {
-		const db = await DB.getInstance();
-		const existing = await db
-			.selectFrom("org_secret")
-			.selectAll()
-			.where("id", "=", id)
-			.where("org_id", "=", org_id)
-			.executeTakeFirst();
-		if (!existing) {
-			throw new NotFoundError("OrgSecret", id);
-		}
-		if (isKmsPurpose(existing.metadata) || isKmsPurpose(input.metadata)) {
-			throw new ValidationError(
-				"KMS credentials cannot be updated via Integrations.",
-				"CMK_CREDENTIAL_LOCKED",
-			);
-		}
-
-		const updates: {
+	public static async updateOrgSecret(
+		id: string,
+		org_id: string,
+		input: {
 			value?: string;
 			description?: string | null;
 			metadata?: Record<string, unknown>;
-			updated_at: Date;
-		} = { updated_at: new Date() };
-		if (input.description !== undefined) updates.description = input.description;
-		if (input.metadata !== undefined) updates.metadata = input.metadata;
-		if (input.value !== undefined) {
-			updates.value = await sealStringCredential(org_id, integrationSecretAad(org_id, id), input.value);
-		} else if (!isSealedString(existing.value)) {
-			updates.value = await sealStringCredential(org_id, integrationSecretAad(org_id, id), existing.value);
-		}
+		},
+		actorId?: string | null,
+	) {
+		const db = await DB.getInstance();
+		return db.transaction().execute(async trx => {
+			const existing = await trx
+				.selectFrom("org_secret")
+				.selectAll()
+				.where("id", "=", id)
+				.where("org_id", "=", org_id)
+				.forUpdate()
+				.executeTakeFirst();
+			if (!existing) {
+				throw new NotFoundError("OrgSecret", id);
+			}
+			if (isKmsPurpose(existing.metadata) || isKmsPurpose(input.metadata)) {
+				throw new ValidationError(
+					"KMS credentials cannot be updated via Integrations.",
+					"CMK_CREDENTIAL_LOCKED",
+				);
+			}
 
-		await db
-			.updateTable("org_secret")
-			.set(updates)
-			.where("id", "=", id)
-			.executeTakeFirstOrThrow();
+			const prepared = await prepareOrgSecretValue(org_id, id, existing.value, input.value);
+			const description = input.description !== undefined ? input.description : (existing.description ?? null);
+			const now = new Date();
+			const nextRevision = Number(existing.revision ?? 1) + 1;
+			await trx
+				.updateTable("org_secret")
+				.set({
+					value: prepared.nextValue,
+					description,
+					...(input.metadata !== undefined ? { metadata: input.metadata } : {}),
+					revision: nextRevision,
+					updated_at: now,
+				})
+				.where("id", "=", id)
+				.where("org_id", "=", org_id)
+				.execute();
 
-		const updated = await db.selectFrom("org_secret").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
-		return toPublicOrgSecret(updated);
+			await insertOrgSecretEditRevision(trx, {
+				orgId: org_id,
+				secretId: id,
+				revision: nextRevision,
+				actorId: actorId ?? null,
+				fieldChanges: diffOrgSecret(
+					{ key: existing.key, description: existing.description ?? null },
+					{ key: existing.key, description },
+				),
+				sealedEnvelope: prepared.sealedEnvelope,
+				createdAt: now,
+			});
+
+			const updated = await trx
+				.selectFrom("org_secret")
+				.selectAll()
+				.where("id", "=", id)
+				.where("org_id", "=", org_id)
+				.executeTakeFirstOrThrow();
+			return toPublicOrgSecret(updated);
+		});
 	}
 
 	/**

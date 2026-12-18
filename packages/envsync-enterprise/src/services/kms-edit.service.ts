@@ -1,8 +1,10 @@
-import { sql } from "kysely";
+import { sql, type Kysely } from "kysely";
 import { v4 as uuidv4 } from "uuid";
 
+import type { Database } from "envsync-api/ports";
 import { DB } from "envsync-api/ports/db";
-import { AppError } from "envsync-api/ports/errors";
+import { AppError, ConflictError, NotFoundError } from "envsync-api/ports/errors";
+import { isSealedString, sealStringCredential } from "./credential-envelope";
 
 import {
 	CmkService,
@@ -211,5 +213,386 @@ export class KmsEditService {
 			config: await CmkService.getConfig(orgId),
 			field_changes: fieldChanges.changes,
 		};
+	}
+}
+
+const SECRET_VALUE_UNCHANGED = "value unchanged" as const;
+const SECRET_VALUE_CHANGED = "value changed" as const;
+
+export type OrgSecretValueChange = typeof SECRET_VALUE_UNCHANGED | typeof SECRET_VALUE_CHANGED;
+
+export type OrgSecretFieldChange = {
+	field: "name" | "description";
+	before: string | null;
+	after: string | null;
+};
+
+export type OrgSecretEditInput = {
+	name: string;
+	description?: string | null;
+	value?: string | null;
+};
+
+/** Public secret row. The stored value and envelope are never included. */
+export type OrgSecretEditView = {
+	id: string;
+	org_id: string;
+	key: string;
+	description: string | null;
+	metadata: Record<string, unknown>;
+	revision: number;
+	created_at: string;
+	updated_at: string;
+};
+
+export type OrgSecretPreviewResult = {
+	revision: number;
+	before: OrgSecretEditView;
+	after: OrgSecretEditView;
+	diff: OrgSecretFieldChange[];
+	value_change: OrgSecretValueChange;
+	validation_code: string | null;
+	validation_message: string | null;
+};
+
+export type OrgSecretCommitResult = {
+	secret: OrgSecretEditView;
+	value_change: OrgSecretValueChange;
+	field_changes: OrgSecretFieldChange[];
+};
+
+/** Current non-secret view rides on the 409. The row is left unchanged. */
+export class OrgSecretEditConflictError extends Error {
+	readonly code = "KMS_EDIT_CONFLICT" as const;
+	readonly statusCode = 409;
+
+	constructor(public readonly current: OrgSecretEditView) {
+		super("Organization secret changed since it was loaded.");
+		this.name = "OrgSecretEditConflictError";
+	}
+}
+
+function secretToIso(value: Date | string): string {
+	return value instanceof Date ? value.toISOString() : new Date(value).toISOString();
+}
+
+/** Same AAD as EnterpriseIntegrationService.readOrgSecretValue. */
+function integrationSecretAad(orgId: string, secretId: string): string {
+	return `org:${orgId}:integration-secret:${secretId}`;
+}
+
+function isKmsPurpose(metadata: unknown): boolean {
+	if (!metadata || typeof metadata !== "object") {
+		return false;
+	}
+	return (metadata as { purpose?: unknown }).purpose === "kms";
+}
+
+function metadataRecord(value: unknown): Record<string, unknown> {
+	if (value && typeof value === "object" && !Array.isArray(value)) {
+		return value as Record<string, unknown>;
+	}
+	return {};
+}
+
+function requireSecretName(name: string): string {
+	const trimmed = typeof name === "string" ? name.trim() : "";
+	if (!trimmed) {
+		throw new AppError("Secret name is required.", 400, "VALIDATION_ERROR");
+	}
+	return trimmed;
+}
+
+function normalizeSecretDescription(value: string | null | undefined, current: string | null): string | null {
+	if (value === undefined) return current;
+	if (value === null) return null;
+	const trimmed = value.trim();
+	return trimmed.length > 0 ? trimmed : null;
+}
+
+/** A blank or whitespace-only value keeps the current secret. Real spaces in a value are kept. */
+export function orgSecretValueChanged(value: string | null | undefined): boolean {
+	return typeof value === "string" && value.trim().length > 0;
+}
+
+function secretValueChangeOf(value: string | null | undefined): OrgSecretValueChange {
+	return orgSecretValueChanged(value) ? SECRET_VALUE_CHANGED : SECRET_VALUE_UNCHANGED;
+}
+
+function toOrgSecretView(row: {
+	id: string;
+	org_id: string;
+	key: string;
+	description?: string | null;
+	metadata?: unknown;
+	revision?: number | null;
+	created_at: Date | string;
+	updated_at: Date | string;
+}): OrgSecretEditView {
+	return {
+		id: row.id,
+		org_id: row.org_id,
+		key: row.key,
+		description: row.description ?? null,
+		metadata: metadataRecord(row.metadata),
+		revision: Number(row.revision ?? 1),
+		created_at: secretToIso(row.created_at),
+		updated_at: secretToIso(row.updated_at),
+	};
+}
+
+export const ORG_SECRET_KEY_CONFLICT = "ORG_SECRET_KEY_CONFLICT";
+
+const ORG_SECRET_KEY_CONFLICT_MESSAGE = "Another organization secret already uses this name.";
+
+type OrgSecretQuerier = Pick<Kysely<Database>, "selectFrom">;
+
+/**
+ * Non-kms secrets are resolved by key with no unique index. Renaming onto
+ * another non-kms key in the same org makes that lookup ambiguous.
+ * A purpose=kms row may share the key. The row's own current key may stay.
+ */
+export async function orgSecretKeyConflict(
+	db: OrgSecretQuerier,
+	orgId: string,
+	secretId: string,
+	nextKey: string,
+	currentKey: string,
+): Promise<{ code: typeof ORG_SECRET_KEY_CONFLICT; message: string } | null> {
+	if (nextKey === currentKey) return null;
+	const rows = await db
+		.selectFrom("org_secret")
+		.select(["id", "metadata"])
+		.where("org_id", "=", orgId)
+		.where("key", "=", nextKey)
+		.where("id", "!=", secretId)
+		.execute();
+	if (!rows.some(row => !isKmsPurpose(row.metadata))) return null;
+	return { code: ORG_SECRET_KEY_CONFLICT, message: ORG_SECRET_KEY_CONFLICT_MESSAGE };
+}
+
+export type PreparedOrgSecretValue = {
+	nextValue: string;
+	sealedEnvelope: Buffer | null;
+	valueChanged: boolean;
+};
+
+function assertSealed(stored: string, code: string): string {
+	if (!isSealedString(stored)) {
+		throw new AppError("Refusing to store an unsealed organization secret.", 500, code);
+	}
+	return stored;
+}
+
+/**
+ * A legacy plaintext row is sealed before it is archived or left as the live value.
+ * History receives only that sealed form, and only when the secret material changes.
+ */
+export async function prepareOrgSecretValue(
+	orgId: string,
+	secretId: string,
+	currentValue: string,
+	nextPlaintext: string | null | undefined,
+): Promise<PreparedOrgSecretValue> {
+	const aad = integrationSecretAad(orgId, secretId);
+	if (orgSecretValueChanged(nextPlaintext) && typeof nextPlaintext === "string") {
+		const previous = assertSealed(
+			isSealedString(currentValue)
+				? currentValue
+				: await sealStringCredential(orgId, aad, currentValue),
+			"CREDENTIAL_ENVELOPE_INVALID",
+		);
+		return {
+			nextValue: assertSealed(
+				await sealStringCredential(orgId, aad, nextPlaintext),
+				"CREDENTIAL_ENVELOPE_INVALID",
+			),
+			sealedEnvelope: Buffer.from(previous, "utf8"),
+			valueChanged: true,
+		};
+	}
+	return {
+		nextValue: assertSealed(
+			isSealedString(currentValue)
+				? currentValue
+				: await sealStringCredential(orgId, aad, currentValue),
+			"CREDENTIAL_ENVELOPE_INVALID",
+		),
+		sealedEnvelope: null,
+		valueChanged: false,
+	};
+}
+
+export async function insertOrgSecretEditRevision(
+	trx: Kysely<Database>,
+	row: {
+		orgId: string;
+		secretId: string;
+		revision: number;
+		actorId: string | null;
+		fieldChanges: OrgSecretFieldChange[];
+		sealedEnvelope: Buffer | null;
+		createdAt: Date;
+	},
+): Promise<void> {
+	await sql`
+		INSERT INTO kms_edit_revision (
+			id, org_id, resource_type, resource_id, revision, actor_id, field_changes, sealed_envelope, created_at
+		) VALUES (
+			${uuidv4()},
+			${row.orgId},
+			'org_secret',
+			${row.secretId},
+			${row.revision},
+			${row.actorId},
+			${JSON.stringify(row.fieldChanges)}::jsonb,
+			${row.sealedEnvelope},
+			${row.createdAt}
+		)
+	`.execute(trx);
+}
+
+export function diffOrgSecret(
+	before: Pick<OrgSecretEditView, "key" | "description">,
+	after: Pick<OrgSecretEditView, "key" | "description">,
+): OrgSecretFieldChange[] {
+	const changes: OrgSecretFieldChange[] = [];
+	if (before.key !== after.key) {
+		changes.push({ field: "name", before: before.key, after: after.key });
+	}
+	if ((before.description ?? null) !== (after.description ?? null)) {
+		changes.push({
+			field: "description",
+			before: before.description ?? null,
+			after: after.description ?? null,
+		});
+	}
+	return changes;
+}
+
+/**
+ * Preview and commit for an org_secret whose purpose is not kms.
+ * purpose=kms rows are not found here so they stay on the key lane.
+ */
+export class OrgSecretEditService {
+	private static async load(orgId: string, secretId: string) {
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("org_secret")
+			.selectAll()
+			.where("id", "=", secretId)
+			.where("org_id", "=", orgId)
+			.executeTakeFirst();
+		if (!row || isKmsPurpose(row.metadata)) {
+			throw new NotFoundError("OrgSecret", secretId);
+		}
+		return row;
+	}
+
+	/** Name and description diff. A new value is words only. Writes nothing. */
+	public static async preview(
+		orgId: string,
+		secretId: string,
+		input: OrgSecretEditInput,
+	): Promise<OrgSecretPreviewResult> {
+		const row = await this.load(orgId, secretId);
+		const name = requireSecretName(input.name);
+		const before = toOrgSecretView(row);
+		const after: OrgSecretEditView = {
+			...before,
+			key: name,
+			description: normalizeSecretDescription(input.description, before.description),
+		};
+		const db = await DB.getInstance();
+		const conflict = await orgSecretKeyConflict(db, orgId, secretId, name, row.key);
+		return {
+			revision: before.revision,
+			before,
+			after,
+			diff: diffOrgSecret(before, after),
+			value_change: secretValueChangeOf(input.value),
+			validation_code: conflict?.code ?? null,
+			validation_message: conflict?.message ?? null,
+		};
+	}
+
+	/**
+	 * Commit name, description, and an optional new value when `expectedRevision` is current.
+	 * A new value is sealed with the integration AAD. The previous value is sealed before it is
+	 * stored in kms_edit_revision.sealed_envelope. A name-only edit seals a legacy live value.
+	 * The HTTP result never includes the value or the envelope.
+	 */
+	public static async commit(
+		orgId: string,
+		secretId: string,
+		actorId: string,
+		expectedRevision: number,
+		input: OrgSecretEditInput,
+	): Promise<OrgSecretCommitResult> {
+		const db = await DB.getInstance();
+		return db.transaction().execute(async trx => {
+			const locked = await trx
+				.selectFrom("org_secret")
+				.selectAll()
+				.where("id", "=", secretId)
+				.where("org_id", "=", orgId)
+				.forUpdate()
+				.executeTakeFirst();
+			if (!locked || isKmsPurpose(locked.metadata)) {
+				throw new NotFoundError("OrgSecret", secretId);
+			}
+			const name = requireSecretName(input.name);
+			const before = toOrgSecretView(locked);
+			if (before.revision !== expectedRevision) {
+				throw new OrgSecretEditConflictError(before);
+			}
+			const conflict = await orgSecretKeyConflict(trx, orgId, secretId, name, locked.key);
+			if (conflict) {
+				throw new ConflictError(conflict.message, conflict.code);
+			}
+
+			const description = normalizeSecretDescription(input.description, before.description);
+			const prepared = await prepareOrgSecretValue(orgId, secretId, locked.value, input.value);
+			const valueChange = prepared.valueChanged ? SECRET_VALUE_CHANGED : SECRET_VALUE_UNCHANGED;
+
+			const now = new Date();
+			const nextRevision = before.revision + 1;
+			await trx
+				.updateTable("org_secret")
+				.set({
+					key: name,
+					description,
+					value: prepared.nextValue,
+					revision: nextRevision,
+					updated_at: now,
+				})
+				.where("id", "=", secretId)
+				.where("org_id", "=", orgId)
+				.execute();
+
+			const after: OrgSecretEditView = {
+				...before,
+				key: name,
+				description,
+				revision: nextRevision,
+				updated_at: secretToIso(now),
+			};
+			const fieldChanges = diffOrgSecret(before, after);
+			await insertOrgSecretEditRevision(trx, {
+				orgId,
+				secretId,
+				revision: nextRevision,
+				actorId,
+				fieldChanges,
+				sealedEnvelope: prepared.sealedEnvelope,
+				createdAt: now,
+			});
+
+			return {
+				secret: after,
+				value_change: valueChange,
+				field_changes: fieldChanges,
+			};
+		});
 	}
 }
