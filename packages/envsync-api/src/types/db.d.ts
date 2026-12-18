@@ -306,6 +306,7 @@ export interface OrgSecret extends BaseTable {
 	value: ColumnType<string>;
 	description?: ColumnType<string | null>;
 	metadata: ColumnType<Record<string, unknown>>;
+	revision: ColumnType<number, number | undefined, number | undefined>;
 }
 
 export interface IntegrationBinding extends BaseTable {

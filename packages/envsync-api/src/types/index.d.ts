@@ -233,6 +233,7 @@ type AiGatewayAuditActions =
 type KmsAuditActions =
 	| "kms_source_changed"
 	| "kms_credential_created"
+	| "kms_credential_edited"
 	| "kms_verify"
 	| "kms_unavailable"
 	| "kms_kek_rotated"

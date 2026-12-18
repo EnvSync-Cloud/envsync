@@ -10,17 +10,23 @@ import { platformAdminMiddleware } from "envsync-api/ports/middlewares";
 import { requirePermission } from "envsync-api/ports/middlewares";
 import { errorResponseSchema } from "envsync-api/ports/validators-common";
 import {
+	commitOrgKmsConfigRequestSchema,
+	commitOrgKmsCredentialRequestSchema,
+	commitOrgKmsCredentialResponseSchema,
 	createOrgKmsCredentialRequestSchema,
+	kmsCredentialEditConflictResponseSchema,
+	kmsEditConflictResponseSchema,
 	orgKmsAppsResponseSchema,
 	orgKmsBreakGlassParamSchema,
 	orgKmsConfigResponseSchema,
+	orgKmsCredentialParamSchema,
 	orgKmsCredentialResponseSchema,
 	orgKmsJobParamSchema,
 	orgKmsJobResponseSchema,
 	orgKmsVerifyResponseSchema,
 	previewOrgKmsConfigResponseSchema,
-	commitOrgKmsConfigRequestSchema,
-	kmsEditConflictResponseSchema,
+	previewOrgKmsCredentialRequestSchema,
+	previewOrgKmsCredentialResponseSchema,
 	updateOrgKmsConfigRequestSchema,
 } from "../validators/kms.validator";
 import { registerCmkTenantWrappingProvider } from "../services/cmk.service";
@@ -212,6 +218,82 @@ manage.post(
 	}),
 	zValidator("json", createOrgKmsCredentialRequestSchema),
 	KmsController.createCredential,
+);
+
+manage.post(
+	"/credentials/:id/preview",
+	describeRoute({
+		operationId: "previewOrgKmsCredential",
+		summary: "Preview a KMS credential edit",
+		description:
+			"Returns the name and description diff. A new value is reported as the words value changed or value unchanged. Writes nothing. The plaintext and envelope are never returned.",
+		tags: ["Enterprise CMK"],
+		responses: {
+			200: {
+				description: "Preview diff. The stored credential is unchanged.",
+				content: { "application/json": { schema: resolver(previewOrgKmsCredentialResponseSchema) } },
+			},
+			400: {
+				description: "Credential name is empty",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Credential not found",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgKmsCredentialParamSchema),
+	zValidator("json", previewOrgKmsCredentialRequestSchema),
+	KmsController.previewCredential,
+);
+
+manage.post(
+	"/credentials/:id/commit",
+	describeRoute({
+		operationId: "commitOrgKmsCredential",
+		summary: "Commit a KMS credential edit",
+		description:
+			"Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. Success increments revision. A new value is encrypted with the existing credential AAD and the previous envelope is stored in kms_edit_revision.sealed_envelope. The HTTP body never includes plaintext, the envelope, or sealed_envelope.",
+		tags: ["Enterprise CMK"],
+		responses: {
+			200: {
+				description: "Credential updated. value_change is value changed or value unchanged.",
+				content: { "application/json": { schema: resolver(commitOrgKmsCredentialResponseSchema) } },
+			},
+			400: {
+				description: "Credential name is empty",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Credential not found",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			409: {
+				description: "Revision conflict. current is the non-secret credential.",
+				content: { "application/json": { schema: resolver(kmsCredentialEditConflictResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgKmsCredentialParamSchema),
+	zValidator("json", commitOrgKmsCredentialRequestSchema),
+	KmsController.commitCredential,
 );
 
 manage.post(

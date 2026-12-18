@@ -3,7 +3,11 @@ import type { Context } from "hono";
 import { assertEntitled } from "envsync-api/ports/helpers";
 import { AuditLogService, OrgService } from "envsync-api/ports/services";
 
-import { CmkCredentialService } from "../services/cmk-credential.service";
+import {
+	CmkCredentialService,
+	KmsCredentialEditConflictError,
+	type KmsCredentialEditInput,
+} from "../services/cmk-credential.service";
 import { CmkService, type KmsSource } from "../services/cmk.service";
 import { KmsEditConflictError, KmsEditService, type KmsConfigEditInput } from "../services/kms-edit.service";
 
@@ -100,6 +104,62 @@ export class KmsController {
 			details: { credential_id: created.id, key: created.key },
 		});
 		return c.json(created, 201);
+	};
+
+	public static readonly previewCredential = async (c: Context) => {
+		await assertEntitled("kms");
+		const orgId = c.get("org_id");
+		const secretId = c.req.param("id");
+		const body = c.req.valid("json" as never) as KmsCredentialEditInput;
+		const preview = await CmkCredentialService.previewEdit(orgId, secretId, body);
+		return c.json(preview);
+	};
+
+	public static readonly commitCredential = async (c: Context) => {
+		await assertEntitled("kms");
+		const orgId = c.get("org_id");
+		const userId = c.get("user_id");
+		const secretId = c.req.param("id");
+		const body = c.req.valid("json" as never) as KmsCredentialEditInput & { revision: number };
+		try {
+			const result = await CmkCredentialService.commitEdit(orgId, secretId, userId, body.revision, body);
+			await AuditLogService.notifyAuditSystem({
+				action: "kms_credential_edited",
+				org_id: orgId,
+				user_id: userId,
+				message: `KMS credential edited: ${result.credential.key}`,
+				details: {
+					credential_id: result.credential.id,
+					revision: result.credential.revision,
+					field_changes: result.field_changes,
+					value_change: result.value_change,
+				},
+			});
+			const saved = result.credential;
+			return c.json({
+				id: saved.id,
+				org_id: saved.org_id,
+				key: saved.key,
+				description: saved.description,
+				configured: saved.configured,
+				revision: saved.revision,
+				created_at: saved.created_at,
+				updated_at: saved.updated_at,
+				value_change: result.value_change,
+			});
+		} catch (error) {
+			if (error instanceof KmsCredentialEditConflictError) {
+				return c.json(
+					{
+						error: error.message,
+						code: error.code,
+						current: error.current,
+					},
+					409,
+				);
+			}
+			throw error;
+		}
 	};
 
 	public static readonly verify = async (c: Context) => {

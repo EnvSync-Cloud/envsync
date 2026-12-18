@@ -668,6 +668,50 @@ export function useCommitOrgKmsConfig() {
   });
 }
 
+export type KmsCredentialEditBody = {
+  name: string;
+  description?: string | null;
+  value?: string;
+};
+
+export type KmsCredentialPreview = {
+  revision: number;
+  diff: Array<{ field: string; before: string | null; after: string | null }>;
+  value_change: "value unchanged" | "value changed";
+  validation_code: string | null;
+  validation_message: string | null;
+};
+
+export type KmsCredentialCommitResult = {
+  id: string;
+  key: string;
+  description: string | null;
+  revision: number;
+  value_change: "value unchanged" | "value changed";
+};
+
+export function usePreviewOrgKmsCredential() {
+  return useMutation({
+    mutationFn: async (payload: { id: string } & KmsCredentialEditBody) => {
+      const { id, ...body } = payload;
+      return postKmsJson<KmsCredentialPreview>(`/api/v1/manage/kms/credentials/${id}/preview`, body);
+    },
+  });
+}
+
+export function useCommitOrgKmsCredential() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { id: string; revision: number } & KmsCredentialEditBody) => {
+      const { id, ...body } = payload;
+      return postKmsJson<KmsCredentialCommitResult>(`/api/v1/manage/kms/credentials/${id}/commit`, body);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "kms"] });
+    },
+  });
+}
+
 export function useUpdateOrgKmsConfig() {
   const queryClient = useQueryClient();
   return useMutation({

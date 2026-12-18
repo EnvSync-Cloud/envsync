@@ -12,14 +12,19 @@ import {
   useOrgKmsApps,
   useOrgKmsConfig,
   useOrgKmsJob,
+  useCommitOrgKmsCredential,
   usePreviewOrgKmsConfig,
+  usePreviewOrgKmsCredential,
   useRotateOrgKmsKek,
   useVerifyOrgKms,
   type KmsConfigEditBody,
   type KmsConfigPreview,
+  type KmsCredentialEditBody,
+  type KmsCredentialPreview,
 } from "../api/hooks";
 import { EnterpriseApiError, isEnterpriseUiEnabled } from "../api/client";
 import { ConfigEdit, type ConfigEditPhase } from "../components/kms-edit/ConfigEdit";
+import { CredentialEdit, type CredentialDraft, type CredentialEditPhase } from "../components/kms-edit/CredentialEdit";
 import { appDetailPath } from "@shell/lib/app-routes";
 import { CreateKmsCredentialModal } from "../components/CreateKmsCredentialModal";
 import {
@@ -56,6 +61,28 @@ import {
 } from "@shell/components/ui/alert-dialog";
 
 type ConfirmAction = "attach" | "detach" | "rotate" | null;
+
+type ListedCredential = {
+  id: string;
+  key: string;
+  description: string | null;
+  revision?: number;
+};
+
+function publicErrorMessage(err: unknown, secret: string): string {
+  const message = err instanceof Error ? err.message : "Credential edit failed";
+  if (secret && message.includes(secret)) return "Credential edit failed";
+  return message;
+}
+
+function credentialPayloadKey(payload: KmsCredentialEditBody): string {
+  const value = payload.value ?? "";
+  let hash = 5381;
+  for (let index = 0; index < value.length; index += 1) {
+    hash = ((hash << 5) + hash) ^ value.charCodeAt(index);
+  }
+  return `${payload.name}\n${payload.description ?? ""}\n${value.length}:${hash >>> 0}`;
+}
 
 function configRevision(config: { revision?: number; implicit?: boolean } | null | undefined): number {
   if (!config) return 0;
@@ -102,6 +129,8 @@ export default function KeyManagement() {
   } = useOrgKmsApps();
   const previewConfig = usePreviewOrgKmsConfig();
   const commitConfig = useCommitOrgKmsConfig();
+  const previewCredential = usePreviewOrgKmsCredential();
+  const commitCredential = useCommitOrgKmsCredential();
   const verify = useVerifyOrgKms();
   const rotateKek = useRotateOrgKmsKek();
   const attach = useAttachOrgKms();
@@ -128,6 +157,11 @@ export default function KeyManagement() {
   const [previewKey, setPreviewKey] = useState<string | null>(null);
   const [conflict, setConflict] = useState<string | null>(null);
   const [revisionOverride, setRevisionOverride] = useState<number | null>(null);
+  const [credentialDrafts, setCredentialDrafts] = useState<Record<string, CredentialDraft>>({});
+  const [credentialPreviews, setCredentialPreviews] = useState<Record<string, KmsCredentialPreview | null>>({});
+  const [credentialPreviewKeys, setCredentialPreviewKeys] = useState<Record<string, string>>({});
+  const [credentialConflicts, setCredentialConflicts] = useState<Record<string, string | null>>({});
+  const [credentialRevisions, setCredentialRevisions] = useState<Record<string, number>>({});
 
   useEffect(() => {
     if (!config) return;
@@ -140,6 +174,11 @@ export default function KeyManagement() {
       setPreviewKey(null);
       setConflict(null);
       setRevisionOverride(null);
+      setCredentialDrafts({});
+      setCredentialPreviews({});
+      setCredentialPreviewKeys({});
+      setCredentialConflicts({});
+      setCredentialRevisions({});
     }
     // Only seed on org change so credential-create refetch cannot wipe the new id.
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -171,12 +210,13 @@ export default function KeyManagement() {
     setJobId(null);
   };
 
-  const busy = previewConfig.isPending || commitConfig.isPending || verify.isPending || rotateKek.isPending
+  const busy = previewConfig.isPending || commitConfig.isPending || previewCredential.isPending
+    || commitCredential.isPending || verify.isPending || rotateKek.isPending
     || attach.isPending || detach.isPending;
   const mutatingLocked = configBlocksMutations(config) || jobInFlight(job);
   const cloudSelected = isCloudKmsSource(form.source);
   const cloudAttached = isCloudKmsSource(config?.source);
-  const credentials = config?.credentials ?? [];
+  const credentials = (config?.credentials ?? []) as ListedCredential[];
   const attachReady = config ? canAttachFromConfig(config) : false;
   const detachReady = canShowDetach(config?.status);
   const showJob = shouldShowJobCard({ jobStatus: job?.status, configStatus: config?.status });
@@ -216,6 +256,69 @@ export default function KeyManagement() {
   else if (forbidden) phase = "forbidden";
   else if (isError || !config) phase = "error";
   else if (config.implicit && !editingImplicit) phase = "implicit-managed";
+
+  let credentialPhase: CredentialEditPhase = "editor";
+  if (isLoading) credentialPhase = "loading";
+  else if (forbidden) credentialPhase = "forbidden";
+  else if (isError || !config) credentialPhase = "error";
+  else if (credentials.length === 0) credentialPhase = "empty";
+
+  const credentialPayload = (draft: CredentialDraft): KmsCredentialEditBody => {
+    const description = draft.description.trim();
+    return {
+      name: draft.name.trim(),
+      description: description.length > 0 ? description : null,
+      ...(draft.value.length > 0 ? { value: draft.value } : {}),
+    };
+  };
+
+  const onPreviewCredential = async (id: string, payload: KmsCredentialEditBody, payloadKey: string) => {
+    try {
+      const result = await previewCredential.mutateAsync({ id, ...payload });
+      setCredentialPreviews(prev => ({ ...prev, [id]: result }));
+      setCredentialPreviewKeys(prev => ({ ...prev, [id]: payloadKey }));
+      setCredentialConflicts(prev => ({ ...prev, [id]: null }));
+      if (typeof result.revision === "number") {
+        setCredentialRevisions(prev => ({ ...prev, [id]: result.revision }));
+      }
+    } catch (err) {
+      toast.error(publicErrorMessage(err, payload.value ?? ""));
+    }
+  };
+
+  const onCommitCredential = async (id: string, payload: KmsCredentialEditBody, revision: number) => {
+    try {
+      const saved = await commitCredential.mutateAsync({ id, ...payload, revision });
+      setCredentialDrafts(prev => ({
+        ...prev,
+        [id]: {
+          name: saved.key,
+          description: saved.description ?? "",
+          value: "",
+        },
+      }));
+      setCredentialPreviews(prev => ({ ...prev, [id]: null }));
+      setCredentialPreviewKeys(prev => ({ ...prev, [id]: "" }));
+      setCredentialConflicts(prev => ({ ...prev, [id]: null }));
+      if (typeof saved.revision === "number") {
+        setCredentialRevisions(prev => ({ ...prev, [id]: saved.revision }));
+      }
+      toast.success("KMS credential updated. The value is not shown.");
+    } catch (err) {
+      if (err instanceof EnterpriseApiError && err.code === "KMS_EDIT_CONFLICT") {
+        const current = (err.body as { current?: { revision?: number } } | null)?.current;
+        if (typeof current?.revision === "number") {
+          setCredentialRevisions(prev => ({ ...prev, [id]: current.revision as number }));
+        }
+        setCredentialConflicts(prev => ({
+          ...prev,
+          [id]: err.message || "KMS credential changed since it was loaded.",
+        }));
+        return;
+      }
+      toast.error(publicErrorMessage(err, payload.value ?? ""));
+    }
+  };
 
   const onPreview = async () => {
     try {
@@ -387,6 +490,58 @@ export default function KeyManagement() {
         onAddCredential={() => setCreateOpen(true)}
       />
 
+      {credentialPhase === "editor" ? (
+        <div className="space-y-2">
+          <h3 className="text-sm font-medium">Configured credentials</h3>
+          {credentials.map(credential => {
+            const draft = credentialDrafts[credential.id] ?? {
+              name: credential.key,
+              description: credential.description ?? "",
+              value: "",
+            };
+            const payload = credentialPayload(draft);
+            const payloadKey = credentialPayloadKey(payload);
+            const rowPreview = credentialPreviews[credential.id] ?? null;
+            const previewFresh = rowPreview !== null
+              && credentialPreviewKeys[credential.id] === payloadKey
+              && !rowPreview.validation_code;
+            const revision = credentialRevisions[credential.id]
+              ?? (typeof credential.revision === "number" ? credential.revision : rowPreview?.revision ?? 1);
+            const rowConflict = credentialConflicts[credential.id];
+            return (
+              <CredentialEdit
+                key={credential.id}
+                phase="editor"
+                credentialId={credential.id}
+                draft={draft}
+                onDraftChange={next => {
+                  setCredentialDrafts(prev => ({ ...prev, [credential.id]: next }));
+                }}
+                busy={busy}
+                canCommit={previewFresh && !mutatingLocked}
+                preview={rowPreview}
+                conflict={rowConflict ? { message: rowConflict } : null}
+                onPreview={() => {
+                  void onPreviewCredential(credential.id, payload, payloadKey);
+                }}
+                onCommit={() => {
+                  void onCommitCredential(credential.id, payload, revision);
+                }}
+              />
+            );
+          })}
+        </div>
+      ) : (
+        <CredentialEdit
+          phase={credentialPhase}
+          errorMessage={error instanceof Error ? error.message : "Failed to load KMS credentials"}
+          onRetry={() => {
+            void refetch();
+          }}
+          busy={busy}
+        />
+      )}
+
       {config && !forbidden && (
         <>
           <article className="rounded-xl border border-border bg-card/50 p-6 space-y-4">
@@ -444,28 +599,6 @@ export default function KeyManagement() {
               </Button>
             </div>
           </article>
-
-          {credentials.length > 0 && (
-            <div className="space-y-2">
-              <h3 className="text-sm font-medium">Configured credentials</h3>
-              <ul className="space-y-2">
-                {credentials.map(credential => (
-                  <li
-                    key={credential.id}
-                    className="flex flex-wrap items-center justify-between gap-2 rounded-lg border border-border/70 px-3 py-2 text-sm"
-                  >
-                    <div>
-                      <p className="font-medium">{credential.key}</p>
-                      {credential.description && (
-                        <p className="text-xs text-muted-foreground">{credential.description}</p>
-                      )}
-                    </div>
-                    <Badge variant="outline">configured</Badge>
-                  </li>
-                ))}
-              </ul>
-            </div>
-          )}
 
           {hosted && (cloudAttached || detachReady) && (
             <div className="flex flex-wrap gap-2">
