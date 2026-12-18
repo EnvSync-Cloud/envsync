@@ -29,6 +29,12 @@ import {
 	syncAuditEventsResponseSchema,
 	syncRunSchema,
 	syncRunsResponseSchema,
+	commitOrgSecretRequestSchema,
+	commitOrgSecretResponseSchema,
+	orgSecretEditConflictResponseSchema,
+	orgSecretParamSchema,
+	previewOrgSecretRequestSchema,
+	previewOrgSecretResponseSchema,
 	updateEnvTypeMappingRequestSchema,
 	updateIntegrationBindingRequestSchema,
 	updateOrgSecretRequestSchema,
@@ -166,6 +172,76 @@ app.patch(
 	zValidator("json", updateOrgSecretRequestSchema),
 	requirePermission("can_manage_org_settings", "org"),
 	EnterpriseController.updateOrgSecret,
+);
+
+app.post(
+	"/org-secrets/:id/preview",
+	describeRoute({
+		operationId: "previewEnterpriseOrgSecret",
+		summary: "Preview an organization secret edit",
+		description:
+			"Returns the name and description diff. A new value is reported as the words value changed or value unchanged. Writes nothing. The plaintext and sealed envelope are never returned. A purpose=kms row is not found on this route.",
+		tags: ["Enterprise"],
+		responses: {
+			200: {
+				description: "Preview diff. The stored secret is unchanged.",
+				content: { "application/json": { schema: resolver(previewOrgSecretResponseSchema) } },
+			},
+			400: {
+				description: "Secret name is empty",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Org secret not found",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgSecretParamSchema),
+	zValidator("json", previewOrgSecretRequestSchema),
+	requirePermission("can_manage_org_settings", "org"),
+	EnterpriseController.previewOrgSecret,
+);
+
+app.post(
+	"/org-secrets/:id/commit",
+	describeRoute({
+		operationId: "commitEnterpriseOrgSecret",
+		summary: "Commit an organization secret edit",
+		description:
+			"Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. Success increments revision. A new value is sealed and the previous sealed value is stored in kms_edit_revision.sealed_envelope. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is not found on this route.",
+		tags: ["Enterprise"],
+		responses: {
+			200: {
+				description: "Secret updated. value_change is value changed or value unchanged.",
+				content: { "application/json": { schema: resolver(commitOrgSecretResponseSchema) } },
+			},
+			400: {
+				description: "Secret name is empty",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Org secret not found",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			409: {
+				description: "Revision conflict. current is the non-secret view.",
+				content: { "application/json": { schema: resolver(orgSecretEditConflictResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgSecretParamSchema),
+	zValidator("json", commitOrgSecretRequestSchema),
+	requirePermission("can_manage_org_settings", "org"),
+	EnterpriseController.commitOrgSecret,
 );
 
 app.get(

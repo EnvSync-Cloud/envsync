@@ -4,6 +4,11 @@ import { assertEntitled } from "envsync-api/ports/helpers";
 import { AuditLogService, EntitlementService } from "envsync-api/ports/services";
 import { EnterpriseIntegrationService } from "../services/enterprise-integration.service";
 import { EnterpriseProviderService } from "../services/enterprise-provider.service";
+import {
+	OrgSecretEditConflictError,
+	OrgSecretEditService,
+	type OrgSecretEditInput,
+} from "../services/kms-edit.service";
 
 export class EnterpriseController {
 	public static readonly getProviders = async (c: Context) => {
@@ -120,6 +125,63 @@ export class EnterpriseController {
 			},
 		});
 		return c.json(updated);
+	};
+
+	public static readonly previewOrgSecret = async (c: Context) => {
+		await assertEntitled("integrations");
+		const orgId = c.get("org_id");
+		const secretId = c.req.param("id");
+		const body = c.req.valid("json" as never) as OrgSecretEditInput;
+		const preview = await OrgSecretEditService.preview(orgId, secretId, body);
+		return c.json(preview);
+	};
+
+	public static readonly commitOrgSecret = async (c: Context) => {
+		await assertEntitled("integrations");
+		const orgId = c.get("org_id");
+		const userId = c.get("user_id");
+		const secretId = c.req.param("id");
+		const body = c.req.valid("json" as never) as OrgSecretEditInput & { revision: number };
+		try {
+			const result = await OrgSecretEditService.commit(orgId, secretId, userId, body.revision, body);
+			await AuditLogService.notifyAuditSystem({
+				action: "enterprise_org_secret_updated",
+				org_id: orgId,
+				user_id: userId,
+				message: `Enterprise org secret ${result.secret.key} updated.`,
+				details: {
+					org_secret_id: result.secret.id,
+					key: result.secret.key,
+					revision: result.secret.revision,
+					field_changes: result.field_changes,
+					value_change: result.value_change,
+				},
+			});
+			const saved = result.secret;
+			return c.json({
+				id: saved.id,
+				org_id: saved.org_id,
+				key: saved.key,
+				description: saved.description,
+				metadata: saved.metadata,
+				revision: saved.revision,
+				created_at: saved.created_at,
+				updated_at: saved.updated_at,
+				value_change: result.value_change,
+			});
+		} catch (error) {
+			if (error instanceof OrgSecretEditConflictError) {
+				return c.json(
+					{
+						error: error.message,
+						code: error.code,
+						current: error.current,
+					},
+					409,
+				);
+			}
+			throw error;
+		}
 	};
 
 	public static readonly listBindings = async (c: Context) => {

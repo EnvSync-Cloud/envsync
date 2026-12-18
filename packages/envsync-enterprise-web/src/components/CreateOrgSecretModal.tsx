@@ -1,8 +1,9 @@
 import { useState, useEffect } from "react";
 import { toast } from "sonner";
 
-import { useCreateOrgSecret } from "../api/hooks";
+import { orgSecretPayloadKey, useCreateOrgSecret, type OrgSecretEditBody } from "../api/hooks";
 import type { EnterpriseProvider } from "../api/types";
+import { SecretEdit, type SecretDraft } from "./kms-edit/SecretEdit";
 import { Button } from "@shell/components/ui/button";
 import { Input } from "@shell/components/ui/input";
 import { Textarea } from "@shell/components/ui/textarea";
@@ -36,6 +37,7 @@ export function CreateOrgSecretModal({
     rotationPolicy: "manual",
     metadataRaw: "{}",
   });
+  const [previewKey, setPreviewKey] = useState<string | null>(null);
 
   useEffect(() => {
     if (!open) return;
@@ -47,33 +49,75 @@ export function CreateOrgSecretModal({
       rotationPolicy: "manual",
       metadataRaw: "{}",
     });
+    setPreviewKey(null);
   }, [open, providerFilter]);
 
-  const handleSubmit = async (event: React.FormEvent) => {
-    event.preventDefault();
+  const draft: SecretDraft = {
+    name: form.key,
+    description: form.description,
+    value: form.value,
+  };
+  const createBody: OrgSecretEditBody = {
+    name: form.key.trim(),
+    description: form.description.trim() || null,
+    ...(form.value.length > 0 ? { value: form.value } : {}),
+  };
+  const payloadKey = orgSecretPayloadKey({
+    name: createBody.name,
+    description: createBody.description,
+    value: form.value,
+  });
+  const previewFresh = previewKey === payloadKey && form.key.trim().length > 0 && form.value.trim().length > 0;
+  const createPreview = previewFresh
+    ? {
+        diff: [
+          { field: "name", before: null, after: createBody.name },
+          ...(createBody.description
+            ? [{ field: "description", before: null, after: createBody.description }]
+            : []),
+        ],
+        value_change: "value will be stored" as const,
+      }
+    : null;
+
+  const handlePreview = () => {
     if (!form.key.trim() || !form.value.trim()) {
       toast.error("Key and value are required.");
+      setPreviewKey(null);
       return;
     }
+    setPreviewKey(payloadKey);
+  };
+
+  const handleConfirm = async () => {
+    if (!previewFresh) return;
     try {
       const providerRefs = form.providerRefs
         .split(",")
         .map((value) => value.trim())
         .filter(Boolean);
+      let metadataExtra: Record<string, unknown> = {};
+      try {
+        metadataExtra = JSON.parse(form.metadataRaw) as Record<string, unknown>;
+      } catch {
+        toast.error("Advanced metadata must be JSON.");
+        return;
+      }
       await createOrgSecret.mutateAsync({
-        key: form.key,
+        key: form.key.trim(),
         value: form.value,
-        description: form.description || null,
+        description: form.description.trim() || null,
         metadata: {
-          ...JSON.parse(form.metadataRaw) as Record<string, unknown>,
+          ...metadataExtra,
           ...(providerRefs.length > 0 ? { provider_refs: providerRefs } : {}),
           ...(form.rotationPolicy ? { rotation_policy: form.rotationPolicy } : {}),
         },
       });
-      toast.success("Org secret created.");
+      toast.success("Org secret created. The value is not shown.");
       onOpenChange(false);
     } catch (error) {
-      toast.error(error instanceof Error ? error.message : "Failed to create org secret.");
+      const message = error instanceof Error ? error.message : "Failed to create org secret.";
+      toast.error(form.value && message.includes(form.value) ? "Failed to create org secret." : message);
     }
   };
 
@@ -90,35 +134,31 @@ export function CreateOrgSecretModal({
           </SheetDescription>
         </SheetHeader>
 
-        <form onSubmit={handleSubmit} className="mt-6 space-y-4">
-          <label className="space-y-2">
-            <span className="text-sm text-muted-foreground">Key *</span>
-            <Input
-              value={form.key}
-              onChange={(event) => setForm((prev) => ({ ...prev, key: event.target.value }))}
-              placeholder="github-app-private-key"
-              className="border-border bg-card text-foreground"
-            />
-          </label>
-
-          <label className="space-y-2">
-            <span className="text-sm text-muted-foreground">Value *</span>
-            <Textarea
-              value={form.value}
-              onChange={(event) => setForm((prev) => ({ ...prev, value: event.target.value }))}
-              className="min-h-[100px] border-border bg-card text-foreground font-mono text-xs"
-            />
-          </label>
-
-          <label className="space-y-2">
-            <span className="text-sm text-muted-foreground">Description</span>
-            <Input
-              value={form.description}
-              onChange={(event) => setForm((prev) => ({ ...prev, description: event.target.value }))}
-              placeholder="Used by enterprise sync flows"
-              className="border-border bg-card text-foreground"
-            />
-          </label>
+        <form
+          onSubmit={(event) => {
+            event.preventDefault();
+            if (previewFresh) void handleConfirm();
+            else handlePreview();
+          }}
+          className="mt-6 space-y-4"
+        >
+          <SecretEdit
+            phase="editor"
+            draft={draft}
+            onDraftChange={(next) => {
+              setForm((prev) => ({ ...prev, key: next.name, description: next.description, value: next.value }));
+            }}
+            busy={createOrgSecret.isPending}
+            canCommit={previewFresh}
+            preview={createPreview}
+            onPreview={handlePreview}
+            onCommit={() => {
+              void handleConfirm();
+            }}
+            previewLabel="Preview"
+            commitLabel="Confirm"
+            valuePlaceholder="Secret value"
+          />
 
           <div className="grid grid-cols-2 gap-4">
             <label className="space-y-2">
@@ -163,12 +203,6 @@ export function CreateOrgSecretModal({
               className="border-border text-muted-foreground hover:bg-muted"
             >
               Cancel
-            </Button>
-            <Button
-              type="submit"
-              disabled={createOrgSecret.isPending}
-            >
-              {createOrgSecret.isPending ? "Creating..." : "Create"}
             </Button>
           </SheetFooter>
         </form>
