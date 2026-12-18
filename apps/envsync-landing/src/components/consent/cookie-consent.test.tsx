@@ -4,16 +4,47 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { StaticRouter } from "react-router-dom/server.js";
 
 let capturingOptedOut = false;
+let initedToken = "";
+const capturedEvents: string[] = [];
 
-const init = mock(() => {});
+function readStoredOptOut(): boolean | null {
+  if (typeof localStorage === "undefined") return null;
+  const token = initedToken || "unit-test-posthog-key";
+  const raw = localStorage.getItem(`__ph_opt_in_out_${token}`);
+  if (raw == null) return null;
+  return raw === "0";
+}
+
+const init = mock((key: string) => {
+  initedToken = key;
+  const target = globalThis.window;
+  if (!target || typeof target.addEventListener !== "function") return;
+  target.addEventListener("pagehide", () => {
+    capture("$pageleave");
+  });
+});
 const optOut = mock(() => {
   capturingOptedOut = true;
+  if (typeof localStorage === "undefined") return;
+  const token = initedToken || "unit-test-posthog-key";
+  localStorage.setItem(`__ph_opt_in_out_${token}`, JSON.stringify(0));
 });
 const optIn = mock(() => {
   capturingOptedOut = false;
+  if (typeof localStorage === "undefined") return;
+  const token = initedToken || "unit-test-posthog-key";
+  localStorage.setItem(`__ph_opt_in_out_${token}`, JSON.stringify(1));
 });
-const hasOptedOut = mock(() => capturingOptedOut);
+const hasOptedOut = mock(() => {
+  const stored = readStoredOptOut();
+  if (stored !== null) return stored;
+  return capturingOptedOut;
+});
 const register = mock(() => {});
+const capture = mock((event: string) => {
+  if (hasOptedOut()) return;
+  capturedEvents.push(event);
+});
 
 mock.module("posthog-js", () => ({
   default: {
@@ -24,9 +55,20 @@ mock.module("posthog-js", () => ({
     register,
     identify: mock(() => {}),
     group: mock(() => {}),
-    capture: mock(() => {}),
+    capture,
   },
 }));
+
+type OtherDocument = {
+  optOutPostHog(): void;
+  resetPostHogForTests(): void;
+  isPostHogActive(): boolean;
+  initPostHog(options?: { pageview?: boolean }): void;
+  capturePostHogEvent(
+    name: string,
+    properties?: Record<string, string | number | boolean | null | undefined>,
+  ): void;
+};
 
 (globalThis as { __APP_VERSION__?: string }).__APP_VERSION__ = "0.0.0-test";
 
@@ -75,7 +117,10 @@ const jar = installCookieJar();
 const { CookieConsent } = await import("./CookieConsent");
 const { applyCookieChoice, requestCookieChoices, resetConsentUiForTests } = await import("./consent-actions");
 const { readConsentChoice } = await import("./consent-cookie");
-const { initPostHog, resetPostHogForTests } = await import("../../telemetry/posthog");
+const { capturePostHogEvent, initPostHog, isPostHogActive, resetPostHogForTests } = await import("../../telemetry/posthog");
+// Bun keeps a separate module instance when the specifier query differs. That is the second document.
+const otherDocumentSpecifier = "../../telemetry/posthog.ts?document=b";
+const otherDocument = (await import(otherDocumentSpecifier)) as OtherDocument;
 const { runtimeConfig } = await import("../../utils/runtime-config");
 const Footer = (await import("../Footer")).default;
 
@@ -99,13 +144,18 @@ function openedShelf(): string {
 beforeEach(() => {
   jar.clear();
   capturingOptedOut = false;
+  initedToken = "";
+  capturedEvents.length = 0;
+  if (typeof localStorage !== "undefined") localStorage.removeItem(`__ph_opt_in_out_${TEST_KEY}`);
   resetConsentUiForTests();
   resetPostHogForTests();
+  otherDocument.resetPostHogForTests();
   init.mockClear();
   optOut.mockClear();
   optIn.mockClear();
   hasOptedOut.mockClear();
   register.mockClear();
+  capture.mockClear();
   runtimeConfig.posthogKey = TEST_KEY;
   runtimeConfig.posthogDisabled = false;
 });
@@ -119,8 +169,11 @@ test("landing shelf matches the dashboard choice", () => {
   expect(absent).toContain("Reject non-essential");
   expect(absent).toContain('data-consent="unset"');
   expect(absent).not.toContain(TEST_KEY);
-  expect(tag(absent, "cookie-consent-accept")).toContain('aria-checked="false"');
-  expect(tag(absent, "cookie-consent-reject")).toContain('aria-checked="false"');
+  expect(tag(absent, "cookie-consent-accept")).toContain('data-selected="false"');
+  expect(tag(absent, "cookie-consent-accept")).not.toContain('role="radio"');
+  expect(tag(absent, "cookie-consent-reject")).toContain('data-selected="false"');
+  expect(absent).not.toContain('role="radiogroup"');
+  expect(absent).not.toContain("aria-checked");
   initPostHog();
   expect(init).not.toHaveBeenCalled();
 
@@ -130,8 +183,9 @@ test("landing shelf matches the dashboard choice", () => {
   expect(render(createElement(CookieConsent))).not.toContain('data-testid="cookie-consent-shelf"');
   const accepted = openedShelf();
   expect(accepted).toContain('data-consent="accept"');
-  expect(tag(accepted, "cookie-consent-accept")).toContain('aria-checked="true"');
-  expect(tag(accepted, "cookie-consent-reject")).toContain('aria-checked="false"');
+  expect(tag(accepted, "cookie-consent-accept")).toContain('data-selected="true"');
+  expect(tag(accepted, "cookie-consent-reject")).toContain('data-selected="false"');
+  expect(accepted).not.toContain('role="radio"');
   expect(init).toHaveBeenCalledTimes(1);
 
   applyCookieChoice("reject");
@@ -141,8 +195,9 @@ test("landing shelf matches the dashboard choice", () => {
   expect(render(createElement(CookieConsent))).not.toContain('data-testid="cookie-consent-shelf"');
   const rejected = openedShelf();
   expect(rejected).toContain('data-consent="reject"');
-  expect(tag(rejected, "cookie-consent-accept")).toContain('aria-checked="false"');
-  expect(tag(rejected, "cookie-consent-reject")).toContain('aria-checked="true"');
+  expect(tag(rejected, "cookie-consent-accept")).toContain('data-selected="false"');
+  expect(tag(rejected, "cookie-consent-reject")).toContain('data-selected="true"');
+  expect(rejected).not.toContain('role="radio"');
   resetPostHogForTests();
   init.mockClear();
   initPostHog();
@@ -178,4 +233,125 @@ test("accept after reject opts back in across a reload", () => {
   expect(hasOptedOut).toHaveBeenCalled();
   expect(optIn).toHaveBeenCalledTimes(1);
   expect(capturingOptedOut).toBe(false);
+});
+
+test("accept sends the open page and startup init does not", () => {
+  const previousWindow = globalThis.window;
+  Object.defineProperty(globalThis, "window", {
+    configurable: true,
+    writable: true,
+    value: { location: { href: "https://www.example/pricing", pathname: "/pricing" } },
+  });
+  try {
+    document.cookie = "envsync_consent=accept";
+    initPostHog();
+    expect(capture).not.toHaveBeenCalled();
+
+    jar.clear();
+    resetPostHogForTests();
+    init.mockClear();
+    capture.mockClear();
+    applyCookieChoice("accept");
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledWith("$pageview", {
+      $current_url: "https://www.example/pricing",
+      route_to: "/pricing",
+    });
+
+    capture.mockClear();
+    applyCookieChoice("accept");
+    expect(capture).not.toHaveBeenCalled();
+  } finally {
+    if (previousWindow === undefined) delete (globalThis as { window?: Window }).window;
+    else globalThis.window = previousWindow;
+  }
+});
+
+test("reject in a document that never initialized stops the other document", () => {
+  const store = new Map<string, string>();
+  const listeners = new Map<string, Set<EventListener>>();
+  const storage = {
+    getItem: (key: string) => (store.has(key) ? store.get(key) ?? null : null),
+    setItem: (key: string, value: string) => {
+      store.set(key, value);
+    },
+    removeItem: (key: string) => {
+      store.delete(key);
+    },
+    clear: () => {
+      store.clear();
+    },
+    key: (index: number) => [...store.keys()][index] ?? null,
+    get length() {
+      return store.size;
+    },
+  };
+  const fakeWindow = {
+    location: { href: "https://www.example/", pathname: "/" },
+    addEventListener(type: string, listener: EventListener) {
+      const set = listeners.get(type) ?? new Set<EventListener>();
+      set.add(listener);
+      listeners.set(type, set);
+    },
+    removeEventListener(type: string, listener: EventListener) {
+      listeners.get(type)?.delete(listener);
+    },
+    dispatchEvent(event: Event) {
+      for (const listener of listeners.get(event.type) ?? []) listener(event);
+      return true;
+    },
+  };
+  const previousWindow = globalThis.window;
+  const previousStorage = globalThis.localStorage;
+  Object.defineProperty(globalThis, "localStorage", { configurable: true, writable: true, value: storage });
+  Object.defineProperty(globalThis, "window", { configurable: true, writable: true, value: fakeWindow });
+  try {
+    document.cookie = "envsync_consent=accept";
+    initPostHog();
+    expect(isPostHogActive()).toBe(true);
+    expect(otherDocument.isPostHogActive()).toBe(false);
+    expect(init).toHaveBeenCalledTimes(1);
+
+    capturePostHogEvent("product.action", { source: "tab-a" });
+    expect(capturedEvents).toEqual(["product.action"]);
+    fakeWindow.dispatchEvent(new Event("pagehide"));
+    expect(capturedEvents).toContain("$pageleave");
+
+    capturedEvents.length = 0;
+    capture.mockClear();
+    optOut.mockClear();
+    otherDocument.optOutPostHog();
+
+    const storageKey = `__ph_opt_in_out_${TEST_KEY}`;
+    expect(localStorage.getItem(storageKey)).toBe("0");
+    expect(optOut).not.toHaveBeenCalled();
+    expect(init).toHaveBeenCalledTimes(1);
+    expect(isPostHogActive()).toBe(true);
+    expect(otherDocument.isPostHogActive()).toBe(false);
+
+    capturePostHogEvent("product.action", { source: "tab-a" });
+    fakeWindow.dispatchEvent(new Event("pagehide"));
+    expect(capture).toHaveBeenCalledTimes(1);
+    expect(capture).toHaveBeenCalledWith("$pageleave");
+    expect(capturedEvents).toEqual([]);
+
+    document.cookie = "envsync_consent=reject";
+    initPostHog();
+    expect(optIn).not.toHaveBeenCalled();
+    expect(localStorage.getItem(storageKey)).toBe("0");
+
+    document.cookie = "envsync_consent=accept";
+    initPostHog();
+    expect(optIn).toHaveBeenCalledTimes(1);
+    capture.mockClear();
+    capturedEvents.length = 0;
+    capturePostHogEvent("product.action", { source: "tab-a" });
+    expect(capturedEvents).toEqual(["product.action"]);
+    expect(localStorage.getItem(storageKey)).toBe("1");
+  } finally {
+    if (previousStorage === undefined) delete (globalThis as { localStorage?: Storage }).localStorage;
+    else globalThis.localStorage = previousStorage;
+    if (previousWindow === undefined) delete (globalThis as { window?: Window }).window;
+    else globalThis.window = previousWindow;
+  }
 });

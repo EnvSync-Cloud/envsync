@@ -31,7 +31,7 @@ export function CookieConsent() {
 
   const choose = (choice: ConsentChoice) => {
     applyCookieChoice(choice);
-    setOpen(false);
+    if (readConsentChoice() === choice) setOpen(false);
   };
 
   return (
@@ -50,13 +50,11 @@ export function CookieConsent() {
             Essential cookies stay on either way. Product analytics stays off until you accept.
           </p>
         </div>
-        <div role="radiogroup" aria-label="Product analytics" className="flex flex-wrap gap-2">
+        <div className="flex flex-wrap gap-2">
           <button
             type="button"
-            role="radio"
             data-testid="cookie-consent-accept"
             data-selected={selected === "accept" ? "true" : "false"}
-            aria-checked={selected === "accept"}
             className={choiceClass("primary", selected === "accept")}
             onClick={() => choose("accept")}
           >
@@ -64,10 +62,8 @@ export function CookieConsent() {
           </button>
           <button
             type="button"
-            role="radio"
             data-testid="cookie-consent-reject"
             data-selected={selected === "reject" ? "true" : "false"}
-            aria-checked={selected === "reject"}
             className={choiceClass("quiet", selected === "reject")}
             onClick={() => choose("reject")}
           >

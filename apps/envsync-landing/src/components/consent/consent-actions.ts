@@ -12,7 +12,7 @@ export function applyCookieChoice(choice: ConsentChoice): void {
     writeConsentChoice("reject");
   } else {
     writeConsentChoice("accept");
-    initPostHog();
+    initPostHog({ pageview: true });
   }
   shelfForcedOpen = false;
 }
