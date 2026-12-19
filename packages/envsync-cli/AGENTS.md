@@ -13,8 +13,11 @@ Go CLI client for the EnvSync platform.
 ```
 cmd/cli/main.go          # entry point + command registration
 internal/
-  actions/               # CLI command handlers
-  features/              # use-case orchestration
+  features/commands/     # urfave/cli command definitions (root.go, *_commands.go)
+  features/handlers/     # CLI command handlers
+  features/usecases/     # use-case orchestration
+  auth/                  # DPoP
+  broker/                # credential broker (session, keychain, proxy)
   services/              # business logic
   repository/            # API client (sdks/envsync-go-sdk — product + manage)
   domain/                # data models
@@ -23,6 +26,8 @@ internal/
   mappers/               # domain <-> API mapping
   constants/             # shared constants
   logger/                # logging
+  telemetry/             # OTEL spans + instrumented HTTP transport
+  helper/                # small shared helpers
   utils/                 # helpers
 ```
 
