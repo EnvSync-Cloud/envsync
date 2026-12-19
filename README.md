@@ -184,7 +184,7 @@ envsync export --app my-app --env production --format dotenv
 envsync run --command "bun run start"
 ```
 
-`pull` and `push` read `envsyncrc.toml`. They do not take `--env`. Full command list: [packages/envsync-cli/README.md](./packages/envsync-cli/README.md).
+`pull` and `push` read `envsyncrc.toml`. Pass `--env <name>` to use a different environment for one run. Full command list: [packages/envsync-cli/README.md](./packages/envsync-cli/README.md).
 
 ---
 

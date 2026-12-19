@@ -2,10 +2,9 @@
 
 Environment variable management platform — store, sync, and manage secrets across teams and environments.
 
-## Active program: no-piggyback + unified manage API
+## Architecture invariants: no-piggyback + unified manage API
 
-- **Track branch:** `feat/the-big-update` (and phase branches)
-- **Local-only notes:** `docs/` is gitignored (planning/ADRs/support matrix stay on disk for operators; not in git)
+`docs/` is gitignored (planning/ADRs/support matrix stay on disk for operators; not in git).
 
 Do **not** reintroduce:
 
@@ -62,7 +61,7 @@ bun install                          # install all dependencies
 docker compose up -d                 # PostgreSQL, Redis, miniKMS, RustFS, Atrium, Mailpit, OpenFGA
 cp .env.example .env                 # configure env vars
 bun run cli init                     # initialize RustFS bucket + Atrium clients
-bun run cli create-dev-user --seed   # create dev user + sample data
+bun run cli:create-dev-user --seed   # create dev user + sample data
 bun run dev                          # start all services via Turbo
 ```
 
@@ -74,7 +73,7 @@ bun run dev                          # start all services via Turbo
 | `bun run dev` | Start all services (Turbo) |
 | `bun run build` | Build all packages (Turbo) |
 | `bun run cli init` | Initialize RustFS + Atrium |
-| `bun run cli create-dev-user --seed` | Seed dev user + sample data |
+| `bun run cli:create-dev-user --seed` | Seed dev user + sample data |
 | `bun run test:mock` | Run unit tests (mocked dependencies) |
 | `bun run test:e2e` | Run e2e tests from the repo root (runs `e2e-setup init` first) |
 
@@ -116,7 +115,7 @@ cp .env.example .env
 bun install
 docker compose up -d
 bun run cli init
-bun run cli create-dev-user --seed
+bun run cli:create-dev-user --seed
 bun run clickstack:sync
 bun run dev
 ```
