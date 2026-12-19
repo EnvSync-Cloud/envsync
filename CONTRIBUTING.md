@@ -9,21 +9,20 @@ See the [README](README.md) and per-package `AGENTS.md` files for full architect
 - `docker compose up -d` — start Postgres, miniKMS, OpenFGA, Atrium, Mailpit
 - Atrium is the pinned image `ghcr.io/envsync-cloud/atrium:0.2.0-rc.25`. Dev mounts `docker/atrium` for config and branding.
 - `bun run cli:init` — bootstrap RustFS and Atrium clients
-- `bun run cli create-dev-user --seed` — seed a development user
+- `bun run cli:create-dev-user --seed` — seed a development user
 
 ## Development Workflow
 
-1. Fork the repo and create a branch from `main` (or from the active program track branch when working on the no-piggyback rollout — see below)
+1. Fork the repo and create a branch from `dev`
 2. Branch naming: `feat/`, `fix/`, `chore/`, `docs/`
 3. Keep PRs focused — one feature or fix per PR
-4. Push and open a PR against `main` (or the program track branch when directed)
+4. Push and open a PR against `dev` (`main` receives release merges from `dev`)
 5. Use the [PR template](./.github/PULL_REQUEST_TEMPLATE.md) no-piggyback + org-create channel checks
 
-### No-piggyback program (active)
+### No-piggyback architecture
 
 When working on tenancy, deploy CLI split, manage surface, licensing, or FE edition isolation:
 
-- Track: `feat/the-big-update` (phase branches as needed)
 - Product matrix: [EDITIONING.md](./EDITIONING.md), deploy all editions: [DEPLOY.md](./DEPLOY.md), root [AGENTS.md](./AGENTS.md)
 - Local planning notes may live under `docs/` (gitignored — not required for OSS clone)
 
@@ -141,7 +140,8 @@ MIT-path contributions remain under MIT.
 ### Adding a new command — layered architecture
 
 1. Command definition in `internal/features/commands/{feature}_commands.go`
-2. Action handler in `internal/actions/{domain}.go`
+2. Handler in `internal/features/handlers/{feature}_handler.go`
+   (use-case orchestration in `internal/features/usecases/{feature}/`)
 3. Service logic in `internal/services/{domain}.go` (interface + implementation)
 4. Repository (API client) in `internal/repository/` if new API calls are needed
 5. Domain models in `internal/domain/` if new types are needed

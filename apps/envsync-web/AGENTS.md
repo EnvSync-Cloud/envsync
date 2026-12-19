@@ -11,7 +11,7 @@ React web dashboard for managing environments, secrets, teams, and access contro
 - **Forms:** React Hook Form + Zod validation
 - **Routing:** React Router v6
 - **Icons:** Lucide React
-- **Deployment:** Cloudflare Workers via Wrangler (`wrangler.jsonc`)
+- **Deployment:** Cloudflare Workers via Wrangler (`wrangler.toml`)
 
 ## Project structure
 
