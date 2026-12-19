@@ -53,6 +53,20 @@ describe("core web routes", () => {
     expect(items.every((item) => item.href !== "/org/users" && item.href !== "/users")).toBe(true);
   });
 
+  test("omits the feature flags page and keeps the other Admin items", () => {
+    const routes = getWebRoutes(coreWebModules);
+    expect(routes.some((route) => route.id === "org-feature-flags" || route.path === "org/feature-flags")).toBe(false);
+    expect(routes.some((route) => route.id === "not-found" && route.path === "*")).toBe(true);
+
+    const admin = coreWebModules.flatMap((module) => module.navGroups).find((group) => group.label === "Admin");
+    expect(admin?.items.map((item) => item.id)).toEqual(["audit", "settings", "organisation", "preferences"]);
+    expect(admin?.items.some((item) => item.name === "Feature flags" || item.id === "feature-flags")).toBe(false);
+
+    const scopeIds = coreWebModules.flatMap((module) => Object.keys(module.scopeRules ?? {}));
+    expect(scopeIds).not.toContain("feature-flags");
+    expect(scopeIds).not.toContain("org-feature-flags");
+  });
+
   test("lists GPG Keys with Certificates, not under Organization", () => {
     const groups = coreWebModules.flatMap((module) => module.navGroups);
     const certificateGroup = groups.find((group) => group.label === "Certificates");

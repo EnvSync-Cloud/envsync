@@ -10,7 +10,8 @@ import type {
 } from "@envsync-cloud/envsync-ts-sdk";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { enterpriseErrorMessage, getEnterpriseCmk, getEnterpriseSDK, isEnterpriseUiEnabled } from "./client";
+import { historyListPath, historyRollbackPath } from "../components/kms-edit/history-restore";
+import { enterpriseErrorMessage, getEnterpriseCmk, getEnterpriseSDK, isEnterpriseUiEnabled, toEnterpriseApiError } from "./client";
 import type {
   EnterpriseProvider,
   EnvTypeMapping,
@@ -33,7 +34,7 @@ export async function listOrgSecrets(): Promise<OrgSecret[]> {
   try {
     return await getEnterpriseSDK().enterprise.listEnterpriseOrgSecrets();
   } catch (error) {
-    throw new Error(enterpriseErrorMessage(error));
+    throw toEnterpriseApiError(error);
   }
 }
 
@@ -214,6 +215,65 @@ export function useUpdateOrgSecret() {
       } catch (error) {
         throw new Error(enterpriseErrorMessage(error));
       }
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "org-secrets"] });
+    },
+  });
+}
+
+export type OrgSecretEditBody = {
+  name: string;
+  description?: string | null;
+  value?: string;
+};
+
+export type OrgSecretPreview = {
+  revision: number;
+  diff: Array<{ field: string; before: string | null; after: string | null }>;
+  value_change: "value unchanged" | "value changed";
+  validation_code: string | null;
+  validation_message: string | null;
+};
+
+export type OrgSecretCommitResult = {
+  id: string;
+  key: string;
+  description: string | null;
+  revision: number;
+  value_change: "value unchanged" | "value changed";
+};
+
+export { orgSecretCreatePreviewKey, orgSecretEditValue, orgSecretPayloadKey } from "../lib/org-secret-edit";
+
+async function postEnterpriseJson<T>(url: string, body: unknown): Promise<T> {
+  try {
+    return await getEnterpriseSDK().enterprise.httpRequest.request({
+      method: "POST",
+      url,
+      body,
+      mediaType: "application/json",
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
+export function usePreviewOrgSecret() {
+  return useMutation({
+    mutationFn: async (payload: { id: string } & OrgSecretEditBody) => {
+      const { id, ...body } = payload;
+      return postEnterpriseJson<OrgSecretPreview>(`/api/v1/manage/enterprise/org-secrets/${id}/preview`, body);
+    },
+  });
+}
+
+export function useCommitOrgSecret() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { id: string; revision: number } & OrgSecretEditBody) => {
+      const { id, ...body } = payload;
+      return postEnterpriseJson<OrgSecretCommitResult>(`/api/v1/manage/enterprise/org-secrets/${id}/commit`, body);
     },
     onSuccess: async () => {
       await queryClient.invalidateQueries({ queryKey: ["enterprise", "org-secrets"] });
@@ -546,8 +606,141 @@ export async function getOrgKmsConfig() {
   try {
     return await getEnterpriseCmk().getOrgKmsConfig();
   } catch (error) {
-    throw new Error(enterpriseErrorMessage(error));
+    throw toEnterpriseApiError(error);
   }
+}
+
+export type KmsConfigEditBody = {
+  source: "managed" | "aws-kms" | "gcp-kms" | "azure-kv";
+  key_ref?: string | null;
+  region?: string | null;
+  credential_secret_id?: string | null;
+};
+
+export type KmsConfigFieldChange = {
+  field: "source" | "status" | "key_ref" | "region" | "credential_secret_id";
+  before: string | null;
+  after: string | null;
+};
+
+export type KmsConfigPreview = {
+  revision: number;
+  before: {
+    source: string;
+    status: string;
+    key_ref: string | null;
+    region: string | null;
+    credential_secret_id: string | null;
+  };
+  after: {
+    source: string;
+    status: string;
+    key_ref: string | null;
+    region: string | null;
+    credential_secret_id: string | null;
+  };
+  diff: KmsConfigFieldChange[];
+  validation_code: string | null;
+  validation_message: string | null;
+};
+
+async function postKmsJson<T>(url: string, body: unknown): Promise<T> {
+  try {
+    return await getEnterpriseCmk().httpRequest.request({
+      method: "POST",
+      url,
+      body,
+      mediaType: "application/json",
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
+async function getKmsJson<T>(url: string): Promise<T> {
+  try {
+    return await getEnterpriseCmk().httpRequest.request({
+      method: "GET",
+      url,
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
+async function getEnterpriseJson<T>(url: string): Promise<T> {
+  try {
+    return await getEnterpriseSDK().enterprise.httpRequest.request({
+      method: "GET",
+      url,
+    });
+  } catch (error) {
+    throw toEnterpriseApiError(error);
+  }
+}
+
+export type KmsHistoryResource = "config" | "key" | "secret";
+
+export type KmsHistoryFieldChange = {
+  field?: string;
+  before?: string | null;
+  after?: string | null;
+  rollback?: boolean;
+};
+
+export type KmsHistoryEntry = {
+  id: string;
+  revision: number;
+  actor: string | null;
+  time: string;
+  field_changes: KmsHistoryFieldChange[];
+  restores_value: boolean;
+};
+
+export type KmsEditHistoryResponse = {
+  edits: KmsHistoryEntry[];
+};
+
+export type KmsRollbackResult = {
+  resource: KmsHistoryResource;
+  id: string;
+  revision: number;
+  field_changes: KmsHistoryFieldChange[];
+  key?: string;
+  description?: string | null;
+  source?: KmsConfigEditBody["source"];
+  status?: string;
+  key_ref?: string | null;
+  region?: string | null;
+  credential_secret_id?: string | null;
+};
+
+export function useKmsEditHistory(resource: KmsHistoryResource, id: string, enabled: boolean) {
+  return useQuery({
+    queryKey: ["enterprise", "kms", "edits", resource, id],
+    queryFn: () => {
+      const url = historyListPath(resource, id);
+      if (resource === "secret") return getEnterpriseJson<KmsEditHistoryResponse>(url);
+      return getKmsJson<KmsEditHistoryResponse>(url);
+    },
+    enabled: isEnterpriseUiEnabled() && enabled && Boolean(id),
+  });
+}
+
+export function useRollbackKmsEdit() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { id: string; revision: number; resource: KmsHistoryResource; resourceId: string }) => {
+      const url = historyRollbackPath(payload.resource, payload.id, payload.resourceId);
+      const body = { revision: payload.revision };
+      if (payload.resource === "secret") return postEnterpriseJson<KmsRollbackResult>(url, body);
+      return postKmsJson<KmsRollbackResult>(url, body);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "kms"] });
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "org-secrets"] });
+    },
+  });
 }
 
 export async function getOrgKmsJob(id: string) {
@@ -594,6 +787,73 @@ export function useOrgKmsJob(jobId?: string | null) {
     refetchInterval: query => {
       const status = query.state.data?.status;
       return status === "pending" || status === "running" ? 2_000 : false;
+    },
+  });
+}
+
+export function usePreviewOrgKmsConfig() {
+  return useMutation({
+    mutationFn: async (payload: KmsConfigEditBody) => {
+      return postKmsJson<KmsConfigPreview>("/api/v1/manage/kms/config/preview", payload);
+    },
+  });
+}
+
+export function useCommitOrgKmsConfig() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: KmsConfigEditBody & { revision: number }) => {
+      return postKmsJson<{ source: string; status: string; revision: number }>(
+        "/api/v1/manage/kms/config/commit",
+        payload,
+      );
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "kms"] });
+    },
+  });
+}
+
+export type KmsCredentialEditBody = {
+  name: string;
+  description?: string | null;
+  value?: string;
+};
+
+export type KmsCredentialPreview = {
+  revision: number;
+  diff: Array<{ field: string; before: string | null; after: string | null }>;
+  value_change: "value unchanged" | "value changed";
+  validation_code: string | null;
+  validation_message: string | null;
+};
+
+export type KmsCredentialCommitResult = {
+  id: string;
+  key: string;
+  description: string | null;
+  revision: number;
+  value_change: "value unchanged" | "value changed";
+};
+
+export function usePreviewOrgKmsCredential() {
+  return useMutation({
+    mutationFn: async (payload: { id: string } & KmsCredentialEditBody) => {
+      const { id, ...body } = payload;
+      return postKmsJson<KmsCredentialPreview>(`/api/v1/manage/kms/credentials/${id}/preview`, body);
+    },
+  });
+}
+
+export function useCommitOrgKmsCredential() {
+  const queryClient = useQueryClient();
+  return useMutation({
+    mutationFn: async (payload: { id: string; revision: number } & KmsCredentialEditBody) => {
+      const { id, ...body } = payload;
+      return postKmsJson<KmsCredentialCommitResult>(`/api/v1/manage/kms/credentials/${id}/commit`, body);
+    },
+    onSuccess: async () => {
+      await queryClient.invalidateQueries({ queryKey: ["enterprise", "kms"] });
     },
   });
 }

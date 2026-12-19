@@ -37,6 +37,8 @@ export interface OrgRole extends BaseTable {
 	is_master?: ColumnType<boolean>;
 	toggle_token_vault: ColumnType<boolean, boolean | undefined, boolean | undefined>;
 	configure_token_vault: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	use_ai_gateway: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	manage_ai_gateway: ColumnType<boolean, boolean | undefined, boolean | undefined>;
 }
 
 export interface EnvStore extends BaseTable {
@@ -304,6 +306,7 @@ export interface OrgSecret extends BaseTable {
 	value: ColumnType<string>;
 	description?: ColumnType<string | null>;
 	metadata: ColumnType<Record<string, unknown>>;
+	revision: ColumnType<number, number | undefined, number | undefined>;
 }
 
 export interface IntegrationBinding extends BaseTable {
@@ -403,6 +406,25 @@ export interface RotationPolicy extends BaseTable {
 	enabled: ColumnType<boolean>;
 	last_rotated_at?: ColumnType<Date | null>;
 	next_rotation_at?: ColumnType<Date | null>;
+	connection_config_encrypted?: ColumnType<string | null>;
+}
+
+export interface SecretRotationVersion extends BaseTable {
+	org_id: ColumnType<string>;
+	rotation_policy_id: ColumnType<string>;
+	version: ColumnType<number>;
+	actor: ColumnType<string>;
+	status: ColumnType<"active" | "revoked" | "expired">;
+	revoked_at?: ColumnType<Date | null>;
+}
+
+export interface VaultAccessPolicy extends BaseTable {
+	org_id: ColumnType<string>;
+	subject: ColumnType<string>;
+	action: ColumnType<"issue" | "use" | "revoke" | "rotate" | "inject">;
+	resource: ColumnType<string>;
+	effect: ColumnType<"allow" | "deny">;
+	created_by?: ColumnType<string | null>;
 }
 
 export interface RotationState extends BaseTable {
@@ -413,6 +435,7 @@ export interface RotationState extends BaseTable {
 	old_credential_expires_at: ColumnType<Date>;
 	old_credential_revoked: ColumnType<boolean>;
 	revoked_at?: ColumnType<Date | null>;
+	old_version_id?: ColumnType<string | null>;
 }
 
 export interface DynamicSecretEngine extends BaseTable {
@@ -423,6 +446,12 @@ export interface DynamicSecretEngine extends BaseTable {
 	enabled: ColumnType<boolean>;
 }
 
+export interface OrgEgressAllowlist extends BaseTable {
+	org_id: ColumnType<string>;
+	host: ColumnType<string>;
+	created_by?: ColumnType<string | null>;
+}
+
 export interface DynamicSecretLease extends BaseTable {
 	engine_id: ColumnType<string>;
 	app_id: ColumnType<string>;
@@ -431,6 +460,7 @@ export interface DynamicSecretLease extends BaseTable {
 	credential_data: ColumnType<Record<string, unknown>>;
 	expires_at: ColumnType<Date>;
 	revoked_at?: ColumnType<Date | null>;
+	created_by?: ColumnType<string | null>;
 }
 
 export interface LogForwardingConfig extends BaseTable {
@@ -464,8 +494,21 @@ export interface OrgKmsConfig {
 	kek_version: ColumnType<number>;
 	last_verified_at?: ColumnType<Date | null>;
 	last_error?: ColumnType<string | null>;
+	revision: ColumnType<number, number | undefined, number | undefined>;
 	created_at: ColumnType<Date>;
 	updated_at: ColumnType<Date>;
+}
+
+export interface KmsEditRevision {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	resource_type: ColumnType<string>;
+	resource_id: ColumnType<string>;
+	revision: ColumnType<number>;
+	actor_id: ColumnType<string | null>;
+	field_changes: ColumnType<JsonValue>;
+	sealed_envelope: ColumnType<Buffer | null>;
+	created_at: ColumnType<Date, Date | undefined, never>;
 }
 
 export interface OrgKmsRewrapJob {
@@ -526,6 +569,81 @@ export interface TokenVaultAttachment extends BaseTable {
 	created_by: ColumnType<string>;
 }
 
+export type TokenVaultIntegrationKind = "api_key" | "header" | "oauth";
+export type TokenVaultAuthStatus = "pending_auth" | "active";
+
+export interface TokenVaultAccess extends BaseTable {
+	org_id: ColumnType<string>;
+	name: ColumnType<string>;
+	step_up_required: ColumnType<boolean>;
+	created_by: ColumnType<string>;
+	/** Application this tree is allowed to serve to machine identities. Null fails closed. */
+	app_id: ColumnType<string | null>;
+	/** Environment of app_id, or null for every environment of that application. */
+	env_type_id: ColumnType<string | null>;
+}
+
+export interface TokenVaultIntegration {
+	id: ColumnType<string>;
+	access_id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	name: ColumnType<string>;
+	kind: ColumnType<TokenVaultIntegrationKind>;
+	host: ColumnType<string>;
+	header_name: ColumnType<string | null>;
+	header_prefix: ColumnType<string | null>;
+	query_param: ColumnType<string | null>;
+	env_name: ColumnType<string | null>;
+	path_prefix: ColumnType<string | null>;
+	oauth_authorize_url: ColumnType<string | null>;
+	oauth_token_url: ColumnType<string | null>;
+	oauth_scopes: ColumnType<string>;
+	oauth_client_id: ColumnType<string | null>;
+	vault_key: ColumnType<string | null>;
+	credential_hint: ColumnType<string | null>;
+	status: ColumnType<TokenVaultAuthStatus>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export interface TokenVaultUserCredential {
+	id: ColumnType<string>;
+	integration_id: ColumnType<string>;
+	user_id: ColumnType<string>;
+	vault_key: ColumnType<string>;
+	status: ColumnType<TokenVaultAuthStatus>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export type ProductTourStatus = "none" | "started" | "completed" | "skipped" | "dismissed";
+
+/** Per-user product tour progress. Terminal states are never downgraded, so the tour is not re-shown by accident. */
+export interface ProductTourState {
+	user_id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	status: ColumnType<ProductTourStatus, ProductTourStatus | undefined, ProductTourStatus>;
+	started_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	completed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	skipped_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	dismissed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	created_at: ColumnType<Date, Date | undefined, Date>;
+	updated_at: ColumnType<Date, Date | undefined, Date>;
+}
+
+/** Server-side OAuth transaction for an access tree: single use, bound to user and tree, expiring. */
+export interface AccessTreeOAuthState {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	access_id: ColumnType<string>;
+	integration_id: ColumnType<string>;
+	user_id: ColumnType<string>;
+	code_verifier: ColumnType<string>;
+	created_at: ColumnType<Date, Date | undefined, Date>;
+	expires_at: ColumnType<Date>;
+	consumed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+
 export interface TokenVaultReference extends BaseTable {
 	org_id: ColumnType<string>;
 	kind: ColumnType<"standing" | "session" | "llm_request">;
@@ -553,6 +671,13 @@ export interface McpAgentClient extends BaseTable {
 	approval_status: ColumnType<"pending" | "approved" | "revoked">;
 	approved_at: ColumnType<Date | null>;
 	revoked_at: ColumnType<Date | null>;
+	/** Atrium OAuth client id (`client_id` or `azp`). Null for DCR agent clients. */
+	atrium_client_id: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	/**
+	 * Last display name written by Atrium name resolution.
+	 * When `client_name` differs, an operator renamed the row and resolution must not overwrite it.
+	 */
+	synced_client_name: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 }
 
 export interface McpAgentToken {
@@ -581,6 +706,11 @@ export interface McpChangeRequest extends BaseTable {
 	operation: ColumnType<"CREATE" | "UPDATE">;
 	status: ColumnType<"pending" | "approved">;
 	applied_at: ColumnType<Date | null>;
+	metadata: ColumnType<
+		Record<string, unknown>,
+		Record<string, unknown> | undefined,
+		Record<string, unknown> | undefined
+	>;
 }
 
 export interface AtriumAuditEvent {
@@ -591,6 +721,188 @@ export interface AtriumAuditEvent {
 	target_id: ColumnType<string>;
 	org_id: ColumnType<string | null>;
 	metadata: ColumnType<Record<string, unknown>>;
+	created_at: ColumnType<Date>;
+}
+
+export type AtriumOrgLinkStatus = "pending" | "linked" | "failed" | "delete_pending" | "deleted";
+
+/** EnvSync tenant to Atrium organization. One row each way. */
+export interface AtriumOrgLink {
+	org_id: ColumnType<string>;
+	atrium_org_id: ColumnType<string | null>;
+	status: ColumnType<AtriumOrgLinkStatus>;
+	attempt_count: ColumnType<number>;
+	last_error: ColumnType<string | null>;
+	last_attempt_at: ColumnType<Date | null>;
+	next_attempt_at: ColumnType<Date | null>;
+	pushed_name: ColumnType<string | null>;
+	pushed_slug: ColumnType<string | null>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export type AtriumOrgMemberAction = "add" | "remove";
+export type AtriumOrgMemberStatus = "pending" | "linked" | "failed" | "unsupported";
+
+/** Desired Atrium membership for one directory user in one tenant. */
+export interface AtriumOrgMemberLink {
+	org_id: ColumnType<string>;
+	auth_service_id: ColumnType<string>;
+	action: ColumnType<AtriumOrgMemberAction>;
+	status: ColumnType<AtriumOrgMemberStatus>;
+	role: ColumnType<"member" | "admin">;
+	attempt_count: ColumnType<number>;
+	last_error: ColumnType<string | null>;
+	last_attempt_at: ColumnType<Date | null>;
+	next_attempt_at: ColumnType<Date | null>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export type MachineIdentityKind = "agent" | "ci";
+export type MachineIdentityStatus = "active" | "revoked";
+export type MachineIdentityPolicyAction = "read" | "inject";
+export type MachineIdentityAuditAction =
+	| "machine_identity_created"
+	| "machine_identity_token_rotated"
+	| "machine_identity_revoked"
+	| "machine_identity_policy_changed"
+	| "machine_identity_read"
+	| "machine_identity_inject";
+export type MachineIdentityAuditDecision = "allow" | "deny";
+
+export interface MachineIdentity {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	name: ColumnType<string>;
+	kind: ColumnType<MachineIdentityKind>;
+	client_id: ColumnType<string>;
+	device_key: ColumnType<string>;
+	device_key_hash: ColumnType<string>;
+	device_key_hint: ColumnType<string>;
+	token_hash: ColumnType<string>;
+	token_expires_at: ColumnType<Date>;
+	token_lifetime_seconds: ColumnType<number>;
+	status: ColumnType<MachineIdentityStatus>;
+	revoked_at: ColumnType<Date | null>;
+	revoked_by: ColumnType<string | null>;
+	created_by: ColumnType<string>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export interface MachineIdentityPolicy {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	identity_id: ColumnType<string>;
+	project_id: ColumnType<string>;
+	env_id: ColumnType<string>;
+	path_prefix: ColumnType<string>;
+	action: ColumnType<MachineIdentityPolicyAction>;
+	created_by: ColumnType<string>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export interface MachineIdentityAudit {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	identity_id: ColumnType<string | null>;
+	client_id: ColumnType<string>;
+	project_id: ColumnType<string>;
+	env_id: ColumnType<string>;
+	path: ColumnType<string>;
+	action: ColumnType<MachineIdentityAuditAction>;
+	decision: ColumnType<MachineIdentityAuditDecision>;
+	reason: ColumnType<string>;
+	created_at: ColumnType<Date>;
+	/** Per-org hash chain; null on rows written before the chain existed. */
+	previous_hash?: ColumnType<string | null>;
+	entry_hash?: ColumnType<string | null>;
+}
+
+export interface AiGateway extends BaseTable {
+	org_id: ColumnType<string>;
+	app_id: ColumnType<string | null>;
+	name: ColumnType<string>;
+	provider: ColumnType<string>;
+	base_url: ColumnType<string | null>;
+	auth_group: ColumnType<string | null>;
+	step_up_required: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	allowed_models: ColumnType<string[], string[] | undefined, string[] | undefined>;
+	/** Sealed in miniKMS. Postgres holds ciphertext only, never the provider key. */
+	key_ciphertext: ColumnType<string>;
+	key_version_id: ColumnType<string>;
+	/** Non-secret display hint (last characters). Never the full key or the hash. */
+	key_hint: ColumnType<string | null>;
+	/** Hard spend ceiling per UTC day (sum of estimated_cost). A null cap denies every call. */
+	daily_spend_cap: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	created_by: ColumnType<string>;
+}
+
+export interface AiGatewayPrice extends BaseTable {
+	gateway_id: ColumnType<string>;
+	model: ColumnType<string>;
+	input_per_million: ColumnType<string>;
+	output_per_million: ColumnType<string>;
+}
+
+export type AiGatewayIdentityType = "user" | "agent" | "machine";
+export type AiGatewayUsageStatus = "ok" | "denied" | "error";
+
+/** Metadata only. There is deliberately no prompt or response content column. */
+export interface AiGatewayUsage extends BaseTable {
+	org_id: ColumnType<string>;
+	gateway_id: ColumnType<string | null>;
+	app_id: ColumnType<string | null>;
+	env_type_id: ColumnType<string | null>;
+	identity_type: ColumnType<AiGatewayIdentityType>;
+	identity_id: ColumnType<string>;
+	identity_label: ColumnType<string | null>;
+	provider: ColumnType<string>;
+	model: ColumnType<string>;
+	input_tokens: ColumnType<number, number | undefined, number | undefined>;
+	output_tokens: ColumnType<number, number | undefined, number | undefined>;
+	latency_ms: ColumnType<number, number | undefined, number | undefined>;
+	status: ColumnType<AiGatewayUsageStatus>;
+	decision_reason: ColumnType<string | null>;
+	estimated_cost: ColumnType<string, string | undefined, string | undefined>;
+}
+
+export interface AiGatewayHostAllowlist extends BaseTable {
+	org_id: ColumnType<string>;
+	host: ColumnType<string>;
+	created_by: ColumnType<string>;
+}
+
+/** Member agent thread. Stores the gateway id, never the provider key. */
+export interface ByokConversation extends BaseTable {
+	org_id: ColumnType<string>;
+	member_id: ColumnType<string>;
+	/** Null after the gateway is removed so the transcript is kept. */
+	gateway_id: ColumnType<string | null>;
+	project_id: ColumnType<string | null>;
+	title: ColumnType<string>;
+}
+
+export type ByokMessageRole = "user" | "assistant";
+export type ByokMessageStatus = "complete" | "incomplete";
+
+/** One turn in a member agent thread. tool_call is one card, a JSON array of cards, or null. */
+export interface ByokMessage {
+	id: ColumnType<string>;
+	conversation_id: ColumnType<string>;
+	role: ColumnType<ByokMessageRole>;
+	body: ColumnType<string>;
+	tool_call: ColumnType<JsonValue | null>;
+	status: ColumnType<ByokMessageStatus>;
+	created_at: ColumnType<Date>;
+}
+
+/** Single-row claim table: exactly one first-visit setup can be in flight per install. */
+export interface FirstVisitClaim {
+	id: ColumnType<string>;
+	owner: ColumnType<string>;
 	created_at: ColumnType<Date>;
 }
 
@@ -630,11 +942,15 @@ export interface BaseDatabase {
 	saml_providers: SamlProvider;
 	dynamic_secret_engines: DynamicSecretEngine;
 	dynamic_secret_leases: DynamicSecretLease;
+	org_egress_allowlist: OrgEgressAllowlist;
 	rotation_policies: RotationPolicy;
 	rotation_state: RotationState;
+	secret_rotation_versions: SecretRotationVersion;
+	vault_access_policies: VaultAccessPolicy;
 	log_forwarding_configs: LogForwardingConfig;
 	org_feature_grant: OrgFeatureGrant;
 	org_kms_config: OrgKmsConfig;
+	kms_edit_revision: KmsEditRevision;
 	org_kms_rewrap_job: OrgKmsRewrapJob;
 	org_acme_eab: OrgAcmeEab;
 	acme_accounts: AcmeAccount;
@@ -643,11 +959,28 @@ export interface BaseDatabase {
 	minikms_org_sessions: MinikmsOrgSession;
 	token_vault_attachment: TokenVaultAttachment;
 	token_vault_reference: TokenVaultReference;
+	token_vault_access: TokenVaultAccess;
+	token_vault_integration: TokenVaultIntegration;
+	token_vault_user_credential: TokenVaultUserCredential;
+	access_tree_oauth_state: AccessTreeOAuthState;
+	product_tour_state: ProductTourState;
+	machine_identity: MachineIdentity;
+	machine_identity_policy: MachineIdentityPolicy;
+	machine_identity_audit: MachineIdentityAudit;
+	ai_gateway: AiGateway;
+	ai_gateway_price: AiGatewayPrice;
+	ai_gateway_usage: AiGatewayUsage;
+	ai_gateway_host_allowlist: AiGatewayHostAllowlist;
+	byok_conversation: ByokConversation;
+	byok_message: ByokMessage;
 	mcp_agent_client: McpAgentClient;
 	mcp_agent_token: McpAgentToken;
 	mcp_secret: McpSecret;
 	mcp_change_request: McpChangeRequest;
 	atrium_audit_event: AtriumAuditEvent;
+	atrium_org_link: AtriumOrgLink;
+	atrium_org_member_link: AtriumOrgMemberLink;
+	first_visit_claim: FirstVisitClaim;
 }
 
 /**

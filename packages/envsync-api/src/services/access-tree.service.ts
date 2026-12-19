@@ -1,0 +1,789 @@
+import { randomBytes, randomUUID } from "node:crypto";
+
+import { assertSafeProviderUrl, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
+import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import { DB } from "@/libs/db";
+import { KMSClient } from "@/libs/kms/client";
+import { getVaultSessionToken } from "@/libs/kms/session-manager";
+import { canonicalizePath, integrationCoversPath } from "@/services/machine-identity.service";
+import { TOKEN_VAULT_SCOPE_ID } from "@/services/token-vault.contract";
+import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
+import type { AccessTreeOAuthState, TokenVaultIntegration, TokenVaultIntegrationKind } from "@/types/db";
+import type { Selectable } from "kysely";
+import { config } from "@/utils/env";
+
+const ENTRY_TYPE = "integration";
+const STEP_UP_URL_SCOPE = "step_up";
+const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+type IntegrationRow = Selectable<TokenVaultIntegration>;
+type OAuthStateRow = Selectable<AccessTreeOAuthState>;
+
+/** Step-up with the pending OAuth transaction so the caller can resume it after re-login. */
+export class StepUpRequiredError extends ForbiddenError {
+	readonly state: string;
+	readonly integrationId: string;
+
+	constructor(state: string, integrationId: string) {
+		super("Step-up authentication is required.", "STEP_UP_REQUIRED");
+		this.state = state;
+		this.integrationId = integrationId;
+	}
+}
+
+type StoredSecret = {
+	secret?: string;
+	access_token?: string;
+	refresh_token?: string;
+};
+
+export type OAuthFetch = (url: string, init: ProviderFetchInit) => Promise<Response>;
+
+let oauthFetch: OAuthFetch = (url, init) => fetch(url, init);
+
+export function setAccessOAuthFetchForTests(next: OAuthFetch | null) {
+	oauthFetch = next ?? ((url, init) => fetch(url, init));
+}
+
+function clean(value: unknown, max = 200) {
+	if (typeof value !== "string") return null;
+	const text = value.trim();
+	if (!text || text.length > max || /[\u0000-\u001f]/.test(text)) return null;
+	return text;
+}
+
+function hostOf(value: string) {
+	return value.trim().toLowerCase().replace(/:\d+$/, "");
+}
+
+function hint(secret: string) {
+	return secret.length >= 4 ? secret.slice(-4) : null;
+}
+
+function machineIntegrationRank(prefix: string | null): number {
+	if (!prefix) return 0;
+	const canonical = canonicalizePath(prefix);
+	return canonical ? canonical.length : 0;
+}
+
+function isUniqueViolation(error: unknown) {
+	return Boolean(error && typeof error === "object" && "code" in error && (error as { code?: unknown }).code === "23505");
+}
+
+function vaultKeyFor(integrationId: string, userId?: string) {
+	return userId ? `access:${integrationId}:${userId}` : `access:${integrationId}`;
+}
+
+export function stepUpAuthorizeUrl() {
+	const issuer = (config.ATRIUM_PUBLIC_URL || config.ATRIUM_ISSUER || "").replace(/\/$/, "");
+	return `${issuer}/oauth/authorize?prompt=login&max_age=0&scope=${STEP_UP_URL_SCOPE}`;
+}
+
+function assertElevated(caller: TokenVaultCaller, required: boolean) {
+	if (!required) return;
+	if (isElevated(caller)) return;
+	throw new ForbiddenError("Step-up authentication is required.", "STEP_UP_REQUIRED");
+}
+
+function isElevated(caller: TokenVaultCaller) {
+	return Boolean(caller.elevatedUntil && caller.elevatedUntil.getTime() > Date.now());
+}
+
+/**
+ * Inject and env read hand out integration secrets, so they need a
+ * manager-level role. `configure_token_vault` is the manager-level grant
+ * (org admins and the Manager role); viewers and developers do not have it.
+ */
+async function assertManagerRole(caller: TokenVaultCaller) {
+	const allowed = await TokenVaultService.userHasPermission(
+		caller.userId,
+		caller.orgId,
+		"configure_token_vault",
+	);
+	if (!allowed) {
+		throw new ForbiddenError(
+			"Reading integration secrets requires a manager-level role.",
+			"ACCESS_MANAGER_ROLE_REQUIRED",
+		);
+	}
+}
+
+/**
+ * PKCE code_challenge = BASE64URL(SHA256(code_verifier)) exactly as RFC 7636
+ * requires: a slow KDF here would break the exchange. The digest is the same
+ * WebCrypto SHA-256 the DPoP `ath` claim uses.
+ */
+async function pkceChallenge(verifier: string) {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(verifier));
+	return Buffer.from(digest).toString("base64url");
+}
+
+/**
+ * Every access-tree route runs the principal check and, for device-bound
+ * sessions, the device approval check. A device key without its client id is
+ * not a verifiable binding and is refused; a CLI session must show an approved,
+ * unrevoked device row (client id and device key thumbprint both present).
+ */
+async function assertAccessPrincipal(caller: TokenVaultCaller) {
+	await assertDeviceApproved(caller);
+	await TokenVaultService.assertPrincipal(caller);
+}
+
+async function assertDeviceApproved(caller: TokenVaultCaller) {
+	const cliClient = config.ATRIUM_CLI_CLIENT_ID;
+	const deviceBound = Boolean(caller.deviceJkt) || caller.clientId === cliClient;
+	if (!deviceBound) return;
+	if (!caller.clientId || !caller.directoryUserId || !caller.deviceJkt) {
+		throw new ForbiddenError("This call requires an approved device.", "ACCESS_DEVICE_REQUIRED");
+	}
+	if (caller.clientId !== cliClient) return;
+	const db = await DB.getInstance();
+	const row = await db
+		.selectFrom("session_devices")
+		.select(["approval_status"])
+		.where("directory_user_id", "=", caller.directoryUserId)
+		.where("jkt", "=", caller.deviceJkt)
+		.where("client_id", "=", cliClient)
+		.where("revoked_at", "is", null)
+		.executeTakeFirst();
+	// Only a live `active` row is an approved device. The old `approved` value
+	// is dead: migration 037 allows `active` and `pending`, nothing else.
+	if (!row || row.approval_status !== "active") {
+		throw new ForbiddenError("This call requires an approved device.", "ACCESS_DEVICE_REQUIRED");
+	}
+}
+
+async function writeSecret(caller: TokenVaultCaller, key: string, payload: StoredSecret) {
+	const kms = await KMSClient.getInstance();
+	const session = await getVaultSessionToken(caller.userId, caller.orgId, "vault:write");
+	await kms.vaultWrite(
+		{
+			orgId: caller.orgId,
+			scopeId: TOKEN_VAULT_SCOPE_ID,
+			entryType: ENTRY_TYPE,
+			key,
+			envTypeId: "access",
+			value: Buffer.from(JSON.stringify(payload), "utf8"),
+			createdBy: caller.userId,
+		},
+		session,
+	);
+}
+
+async function readStoredSecret(caller: TokenVaultCaller, key: string): Promise<StoredSecret> {
+	const kms = await KMSClient.getInstance();
+	const session = await getVaultSessionToken(caller.userId, caller.orgId, "vault:read");
+	const result = await kms.vaultRead(
+		{
+			orgId: caller.orgId,
+			scopeId: TOKEN_VAULT_SCOPE_ID,
+			entryType: ENTRY_TYPE,
+			key,
+			envTypeId: "access",
+			clientSideDecrypt: false,
+		},
+		session,
+	);
+	return JSON.parse(result.encryptedValue.toString("utf8")) as StoredSecret;
+}
+
+async function readSecret(caller: TokenVaultCaller, key: string): Promise<StoredSecret | null> {
+	try {
+		return await readStoredSecret(caller, key);
+	} catch {
+		return null;
+	}
+}
+
+/** The OAuth client secret. A vault error or an empty value fails closed. */
+async function requireClientSecret(caller: TokenVaultCaller, key: string | null): Promise<string> {
+	if (!key) throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+	let stored: StoredSecret;
+	try {
+		stored = await readStoredSecret(caller, key);
+	} catch {
+		throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+	}
+	const secret = stored.secret ?? "";
+	if (!secret) throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+	return secret;
+}
+
+/** A consume update that matched nothing. Map the row back to the same 403 the pre-check uses. */
+async function oauthStateConsumeError(
+	stateId: string,
+	userId: string,
+	accessId: string,
+	integrationId: string,
+): Promise<ForbiddenError> {
+	const db = await DB.getInstance();
+	const again = await db
+		.selectFrom("access_tree_oauth_state")
+		.selectAll()
+		.where("id", "=", stateId)
+		.executeTakeFirst();
+	if (!again) return new ForbiddenError("The OAuth state is not valid.", "ACCESS_OAUTH_STATE_INVALID");
+	if (again.user_id !== userId || again.access_id !== accessId || again.integration_id !== integrationId) {
+		return new ForbiddenError("The OAuth state is not valid for this request.", "ACCESS_OAUTH_STATE_FORBIDDEN");
+	}
+	if (again.expires_at.getTime() <= Date.now()) {
+		return new ForbiddenError("The OAuth state has expired.", "ACCESS_OAUTH_STATE_EXPIRED");
+	}
+	return new ForbiddenError("The OAuth state was already used.", "ACCESS_OAUTH_STATE_CONSUMED");
+}
+
+/**
+ * The response shape for an integration. `credential_hint` is manager-only:
+ * list and get drop the field entirely for anyone without
+ * `configure_token_vault`, so a hint never leaks to a viewer or developer.
+ */
+function publicIntegration(row: IntegrationRow, userStatus?: string, includeHint = true) {
+	return {
+		id: row.id,
+		name: row.name,
+		kind: row.kind,
+		host: row.host,
+		header_name: row.header_name,
+		header_prefix: row.header_prefix,
+		query_param: row.query_param,
+		env_name: row.env_name,
+		path_prefix: row.path_prefix,
+		status: userStatus ?? row.status,
+		...(includeHint ? { credential_hint: row.credential_hint } : {}),
+	};
+}
+
+export class AccessTreeService {
+	public static async create(caller: TokenVaultCaller, body: Record<string, unknown>) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
+			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
+		}
+		const name = clean(body.name, 80);
+		if (!name) throw new ValidationError("A tree name is required.", "ACCESS_TREE_INVALID");
+		const db = await DB.getInstance();
+		const appId = clean(body.app_id, 80);
+		const envTypeId = clean(body.env_type_id, 80);
+		if (envTypeId && !appId) {
+			throw new ValidationError(
+				"An application is required when an environment is set.",
+				"ACCESS_TREE_SCOPE_INVALID",
+			);
+		}
+		if (appId) {
+			const app = await db
+				.selectFrom("app")
+				.select("id")
+				.where("id", "=", appId)
+				.where("org_id", "=", caller.orgId)
+				.executeTakeFirst();
+			if (!app) {
+				throw new ValidationError(
+					"The application is not in this organization.",
+					"ACCESS_TREE_SCOPE_INVALID",
+				);
+			}
+		}
+		if (envTypeId && appId) {
+			const env = await db
+				.selectFrom("env_type")
+				.select(["id", "app_id"])
+				.where("id", "=", envTypeId)
+				.where("org_id", "=", caller.orgId)
+				.executeTakeFirst();
+			if (!env || env.app_id !== appId) {
+				throw new ValidationError(
+					"The environment is not in this application.",
+					"ACCESS_TREE_SCOPE_INVALID",
+				);
+			}
+		}
+		const id = randomUUID();
+		const now = new Date();
+		try {
+			await db.insertInto("token_vault_access").values({
+				id,
+				org_id: caller.orgId,
+				name,
+				step_up_required: body.step_up_required === true,
+				app_id: appId,
+				env_type_id: envTypeId,
+				created_by: caller.userId,
+				created_at: now,
+				updated_at: now,
+			}).execute();
+		} catch (error) {
+			if (isUniqueViolation(error)) {
+				throw new ValidationError("An access tree with that name already exists.", "ACCESS_TREE_EXISTS");
+			}
+			throw error;
+		}
+		return { id, name, step_up_required: body.step_up_required === true, integrations: [] };
+	}
+
+	public static async list(caller: TokenVaultCaller, q?: string) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		const db = await DB.getInstance();
+		const needle = q?.trim().toLowerCase() ?? "";
+		const trees = await db
+			.selectFrom("token_vault_access")
+			.selectAll()
+			.where("org_id", "=", caller.orgId)
+			.orderBy("name")
+			.execute();
+		const integrations = await this.visibleIntegrations(caller);
+		return trees
+			.map(tree => ({
+				id: tree.id,
+				name: tree.name,
+				step_up_required: tree.step_up_required,
+				integrations: integrations.filter(row => row.access_id === tree.id).map(row => row.view),
+			}))
+			.filter(tree => {
+				if (!needle) return true;
+				if (tree.name.toLowerCase().includes(needle)) return true;
+				return tree.integrations.some(item =>
+					item.name.toLowerCase().includes(needle) || item.host.toLowerCase().includes(needle),
+				);
+			});
+	}
+
+	public static async get(caller: TokenVaultCaller, treeName: string) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		const tree = await this.requireTree(caller.orgId, treeName);
+		const integrations = await this.visibleIntegrations(caller, tree.id);
+		return {
+			id: tree.id,
+			name: tree.name,
+			step_up_required: tree.step_up_required,
+			integrations: integrations.map(row => row.view),
+		};
+	}
+
+	public static async addIntegration(caller: TokenVaultCaller, treeName: string, body: Record<string, unknown>) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
+			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
+		}
+		const tree = await this.requireTree(caller.orgId, treeName);
+		const name = clean(body.name, 80);
+		const host = clean(body.host, 253);
+		const kind = body.kind === "api_key" || body.kind === "header" || body.kind === "oauth" ? body.kind : null;
+		if (!name || !host || !kind) {
+			throw new ValidationError("Name, host, and kind are required.", "ACCESS_INTEGRATION_INVALID");
+		}
+		const secret = typeof body.secret === "string" ? body.secret : "";
+		if (kind !== "oauth" && secret.length < 1) {
+			throw new ValidationError("A secret is required.", "ACCESS_INTEGRATION_INVALID");
+		}
+		// The OAuth client secret is sealed in miniKMS like any other credential.
+		const clientSecret = typeof body.oauth_client_secret === "string" ? body.oauth_client_secret : "";
+		if (kind === "oauth" && clientSecret.length < 1) {
+			throw new ValidationError("An OAuth client secret is required.", "ACCESS_INTEGRATION_INVALID");
+		}
+		const authorizeUrl = clean(body.oauth_authorize_url, 500);
+		const tokenUrl = clean(body.oauth_token_url, 500);
+		if (kind === "oauth" && (!authorizeUrl || !tokenUrl)) {
+			throw new ValidationError("OAuth authorize and token URLs are required.", "ACCESS_INTEGRATION_INVALID");
+		}
+		if (authorizeUrl) await assertSafeProviderUrl(authorizeUrl, "oauth_authorize_url");
+		if (tokenUrl) await assertSafeProviderUrl(tokenUrl, "oauth_token_url");
+		const id = randomUUID();
+		const key = vaultKeyFor(id);
+		await writeSecret(caller, key, kind === "oauth" ? { secret: clientSecret } : { secret });
+		const now = new Date();
+		const db = await DB.getInstance();
+		await db.insertInto("token_vault_integration").values({
+			id,
+			access_id: tree.id,
+			org_id: caller.orgId,
+			name,
+			kind: kind as TokenVaultIntegrationKind,
+			host: hostOf(host),
+			header_name: clean(body.header_name, 80),
+			header_prefix: typeof body.header_prefix === "string" ? body.header_prefix.slice(0, 40) : null,
+			query_param: clean(body.query_param, 80),
+			env_name: clean(body.env_name, 80),
+			path_prefix: clean(body.path_prefix, 200),
+			oauth_authorize_url: authorizeUrl,
+			oauth_token_url: tokenUrl,
+			oauth_scopes: typeof body.oauth_scopes === "string" ? body.oauth_scopes.slice(0, 500) : "",
+			oauth_client_id: clean(body.oauth_client_id, 200),
+			vault_key: key,
+			credential_hint: kind === "oauth" ? null : hint(secret),
+			status: kind === "oauth" ? "pending_auth" : "active",
+			created_at: now,
+			updated_at: now,
+		}).execute();
+		const row = await db.selectFrom("token_vault_integration").selectAll().where("id", "=", id).executeTakeFirstOrThrow();
+		return publicIntegration(row);
+	}
+
+	public static async inject(
+		caller: TokenVaultCaller,
+		treeName: string,
+		input: { host: string; path?: string; query?: Record<string, string> },
+	) {
+		const machine = Boolean(caller.machineIdentityId);
+		if (!machine) {
+			await assertAccessPrincipal(caller);
+			await assertManagerRole(caller);
+		}
+		await TokenVaultService.assertEnabled(caller.orgId);
+		const tree = await this.requireTree(caller.orgId, treeName);
+		if (!machine) assertElevated(caller, tree.step_up_required);
+		const host = hostOf(input.host);
+		const path = input.path ?? "/";
+		const db = await DB.getInstance();
+		const rows = await db
+			.selectFrom("token_vault_integration")
+			.selectAll()
+			.where("access_id", "=", tree.id)
+			.execute();
+		const onHost = rows.filter(row => row.host === host);
+		if (onHost.length === 0) return { matched: false, mitm: false, headers: {}, query: {} };
+		// The same longest segment-boundary match for both kinds of caller: a
+		// `/s` prefix never selects `/service`. Machines treat a null prefix as
+		// `/` only (integrationCoversPath); a human's null prefix stays a
+		// catch-all so a bare integration still matches every path on its host.
+		const covers = (row: IntegrationRow) =>
+			integrationCoversPath(row.path_prefix, path) || (!machine && !row.path_prefix);
+		const match = onHost
+			.filter(covers)
+			.sort((a, b) => machineIntegrationRank(b.path_prefix) - machineIntegrationRank(a.path_prefix))[0];
+		if (!match) return { matched: false, mitm: true, headers: {}, query: {} };
+		if (match.kind === "oauth") {
+			// Machine identities never receive a human's OAuth user grant.
+			if (machine) return { matched: true, mitm: true, headers: {}, query: {} };
+			const grant = await db
+				.selectFrom("token_vault_user_credential")
+				.selectAll()
+				.where("integration_id", "=", match.id)
+				.where("user_id", "=", caller.userId)
+				.executeTakeFirst();
+			if (!grant || grant.status !== "active") {
+				return {
+					matched: true,
+					mitm: true,
+					pending_auth: true,
+					integration_id: match.id,
+					authorize_url: match.oauth_authorize_url,
+					headers: {},
+					query: {},
+				};
+			}
+			const stored = await readSecret(caller, grant.vault_key);
+			return this.materialResponse(match, stored?.access_token ?? "", input.query ?? {});
+		}
+		const stored = match.vault_key ? await readSecret(caller, match.vault_key) : null;
+		return this.materialResponse(match, stored?.secret ?? "", input.query ?? {});
+	}
+
+	public static async env(caller: TokenVaultCaller, treeName: string, machinePath?: string) {
+		const machine = Boolean(caller.machineIdentityId);
+		if (!machine) {
+			await assertAccessPrincipal(caller);
+			await assertManagerRole(caller);
+		}
+		await TokenVaultService.assertEnabled(caller.orgId);
+		const tree = await this.requireTree(caller.orgId, treeName);
+		if (!machine) assertElevated(caller, tree.step_up_required);
+		const db = await DB.getInstance();
+		const rows = await db
+			.selectFrom("token_vault_integration")
+			.selectAll()
+			.where("access_id", "=", tree.id)
+			.execute();
+		const values: Record<string, string> = {};
+		const selected = machine
+			? rows.filter(row => typeof machinePath === "string" && integrationCoversPath(row.path_prefix, machinePath))
+			: rows;
+		for (const row of selected) {
+			if (!row.env_name) continue;
+			let secret = "";
+			if (row.kind === "oauth") {
+				// Machine identities never receive a human's OAuth user grant.
+				if (machine) continue;
+				const grant = await db
+					.selectFrom("token_vault_user_credential")
+					.selectAll()
+					.where("integration_id", "=", row.id)
+					.where("user_id", "=", caller.userId)
+					.where("status", "=", "active")
+					.executeTakeFirst();
+				if (!grant) continue;
+				secret = (await readSecret(caller, grant.vault_key))?.access_token ?? "";
+			} else if (row.vault_key) {
+				secret = (await readSecret(caller, row.vault_key))?.secret ?? "";
+			}
+			if (secret) values[row.env_name] = secret;
+		}
+		return { env: values };
+	}
+
+	/**
+	 * Starts (or resumes) an OAuth transaction. The state is created server-side,
+	 * bound to this user and tree, single use, and expiring. A repeat start for
+	 * the same user and integration reuses the pending transaction so a step-up
+	 * re-login can finish it after the round trip to Atrium.
+	 */
+	public static async oauthStart(caller: TokenVaultCaller, treeName: string, integrationId: string) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		const tree = await this.requireTree(caller.orgId, treeName);
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("token_vault_integration")
+			.selectAll()
+			.where("id", "=", integrationId)
+			.where("access_id", "=", tree.id)
+			.executeTakeFirst();
+		if (!row || row.kind !== "oauth" || !row.oauth_authorize_url || !row.oauth_token_url) {
+			throw new NotFoundError("OAuth integration", integrationId);
+		}
+		await assertSafeProviderUrl(row.oauth_authorize_url, "oauth_authorize_url");
+		await assertSafeProviderUrl(row.oauth_token_url, "oauth_token_url");
+		const pending = (await this.pendingOAuthState(caller, row.id)) ?? (await this.createOAuthState(caller, tree.id, row.id));
+		if (tree.step_up_required && !isElevated(caller)) {
+			throw new StepUpRequiredError(pending.id, row.id);
+		}
+		const url = new URL(row.oauth_authorize_url);
+		if (row.oauth_client_id) url.searchParams.set("client_id", row.oauth_client_id);
+		url.searchParams.set("state", pending.id);
+		if (row.oauth_scopes) url.searchParams.set("scope", row.oauth_scopes);
+		url.searchParams.set("code_challenge", await pkceChallenge(pending.code_verifier));
+		url.searchParams.set("code_challenge_method", "S256");
+		return { integration_id: row.id, status: "pending_auth" as const, authorize_url: url.toString(), state: pending.id };
+	}
+
+	public static async oauthCallback(
+		caller: TokenVaultCaller,
+		treeName: string,
+		integrationId: string,
+		body: { code?: string; redirect_uri?: string; state?: string },
+	) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		const tree = await this.requireTree(caller.orgId, treeName);
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("token_vault_integration")
+			.selectAll()
+			.where("id", "=", integrationId)
+			.where("access_id", "=", tree.id)
+			.executeTakeFirst();
+		if (!row || row.kind !== "oauth" || !row.oauth_token_url) throw new NotFoundError("OAuth integration", integrationId);
+		const stateId = clean(body.state, 200);
+		if (!stateId) throw new ForbiddenError("The OAuth state is missing.", "ACCESS_OAUTH_STATE_INVALID");
+		const pending = await db
+			.selectFrom("access_tree_oauth_state")
+			.selectAll()
+			.where("id", "=", stateId)
+			.executeTakeFirst();
+		if (!pending) throw new ForbiddenError("The OAuth state is not valid.", "ACCESS_OAUTH_STATE_INVALID");
+		if (pending.user_id !== caller.userId || pending.access_id !== tree.id || pending.integration_id !== row.id) {
+			throw new ForbiddenError("The OAuth state is not valid for this request.", "ACCESS_OAUTH_STATE_FORBIDDEN");
+		}
+		if (pending.consumed_at) throw new ForbiddenError("The OAuth state was already used.", "ACCESS_OAUTH_STATE_CONSUMED");
+		if (pending.expires_at.getTime() <= Date.now()) {
+			throw new ForbiddenError("The OAuth state has expired.", "ACCESS_OAUTH_STATE_EXPIRED");
+		}
+		if (tree.step_up_required && !isElevated(caller)) {
+			throw new ForbiddenError("Step-up authentication is required.", "STEP_UP_REQUIRED");
+		}
+		// A missing secret must not burn the state or send a request with an empty secret.
+		const clientSecret = await requireClientSecret(caller, row.vault_key);
+		// Single use: the state is burned before any outbound request goes out.
+		const now = new Date();
+		const consumed = await db
+			.updateTable("access_tree_oauth_state")
+			.set({ consumed_at: now })
+			.where("id", "=", stateId)
+			.where("consumed_at", "is", null)
+			.where("user_id", "=", caller.userId)
+			.where("access_id", "=", tree.id)
+			.where("integration_id", "=", row.id)
+			.where("expires_at", ">", now)
+			.executeTakeFirst();
+		if (!consumed || Number(consumed.numUpdatedRows ?? 0n) === 0) {
+			throw await oauthStateConsumeError(stateId, caller.userId, tree.id, row.id);
+		}
+		const response = await safeProviderFetch(
+			oauthFetch,
+			row.oauth_token_url,
+			{
+				method: "POST",
+				headers: { "content-type": "application/x-www-form-urlencoded" },
+				body: new URLSearchParams({
+					code: body.code ?? "",
+					redirect_uri: body.redirect_uri ?? "",
+					grant_type: "authorization_code",
+					client_id: row.oauth_client_id ?? "",
+					code_verifier: pending.code_verifier,
+					client_secret: clientSecret,
+				}),
+			},
+			"oauth_token_url",
+		);
+		if (!response.ok) {
+			throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+		}
+		const token = await response.json() as { access_token?: string; refresh_token?: string };
+		if (!token.access_token) {
+			throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
+		}
+		const key = vaultKeyFor(row.id, caller.userId);
+		await writeSecret(caller, key, { access_token: token.access_token, refresh_token: token.refresh_token });
+		const recordedAt = new Date();
+		await db
+			.insertInto("token_vault_user_credential")
+			.values({
+				id: randomUUID(),
+				integration_id: row.id,
+				user_id: caller.userId,
+				vault_key: key,
+				status: "active",
+				created_at: recordedAt,
+				updated_at: recordedAt,
+			})
+			.onConflict(conflict => conflict.columns(["integration_id", "user_id"]).doUpdateSet({
+				vault_key: key,
+				status: "active",
+				updated_at: recordedAt,
+			}))
+			.execute();
+		return { integration_id: row.id, status: "active" as const };
+	}
+
+	private static async pendingOAuthState(caller: TokenVaultCaller, integrationId: string) {
+		const db = await DB.getInstance();
+		return db
+			.selectFrom("access_tree_oauth_state")
+			.selectAll()
+			.where("integration_id", "=", integrationId)
+			.where("user_id", "=", caller.userId)
+			.where("consumed_at", "is", null)
+			.where("expires_at", ">", new Date())
+			.orderBy("created_at", "desc")
+			.executeTakeFirst();
+	}
+
+	private static async createOAuthState(caller: TokenVaultCaller, accessId: string, integrationId: string) {
+		const db = await DB.getInstance();
+		const now = new Date();
+		// Prune spent and stale transactions for this caller and integration.
+		await db
+			.deleteFrom("access_tree_oauth_state")
+			.where("integration_id", "=", integrationId)
+			.where("user_id", "=", caller.userId)
+			.where("consumed_at", "is not", null)
+			.execute();
+		await db
+			.deleteFrom("access_tree_oauth_state")
+			.where("integration_id", "=", integrationId)
+			.where("user_id", "=", caller.userId)
+			.where("expires_at", "<=", now)
+			.execute();
+		for (let attempt = 0; attempt < 2; attempt++) {
+			const row: OAuthStateRow = {
+				id: randomUUID(),
+				org_id: caller.orgId,
+				access_id: accessId,
+				integration_id: integrationId,
+				user_id: caller.userId,
+				code_verifier: randomBytes(32).toString("base64url"),
+				created_at: now,
+				expires_at: new Date(now.getTime() + OAUTH_STATE_TTL_MS),
+				consumed_at: null,
+			};
+			try {
+				await db.insertInto("access_tree_oauth_state").values(row).execute();
+				return row;
+			} catch (error) {
+				// Migration 049 makes a pending transaction unique per
+				// (integration_id, user_id). A concurrent start won the race:
+				// reuse its pending row instead of failing the call.
+				if (!isUniqueViolation(error)) throw error;
+				const winner = await this.pendingOAuthState(caller, integrationId);
+				if (winner) return winner;
+			}
+		}
+		throw new ForbiddenError("The OAuth state is not available.", "ACCESS_OAUTH_STATE_INVALID");
+	}
+
+	private static async visibleIntegrations(caller: TokenVaultCaller, accessId?: string) {
+		const db = await DB.getInstance();
+		const includeHint = await TokenVaultService.userHasPermission(
+			caller.userId,
+			caller.orgId,
+			"configure_token_vault",
+		);
+		let query = db.selectFrom("token_vault_integration").selectAll().where("org_id", "=", caller.orgId);
+		if (accessId) query = query.where("access_id", "=", accessId);
+		const rows = await query.execute();
+		if (rows.length === 0) return [];
+		const grants = await db
+			.selectFrom("token_vault_user_credential")
+			.select(["integration_id", "status"])
+			.where("user_id", "=", caller.userId)
+			.where("integration_id", "in", rows.map(row => row.id))
+			.execute();
+		const statusByIntegration = new Map(grants.map(grant => [grant.integration_id, grant.status]));
+		return rows.map(row => ({
+			access_id: row.access_id,
+			view: publicIntegration(
+				row,
+				row.kind === "oauth" ? statusByIntegration.get(row.id) ?? "pending_auth" : undefined,
+				includeHint,
+			),
+		}));
+	}
+
+	private static materialResponse(row: IntegrationRow, secret: string, query: Record<string, string>) {
+		const headers: Record<string, string> = {};
+		const nextQuery = { ...query };
+		const injectedQueryKeys: string[] = [];
+		if (row.header_name && secret) {
+			const prefix = row.header_prefix ?? "";
+			headers[row.header_name] = `${prefix}${secret}`;
+		}
+		if (row.query_param && secret) {
+			nextQuery[row.query_param] = secret;
+			injectedQueryKeys.push(row.query_param);
+		}
+		// The rest of nextQuery is the request's own query echoed back.
+		// injected_query_keys names what this call added, so the broker can
+		// cache those keys and only those keys.
+		return {
+			matched: true,
+			mitm: true,
+			pending_auth: false,
+			integration: row.name,
+			headers,
+			query: nextQuery,
+			injected_query_keys: injectedQueryKeys,
+		};
+	}
+
+	/** Application and environment stamped on the tree. Machine calls use this instead of the request body. */
+	public static async machineScope(orgId: string, name: string): Promise<{ appId: string | null; envTypeId: string | null }> {
+		const tree = await this.requireTree(orgId, name);
+		return { appId: tree.app_id, envTypeId: tree.env_type_id };
+	}
+
+	private static async requireTree(orgId: string, name: string) {
+		const db = await DB.getInstance();
+		const tree = await db
+			.selectFrom("token_vault_access")
+			.selectAll()
+			.where("org_id", "=", orgId)
+			.where("name", "=", name)
+			.executeTakeFirst();
+		if (!tree) throw new NotFoundError("Access tree", name);
+		return tree;
+	}
+}

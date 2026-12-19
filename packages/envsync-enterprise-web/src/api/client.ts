@@ -23,7 +23,22 @@ export function isEnterpriseUiEnabled() {
   );
 }
 
+export class EnterpriseApiError extends Error {
+  readonly status: number;
+  readonly code?: string;
+  readonly body: unknown;
+
+  constructor(message: string, status: number, code: string | undefined, body: unknown) {
+    super(message);
+    this.name = "EnterpriseApiError";
+    this.status = status;
+    this.code = code;
+    this.body = body;
+  }
+}
+
 export function enterpriseErrorMessage(error: unknown) {
+  if (error instanceof EnterpriseApiError) return error.message;
   if (typeof error === "object" && error !== null) {
     const apiError = error as {
       body?: { error?: string };
@@ -34,6 +49,25 @@ export function enterpriseErrorMessage(error: unknown) {
   }
 
   return "Enterprise request failed";
+}
+
+export function toEnterpriseApiError(error: unknown): EnterpriseApiError {
+  if (error instanceof EnterpriseApiError) return error;
+  if (typeof error === "object" && error !== null) {
+    const apiError = error as {
+      body?: { error?: string; code?: string };
+      message?: string;
+      status?: number;
+      statusText?: string;
+    };
+    return new EnterpriseApiError(
+      String(apiError.body?.error || apiError.message || apiError.statusText || "Enterprise request failed"),
+      apiError.status ?? 0,
+      apiError.body?.code,
+      apiError.body,
+    );
+  }
+  return new EnterpriseApiError("Enterprise request failed", 0, undefined, null);
 }
 
 /**

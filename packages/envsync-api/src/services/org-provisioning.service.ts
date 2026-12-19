@@ -162,15 +162,16 @@ export class OrgProvisioningService {
 				{
 					name: "assign-developer-plan",
 					execute: async (ctx) => {
-						// Public Hosted signup only. CLI / UI harness / operator bootstrap
-						// must not inherit Developer or seed (BYOK, CR, EE routes) 403s.
+						// Signup stores the developer floor. Production honors that row.
+						// Local and CI ignore hosted_signup and use the suite ceiling.
 						if (!this.shouldAssignHostedDeveloperPlan(input.source)) return;
 						const { OrgFeatureGrantService } = await import("@/services/org-feature-grant.service");
 						await OrgFeatureGrantService.replaceGrant({
 							orgId: ctx.org_id,
 							plan: "developer",
-							source: "signup",
-							updatedBy: "signup",
+							features: [],
+							source: "hosted_signup",
+							updatedBy: ctx.user_id,
 						});
 					},
 				},

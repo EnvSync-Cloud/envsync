@@ -14,14 +14,34 @@ import {
 	seedE2EOrg,
 	type E2ESeed,
 } from "../helpers/real-auth";
+import { EgressAllowlistService } from "envsync-enterprise/services/egress.service.ts";
+import { VaultPolicyService } from "envsync-enterprise/services/vault-policy.service.ts";
 
 let seed: E2ESeed;
 let appId: string;
 let envTypeId: string;
 
+/**
+ * The egress allowlist rejects loopback hosts before connect, so the flow
+ * dials the published test port through an `lvh.me` alias (public DNS to
+ * 127.0.0.1). A non-loopback `DYNAMIC_SECRET_PG_HOST` is used as configured.
+ */
+const configuredHost = (process.env.DYNAMIC_SECRET_PG_HOST ?? "").trim().toLowerCase();
+const PG_HOST =
+	configuredHost && configuredHost !== "localhost" && configuredHost !== "127.0.0.1"
+		? configuredHost
+		: "dynamic-secret-db.lvh.me";
+
 beforeAll(async () => {
 	await checkServiceHealth();
 	seed = await seedE2EOrg();
+
+	// New hosts need an explicit allowlist row (with step-up in the product).
+	await EgressAllowlistService.addHost(
+		{ orgId: seed.org.id, elevatedUntil: new Date(Date.now() + 60 * 60 * 1000) },
+		PG_HOST,
+		seed.masterUser.id,
+	);
 
 	// Create prerequisite app
 	const appRes = await testRequest("/api/app", {
@@ -57,7 +77,7 @@ describe("Dynamic Secret Engine E2E", () => {
 				engine_type: "postgres",
 				name: "e2e-postgres-engine",
 				config: {
-					host: process.env.DYNAMIC_SECRET_PG_HOST ?? "localhost",
+					host: PG_HOST,
 					port: parseInt(process.env.DYNAMIC_SECRET_PG_PORT ?? "5433"),
 					database: process.env.DYNAMIC_SECRET_PG_DATABASE ?? "dynamic_secrets",
 					superuser: {
@@ -70,6 +90,9 @@ describe("Dynamic Secret Engine E2E", () => {
 					],
 					default_ttl_seconds: 3600,
 					max_ttl_seconds: 86400,
+					// The local test database speaks plaintext; the engine only
+					// skips TLS when `ssl` is explicitly false.
+					ssl: false,
 				},
 				enabled: true,
 			},
@@ -89,6 +112,17 @@ describe("Dynamic Secret Engine E2E", () => {
 		expect(body.name).toBe("e2e-postgres-engine");
 		expect(body.enabled).toBe(true);
 		engineId = body.id;
+
+		// Issuing, using and revoking a dynamic credential is deny-by-default:
+		// this flow's actor needs vault policies on this engine (V1b-AC-3).
+		for (const action of ["issue", "use", "revoke"] as const) {
+			await VaultPolicyService.createPolicy({
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+				action,
+				resource: engineId,
+			});
+		}
 	});
 
 	test("list dynamic secret engines returns created engine", async () => {

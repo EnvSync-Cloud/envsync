@@ -353,6 +353,25 @@ Self-host Swarm runs two miniKMS replicas. They share one Postgres service and o
 
 Postgres is pinned to `postgres:17.12` and Redis to `redis:7.4.12` on every database service and CLI helper. Recorded digests live in `packages/deploy/versions.lock.json`.
 
+### Infra logs to ClickStack
+
+The stack ships every container's logs to ClickStack through `otel-agent`, which runs as a Swarm **global** service (`deploy.mode: global`) so every manager and worker node collects its own containers.
+
+- `otel-agent` mounts `/var/lib/docker/containers` and `/var/run/docker.sock` read-only and tails the Docker `json-file` logs (`filelog/docker` with the Docker JSON parser) alongside the existing OTLP receivers. App traces, metrics, and logs keep flowing through the same collector.
+- Log records are enriched with Swarm metadata before export: `service.name` from the Docker Swarm service label (falling back to the container name, then the container id), `host.name` from the node, and `deployment.environment`.
+- A `transform/redact_secrets` processor scrubs secret-shaped values (`API_KEY`, `TOKEN`, `SECRET`, `PASSWORD`, `Bearer `, private key headers) from log bodies and auth attributes before anything reaches ClickStack.
+- Every service logs with the `json-file` driver and rotation (`max-size: 10m`, `max-file: 3`), so node disks stay bounded if ClickStack is temporarily unreachable.
+- Export is OTLP/HTTP to the in-stack ClickStack (`http://clickstack:<otlp-http-port>`). For an external ClickStack set `CLICKSTACK_OTLP_ENDPOINT` and `CLICKSTACK_INGEST_KEY` in `deploy.env` (see `.env.prod.example`); the ingest key is rendered into `otel-agent.yaml` as the `Authorization` header, so that file is written with restricted permissions. Production Compose (`docker-compose.prod.yaml`) mounts `docker/otel-agent/otel-agent-config.yaml`, which carries the same log pipeline.
+
+Verify after deploy:
+
+```bash
+docker service ls | grep otel-agent        # one task per Swarm node
+docker service logs <stack>_otel-agent    # tailing container logs and exporting
+```
+
+Then query the shipped logs in the ClickStack UI (`CLICKSTACK_URL`) or through the ClickStack MCP — for example by `service.name` (`envsync-api`, `minikms`) or `host.name`. Local development mirrors this: `bun run clickstack:sync` renders `docker/otel-agent/otel-agent-config.local.yaml` from its template with the same pipeline.
+
 ### Maintainer smoke (monorepo)
 
 ```bash

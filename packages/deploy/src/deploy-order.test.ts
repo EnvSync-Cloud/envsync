@@ -36,6 +36,17 @@ describe("cmdDeploy rolling convergence placement", () => {
 		expect(snapshot).toBeGreaterThan(promoted);
 	});
 
+	test("promotion redeploys the stack so MCP follows the new active slot", () => {
+		const candidate = blockAfter(deploy, "try {");
+		const promote = candidate.indexOf("createPromotedApiDeploymentState(config, candidateState)");
+		const write = candidate.indexOf("writeDeployArtifacts(config, currentState)");
+		const redeploy = candidate.indexOf('deployActiveMcpImage(config, currentState.deployment, "promoted")');
+		const promoted = candidate.indexOf("promoted = true");
+		expect(write).toBeGreaterThan(promote);
+		expect(redeploy).toBeGreaterThan(write);
+		expect(promoted).toBeGreaterThan(redeploy);
+	});
+
 	test("rollback recovery waits before it reports that the previous release was restored", () => {
 		const recovery = blockAfter(deploy, "} catch (error) {");
 		const redeploy = recovery.indexOf("deployRenderedStack(config, \"rollback recovery\")");
@@ -50,6 +61,33 @@ describe("cmdDeploy rolling convergence placement", () => {
 		expect(apiWait).toBeGreaterThan(notConverged);
 		expect(snapshot).toBeGreaterThan(apiWait);
 		expect(restored).toBeGreaterThan(snapshot);
+	});
+
+	test("upgrade render ensures a flagsmith db password before the stack is rendered", () => {
+		const upgrade = blockAfter(source, "async function cmdUpgrade(");
+		expect(upgrade).toContain("await cmdDeploy()");
+		const deploy = blockAfter(source, "async function cmdDeploy(");
+		expect(deploy).toContain("writeDeployArtifacts(config, originalState)");
+		const write = blockAfter(source, "function writeDeployArtifacts(");
+		const ensure = write.indexOf("ensureFlagsmithDbPassword");
+		const render = write.indexOf("renderHelpers.renderStack");
+		expect(ensure).toBeGreaterThan(-1);
+		expect(render).toBeGreaterThan(ensure);
+	});
+
+	test("a failed API migration aborts the upgrade before the slot is promoted", () => {
+		const candidate = blockAfter(deploy, "try {");
+		const latest = candidate.indexOf('["latest"]');
+		const failure = candidate.indexOf("apiMigrationCommandFailure");
+		const stalled = candidate.indexOf("pendingMigrationWhileHeadUnchanged");
+		const promote = candidate.indexOf("createPromotedApiDeploymentState");
+		expect(latest).toBeGreaterThan(-1);
+		expect(failure).toBeGreaterThan(latest);
+		expect(stalled).toBeGreaterThan(failure);
+		expect(promote).toBeGreaterThan(stalled);
+		const recovery = blockAfter(deploy, "} catch (error) {");
+		expect(recovery).toContain("Rolling schema back");
+		expect(recovery.indexOf("deployRenderedStack(config, \"rollback recovery\")")).toBeGreaterThan(-1);
 	});
 
 	test("the steady path deploys, migrates, then waits", () => {

@@ -147,10 +147,8 @@ export class ApiRequestError extends Error {
   }
 }
 
-export async function apiRequest<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+/** Same credentials as apiRequest, without reading the body. Streams use this. */
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const method = init.method || "GET";
   const headers = new Headers(init.headers || {});
 
@@ -173,12 +171,19 @@ export async function apiRequest<T>(
     headers.set(key, value);
   }
 
-  const response = await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
+  return fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
     ...init,
     method,
     credentials: "include",
     headers,
   });
+}
+
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await apiFetch(path, init);
 
   const body = await response.json().catch(() => null);
 

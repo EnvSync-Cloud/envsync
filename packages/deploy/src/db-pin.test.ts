@@ -60,12 +60,13 @@ describe("fixture:db-pin-ac3 source scan", () => {
 			expect(text).not.toContain("rollback_config");
 			expect(text).not.toMatch(/^\s*replicas:/m);
 			const doc = parse(text) as { services: Record<string, { image?: string }> };
-			const postgresServices = Object.entries(doc.services).filter(([, service]) => service.image?.startsWith("postgres:"));
+			const imageName = (image?: string) => image?.split("/").pop();
+			const postgresServices = Object.entries(doc.services).filter(([, service]) => imageName(service.image)?.startsWith("postgres:"));
 			expect(postgresServices.length).toBeGreaterThanOrEqual(4);
 			for (const [, service] of postgresServices) {
-				expect(service.image).toBe(POSTGRES_IMAGE);
+				expect(imageName(service.image)).toBe(POSTGRES_IMAGE);
 			}
-			expect(doc.services.redis.image).toBe(REDIS_IMAGE);
+			expect(imageName(doc.services.redis.image)).toBe(REDIS_IMAGE);
 		}
 	});
 });

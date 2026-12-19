@@ -13,6 +13,7 @@ import {
 describe("isPublicAuthPath", () => {
   test("treats login, callback, and invite accept as public", () => {
     expect(isPublicAuthPath("/login")).toBe(true);
+    expect(isPublicAuthPath("/setup")).toBe(true);
     expect(isPublicAuthPath("/auth/callback")).toBe(true);
     expect(isPublicAuthPath("/onboarding/accept-user-invite/abc")).toBe(true);
   });

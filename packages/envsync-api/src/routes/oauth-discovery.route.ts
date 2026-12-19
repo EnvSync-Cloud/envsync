@@ -4,8 +4,8 @@ import {
 	discoveryConfigFromEnv,
 	loadAuthorizationServerMetadata,
 	protectedResourceDocument,
+	protectedResourceForRequestPath,
 	resourceById,
-	resourceForPath,
 } from "@/services/mcp/oauth-discovery";
 
 const app = new Hono();
@@ -29,14 +29,14 @@ app.get("/.well-known/oauth-protected-resource/*", c => {
 		const marker = "/.well-known/oauth-protected-resource";
 		const index = c.req.path.indexOf(marker);
 		const suffix = index < 0 ? "/" : c.req.path.slice(index + marker.length) || "/";
-		const resource = resourceForPath(cfg, suffix);
-		if (!resource) {
+		const document = protectedResourceForRequestPath(cfg, suffix);
+		if (!document) {
 			return c.json(
 				{ error: "Protected resource metadata was not found", code: "OAUTH_RESOURCE_UNKNOWN" },
 				404,
 			);
 		}
-		return c.json(protectedResourceDocument(cfg, resource));
+		return c.json(document);
 	} catch {
 		return configError(c);
 	}

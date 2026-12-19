@@ -1,6 +1,12 @@
 import type { ApiModule } from "envsync-kernel";
 
-import { startCmkRewrapWorker, startEnterpriseSyncWorker, startLicenseHeartbeat } from "./background";
+import {
+	startCmkRewrapWorker,
+	startDynamicLeaseExpiryWorker,
+	startEnterpriseSyncWorker,
+	startLicenseHeartbeat,
+	startRotationSchedulerWorker,
+} from "./background";
 
 /**
  * Canonical management / enterprise API module surface.
@@ -55,11 +61,13 @@ export const enterpriseManagementModules: ApiModule[] = [
 		name: "rotation",
 		mountPath: "/rotation",
 		createRouter: async () => (await import("./routes/rotation.route")).default,
+		registerBackgroundHandlers: startRotationSchedulerWorker,
 	},
 	{
 		name: "dynamic_secret",
 		mountPath: "/dynamic_secret",
 		createRouter: async () => (await import("./routes/dynamic_secret.route")).default,
+		registerBackgroundHandlers: startDynamicLeaseExpiryWorker,
 	},
 	{
 		name: "log_forwarding",

@@ -1,10 +1,11 @@
 import { describe, expect, test } from "bun:test";
 
-import { writeFileSync, unlinkSync } from "node:fs";
+import { readFileSync, writeFileSync, unlinkSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { parse } from "yaml";
 
+import { mcpDcrEnabledFromEnv } from "../../envsync-api/src/services/mcp/dcr-policy";
 import {
 	buildApiServiceEnvironment,
 	buildRuntimeEnv,
@@ -17,6 +18,7 @@ import {
 	renderNginxVpnConf,
 	renderEnvFile,
 	mergeRuntimeEnvLocalFirst,
+	OTEL_REDACT_SECRET_STATEMENTS,
 	renderOtelAgentConfig,
 	renderStack,
 	swarmConfigObjectName,
@@ -32,10 +34,24 @@ import {
 	minikmsRateLimitEnvironment,
 	POSTGRES_IMAGE,
 	REDIS_IMAGE,
+	RUSTFS_IMAGE,
 	ROLLING_UPDATE_MONITOR,
+	flagsmithAdminUrl,
+	coalesceFlagsmithDbPassword,
+	ensureFlagsmithDbPassword,
+	flagsmithGeneratedSecretFields,
+	reconcileFlagsmithServerKeyRef,
+	sealedFlagsmithKeyRef,
+	FLAGSMITH_ADMIN_PATH,
+	FLAGSMITH_IMAGE,
+	FLAGSMITH_PORT,
 	type DeployConfig,
 	type DeployGeneratedState,
 } from "./render";
+import { PROTECTED_ENV_KEYS, omitProtectedEnv } from "./protected-secrets";
+
+/** The plaintext Flagsmith server key. It must never reach a rendered artifact. */
+const FLAGSMITH_KEY_SENTINEL = "SENTINEL_FLAGSMITH_SERVER_KEY_DO_NOT_LEAK";
 
 const config: DeployConfig = {
 	source: {
@@ -51,7 +67,7 @@ const config: DeployConfig = {
 	},
 	images: {
 		api: "ghcr.io/envsync-cloud/envsync-api:0.8.7",
-		atrium: "ghcr.io/bravo68web/atrium:0.2.0-rc.18",
+		atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.25",
 		web: "ghcr.io/envsync-cloud/envsync-web-static:0.8.7",
 		landing: "ghcr.io/envsync-cloud/envsync-landing-static:0.8.7",
 		clickstack: "ghcr.io/envsync-cloud/clickstack:0.8.7",
@@ -178,6 +194,9 @@ const generated: DeployGeneratedState = {
 		minikms_session_signing_key: "SENTINEL_SESSION_SIGNING_KEY_DO_NOT_LEAK",
 		minikms_db_password: "minikms-db-pass",
 		saml_session_secret: "a".repeat(64),
+		flagsmith_db_password: "flagsmith-db-pass",
+		// A sealed miniKMS envelope — ciphertext only, never the key itself.
+		flagsmith_server_key_ref: "enc:v1:org-1:scope-1:key-version-1:U0VOVElORUxfRU5WRUxPUEU=",
 	},
 	bootstrap: {
 		completed_at: "2026-04-30T00:00:00.000Z",
@@ -213,6 +232,10 @@ describe("buildRuntimeEnv", () => {
 		expect(runtimeEnv.ENVSYNC_LICENSE_LEASE_TTL_SECONDS).toBe("300");
 		expect(runtimeEnv.ENVSYNC_STACK_NAME).toBe("envsync");
 		expect(runtimeEnv.ENVSYNC_PLAN).toBe("plus");
+		expect(runtimeEnv.MCP_DCR_ENABLED).toBe("true");
+		expect(runtimeEnv.MCP_DCR_REDIRECT_ALLOWLIST).toBe("");
+		expect(runtimeEnv.MCP_DCR_RATE_LIMIT_MAX).toBe("10");
+		expect(runtimeEnv.MCP_DCR_RATE_LIMIT_WINDOW_MS).toBe("60000");
 		expect(runtimeEnv.ENFORCE_BETA_DEVICE).toBe("false");
 		expect(runtimeEnv.ENVSYNC_LICENSE_BUNDLE_PATH).toBe("/etc/envsync/license/enterprise-license-bundle.json");
 		expect(runtimeEnv.ENVSYNC_LICENSE_CERT_PATH).toBe("/etc/envsync/license/enterprise-cert.pem");
@@ -290,6 +313,53 @@ describe("renderStack", () => {
 		expect(stackBase).not.toContain("SENTINEL_ROOT_KEY_DO_NOT_LEAK");
 	});
 
+	test("MCP image follows the active API slot", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		const candidate = {
+			...generated,
+			deployment: {
+				active_slot: "blue" as const,
+				previous_slot: "" as const,
+				maintenance_mode: false,
+				slots: {
+					blue: {
+						api_image: "ghcr.io/envsync-cloud/envsync-api-enterprise:0.27.0-rc.25",
+						release_version: "0.27.0-rc.25",
+						deployed_at: "2026-12-09T00:00:00.000Z",
+					},
+					green: {
+						api_image: "ghcr.io/envsync-cloud/envsync-api-enterprise:0.27.0-rc.26",
+						release_version: "0.27.0-rc.26",
+						deployed_at: "2026-12-09T01:00:00.000Z",
+					},
+				},
+			},
+		};
+		const candidateStack = renderStack(config, runtimeEnv, candidate, "full", paths);
+		const candidateMcp = candidateStack.slice(
+			candidateStack.indexOf("  envsync_mcp:"),
+			candidateStack.indexOf("  envsync_api_blue:"),
+		);
+		expect(candidateMcp).toContain("envsync-api-enterprise:0.27.0-rc.25");
+		expect(candidateMcp).not.toContain("envsync-api-enterprise:0.27.0-rc.26");
+
+		const promoted = {
+			...candidate,
+			deployment: {
+				...candidate.deployment,
+				active_slot: "green" as const,
+				previous_slot: "blue" as const,
+			},
+		};
+		const promotedStack = renderStack(config, runtimeEnv, promoted, "full", paths);
+		const promotedMcp = promotedStack.slice(
+			promotedStack.indexOf("  envsync_mcp:"),
+			promotedStack.indexOf("  envsync_api_blue:"),
+		);
+		expect(promotedMcp).toContain("envsync-api-enterprise:0.27.0-rc.26");
+		expect(promotedMcp).not.toContain("envsync-api-enterprise:0.27.0-rc.25");
+	});
+
 	test("full mode includes web, api, and netutils", () => {
 		const sentinelRoot = generated.secrets.minikms_root_key;
 		const sentinelSession = generated.secrets.minikms_session_signing_key;
@@ -318,6 +388,15 @@ describe("renderStack", () => {
 		expect(stackFull).toContain("MCP_PUBLIC_BASE_URL=https://mcp.enterprise.example.com");
 		expect(stackFull).toContain("MCP_RESOURCE_PATH=/");
 		expect(stackFull).toContain("MCP_TOKEN_VAULT_RESOURCE_PATH=/token_vault");
+		const mcpService = stackFull.slice(
+			stackFull.indexOf("  envsync_mcp:"),
+			stackFull.indexOf("  envsync_api_blue:"),
+		);
+		expect(mcpService).toContain('"MCP_ALLOWED_ORIGINS="');
+		expect(mcpService).toContain('"MCP_DCR_ENABLED=true"');
+		expect(mcpService).toContain('"MCP_DCR_REDIRECT_ALLOWLIST="');
+		expect(mcpService).toContain('"MCP_DCR_RATE_LIMIT_MAX=10"');
+		expect(mcpService).toContain('"MCP_DCR_RATE_LIMIT_WINDOW_MS=60000"');
 		const apiService = stackFull.slice(
 			stackFull.indexOf("  envsync_api_blue:"),
 			stackFull.indexOf("  envsync_api_green:"),
@@ -325,7 +404,14 @@ describe("renderStack", () => {
 		expect(apiService).not.toContain("MCP_PUBLIC_BASE_URL=");
 		expect(apiService).not.toContain("MCP_RESOURCE_PATH=");
 		expect(apiService).not.toContain("MCP_TOKEN_VAULT_RESOURCE_PATH=");
-		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
+		expect(apiService).toContain('"MCP_ALLOWED_ORIGINS="');
+		expect(apiService).toContain('"MCP_DCR_ENABLED=true"');
+		const atriumYaml = renderAtriumConfig(configWithNetutils, runtimeEnv);
+		expect(atriumYaml).toContain("dcr_enabled: true");
+		expect(atriumYaml).toContain("dcr_redirect_allowlist: []");
+		expect(atriumYaml).toContain("dcr_rate_limit_max: 10");
+		expect(atriumYaml).toContain("dcr_rate_limit_window_ms: 60000");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.17");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");
 		expect(stackFull).toContain("MINIKMS_ROOT_CA_CERT_FILE=/run/secrets/minikms-root-ca-cert");
@@ -356,7 +442,7 @@ describe("renderStack", () => {
 		expect(stackFull).not.toContain("/opt/envsync/releases/landing/current:/srv/landing:ro");
 		expect(stackFull).toContain("/opt/envsync/deploy/atrium-config.yaml");
 		expect(stackFull).toContain("name: envsync_atrium_config_0_8_7");
-		expect(stackFull).toContain("ghcr.io/bravo68web/atrium:0.2.0-rc.18");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/atrium:0.2.0-rc.25");
 		expect(stackFull).not.toContain("keycloak");
 		expect(stackFull).not.toContain("--override true");
 		expect(stackFull).toContain("https://s3.enterprise.example.com/envsync-bucket");
@@ -425,9 +511,13 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("optional_scopes:");
 		expect(configYaml).toContain("name: token_vault");
 		expect(configYaml).toContain('label: "Provide agent access to Token Vault"');
-		expect(configYaml).not.toContain("supported_scopes:");
+		expect(configYaml).toContain("supported_scopes:");
+		expect(configYaml).toContain("    - openid");
+		expect(configYaml).toContain("    - offline_access");
+		expect(configYaml).toContain("    - token_vault");
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
+		expect(configYaml).toContain("org:\n  enabled: true");
 	});
 });
 
@@ -518,6 +608,182 @@ describe("render helpers for supporting artifacts", () => {
 	});
 });
 
+type ParsedOtelConfig = {
+	receivers: Record<
+		string,
+		{ include?: string[]; include_file_path?: boolean; operators?: Array<{ type: string }> }
+	>;
+	processors: Record<string, Record<string, unknown>>;
+	exporters: Record<string, { endpoint?: string; headers?: Record<string, string> }>;
+	service: {
+		pipelines: Record<string, { receivers?: string[]; processors?: string[]; exporters?: string[] }>;
+	};
+};
+
+type ParsedStack = {
+	services: Record<
+		string,
+		{
+			deploy?: { mode?: string };
+			volumes?: string[];
+			logging?: { driver?: string; options?: Record<string, string> };
+		}
+	>;
+};
+
+const repoRoot = join(import.meta.dir, "..", "..", "..");
+
+function redactOttlStatements(text: string): string[] {
+	const parsed = parse(text) as ParsedOtelConfig;
+	const processor = parsed.processors["transform/redact_secrets"] as {
+		log_statements?: Array<{ statements?: string[] }>;
+	};
+	return (processor.log_statements ?? []).flatMap(entry => entry.statements ?? []);
+}
+
+describe("Swarm infra log shipping to ClickStack", () => {
+	test("renderOtelAgentConfig parses as YAML and tails Docker json-file logs", () => {
+		const parsed = parse(renderOtelAgentConfig(config)) as ParsedOtelConfig;
+		const filelog = parsed.receivers["filelog/docker"];
+		expect(filelog.include).toEqual(["/var/lib/docker/containers/*/*-json.log"]);
+		expect(filelog.include_file_path).toBe(true);
+		const operatorTypes = (filelog.operators ?? []).map(operator => operator.type);
+		expect(operatorTypes).toContain("json_parser");
+		expect(operatorTypes).toContain("regex_parser");
+
+		const logs = parsed.service.pipelines.logs;
+		expect(logs.receivers).toEqual(["otlp", "filelog/docker"]);
+		expect(logs.processors).toContain("transform/swarm_enrich");
+		expect(logs.processors).toContain("transform/redact_secrets");
+
+		const exporter = parsed.exporters["otlphttp/clickstack"];
+		expect(exporter.endpoint).toBe("http://clickstack:4318");
+		expect(exporter.headers).toBeUndefined();
+	});
+
+	test("keeps existing OTLP app telemetry intact", () => {
+		const parsed = parse(renderOtelAgentConfig(config)) as ParsedOtelConfig;
+		expect(parsed.service.pipelines.traces.receivers).toEqual(["otlp"]);
+		expect(parsed.service.pipelines.metrics.receivers).toEqual(["otlp"]);
+		expect(parsed.service.pipelines.traces.exporters).toEqual(["otlphttp/clickstack"]);
+		expect(parsed.service.pipelines.metrics.exporters).toEqual(["otlphttp/clickstack"]);
+	});
+
+	test("redact_secrets OTTL uses double-quoted strings collector 0.111 accepts", () => {
+		const expectedEscapes = [
+			String.raw`(?i)(api[_-]?key|token|secret|password|authorization)\\s*[:=]\\s*\\S+`,
+			String.raw`(?i)Bearer\\s+\\S+`,
+			String.raw`-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----`,
+			String.raw`attributes["authorization"], "\\S+"`,
+			String.raw`attributes["http.request.header.authorization"], "\\S+"`,
+		];
+		const rendered = renderOtelAgentConfig(config);
+		const statements = redactOttlStatements(rendered);
+		expect(statements).toEqual([...OTEL_REDACT_SECRET_STATEMENTS]);
+		expect(rendered).not.toContain("`");
+		statements.forEach((statement, index) => {
+			expect(statement).not.toContain("`");
+			expect(statement.startsWith("replace_pattern(")).toBe(true);
+			expect(statement).toContain(expectedEscapes[index]!);
+			expect(statement).toContain("REDACTED");
+		});
+		expect(statements[0]).toContain('"[REDACTED]"');
+		expect(statements[1]).toContain("Bearer [REDACTED]");
+		expect(statements[2]).toContain("[REDACTED PRIVATE KEY]");
+		expect(statements[3]).toContain('"[REDACTED]"');
+		expect(statements[4]).toContain('"[REDACTED]"');
+
+		for (const file of [
+			"docker/otel-agent/otel-agent-config.yaml",
+			"docker/otel-agent/otel-agent-config.local.yaml",
+			"docker/otel-agent/otel-agent-config.local.tmpl.yaml",
+		]) {
+			const text = readFileSync(join(repoRoot, file), "utf8").replace("__CLICKSTACK_OTLP_HEADERS__\n", "");
+			expect(text).not.toMatch(/replace_pattern\([\s\S]*?`/);
+			expect(redactOttlStatements(text)).toEqual([...OTEL_REDACT_SECRET_STATEMENTS]);
+		}
+	});
+
+	test("enriches records with Swarm metadata and scrubs secret-shaped values", () => {
+		const text = renderOtelAgentConfig(config);
+		expect(text).toContain("transform/swarm_enrich:");
+		expect(text).toContain('attributes["container.id"]');
+		expect(text).toContain("com.docker.swarm.service.name");
+		expect(text).toContain('resource.attributes["host.name"]');
+		expect(text).toContain("deployment.environment");
+		expect(text).toContain("transform/redact_secrets:");
+		for (const pattern of ["api[_-]?key", "token", "secret", "password", "authorization", "Bearer", "PRIVATE KEY"]) {
+			expect(text).toContain(pattern);
+		}
+		const parsed = parse(text) as ParsedOtelConfig;
+		expect(parsed.processors["transform/redact_secrets"].error_mode).toBe("ignore");
+	});
+
+	test("exports to an external ClickStack via CLICKSTACK_OTLP_ENDPOINT and the ingest key", () => {
+		const external = renderOtelAgentConfig(config, {
+			otlpEndpoint: "https://otlp.external-clickstack.example:4318",
+			ingestKey: "ingest-key-123",
+		});
+		const parsed = parse(external) as ParsedOtelConfig;
+		const exporter = parsed.exporters["otlphttp/clickstack"];
+		expect(exporter.endpoint).toBe("https://otlp.external-clickstack.example:4318");
+		expect(exporter.headers).toEqual({ Authorization: "ingest-key-123" });
+
+		const withoutKey = parse(
+			renderOtelAgentConfig(config, { otlpEndpoint: "https://otlp.external-clickstack.example:4318" }),
+		) as ParsedOtelConfig;
+		expect(withoutKey.exporters["otlphttp/clickstack"].headers).toBeUndefined();
+	});
+
+	test("renderStack runs otel-agent globally with read-only Docker log and socket mounts", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		for (const mode of ["base", "full"] as const) {
+			const stack = parse(renderStack(config, runtimeEnv, generated, mode, paths)) as ParsedStack;
+			const otelAgent = stack.services["otel-agent"];
+			expect(otelAgent.deploy?.mode).toBe("global");
+			const volumes = (otelAgent.volumes ?? []).join("\n");
+			expect(volumes).toContain("/var/lib/docker/containers:/var/lib/docker/containers:ro");
+			expect(volumes).toContain("/var/run/docker.sock:/var/run/docker.sock:ro");
+		}
+	});
+
+	test("renderStack bounds every service log with json-file rotation", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		for (const mode of ["base", "full"] as const) {
+			const stack = parse(renderStack(config, runtimeEnv, generated, mode, paths)) as ParsedStack;
+			expect(Object.keys(stack.services).length).toBeGreaterThan(5);
+			const offenders = Object.entries(stack.services).filter(([, service]) => {
+				const logging = service.logging;
+				return (
+					logging?.driver !== "json-file" ||
+					logging?.options?.["max-size"] !== "10m" ||
+					logging?.options?.["max-file"] !== "3"
+				);
+			});
+			expect(offenders).toEqual([]);
+		}
+	});
+
+	test("shipped OTel collector configs parse and carry the Docker log pipeline", () => {
+		for (const file of [
+			"docker/otel-agent/otel-agent-config.yaml",
+			"docker/otel-agent/otel-agent-config.local.yaml",
+		]) {
+			const text = readFileSync(join(repoRoot, file), "utf8");
+			const parsed = parse(text) as ParsedOtelConfig;
+			const logs = parsed.service.pipelines.logs;
+			expect(logs.receivers).toContain("filelog/docker");
+			expect(logs.processors).toContain("transform/swarm_enrich");
+			expect(logs.processors).toContain("transform/redact_secrets");
+			expect((parsed.receivers["filelog/docker"].operators ?? []).map(operator => operator.type)).toContain(
+				"json_parser",
+			);
+			expect(parsed.exporters["otlphttp/clickstack"].endpoint).toBe("http://clickstack:4318");
+			expect(parsed.processors["transform/redact_secrets"].error_mode).toBe("ignore");
+		}
+	});
+});
+
 describe("VPN Configuration (Netbird)", () => {
 	test("default config does not include netbird vpn service", () => {
 		const runtimeEnv = buildRuntimeEnv(config, generated);
@@ -546,6 +812,7 @@ describe("VPN Configuration (Netbird)", () => {
 		expect(vpnConf).toContain("server_name openfga.infra.envsync.local;");
 		expect(vpnConf).toContain("server_name clickstack.infra.envsync.local;");
 		expect(vpnConf).toContain("server_name rustfs.infra.envsync.local;");
+		expect(vpnConf).toContain("server_name flagsmith.infra.envsync.local;");
 		expect(vpnConf).toContain("proxy_pass postgres:5432;");
 		expect(vpnConf).toContain("proxy_pass redis:6379;");
 		expect(vpnConf).toContain("proxy_pass minikms:50051;");
@@ -559,6 +826,33 @@ describe("VPN Configuration (Netbird)", () => {
 		expect(vpnConf).toContain("server_name openfga.envsync.local;");
 		expect(vpnConf).toContain("server_name clickstack.envsync.local;");
 		expect(vpnConf).toContain("server_name rustfs.envsync.local;");
+		expect(vpnConf).toContain("server_name flagsmith.envsync.local;");
+	});
+
+	test("renderNginxVpnConf proxies flagsmith on the existing internal http listener", () => {
+		const vpnConf = renderNginxVpnConf(configWithNetbird);
+		const block = vpnConf.slice(vpnConf.indexOf("server_name flagsmith.infra.envsync.local;"));
+		expect(block.startsWith("server_name flagsmith.infra.envsync.local;")).toBe(true);
+		expect(block).toContain("proxy_pass http://flagsmith:8000/;");
+		expect(block).toContain("proxy_set_header Host $host;");
+		expect(block).toContain("proxy_set_header X-Real-IP $remote_addr;");
+		expect(block).toContain("proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;");
+		expect(block).toContain("proxy_set_header X-Forwarded-Proto $scheme;");
+		expect(block).not.toContain("proxy_set_header Upgrade");
+		expect(vpnConf).not.toContain("listen 8000;");
+		expect(vpnConf).not.toContain("flagsmith.envsync.cloud");
+
+		const runtimeEnv = buildRuntimeEnv(configWithNetbird, generated);
+		const stack = renderStack(configWithNetbird, runtimeEnv, generated, "full", paths);
+		const netbirdStart = stack.indexOf("\n  netbird_nginx:\n");
+		const netbirdBlock = stack.slice(netbirdStart, stack.indexOf("\nnetworks:\n", netbirdStart));
+		expect(netbirdBlock).toContain("netbird_nginx:");
+		expect(netbirdBlock).not.toContain("ports:");
+		expect(netbirdBlock).not.toContain("published:");
+		expect(stack).not.toContain("flagsmith-admin");
+		const flagsmithStart = stack.indexOf("\n  flagsmith:\n");
+		const flagsmithBlock = stack.slice(flagsmithStart, stack.indexOf("\n  clickstack:\n", flagsmithStart));
+		expect(flagsmithBlock).not.toContain("ports:");
 	});
 });
 
@@ -585,6 +879,92 @@ describe("Atrium social provider configuration", () => {
 	});
 });
 
+describe("registration.dcr settings", () => {
+	function registrationOf(runtimeEnv: Record<string, string>) {
+		return (parse(renderAtriumConfig(config, runtimeEnv)) as {
+			registration: {
+				dcr_enabled: boolean;
+				cimd_enabled: boolean;
+				dcr_redirect_allowlist: string[];
+				dcr_rate_limit_max: number;
+				dcr_rate_limit_window_ms: number;
+			};
+		}).registration;
+	}
+
+	test("defaults dcr_enabled true and passes the Atrium defaults", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		expect(registrationOf(runtimeEnv)).toEqual({
+			dcr_enabled: true,
+			cimd_enabled: false,
+			dcr_redirect_allowlist: [],
+			dcr_rate_limit_max: 10,
+			dcr_rate_limit_window_ms: 60000,
+		});
+		expect(registrationOf(runtimeEnv).dcr_enabled).toBe(mcpDcrEnabledFromEnv(runtimeEnv.MCP_DCR_ENABLED));
+	});
+
+	test("passes allow-list and rate-limit overrides through", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			MCP_DCR_ENABLED: "true",
+			MCP_DCR_REDIRECT_ALLOWLIST: "https://APP.Example:443/cb, https://localhost:6274/callback, http://[::1]:6274/callback",
+			MCP_DCR_RATE_LIMIT_MAX: "10000",
+			MCP_DCR_RATE_LIMIT_WINDOW_MS: "86400000",
+		};
+		const registration = registrationOf(runtimeEnv);
+		expect(registration.dcr_enabled).toBe(true);
+		expect(registration.dcr_enabled).toBe(mcpDcrEnabledFromEnv(runtimeEnv.MCP_DCR_ENABLED));
+		expect(registration.dcr_redirect_allowlist).toEqual([
+			"https://app.example/cb",
+			"https://localhost:6274/callback",
+			"http://[::1]:6274/callback",
+		]);
+		expect(registration.dcr_rate_limit_max).toBe(10000);
+		expect(registration.dcr_rate_limit_window_ms).toBe(86400000);
+		expect(registration.cimd_enabled).toBe(false);
+	});
+
+	test("keeps the discovery flag and rendered dcr_enabled in agreement", () => {
+		const template = buildRuntimeEnv(config, generated);
+		const cases: Array<string | undefined> = [undefined, "true", "false", "TRUE", ""];
+		for (const value of cases) {
+			const runtimeEnv = { ...template };
+			if (value === undefined) delete runtimeEnv.MCP_DCR_ENABLED;
+			else runtimeEnv.MCP_DCR_ENABLED = value;
+			expect(registrationOf(runtimeEnv).dcr_enabled).toBe(mcpDcrEnabledFromEnv(value));
+		}
+		const mergedOff = mergeRuntimeEnvLocalFirst(template, { MCP_DCR_ENABLED: "false" }).env;
+		expect(mergedOff.MCP_DCR_ENABLED).toBe("false");
+		expect(registrationOf(mergedOff).dcr_enabled).toBe(false);
+		expect(registrationOf(mergedOff).dcr_enabled).toBe(mcpDcrEnabledFromEnv(mergedOff.MCP_DCR_ENABLED));
+	});
+
+	test("rejects invalid allow-list entries and rate limits", () => {
+		const base = buildRuntimeEnv(config, generated);
+		const reject = (overrides: Record<string, string>, pattern: RegExp) => {
+			expect(() => renderAtriumConfig(config, { ...base, ...overrides })).toThrow(pattern);
+		};
+		reject({ MCP_DCR_REDIRECT_ALLOWLIST: "javascript:alert(1)" }, /MCP_DCR_REDIRECT_ALLOWLIST/);
+		reject({ MCP_DCR_REDIRECT_ALLOWLIST: "http://public.example/cb" }, /https callbacks/);
+		reject({ MCP_DCR_REDIRECT_ALLOWLIST: "https://app.example/cb#frag" }, /MCP_DCR_REDIRECT_ALLOWLIST/);
+		reject({ MCP_DCR_REDIRECT_ALLOWLIST: "https://app.example/*" }, /MCP_DCR_REDIRECT_ALLOWLIST/);
+		reject(
+			{ MCP_DCR_REDIRECT_ALLOWLIST: `https://app.example/${"a".repeat(8000)}` },
+			/too long/,
+		);
+		reject({ MCP_DCR_RATE_LIMIT_MAX: "0" }, /1 to 10000/);
+		reject({ MCP_DCR_RATE_LIMIT_MAX: "10001" }, /1 to 10000/);
+		reject({ MCP_DCR_RATE_LIMIT_MAX: "10.5" }, /1 to 10000/);
+		reject({ MCP_DCR_RATE_LIMIT_WINDOW_MS: "999" }, /1000 to 86400000/);
+		reject({ MCP_DCR_RATE_LIMIT_WINDOW_MS: "86400001" }, /1000 to 86400000/);
+		reject({ MCP_DCR_RATE_LIMIT_WINDOW_MS: "60s" }, /1000 to 86400000/);
+		const low = { ...base, MCP_DCR_RATE_LIMIT_MAX: "1", MCP_DCR_RATE_LIMIT_WINDOW_MS: "1000" };
+		expect(registrationOf(low).dcr_rate_limit_max).toBe(1);
+		expect(registrationOf(low).dcr_rate_limit_window_ms).toBe(1000);
+	});
+});
+
 function durationSeconds(value: string) {
 	const match = /^(\d+)s$/.exec(value);
 	if (!match) throw new Error(`expected a seconds duration, got ${value}`);
@@ -605,7 +985,7 @@ function fullStack() {
 describe("fixture:minikms-ha-ac1", () => {
 	test("full stack gives miniKMS two replicas, start-first rollback, and a TCP healthcheck", () => {
 		const minikms = fullStack().services.minikms;
-		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.16");
+		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.17");
 		expect(minikms.deploy.replicas).toBe(MINIKMS_REPLICAS);
 		expect(minikms.deploy.replicas).toBe(2);
 		expect(minikms.deploy.endpoint_mode).toBeUndefined();
@@ -679,8 +1059,18 @@ describe("fixture:atrium-ha-ac2", () => {
 		]);
 		const atriumConfig = parse(renderAtriumConfig(config, buildRuntimeEnv(config, generated))) as {
 			database: { migrations: boolean };
+			log: { format: string };
+			telemetry: { enabled: boolean; service_name: string; otlp_endpoint: string; insecure: boolean };
 		};
 		expect(atriumConfig.database.migrations).toBe(true);
+		expect(atriumConfig.log.format).toBe("json");
+		expect(atriumConfig.telemetry).toEqual({
+			enabled: true,
+			service_name: "atrium",
+			otlp_endpoint: "http://otel-agent:4318/v1/traces",
+			insecure: true,
+			sample_ratio: 1,
+		});
 		const command = atrium.command == null ? "" : Array.isArray(atrium.command) ? atrium.command.join("\n") : String(atrium.command);
 		expect(command).not.toMatch(/\.sql|migrate/i);
 	});
@@ -697,7 +1087,7 @@ describe("fixture:db-pin-ac3", () => {
 		expect(services.redis.image).toBe(REDIS_IMAGE);
 		expect(services.redis.image).toBe("redis:7.4.12");
 		expect(services.redis.deploy).toBeUndefined();
-		expect(services.rustfs.image).toBe("rustfs/rustfs:latest");
+		expect(services.rustfs.image).toBe(RUSTFS_IMAGE);
 		expect(services.openfga.image).toBe("openfga/openfga:v1.12.0");
 		expect(services.envsync_api_blue.deploy.update_config).toBeUndefined();
 		expect(services.envsync_api_blue.deploy.rollback_config).toBeUndefined();
@@ -772,5 +1162,224 @@ describe("fixture: deploy-minikms-dpop-mode-off", () => {
 			MINIKMS_RATE_LIMIT_PER_SECOND: "400",
 			MINIKMS_RATE_LIMIT_BURST,
 		});
+	});
+});
+
+describe("self-hosted Flagsmith (DEV-160 feature flags)", () => {
+	test("fixture flagsmith-service-own-database: renders with its own database and a healthcheck", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		const stack = renderStack(config, runtimeEnv, generated, "full", paths);
+		const parsed = parse(stack) as {
+			services: Record<string, {
+				image?: string;
+				environment?: string[];
+				volumes?: string[];
+				healthcheck?: { test?: string[] };
+			}>;
+			volumes?: Record<string, unknown>;
+		};
+
+		const flagsmith = parsed.services.flagsmith;
+		expect(flagsmith).toBeDefined();
+		expect(flagsmith?.image).toBe(FLAGSMITH_IMAGE);
+		expect((flagsmith?.healthcheck?.test ?? []).join(" ")).toContain("8000");
+
+		// Its own database: a dedicated Postgres service and volume, never the EnvSync one.
+		const db = parsed.services.flagsmith_db;
+		const dbEnv = (db?.environment ?? []).join("\n");
+		expect(db?.image).toBe(POSTGRES_IMAGE);
+		expect(dbEnv).toContain("POSTGRES_USER=flagsmith");
+		expect(dbEnv).toContain("POSTGRES_DB=flagsmith");
+		expect(dbEnv).toContain("POSTGRES_PASSWORD=flagsmith-db-pass");
+		expect(stack).not.toContain("flagsmith-postgres");
+		expect(db?.volumes?.[0] ?? "").toContain("flagsmith_db_data");
+		expect(db?.volumes?.[0] ?? "").not.toContain("postgres_data");
+		expect(parsed.volumes ? "flagsmith_db_data" in parsed.volumes : false).toBe(true);
+		const flagsmithEnv = (flagsmith?.environment ?? []).join("\n");
+		expect(flagsmithEnv).toContain("@flagsmith_db:5432/flagsmith");
+		expect(flagsmithEnv).not.toContain("@postgres:");
+		expect(flagsmithEnv).toContain("OTEL_EXPORTER_OTLP_ENDPOINT=http://otel-agent:4318");
+		expect(flagsmithEnv).toContain("OTEL_SERVICE_NAME=flagsmith");
+		expect(flagsmithEnv).toContain("OTEL_EXPORTER_OTLP_PROTOCOL=http/protobuf");
+
+		// The API reaches Flagsmith on the internal network, with a fail-safe timeout.
+		expect(runtimeEnv.FLAGSMITH_API_URL).toBe(`http://flagsmith:${FLAGSMITH_PORT}`);
+		expect(runtimeEnv.FLAGSMITH_TIMEOUT_MS).toBe("1500");
+	});
+
+	test("fixture flagsmith-admin-not-public: the admin is not exposed publicly by default", () => {
+		const defaultTraefik = renderTraefikDynamicConfig(config, generated);
+		expect(defaultTraefik).not.toContain("flagsmith-admin");
+		expect(defaultTraefik).not.toContain("flags.enterprise.example.com");
+		expect(flagsmithAdminUrl(config, { flagsmith: "flags.enterprise.example.com" })).toBeNull();
+
+		// Opting in publishes the admin path on its own host.
+		const exposedConfig = { ...config, flagsmith: { expose_admin: true } };
+		const exposedTraefik = renderTraefikDynamicConfig(exposedConfig, generated);
+		expect(exposedTraefik).toContain("flagsmith-admin-router:");
+		expect(exposedTraefik).toContain("Host(`flags.enterprise.example.com`)");
+		expect(exposedTraefik).toContain(`PathPrefix(\`${FLAGSMITH_ADMIN_PATH}\`)`);
+		expect(flagsmithAdminUrl(exposedConfig, { flagsmith: "flags.enterprise.example.com" })).toBe(
+			`https://flags.enterprise.example.com${FLAGSMITH_ADMIN_PATH}`,
+		);
+	});
+
+	test("hidden flagsmith admin url is not an internal host", () => {
+		// expose_admin off: the admin URL handed to the browser is null, never an
+		// internal hostname like http://flagsmith:8000/admin.
+		const hidden = flagsmithAdminUrl(config, { flagsmith: "flags.enterprise.example.com" });
+		expect(hidden).toBeNull();
+
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		const adminUrl = runtimeEnv.FLAGSMITH_ADMIN_URL ?? "";
+		expect(adminUrl).toBe("");
+		expect(adminUrl).not.toContain(`http://flagsmith:${FLAGSMITH_PORT}`);
+
+		// A previous render wrote the internal host into deploy.env. The next
+		// render must keep the template value, which is empty while the admin is hidden.
+		const staleInternal = `http://flagsmith:${FLAGSMITH_PORT}${FLAGSMITH_ADMIN_PATH}`;
+		const merged = mergeRuntimeEnvLocalFirst(runtimeEnv, {
+			...runtimeEnv,
+			FLAGSMITH_ADMIN_URL: staleInternal,
+		});
+		expect(merged.env.FLAGSMITH_ADMIN_URL).toBe("");
+		expect(merged.forced).toContain("FLAGSMITH_ADMIN_URL");
+		expect(merged.kept).not.toContain("FLAGSMITH_ADMIN_URL");
+		expect(buildApiServiceEnvironment(merged.env).FLAGSMITH_ADMIN_URL).toBe("");
+
+		const exposed = buildRuntimeEnv({ ...config, flagsmith: { expose_admin: true } }, generated);
+		const mergedExposed = mergeRuntimeEnvLocalFirst(exposed, {
+			...exposed,
+			FLAGSMITH_ADMIN_URL: staleInternal,
+		});
+		expect(mergedExposed.env.FLAGSMITH_ADMIN_URL).toBe(
+			`https://flags.enterprise.example.com${FLAGSMITH_ADMIN_PATH}`,
+		);
+		expect(mergedExposed.env.FLAGSMITH_ADMIN_URL ?? "").not.toContain(`http://flagsmith:${FLAGSMITH_PORT}`);
+	});
+
+	test("fixture flagsmith-server-key-sealed: only the miniKMS envelope is rendered", () => {
+		expect(PROTECTED_ENV_KEYS).toContain("FLAGSMITH_SERVER_KEY");
+		const scrubbed = omitProtectedEnv({
+			FLAGSMITH_SERVER_KEY: FLAGSMITH_KEY_SENTINEL,
+			FLAGSMITH_SERVER_KEY_REF: generated.secrets.flagsmith_server_key_ref ?? "",
+		});
+		expect(scrubbed.FLAGSMITH_SERVER_KEY).toBeUndefined();
+		expect(scrubbed.FLAGSMITH_SERVER_KEY_REF).toStartWith("enc:v1:");
+
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		const stack = renderStack(config, runtimeEnv, generated, "full", paths);
+		// The key itself never reaches deploy env or the rendered stack.
+		expect(runtimeEnv.FLAGSMITH_SERVER_KEY_REF).toStartWith("enc:v1:");
+		expect(JSON.stringify(runtimeEnv)).not.toContain(FLAGSMITH_KEY_SENTINEL);
+		expect(stack).not.toContain(FLAGSMITH_KEY_SENTINEL);
+		expect(stack).not.toContain("FLAGSMITH_SERVER_KEY:");
+	});
+
+	test("a missing or known Flagsmith database password is not rendered", () => {
+		const renderWith = (password: string | undefined) => renderStack(
+			config,
+			buildRuntimeEnv(config, generated),
+			{
+				...generated,
+				secrets: { ...generated.secrets, flagsmith_db_password: password },
+			},
+			"full",
+			paths,
+		);
+		for (const password of [undefined, "", "flagsmith-postgres"]) {
+			let message = "";
+			try {
+				renderWith(password);
+			} catch (error) {
+				message = error instanceof Error ? error.message : String(error);
+			}
+			expect(message).toContain("flagsmith_db_password");
+			expect(message).not.toContain("flagsmith-postgres");
+		}
+		expect(coalesceFlagsmithDbPassword("flagsmith-postgres", "unique-db-pass")).toBe("unique-db-pass");
+		expect(coalesceFlagsmithDbPassword(undefined, "flagsmith-postgres")).toBe("");
+	});
+
+	test("upgrade render of saved state without a flagsmith db password generates one and does not rotate it", () => {
+		const legacySecrets = { ...generated.secrets };
+		delete legacySecrets.flagsmith_db_password;
+		const legacyState: DeployGeneratedState = { ...generated, secrets: legacySecrets };
+		const renderUpgrade = (state: DeployGeneratedState) => renderStack(
+			config,
+			buildRuntimeEnv(config, state),
+			state,
+			"full",
+			paths,
+		);
+
+		let message = "";
+		try {
+			renderUpgrade(legacyState);
+		} catch (error) {
+			message = error instanceof Error ? error.message : String(error);
+		}
+		expect(message).toBe("flagsmith_db_password is not set. Generate a unique password before rendering the stack.");
+		expect(legacyState.secrets.flagsmith_db_password).toBeUndefined();
+
+		for (const missing of [legacyState, { ...generated, secrets: { ...generated.secrets, flagsmith_db_password: "" } }]) {
+			const ensured = ensureFlagsmithDbPassword(missing);
+			const password = ensured.secrets.flagsmith_db_password ?? "";
+			expect(password.length).toBeGreaterThan(0);
+			expect(password).not.toBe("flagsmith-postgres");
+			expect(missing.secrets.flagsmith_db_password ?? "").not.toBe(password);
+			const stack = renderUpgrade(ensured);
+			expect(stack).toContain(`POSTGRES_PASSWORD=${password}`);
+			expect(stack).not.toContain("flagsmith-postgres");
+			const again = ensureFlagsmithDbPassword(ensured, { envPassword: "different-env-pass" });
+			expect(again).toBe(ensured);
+			expect(again.secrets.flagsmith_db_password).toBe(password);
+		}
+
+		const placeholder = ensureFlagsmithDbPassword({
+			...generated,
+			secrets: { ...generated.secrets, flagsmith_db_password: "flagsmith-postgres" },
+		});
+		expect(placeholder.secrets.flagsmith_db_password).not.toBe("flagsmith-postgres");
+		expect(renderUpgrade(placeholder)).toContain(`POSTGRES_PASSWORD=${placeholder.secrets.flagsmith_db_password}`);
+
+		const fromEnv = ensureFlagsmithDbPassword(legacyState, { envPassword: "env-db-pass" });
+		expect(fromEnv.secrets.flagsmith_db_password).toBe("env-db-pass");
+		expect(renderUpgrade(fromEnv)).toContain("POSTGRES_PASSWORD=env-db-pass");
+
+		const kept = ensureFlagsmithDbPassword(generated, { envPassword: "env-db-pass" });
+		expect(kept).toBe(generated);
+		expect(kept.secrets.flagsmith_db_password).toBe("flagsmith-db-pass");
+	});
+
+	test("a plaintext server key ref is not rendered and does not replace a sealed envelope", () => {
+		const plaintext = "plaintext-flagsmith-server-key-ref";
+		const stored = generated.secrets.flagsmith_server_key_ref ?? "";
+		const fromState = flagsmithGeneratedSecretFields({
+			storedKeyRef: stored,
+			envKeyRef: plaintext,
+			envPassword: "flagsmith-postgres",
+			storedPassword: "unique-db-pass",
+		});
+		expect(fromState.flagsmith_server_key_ref).toBe(stored);
+		expect(fromState.flagsmith_db_password).toBe("unique-db-pass");
+		expect(JSON.stringify(fromState)).not.toContain(plaintext);
+		expect(sealedFlagsmithKeyRef(plaintext)).toBe("");
+		expect(sealedFlagsmithKeyRef("enc:v1:only-three:parts:here")).toBe("");
+		expect(sealedFlagsmithKeyRef(stored)).toBe(stored);
+
+		const plaintextState = {
+			...generated,
+			secrets: { ...generated.secrets, flagsmith_server_key_ref: plaintext },
+		};
+		const runtimeEnv = buildRuntimeEnv(config, plaintextState);
+		expect(runtimeEnv.FLAGSMITH_SERVER_KEY_REF).toBe("");
+		expect(JSON.stringify(runtimeEnv)).not.toContain(plaintext);
+
+		const template = buildRuntimeEnv(config, generated);
+		const merged = mergeRuntimeEnvLocalFirst(template, { FLAGSMITH_SERVER_KEY_REF: plaintext });
+		const reconciled = reconcileFlagsmithServerKeyRef(template, merged.env);
+		expect(reconciled.FLAGSMITH_SERVER_KEY_REF).toBe(template.FLAGSMITH_SERVER_KEY_REF);
+		expect(JSON.stringify(reconciled)).not.toContain(plaintext);
 	});
 });

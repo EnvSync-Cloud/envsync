@@ -157,7 +157,7 @@ export class RotationController {
 			return c.json({ error: "You do not have permission to trigger rotation for this environment." }, 403);
 		}
 
-		const result = await RotationService.executeRotation(id, org_id);
+		const result = await RotationService.rotatePolicy(id, org_id, user_id);
 
 		await AuditLogService.notifyAuditSystem({
 			action: "rotation_triggered",
@@ -168,6 +168,7 @@ export class RotationController {
 				policy_id: id,
 				variable_key: existing.variable_key,
 				rotation_state_id: result.rotation_state_id,
+				version: result.version,
 			},
 		});
 
@@ -175,6 +176,15 @@ export class RotationController {
 			message: "Rotation executed successfully",
 			...result,
 		});
+	};
+
+	public static readonly getVersions = async (c: Context) => {
+		await assertEntitled("rotation");
+		const org_id = c.get("org_id");
+		const { id } = c.req.param();
+
+		const versions = await RotationService.getVersions(id, org_id);
+		return c.json(versions);
 	};
 
 	public static readonly getRotationStates = async (c: Context) => {

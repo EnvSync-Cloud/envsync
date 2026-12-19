@@ -4,6 +4,8 @@ import { TokenVaultController } from "@/controllers/token_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
+import { mcpTransportMethodNotAllowed } from "@/services/mcp/streamable-http";
+import { atriumTokenVaultAlias } from "@/services/mcp/token-vault-alias";
 
 /**
  * Token Vault MCP only. Same handler and middleware as POST /api/token_vault/mcp.
@@ -12,8 +14,11 @@ import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
  */
 export function createTokenVaultMcpRouter() {
 	const app = new Hono();
+	app.get("/", () => mcpTransportMethodNotAllowed());
+	app.delete("/", () => mcpTransportMethodNotAllowed());
 	app.post(
 		"/",
+		atriumTokenVaultAlias,
 		mcpUnauthorizedChallenge("token_vault"),
 		authMiddleware(),
 		cliMiddleware(),

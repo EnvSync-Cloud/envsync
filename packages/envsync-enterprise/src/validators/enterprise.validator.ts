@@ -41,6 +41,7 @@ export const orgSecretSchema = z.object({
 	value: z.string().optional(),
 	description: z.string().nullable().optional(),
 	metadata: jsonRecordSchema,
+	revision: z.number().int().optional(),
 	created_at: z.coerce.date(),
 	updated_at: z.coerce.date(),
 }).openapi({ ref: "OrgSecret" });
@@ -128,6 +129,71 @@ export const updateOrgSecretRequestSchema = z.object({
 	description: z.string().nullable().optional(),
 	metadata: jsonRecordSchema.optional(),
 }).openapi({ ref: "UpdateOrgSecretRequest" });
+
+const orgSecretEditFields = {
+	name: z.string().trim().min(1).openapi({ example: "github-app-private-key" }),
+	description: z.string().nullable().optional().openapi({ example: "Used by enterprise sync" }),
+	value: z.string().optional(),
+};
+
+export const orgSecretParamSchema = z.object({
+	id: z.string().min(1),
+}).openapi({ ref: "OrgSecretParam" });
+
+export const orgSecretHistoryRollbackParamSchema = z.object({
+	id: z.string().uuid(),
+	editId: z.string().uuid(),
+}).openapi({ ref: "OrgSecretHistoryRollbackParam" });
+
+export const previewOrgSecretRequestSchema = z.object(orgSecretEditFields).openapi({
+	ref: "PreviewOrgSecretRequest",
+});
+
+export const commitOrgSecretRequestSchema = z.object({
+	...orgSecretEditFields,
+	revision: z.number().int().nonnegative().openapi({ example: 1 }),
+}).openapi({ ref: "CommitOrgSecretRequest" });
+
+export const orgSecretEditViewSchema = z.object({
+	id: z.string(),
+	org_id: z.string(),
+	key: z.string(),
+	description: z.string().nullable(),
+	metadata: jsonRecordSchema,
+	revision: z.number().int(),
+	created_at: z.string(),
+	updated_at: z.string(),
+}).openapi({ ref: "OrgSecretEditView" });
+
+const orgSecretFieldEnum = z.enum(["name", "description"]);
+
+export const orgSecretFieldChangeSchema = z.object({
+	field: orgSecretFieldEnum.openapi({ example: "name" }),
+	before: z.string().nullable(),
+	after: z.string().nullable(),
+}).openapi({ ref: "OrgSecretFieldChange" });
+
+const orgSecretValueChangeSchema = z.enum(["value unchanged", "value changed"]);
+
+export const previewOrgSecretResponseSchema = z.object({
+	revision: z.number().int(),
+	before: orgSecretEditViewSchema,
+	after: orgSecretEditViewSchema,
+	diff: z.array(orgSecretFieldChangeSchema),
+	value_change: orgSecretValueChangeSchema.openapi({ example: "value changed" }),
+	validation_code: z.string().nullable(),
+	validation_message: z.string().nullable(),
+}).openapi({ ref: "PreviewOrgSecretResponse" });
+
+export const commitOrgSecretResponseSchema = orgSecretEditViewSchema.extend({
+	value_change: orgSecretValueChangeSchema.openapi({ example: "value changed" }),
+}).openapi({ ref: "CommitOrgSecretResponse" });
+
+export const orgSecretEditConflictResponseSchema = z.object({
+	error: z.string().openapi({ example: "Organization secret changed since it was loaded." }),
+	code: z.literal("KMS_EDIT_CONFLICT").openapi({ example: "KMS_EDIT_CONFLICT" }),
+	current: orgSecretEditViewSchema,
+}).openapi({ ref: "OrgSecretEditConflictResponse" });
 
 export const createIntegrationBindingRequestSchema = z.object({
 	provider_connection_id: z.string().min(1),

@@ -2,24 +2,30 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import {
 	TOKEN_VAULT_MCP_SCOPE,
+	advertiseTokenVaultScope,
 	atriumMetadataUrl,
 	clearOAuthDiscoveryCache,
 	discoveryConfigFromEnv,
 	fallbackAuthorizationServerMetadata,
 	loadAuthorizationServerMetadata,
 	mcpPublicOrigin,
+	mcpResourceAudiences,
 	mcpResourceIdentifier,
 	normalizeIssuer,
 	protectedResourceDocument,
+	protectedResourceForRequestPath,
 	protectedResourceMetadataUrl,
 	resourceById,
 	resourceForPath,
 	wwwAuthenticateChallenge,
 	type McpDiscoveryConfig,
 } from "@/services/mcp/oauth-discovery";
+import { MCP_OAUTH_SCOPES } from "@/services/mcp/mcp-scopes";
 import { config } from "@/utils/env";
 
 import { testRequest } from "../helpers/request";
+
+const MAIN_SCOPES = [TOKEN_VAULT_MCP_SCOPE, ...MCP_OAUTH_SCOPES];
 
 const ORIGINAL = {
 	MCP_PUBLIC_BASE_URL: config.MCP_PUBLIC_BASE_URL,
@@ -66,6 +72,11 @@ describe("mcp oauth discovery urls", () => {
 		expect(protectedResourceMetadataUrl(onApi, "/api/token_vault/mcp")).toBe(
 			"https://api.example.test/.well-known/oauth-protected-resource/api/token_vault/mcp",
 		);
+		expect(mcpResourceAudiences(onApi)).toEqual(["https://api.example.test/api/mcp"]);
+		expect(protectedResourceForRequestPath(onApi, "/mcp")).toBeNull();
+		expect(protectedResourceForRequestPath(onApi, "/api/mcp")?.resource).toBe(
+			"https://api.example.test/api/mcp",
+		);
 
 		const onRoot = sampleConfig({
 			publicBaseUrl: "https://mcp.example.test",
@@ -75,6 +86,16 @@ describe("mcp oauth discovery urls", () => {
 		expect(protectedResourceMetadataUrl(onRoot, "/")).toBe(
 			"https://mcp.example.test/.well-known/oauth-protected-resource",
 		);
+		expect(mcpResourceAudiences(onRoot)).toEqual([
+			"https://mcp.example.test",
+			"https://mcp.example.test/mcp",
+		]);
+		expect(protectedResourceForRequestPath(onRoot, "/")?.resource).toBe("https://mcp.example.test");
+		expect(protectedResourceForRequestPath(onRoot, "/mcp")).toMatchObject({
+			resource: "https://mcp.example.test/mcp",
+			resource_name: "EnvSync MCP",
+			scopes_supported: MAIN_SCOPES,
+		});
 		expect(
 			JSON.stringify(protectedResourceDocument(onRoot, resourceById(onRoot, "mcp"))),
 		).not.toContain("envsync.cloud");
@@ -132,6 +153,7 @@ describe("mcp oauth discovery routes", () => {
 			authorization_servers: [issuer],
 			bearer_methods_supported: ["header"],
 			resource_name: "EnvSync MCP",
+			scopes_supported: MAIN_SCOPES,
 		});
 
 		const suffixed = await testRequest("/.well-known/oauth-protected-resource/api/mcp");
@@ -152,6 +174,10 @@ describe("mcp oauth discovery routes", () => {
 		const missing = await testRequest("/.well-known/oauth-protected-resource/api/other");
 		expect(missing.status).toBe(404);
 		expect((await missing.json()).code).toBe("OAUTH_RESOURCE_UNKNOWN");
+
+		const bareAlias = await testRequest("/.well-known/oauth-protected-resource/mcp");
+		expect(bareAlias.status).toBe(404);
+		expect((await bareAlias.json()).code).toBe("OAUTH_RESOURCE_UNKNOWN");
 	});
 
 	test("serves the root protected-resource document when MCP is the host root", async () => {
@@ -165,6 +191,15 @@ describe("mcp oauth discovery routes", () => {
 		expect(body.authorization_servers).toEqual([configuredIssuer()]);
 		expect(JSON.stringify(body)).not.toContain("envsync.cloud");
 		expect(JSON.stringify(body)).not.toContain("api.lvh.me");
+
+		const alias = await testRequest("/.well-known/oauth-protected-resource/mcp");
+		expect(alias.status).toBe(200);
+		const aliasBody = await alias.json();
+		expect(aliasBody.resource).toBe("https://mcp.example.test/mcp");
+		expect(aliasBody.authorization_servers).toEqual([configuredIssuer()]);
+		expect(aliasBody.scopes_supported).toEqual(MAIN_SCOPES);
+		expect(aliasBody.resource_name).toBe("EnvSync MCP");
+		expect(JSON.stringify(aliasBody)).not.toContain("envsync.cloud");
 
 		const oldPath = await testRequest("/.well-known/oauth-protected-resource/api/mcp");
 		expect(oldPath.status).toBe(404);
@@ -193,6 +228,7 @@ describe("mcp oauth discovery routes", () => {
 			token_endpoint: "https://issuer.example.test/oauth/token",
 			jwks_uri: "https://issuer.example.test/oidc/jwks",
 			registration_endpoint: "https://issuer.example.test/oauth/register",
+			scopes_supported: ["openid", "profile", "email"],
 			from_atrium: true,
 		};
 		const fetchImpl = (async (input: RequestInfo | URL) => {
@@ -202,7 +238,12 @@ describe("mcp oauth discovery routes", () => {
 		}) as unknown as typeof fetch;
 
 		clearOAuthDiscoveryCache();
-		expect(await loadAuthorizationServerMetadata("oauth", cfg, fetchImpl)).toEqual(atrium);
+		const proxied = await loadAuthorizationServerMetadata("oauth", cfg, fetchImpl);
+		expect(proxied.issuer).toBe(atrium.issuer);
+		expect(proxied.from_atrium).toBe(true);
+		expect(proxied.authorization_endpoint).toBe(atrium.authorization_endpoint);
+		expect(proxied.registration_endpoint).toBeUndefined();
+		expect(proxied.scopes_supported).toEqual(["openid", "profile", "email", ...MAIN_SCOPES]);
 		clearOAuthDiscoveryCache();
 		expect((await loadAuthorizationServerMetadata("oidc", cfg, fetchImpl)).issuer).toBe(
 			"https://issuer.example.test",
@@ -220,6 +261,7 @@ describe("mcp oauth discovery routes", () => {
 		expect(fallback.issuer).toBe("https://issuer.example.test");
 		expect(fallback.token_endpoint).toBe("https://issuer.example.test/oauth/token");
 		expect(fallback.registration_endpoint).toBeUndefined();
+		expect(fallback.scopes_supported).toEqual(MAIN_SCOPES);
 
 		clearOAuthDiscoveryCache();
 		const mismatch = (async () =>
@@ -241,6 +283,7 @@ describe("mcp oauth discovery routes", () => {
 		const oauthBody = await oauth.json();
 		expect(oauthBody.issuer).toBe(configuredIssuer());
 		expect(oauthBody.token_endpoint).toBe(`${configuredIssuer()}/oauth/token`);
+		expect(oauthBody.scopes_supported).toContain(TOKEN_VAULT_MCP_SCOPE);
 
 		clearOAuthDiscoveryCache();
 		const oidc = await testRequest("/.well-known/openid-configuration");
@@ -282,6 +325,14 @@ describe("mcp oauth discovery routes", () => {
 		const metadata = await testRequest(new URL(vaultMetadata).pathname);
 		expect(metadata.status).toBe(200);
 		expect((await metadata.json()).scopes_supported).toEqual([TOKEN_VAULT_MCP_SCOPE]);
+
+		const mainMetadata = await testRequest(new URL(mcpMetadata).pathname);
+		expect(mainMetadata.status).toBe(200);
+		expect((await mainMetadata.json()).scopes_supported).toEqual(MAIN_SCOPES);
+		expect(advertiseTokenVaultScope({ scopes_supported: ["openid", TOKEN_VAULT_MCP_SCOPE] }).scopes_supported).toEqual([
+			"openid",
+			...MAIN_SCOPES,
+		]);
 	});
 
 	test("does not replace health or version routes", async () => {

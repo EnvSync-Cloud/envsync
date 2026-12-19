@@ -16,8 +16,8 @@ async function createTokenVaultMcpRouter() {
 
 /**
  * Mounts for the MCP root host process (not the `/api` alias surface).
- * Main MCP is at `/` and `/mcp`. Token Vault MCP is at `/token_vault` and
- * `/token_vault/mcp`, matching that pair.
+ * Main MCP is at `/` and `/mcp`, including Token Vault tools when the token
+ * scope allows them. `/token_vault` and `/token_vault/mcp` are legacy aliases.
  */
 export const mcpRootHostModules: ApiModule[] = [
 	{
@@ -79,6 +79,13 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/env.route")).default,
 	},
 	{
+		// Self-hosted Flagsmith feature flags and A/B evaluation. Sits beside
+		// plan/entitlement gating and never replaces it.
+		name: "feature_flag",
+		mountPath: "/feature_flag",
+		createRouter: async () => (await import("@/routes/feature_flag.route")).default,
+	},
+	{
 		name: "role",
 		mountPath: "/role",
 		createRouter: async () => (await import("@/routes/role.route")).default,
@@ -107,6 +114,11 @@ export const coreApiModules: ApiModule[] = [
 		name: "user",
 		mountPath: "/user",
 		createRouter: async () => (await import("@/routes/user.route")).default,
+	},
+	{
+		name: "product_tour",
+		mountPath: "/product_tour",
+		createRouter: async () => (await import("@/routes/product_tour.route")).default,
 	},
 	{
 		name: "team",
@@ -150,9 +162,25 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/service_token.route")).default,
 	},
 	{
+		name: "machine_vault",
+		mountPath: "/machine_vault",
+		createRouter: async () => (await import("@/routes/agent_vault.route")).default,
+	},
+	{
 		name: "token_vault",
 		mountPath: "/token_vault",
 		createRouter: async () => (await import("@/routes/token_vault.route")).default,
+	},
+	{
+		name: "ai",
+		mountPath: "/ai",
+		createRouter: async () => (await import("@/routes/ai.route")).default,
+	},
+	{
+		// Member BYOK workspace. Mounted beside /ai so ai.route.ts stays untouched.
+		name: "byok_agent",
+		mountPath: "/ai/agent",
+		createRouter: async () => (await import("@/routes/byok-agent.route")).default,
 	},
 	{
 		name: "system",
@@ -175,5 +203,9 @@ export const coreApiModules: ApiModule[] = [
 		name: "mcp",
 		mountPath: "/mcp",
 		createRouter: async () => (await import("@/routes/mcp.route")).default,
+		registerBackgroundHandlers: async () => {
+			const { startAtriumOrgLinkWorker } = await import("@/services/atrium-org-link.worker");
+			startAtriumOrgLinkWorker();
+		},
 	},
 ];

@@ -19,6 +19,8 @@ const postgresConfigSchema = z.object({
 	]).openapi({ example: ["CREATE ROLE \"{{name}}\" WITH LOGIN PASSWORD '{{password}}' VALID UNTIL '{{expiration}}';"] }),
 	default_ttl_seconds: z.number().int().min(60).max(86400).default(3600).openapi({ example: 3600 }),
 	max_ttl_seconds: z.number().int().min(60).max(604800).default(86400).openapi({ example: 86400 }),
+	ssl: z.boolean().optional().openapi({ example: true, description: "Plaintext only when this is explicitly false." }),
+	ca_pem: z.string().optional().openapi({ example: "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n" }),
 });
 
 // MySQL engine config
@@ -36,6 +38,8 @@ const mysqlConfigSchema = z.object({
 	]).openapi({ example: ["CREATE USER '{{name}}'@'%' IDENTIFIED BY '{{password}}';"] }),
 	default_ttl_seconds: z.number().int().min(60).max(86400).default(3600).openapi({ example: 3600 }),
 	max_ttl_seconds: z.number().int().min(60).max(604800).default(86400).openapi({ example: 86400 }),
+	ssl: z.boolean().optional().openapi({ example: true, description: "Plaintext only when this is explicitly false." }),
+	ca_pem: z.string().optional().openapi({ example: "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n" }),
 });
 
 const engineConfigSchema = z.union([
@@ -119,3 +123,71 @@ export const cleanupResponseSchema = z
 		cleaned: z.number().int().openapi({ example: 5 }),
 	})
 	.openapi({ ref: "CleanupResponse" });
+
+export const createVaultPolicyRequestSchema = z
+	.object({
+		subject: z.string().openapi({ example: "user_abc" }),
+		action: z.enum(["issue", "use", "revoke", "rotate", "inject"]).openapi({ example: "issue" }),
+		resource: z.string().openapi({ example: "engine-uuid" }),
+		effect: z.enum(["allow", "deny"]).optional().openapi({ example: "allow" }),
+	})
+	.openapi({ ref: "CreateVaultPolicyRequest" });
+
+export const vaultPolicyResponseSchema = z
+	.object({
+		id: z.string().openapi({ example: "policy-uuid" }),
+		org_id: z.string().openapi({ example: "org-uuid" }),
+		subject: z.string().openapi({ example: "user_abc" }),
+		action: z.enum(["issue", "use", "revoke", "rotate", "inject"]).openapi({ example: "issue" }),
+		resource: z.string().openapi({ example: "engine-uuid" }),
+		effect: z.enum(["allow", "deny"]).openapi({ example: "allow" }),
+		created_at: z.string().openapi({ example: "2024-01-01T00:00:00Z" }),
+	})
+	.openapi({ ref: "VaultPolicyResponse" });
+
+export const vaultPoliciesResponseSchema = z
+	.array(vaultPolicyResponseSchema)
+	.openapi({ ref: "VaultPoliciesResponse" });
+
+export const vaultPolicyIdParamSchema = z.object({
+	policyId: z.string().uuid(),
+});
+
+export const deleteVaultPolicyResponseSchema = z
+	.object({
+		id: z.string().openapi({ example: "policy-uuid" }),
+		message: z.string().openapi({ example: "Policy deleted successfully" }),
+	})
+	.openapi({ ref: "DeleteVaultPolicyResponse" });
+
+// ── Egress allowlist ─────────────────────────────────────────────────────────
+
+export const addEgressHostRequestSchema = z
+	.object({
+		host: z.string().min(1).max(253).openapi({ example: "db.internal" }),
+	})
+	.openapi({ ref: "AddEgressHostRequest" });
+
+export const egressHostResponseSchema = z
+	.object({
+		id: z.string().openapi({ example: "egress-host-uuid" }),
+		host: z.string().openapi({ example: "db.internal" }),
+		created_by: z.string().nullable().optional().openapi({ example: "user_abc" }),
+		created_at: z.string().optional().openapi({ example: "2024-01-01T00:00:00Z" }),
+	})
+	.openapi({ ref: "EgressHostResponse" });
+
+export const egressHostsResponseSchema = z
+	.array(egressHostResponseSchema)
+	.openapi({ ref: "EgressHostsResponse" });
+
+export const egressHostIdParamSchema = z.object({
+	hostId: z.string().uuid(),
+});
+
+export const deleteEgressHostResponseSchema = z
+	.object({
+		id: z.string().openapi({ example: "egress-host-uuid" }),
+		removed: z.boolean().openapi({ example: true }),
+	})
+	.openapi({ ref: "DeleteEgressHostResponse" });

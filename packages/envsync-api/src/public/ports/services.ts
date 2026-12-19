@@ -11,6 +11,8 @@ export { EnvTypeService } from "@/services/env_type.service";
 export { EntitlementService } from "@/services/entitlement.service";
 export { LicenseStateService } from "@/services/license-state.service";
 export { OrgFeatureGrantService } from "@/services/org-feature-grant.service";
+export { HostedEntitlementService } from "@/services/hosted-entitlement";
+export type { HostedGrantPatch } from "@/services/hosted-entitlement";
 export { OrgService } from "@/services/org.service";
 export { RoleService } from "@/services/role.service";
 export { SecretService } from "@/services/secret.service";

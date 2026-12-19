@@ -7,12 +7,19 @@ import chalk from "chalk";
 import YAML from "yaml";
 import { formatDeploymentPlan, loadDeploymentPlanFromFile } from "@envsync-cloud/deploy-core";
 import * as renderHelpers from "./render";
+import {
+	apiMigrationCommandFailure,
+	migrationProcessFailure,
+	pendingMigrationWhileHeadUnchanged,
+	type ApiMigrationCommandResult,
+} from "./api-upgrade-migration";
 import { assertDeployReleaseVersion, DEPLOY_RELEASE_VERSION_RE } from "./release-version";
 import { parseReplicaHealth, type ServiceHealth } from "./replica-health";
 import {
 	ROLLING_INSPECT_FORMAT,
 	ROLLING_SETTLE_OBSERVATIONS,
 	ROLLING_UPDATE_WAIT_SECONDS,
+	classifyUpdateState,
 	evaluateDataPlaneUpdate,
 	evaluateRollingService,
 	imageReferenceMatches,
@@ -224,6 +231,8 @@ interface DeployGeneratedState {
 		minikms_session_signing_key: string;
 		minikms_db_password: string;
 		saml_session_secret: string;
+		flagsmith_db_password: string;
+		flagsmith_server_key_ref: string;
 		protected_secrets?: ProtectedSecretRef[];
 	};
 	bootstrap: {
@@ -502,7 +511,7 @@ const DEFAULT_ENTERPRISE_LICENSE_SERVER_URL = "https://license.envsync.cloud";
 const MANAGED_VERSIONED_IMAGE_PREFIXES = {
 	api: "ghcr.io/envsync-cloud/envsync-api:",
 	api_enterprise: "ghcr.io/envsync-cloud/envsync-api-enterprise:",
-	atrium: "ghcr.io/bravo68web/atrium:",
+	atrium: "ghcr.io/envsync-cloud/atrium:",
 	web: "ghcr.io/envsync-cloud/envsync-web-static:",
 	web_oss: "ghcr.io/envsync-cloud/envsync-web-oss-static:",
 	landing: "ghcr.io/envsync-cloud/envsync-landing-static:",
@@ -1691,7 +1700,7 @@ function normalizeConfig(raw: Partial<DeployConfig>): DeployConfig {
 			landing: !raw.images?.landing || isManagedVersionedImage(raw.images.landing, "landing")
 				? derivedImages.landing
 				: raw.images.landing,
-			clickstack: raw.images?.clickstack ?? "clickhouse/clickstack-all-in-one:latest",
+			clickstack: raw.images?.clickstack ?? renderHelpers.CLICKSTACK_IMAGE,
 			traefik: raw.images?.traefik ?? "traefik:v3.6.6",
 			otel_agent: raw.images?.otel_agent ?? "otel/opentelemetry-collector-contrib:0.111.0",
 		},
@@ -1811,6 +1820,8 @@ function emptyGeneratedState(): DeployGeneratedState {
 			minikms_session_signing_key: "",
 			minikms_db_password: "",
 			saml_session_secret: "",
+			flagsmith_db_password: "",
+			flagsmith_server_key_ref: "",
 		},
 		bootstrap: {
 			completed_at: "",
@@ -1855,6 +1866,10 @@ function normalizeGeneratedState(raw?: Partial<DeployGeneratedState>): DeployGen
 				raw?.secrets?.minikms_session_signing_key ?? defaults.secrets.minikms_session_signing_key,
 			minikms_db_password: raw?.secrets?.minikms_db_password ?? defaults.secrets.minikms_db_password,
 			saml_session_secret: raw?.secrets?.saml_session_secret ?? defaults.secrets.saml_session_secret,
+			...renderHelpers.flagsmithGeneratedSecretFields({
+				storedPassword: raw?.secrets?.flagsmith_db_password,
+				storedKeyRef: raw?.secrets?.flagsmith_server_key_ref,
+			}),
 			protected_secrets: normalizeProtectedSecretRefs(raw?.secrets?.protected_secrets),
 		},
 		bootstrap: {
@@ -1915,6 +1930,12 @@ function mergeGeneratedState(env: RuntimeEnv, generated?: Partial<DeployGenerate
 				env.MINIKMS_SESSION_SIGNING_KEY ?? normalized.secrets.minikms_session_signing_key,
 			minikms_db_password: env.MINIKMS_DB_PASSWORD ?? normalized.secrets.minikms_db_password,
 			saml_session_secret: env.SAML_SESSION_SECRET ?? normalized.secrets.saml_session_secret,
+			...renderHelpers.flagsmithGeneratedSecretFields({
+				storedPassword: normalized.secrets.flagsmith_db_password,
+				storedKeyRef: normalized.secrets.flagsmith_server_key_ref,
+				envPassword: env.FLAGSMITH_DB_PASSWORD,
+				envKeyRef: env.FLAGSMITH_SERVER_KEY_REF,
+			}),
 		},
 		bootstrap: normalized.bootstrap,
 	});
@@ -1962,6 +1983,10 @@ function loadState() {
 }
 
 function ensureGeneratedRuntimeState(config: DeployConfig, generated: DeployGeneratedState) {
+	const flagsmithSecrets = renderHelpers.flagsmithGeneratedSecretFields({
+		storedPassword: generated.secrets.flagsmith_db_password,
+		storedKeyRef: generated.secrets.flagsmith_server_key_ref,
+	});
 	return normalizeGeneratedState({
 		openfga: generated.openfga,
 		deployment: generated.deployment,
@@ -1984,6 +2009,8 @@ function ensureGeneratedRuntimeState(config: DeployConfig, generated: DeployGene
 				generated.secrets.minikms_session_signing_key || generateMinikmsSessionSigningKey(),
 			minikms_db_password: generated.secrets.minikms_db_password || randomSecret(),
 			saml_session_secret: generated.secrets.saml_session_secret || randomBytes(32).toString("hex"),
+			flagsmith_db_password: flagsmithSecrets.flagsmith_db_password || randomSecret(),
+			flagsmith_server_key_ref: flagsmithSecrets.flagsmith_server_key_ref,
 		},
 		bootstrap: generated.bootstrap,
 	});
@@ -2204,13 +2231,24 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 		? (orgSetup.readSetupTokenFile(SETUP_TOKEN_FILE) ?? orgSetup.generateSetupToken())
 		: orgSetup.ensureSetupTokenFile(SETUP_TOKEN_FILE);
 	const existingEnv = loadGeneratedEnv();
+	// Upgrade and deploy both render here. Only bootstrap used to generate this
+	// password, so state saved by an older CLI still has it empty and render throws.
+	// Fill it once. A password that is already set is not rotated.
+	const ensuredFlagsmith = renderHelpers.ensureFlagsmithDbPassword(generated, {
+		envPassword: existingEnv.FLAGSMITH_DB_PASSWORD,
+	});
+	const flagsmithDbPassword = ensuredFlagsmith.secrets.flagsmith_db_password;
+	if (!flagsmithDbPassword) {
+		throw new Error("flagsmith_db_password is not set. Generate a unique password before rendering the stack.");
+	}
+	generated.secrets.flagsmith_db_password = flagsmithDbPassword;
 	if (!generated.secrets.atrium_data_key) {
 		generated.secrets.atrium_data_key = randomBytes(32).toString("base64");
 	}
 	const generatedEnv = renderHelpers.buildRuntimeEnv(config, generated, { setupToken });
 	const merged = renderHelpers.mergeRuntimeEnvLocalFirst(generatedEnv, existingEnv);
 	const protectedEnvKeys = new Set<string>(PROTECTED_ENV_KEYS);
-	const runtimeEnv = omitProtectedEnv(merged.env);
+	const runtimeEnv = renderHelpers.reconcileFlagsmithServerKeyRef(generatedEnv, omitProtectedEnv(merged.env));
 	for (const key of merged.forced) {
 		if (protectedEnvKeys.has(key)) continue;
 		logInfo(`Applying generated ${key} (overriding ${DEPLOY_ENV})`);
@@ -2225,6 +2263,8 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 	if (added.length > 0) {
 		logInfo(`Preserving ${added.length} extra key(s) from ${DEPLOY_ENV}`);
 	}
+	// Reject a bad MCP_DCR_* value before the env file and atrium config are written.
+	renderHelpers.resolveMcpDcrRegistration(runtimeEnv);
 	logStep("Rendering deploy artifacts");
 	if (!currentOptions.dryRun) {
 		orgSetup.ensureSetupTokenFile(SETUP_TOKEN_FILE, setupToken);
@@ -2250,7 +2290,15 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 	writeFileMaybe(NGINX_WEB_CONF, renderHelpers.renderNginxConf("web", config.domain.root_domain));
 	// Landing nginx config omitted on self-host (Phase 2).
 	writeFileMaybe(NGINX_API_MAINTENANCE_CONF, renderHelpers.renderApiMaintenanceConf());
-	writeFileMaybe(OTEL_AGENT_CONF, renderHelpers.renderOtelAgentConfig(config));
+	const clickstackIngestKey = (runtimeEnv.CLICKSTACK_INGEST_KEY ?? "").trim();
+	writeFileMaybe(
+		OTEL_AGENT_CONF,
+		renderHelpers.renderOtelAgentConfig(config, {
+			otlpEndpoint: runtimeEnv.CLICKSTACK_OTLP_ENDPOINT,
+			ingestKey: clickstackIngestKey,
+		}),
+		clickstackIngestKey ? SECRET_FILE_MODE : undefined,
+	);
 	writeFileMaybe(CLICKSTACK_CLICKHOUSE_CONF, renderHelpers.renderClickstackClickHouseConfig());
 	if (config.vpn?.provider && config.vpn.provider !== "none") {
 		writeFileMaybe(NGINX_VPN_CONF, renderHelpers.renderNginxVpnConf(config));
@@ -2939,7 +2987,7 @@ function activeApiImage(config: DeployConfig, generated: DeployGeneratedState) {
 	return generated.deployment.slots[slot].api_image || config.images.api;
 }
 
-function parseMigrationCommandJson(output: string) {
+function parseMigrationCommandJson(output: string): ApiMigrationCommandResult {
 	const trimmed = output.trim();
 	if (!trimmed) {
 		throw new Error("Migration command returned no JSON output");
@@ -2954,12 +3002,7 @@ function parseMigrationCommandJson(output: string) {
 		const candidate = lines[index]!;
 		if (!candidate.startsWith("{") || !candidate.endsWith("}")) continue;
 		try {
-			return JSON.parse(candidate) as {
-				ok: boolean;
-				currentHead: string | null;
-				results?: unknown;
-				executedMigrations?: Array<{ name: string; executedAt: string | null }>;
-			};
+			return JSON.parse(candidate) as ApiMigrationCommandResult;
 		} catch {
 			continue;
 		}
@@ -2979,7 +3022,7 @@ function runApiMigrationJsonCommand(config: DeployConfig, image: string, args: s
 	}
 
 	const migrateCli = args.map(arg => JSON.stringify(arg)).join(" ");
-	const output = run(
+	const result = spawnSync(
 		"docker",
 		[
 			"run",
@@ -3000,9 +3043,35 @@ function runApiMigrationJsonCommand(config: DeployConfig, image: string, args: s
 				"else echo 'Migration CLI missing from API image (expected scripts/migrate.ts)' >&2; exit 1; fi",
 			].join("; "),
 		],
-		{ quiet: true },
+		{ stdio: "pipe", encoding: "utf8" },
 	);
-	return parseMigrationCommandJson(output);
+	const stdout = typeof result.stdout === "string" ? result.stdout : "";
+	const stderr = typeof result.stderr === "string" ? result.stderr : "";
+	if (result.error) {
+		throw new Error(`API migration ${args.join(" ")} failed: ${result.error.message}`);
+	}
+	let parsed: ApiMigrationCommandResult | null = null;
+	let parseError: string | null = null;
+	try {
+		parsed = parseMigrationCommandJson(stdout);
+	} catch (error) {
+		parseError = error instanceof Error ? error.message : String(error);
+	}
+	const processFailure = migrationProcessFailure({
+		status: result.status,
+		stdout,
+		stderr,
+		parsed,
+		parseError,
+		args,
+	});
+	if (processFailure) {
+		throw new Error(processFailure);
+	}
+	if (!parsed) {
+		throw new Error(parseError ?? "Migration command returned no JSON output");
+	}
+	return parsed;
 }
 
 function getApiMigrationHealth(config: DeployConfig, generated: DeployGeneratedState) {
@@ -3550,6 +3619,50 @@ function deployRenderedStack(config: DeployConfig, label: string) {
 	deployStackFile(config, label, STACK_FILE);
 }
 
+function activeMcpImage(config: DeployConfig, deployment: DeployGeneratedState["deployment"]) {
+	return deployment.slots[deployment.active_slot].api_image || config.images.api;
+}
+
+/**
+ * The rendered MCP service uses the active slot image. Promotion and rollback
+ * rewrite that file, then this deploy makes the running service match it.
+ */
+function deployActiveMcpImage(
+	config: DeployConfig,
+	deployment: DeployGeneratedState["deployment"],
+	label: string,
+) {
+	const image = activeMcpImage(config, deployment);
+	deployRenderedStack(config, label);
+	waitForMcpServiceImage(config, image);
+}
+
+function waitForMcpServiceImage(config: DeployConfig, image: string) {
+	const serviceName = `${config.services.stack_name}_envsync_mcp`;
+	if (currentOptions.dryRun) {
+		logDryRun(`Would wait until ${serviceName} is running ${image}`);
+		return;
+	}
+	const deadline = Date.now() + ROLLING_UPDATE_WAIT_SECONDS * 1000;
+	let last = `${serviceName} has not reported an image`;
+	while (Date.now() < deadline) {
+		const observed = inspectRollingService(serviceName);
+		const progress = classifyUpdateState(observed.updateState);
+		const imageOk = imageReferenceMatches(observed.image, image);
+		last = `${serviceName} image ${observed.image || "unset"} update ${observed.updateState || "absent"}`;
+		if (progress === "failed") {
+			throw new Error(`${serviceName} update failed before reaching ${image}`);
+		}
+		if (imageOk && progress !== "in_progress") {
+			logSuccess(`MCP service is running ${image}`);
+			return;
+		}
+		logInfo(last);
+		sleepSeconds(3);
+	}
+	throw new Error(`Timed out waiting for MCP service to run ${image}: ${last}`);
+}
+
 function deployStackFile(config: DeployConfig, label: string, stackFile: string) {
 	if (currentOptions.dryRun) {
 		logDryRun(`Would deploy ${label} stack for ${config.services.stack_name}`);
@@ -3973,7 +4086,7 @@ async function cmdSetup() {
 			atrium: releaseImages.atrium,
 			web: releaseImages.web,
 			landing: releaseImages.landing,
-			clickstack: "clickhouse/clickstack-all-in-one:latest",
+			clickstack: renderHelpers.CLICKSTACK_IMAGE,
 			traefik: "traefik:v3.6.6",
 			otel_agent: "otel/opentelemetry-collector-contrib:0.111.0",
 		},
@@ -4322,9 +4435,22 @@ async function cmdDeploy() {
 			if (config.upgrade.db_snapshot_on_api_upgrade) {
 				snapshotPath = await createApiDbUpgradeBackup(config, activeReleaseBeforeUpgrade, config.release.version);
 			}
-			runApiMigrationJsonCommand(config, config.images.api, ["latest"]);
-			const postUpgradeHead = runApiMigrationJsonCommand(config, config.images.api, ["head"]).currentHead;
+			const latestResult = runApiMigrationJsonCommand(config, config.images.api, ["latest"]);
+			const latestFailure = apiMigrationCommandFailure(latestResult);
+			if (latestFailure) {
+				throw new Error(`API migration latest failed: ${latestFailure}`);
+			}
+			const postUpgrade = runApiMigrationJsonCommand(config, config.images.api, ["head"]);
+			const postUpgradeHead = postUpgrade.currentHead;
 			logInfo(`API migration head after upgrade: ${postUpgradeHead ?? "none"}`);
+			const stalled = pendingMigrationWhileHeadUnchanged({
+				beforeHead: preUpgradeHead,
+				afterHead: postUpgradeHead,
+				executedMigrations: postUpgrade.executedMigrations ?? latestResult.executedMigrations,
+			});
+			if (stalled) {
+				throw new Error(stalled);
+			}
 			waitForDeployRuntime(config);
 			waitForApiSlotHealthy(config, targetSlot);
 			// Migrations first, then convergence, both before promotion. A rollback
@@ -4339,6 +4465,7 @@ async function cmdDeploy() {
 				},
 			});
 			writeDeployArtifacts(config, currentState);
+			deployActiveMcpImage(config, currentState.deployment, "promoted");
 			activateFrontendReleaseForState(config, currentState, config.release.version);
 			sleepSeconds(3);
 			promoted = true;
@@ -4461,6 +4588,7 @@ async function cmdPromote(target?: string) {
 		},
 	});
 	writeDeployArtifacts(config, promotedState);
+	deployActiveMcpImage(config, promotedState.deployment, "promoted");
 	if (exists(releaseAssetDir("web", promotedState.deployment.slots[targetSlot].release_version))) {
 		activateFrontendReleaseForState(config, promotedState);
 	} else {
@@ -4493,6 +4621,7 @@ async function cmdRollback() {
 		},
 	});
 	writeDeployArtifacts(config, rollbackState);
+	deployActiveMcpImage(config, rollbackState.deployment, "rollback");
 	if (exists(releaseAssetDir("web", rollbackState.deployment.slots[rollbackState.deployment.active_slot].release_version))) {
 		activateFrontendReleaseForState(config, rollbackState);
 	} else {
@@ -4767,7 +4896,7 @@ async function cmdUpgradeDeps() {
 	const { config } = loadState();
 	logReleaseContext(config);
 	config.images.traefik = "traefik:v3.6.6";
-	config.images.clickstack = "clickhouse/clickstack-all-in-one:latest";
+	config.images.clickstack = renderHelpers.CLICKSTACK_IMAGE;
 	config.images.otel_agent = "otel/opentelemetry-collector-contrib:0.111.0";
 	saveDesiredConfig(config);
 	if (currentOptions.dryRun) {

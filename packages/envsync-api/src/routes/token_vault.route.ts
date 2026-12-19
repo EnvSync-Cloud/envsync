@@ -1,11 +1,15 @@
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
 
+import { AccessTreeController } from "@/controllers/access-tree.controller";
+import { AgentVaultController } from "@/controllers/agent_vault.controller";
 import { TokenVaultController } from "@/controllers/token_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
+import { mcpTransportMethodNotAllowed } from "@/services/mcp/streamable-http";
+import { atriumTokenVaultAlias } from "@/services/mcp/token-vault-alias";
 
 const app = new Hono();
 
@@ -16,7 +20,19 @@ app.use("/mcp", async (ctx, next) => {
 	}
 	await next();
 });
+app.use("/mcp", async (ctx, next) => {
+	if (ctx.req.method === "GET" || ctx.req.method === "DELETE") {
+		return mcpTransportMethodNotAllowed();
+	}
+	await next();
+});
+app.use("/mcp", atriumTokenVaultAlias);
 app.use("/mcp", mcpUnauthorizedChallenge("token_vault"));
+// Agent Vault: machine identity credentials on the direct inject API are fully
+// handled here (device proof, deny-by-default policy, audit); anything else
+// falls through to the user auth chain below.
+app.use("/access/:name/inject", AgentVaultController.machineGate("inject"));
+app.use("/access/:name/env", AgentVaultController.machineGate("read"));
 app.use(authMiddleware());
 app.use(cliMiddleware());
 
@@ -118,6 +134,15 @@ app.post(
 	}),
 	TokenVaultController.storeSession,
 );
+
+app.get("/access", AccessTreeController.list);
+app.get("/access/:name", AccessTreeController.get);
+app.post("/access", AccessTreeController.create);
+app.post("/access/:name/integrations", AccessTreeController.addIntegration);
+app.post("/access/:name/inject", AccessTreeController.inject);
+app.post("/access/:name/env", AccessTreeController.env);
+app.get("/access/:name/oauth/:integration/start", AccessTreeController.oauthStart);
+app.post("/access/:name/oauth/:integration/callback", AccessTreeController.oauthCallback);
 
 app.post(
 	"/mcp",

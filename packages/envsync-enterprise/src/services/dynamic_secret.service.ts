@@ -1,8 +1,9 @@
 import { v4 as uuidv4 } from "uuid";
 
 import { DB } from "envsync-api/ports/db";
-import { NotFoundError, ConflictError, ValidationError } from "envsync-api/ports/errors";
+import { AppError, NotFoundError, ConflictError, ValidationError } from "envsync-api/ports/errors";
 import infoLogs, { LogTypes } from "envsync-api/ports/logger";
+import { AuditLogService } from "envsync-api/ports/services";
 
 import {
 	asJsonRecord,
@@ -14,8 +15,15 @@ import {
 	sealPlaintextSecrets,
 } from "./credential-envelope";
 import { getEngine, listEngineTypes } from "./dynamic-secret-engines";
+import { EgressAllowlistService } from "./egress.service";
+import { VaultPolicyService } from "./vault-policy.service";
 
 const ENGINE_SECRET_KEYS = new Set(["password", "secret_access_key", "client_secret"]);
+
+/** Default lease lifetime: 15 minutes. */
+export const DEFAULT_TTL_SECONDS = 900;
+/** Maximum lease lifetime for agent requests: 60 minutes. */
+export const MAX_TTL_SECONDS = 3600;
 
 function dynamicEngineAad(orgId: string, engineId: string) {
 	return `org:${orgId}:dynamic-secret-engine:${engineId}`;
@@ -127,6 +135,32 @@ export class DynamicSecretService {
 		return record;
 	};
 
+	/**
+	 * The application and environment must belong to this org, and the
+	 * environment must belong to that application. Checked before a database
+	 * user is minted.
+	 */
+	private static async assertLeaseTarget(org_id: string, app_id: string, env_type_id: string) {
+		const db = await DB.getInstance();
+		const app = await db
+			.selectFrom("app")
+			.select(["id", "org_id"])
+			.where("id", "=", app_id)
+			.executeTakeFirst();
+		if (!app || app.org_id !== org_id) {
+			throw new NotFoundError("App", app_id);
+		}
+
+		const envType = await db
+			.selectFrom("env_type")
+			.select(["id", "org_id", "app_id"])
+			.where("id", "=", env_type_id)
+			.executeTakeFirst();
+		if (!envType || envType.org_id !== org_id || envType.app_id !== app_id) {
+			throw new NotFoundError("Environment type", env_type_id);
+		}
+	}
+
 	private static async persistEngineConfig(orgId: string, engineId: string, config: Record<string, unknown>) {
 		try {
 			const db = await DB.getInstance();
@@ -174,7 +208,13 @@ export class DynamicSecretService {
 			);
 			await this.persistEngineConfig(orgId, engineId, sealed.value);
 		}
-		return revealed.value;
+		// A dial runs only when the host is on this org's egress allowlist.
+		// Checked here, before any engine is called, so an unlisted, metadata
+		// or loopback host never connects and never mints a role. The engine
+		// receives the normalized host the row was checked against.
+		const dialConfig = { ...asJsonRecord(revealed.value) };
+		dialConfig.host = await EgressAllowlistService.assertDialAllowed(orgId, dialConfig.host);
+		return dialConfig;
 	}
 
 	public static getEngine = async (id: string, org_id: string) => {
@@ -302,6 +342,7 @@ export class DynamicSecretService {
 		variable_key,
 		ttl_seconds,
 		org_id,
+		subject,
 	}: {
 		engine_id: string;
 		app_id: string;
@@ -309,24 +350,41 @@ export class DynamicSecretService {
 		variable_key: string;
 		ttl_seconds?: number;
 		org_id: string;
+		subject: string;
 	}) => {
 		const db = await DB.getInstance();
 
 		// Verify engine exists and belongs to org
 		const engineRecord = await this.loadEngine(engine_id, org_id);
 
+		// Issuing a dynamic credential is deny-by-default.
+		await VaultPolicyService.assertAllowed({ org_id, subject, action: "issue", resource: engine_id });
+
 		if (!engineRecord.enabled) {
 			throw new ValidationError("Engine is disabled");
 		}
 
+		await this.assertLeaseTarget(org_id, app_id, env_type_id);
+
 		const engineConfig = await this.engineConfigForUse(org_id, engineRecord.id, engineRecord.config);
-		const defaultTtl = (engineConfig.default_ttl_seconds as number) ?? 3600;
-		const maxTtl = (engineConfig.max_ttl_seconds as number) ?? 86400;
-		const resolvedTtl = Math.min(ttl_seconds ?? defaultTtl, maxTtl);
+		const engineMaxTtl = Number(engineConfig.max_ttl_seconds);
+		const maxTtl =
+			Number.isFinite(engineMaxTtl) && engineMaxTtl > 0
+				? Math.min(engineMaxTtl, MAX_TTL_SECONDS)
+				: MAX_TTL_SECONDS;
+		const requestedTtl = ttl_seconds ?? DEFAULT_TTL_SECONDS;
+		if (!Number.isFinite(requestedTtl) || requestedTtl <= 0) {
+			throw new ValidationError("TTL must be a positive number of seconds", "TTL_INVALID");
+		}
+		// TTL above the policy maximum is rejected, never silently clamped.
+		if (requestedTtl > maxTtl) {
+			throw new ValidationError(`TTL ${requestedTtl}s exceeds the maximum of ${maxTtl}s`, "TTL_ABOVE_MAX");
+		}
+		const resolvedTtl = Math.floor(requestedTtl);
 
 		// Generate credentials through the engine
 		const engine = getEngine(engineRecord.engine_type);
-		const credentials = await engine.generateCredentials(engineConfig, resolvedTtl);
+		const credentials = await engine.generateCredentials(engineConfig, resolvedTtl, org_id);
 
 		const expiresAt = new Date(Date.now() + resolvedTtl * 1000);
 		const leaseId = uuidv4();
@@ -346,6 +404,7 @@ export class DynamicSecretService {
 				variable_key,
 				credential_data,
 				expires_at: expiresAt,
+				created_by: subject,
 				created_at: new Date(),
 				updated_at: new Date(),
 			})
@@ -357,6 +416,23 @@ export class DynamicSecretService {
 			LogTypes.LOGS,
 			"DynamicSecretService",
 		);
+
+		// Exactly one audit row per issue step, with no credential material.
+		await AuditLogService.notifyAuditSystem({
+			action: "dynamic_secret_lease_created",
+			org_id,
+			user_id: subject,
+			details: {
+				lease_id: lease.id,
+				engine_id,
+				app_id,
+				env_type_id,
+				variable_key,
+				ttl_seconds: resolvedTtl,
+				decision: "allow",
+			},
+			message: `Dynamic secret lease created for variable "${variable_key}".`,
+		});
 
 		// The generated credential is returned once. Later reads stay redacted.
 		return {
@@ -424,16 +500,37 @@ export class DynamicSecretService {
 		return plain;
 	}
 
-	public static getLease = async (id: string, org_id: string) => {
+	public static getLease = async (id: string, org_id: string, subject: string) => {
 		const lease = await this.loadLease(id);
 		await this.loadEngine(lease.engine_id, org_id);
+		// Using a dynamic credential is deny-by-default.
+		await VaultPolicyService.assertAllowed({ org_id, subject, action: "use", resource: lease.engine_id });
+
+		// A revoked lease is dead: its credential is gone and the next use is
+		// refused instead of read. Regression test: "a use after revoke is
+		// refused" in agent-vault-lease-rotation.test.ts.
+		if (lease.revoked_at) {
+			throw new ConflictError("Lease is revoked", "LEASE_REVOKED");
+		}
+
+		// Exactly one audit row per use step, with no credential material.
+		await AuditLogService.notifyAuditSystem({
+			action: "dynamic_secret_lease_used",
+			org_id,
+			user_id: subject,
+			details: { lease_id: lease.id, engine_id: lease.engine_id, decision: "allow" },
+			message: "Dynamic secret lease read.",
+		});
+
 		const credential_data = await this.ensureLeaseSealed(org_id, lease.id, lease.credential_data);
 		return presentLease({ ...lease, credential_data });
 	};
 
-	public static getLeasesByEngine = async (engine_id: string, org_id: string) => {
+	public static getLeasesByEngine = async (engine_id: string, org_id: string, subject: string) => {
 		const db = await DB.getInstance();
 		await this.loadEngine(engine_id, org_id);
+		// Listing leases is a use of the dynamic credential: deny-by-default.
+		await VaultPolicyService.assertAllowed({ org_id, subject, action: "use", resource: engine_id });
 		const leases = await db
 			.selectFrom("dynamic_secret_leases")
 			.selectAll()
@@ -448,29 +545,47 @@ export class DynamicSecretService {
 		return presented;
 	};
 
-	public static revokeLease = async (id: string, org_id: string) => {
+	/**
+	 * Drop the database credential behind a lease.
+	 * Throws when the credential cannot be dropped. Callers leave the lease active.
+	 */
+	private static async dropLeaseCredential(
+		lease: { id: string; engine_id: string; credential_data: unknown },
+		engineRecord: { id: string; engine_type: string; config: unknown },
+		org_id: string,
+	) {
+		const credential = await this.leaseCredentialForUse(org_id, lease.id, lease.credential_data);
+		const config = await this.engineConfigForUse(org_id, engineRecord.id, engineRecord.config);
+		const engine = getEngine(engineRecord.engine_type);
+		await engine.revokeCredentials(config, credential, org_id);
+	}
+
+	public static revokeLease = async (id: string, org_id: string, subject: string) => {
 		const db = await DB.getInstance();
 
 		// Get lease and verify org ownership
 		const lease = await this.loadLease(id);
 		const engineRecord = await this.loadEngine(lease.engine_id, org_id);
 
+		// Revoking a dynamic credential is deny-by-default.
+		await VaultPolicyService.assertAllowed({ org_id, subject, action: "revoke", resource: lease.engine_id });
+
 		if (lease.revoked_at) {
 			throw new ConflictError("Lease is already revoked");
 		}
 
-		const credential = await this.leaseCredentialForUse(org_id, lease.id, lease.credential_data);
-		const config = await this.engineConfigForUse(org_id, engineRecord.id, engineRecord.config);
-		const engine = getEngine(engineRecord.engine_type);
-
 		try {
-			await engine.revokeCredentials(config, credential);
-		} catch (err) {
-			// Best-effort revocation — log but don't fail the request
+			await this.dropLeaseCredential(lease, engineRecord, org_id);
+		} catch {
 			infoLogs(
-				`Failed to revoke credentials for lease ${id}: ${err instanceof Error ? err.message : "unknown error"}`,
+				`Failed to revoke credentials for lease ${id}`,
 				LogTypes.ERROR,
 				"DynamicSecretService",
+			);
+			throw new AppError(
+				"The database credential could not be revoked. The lease is still active.",
+				502,
+				"LEASE_REVOKE_FAILED",
 			);
 		}
 
@@ -486,28 +601,113 @@ export class DynamicSecretService {
 			"DynamicSecretService",
 		);
 
+		// Exactly one audit row per revoke step, with no credential material.
+		await AuditLogService.notifyAuditSystem({
+			action: "dynamic_secret_lease_revoked",
+			org_id,
+			user_id: subject,
+			details: {
+				lease_id: id,
+				engine_id: engineRecord.id,
+				app_id: lease.app_id,
+				env_type_id: lease.env_type_id,
+				variable_key: lease.variable_key,
+				decision: "allow",
+			},
+			message: "Dynamic secret lease revoked.",
+		});
+
 		return { id, message: "Lease revoked successfully" };
 	};
 
 	/**
-	 * Clean up expired leases. Intended for periodic background execution.
+	 * Drop the database credential behind every lease that is past its expiry
+	 * and mark it revoked. Runs from the expiry worker with no human action.
+	 * Pass `org_id` to scope the sweep to one organization (the HTTP cleanup
+	 * endpoint); the background worker omits it and scans every org.
 	 */
-	public static cleanupExpiredLeases = async () => {
+	public static expireLeases = async (now: Date = new Date(), org_id?: string) => {
 		const db = await DB.getInstance();
 
-		const result = await db
-			.updateTable("dynamic_secret_leases")
-			.set({ revoked_at: new Date(), updated_at: new Date() })
-			.where("expires_at", "<=", new Date())
-			.where("revoked_at", "is", null)
-			.executeTakeFirst();
+		let query = db
+			.selectFrom("dynamic_secret_leases")
+			.innerJoin("dynamic_secret_engines", "dynamic_secret_engines.id", "dynamic_secret_leases.engine_id")
+			.select([
+				"dynamic_secret_leases.id as id",
+				"dynamic_secret_leases.engine_id as engine_id",
+				"dynamic_secret_leases.app_id as app_id",
+				"dynamic_secret_leases.env_type_id as env_type_id",
+				"dynamic_secret_leases.variable_key as variable_key",
+				"dynamic_secret_leases.credential_data as credential_data",
+				"dynamic_secret_leases.created_by as created_by",
+				"dynamic_secret_engines.org_id as org_id",
+			])
+			.where("dynamic_secret_leases.expires_at", "<=", now)
+			.where("dynamic_secret_leases.revoked_at", "is", null);
+		if (org_id) {
+			query = query.where("dynamic_secret_engines.org_id", "=", org_id);
+		}
+		const leases = await query.execute();
+
+		const expired: {
+			id: string;
+			engine_id: string;
+			org_id: string;
+			app_id: string;
+			env_type_id: string;
+			variable_key: string;
+			created_by: string | null;
+		}[] = [];
+
+		for (const lease of leases) {
+			try {
+				const engineRecord = await this.loadEngine(lease.engine_id, lease.org_id);
+				await this.dropLeaseCredential(lease, engineRecord, lease.org_id);
+				await db
+					.updateTable("dynamic_secret_leases")
+					.set({ revoked_at: now, updated_at: now })
+					.where("id", "=", lease.id)
+					.execute();
+				expired.push({
+					id: lease.id,
+					engine_id: lease.engine_id,
+					org_id: lease.org_id,
+					app_id: lease.app_id,
+					env_type_id: lease.env_type_id,
+					variable_key: lease.variable_key,
+					created_by: (lease.created_by as string | null) ?? null,
+				});
+				infoLogs(
+					`Dropped expired lease ${lease.id} for engine ${lease.engine_id}`,
+					LogTypes.LOGS,
+					"DynamicSecretService",
+				);
+			} catch {
+				infoLogs(
+					`Failed to drop expired lease ${lease.id}; it stays active`,
+					LogTypes.ERROR,
+					"DynamicSecretService",
+				);
+			}
+		}
+
+		return { expired, cleaned: expired.length };
+	};
+
+	/**
+	 * Clean up expired leases. Pass `org_id` to count and revoke only one
+	 * organization's leases (the HTTP cleanup endpoint); omit it for periodic
+	 * background execution across every org.
+	 */
+	public static cleanupExpiredLeases = async (org_id?: string) => {
+		const { cleaned } = await this.expireLeases(new Date(), org_id);
 
 		infoLogs(
-			`Cleaned up ${result.numUpdatedRows} expired leases`,
+			`Cleaned up ${cleaned} expired leases${org_id ? ` for org ${org_id}` : ""}`,
 			LogTypes.LOGS,
 			"DynamicSecretService",
 		);
 
-		return { cleaned: Number(result.numUpdatedRows) };
+		return { cleaned };
 	};
 }

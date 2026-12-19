@@ -1,3 +1,6 @@
+import { Copy } from "lucide-react";
+import { toast } from "sonner";
+
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
@@ -47,76 +50,95 @@ export const OrgInfoCard = ({
         </div>
       </CardHeader>
       <CardContent className="space-y-4">
-        <div className="space-y-2">
-          <Label htmlFor="org-name" className="text-foreground">
-            Organization Name *
-          </Label>
-          <Input
-            id="org-name"
-            value={formData.name}
-            onChange={(e) => onInputChange("name", e.target.value)}
-            className={`bg-card border-border text-foreground ${
-              formErrors.name ? "border-red-500" : ""
-            }`}
-            placeholder="Enter organization name"
-          />
-          {formErrors.name && (
-            <p className="text-red-400 text-sm">{formErrors.name}</p>
-          )}
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="org-name" className="text-foreground">
+              Organization Name *
+            </Label>
+            <Input
+              id="org-name"
+              value={formData.name}
+              onChange={(e) => onInputChange("name", e.target.value)}
+              className={`bg-card border-border text-foreground ${
+                formErrors.name ? "border-red-500" : ""
+              }`}
+              placeholder="Enter organization name"
+            />
+            {formErrors.name && (
+              <p className="text-red-400 text-sm">{formErrors.name}</p>
+            )}
+          </div>
+
+          <div className="space-y-2">
+            <Label htmlFor="slug" className="text-foreground">
+              Slug
+            </Label>
+            <div className="flex gap-2">
+              <Input
+                id="slug"
+                value={orgSlug || ""}
+                className="bg-card border-border text-muted-foreground"
+                disabled
+                readOnly
+              />
+              <Button
+                type="button"
+                variant="outline"
+                className="shrink-0 border-border"
+                disabled={!orgSlug}
+                onClick={() => {
+                  if (!orgSlug) return;
+                  void navigator.clipboard.writeText(orgSlug).then(
+                    () => toast.success("Slug copied"),
+                    () => toast.error("Could not copy the slug"),
+                  );
+                }}
+              >
+                <Copy className="mr-2 size-4" />
+                Copy
+              </Button>
+            </div>
+          </div>
         </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="slug" className="text-foreground">
-            Slug
-          </Label>
-          <Input
-            id="slug"
-            value={orgSlug || ""}
-            className="bg-card border-border text-muted-foreground"
-            disabled
-            readOnly
-          />
-          <p className="text-xs text-muted-foreground">
-            Organization slug cannot be changed
-          </p>
-        </div>
+        <div className="grid gap-4 md:grid-cols-2">
+          <div className="space-y-2">
+            <Label htmlFor="contact-email" className="text-foreground">
+              Contact Email
+            </Label>
+            <Input
+              id="contact-email"
+              type="email"
+              value={formData.contact_email}
+              onChange={(e) => onInputChange("contact_email", e.target.value)}
+              className={`bg-card border-border text-foreground ${
+                formErrors.contact_email ? "border-red-500" : ""
+              }`}
+              placeholder="contact@yourorg.com"
+            />
+            {formErrors.contact_email && (
+              <p className="text-red-400 text-sm">{formErrors.contact_email}</p>
+            )}
+          </div>
 
-        <div className="space-y-2">
-          <Label htmlFor="contact-email" className="text-foreground">
-            Contact Email
-          </Label>
-          <Input
-            id="contact-email"
-            type="email"
-            value={formData.contact_email}
-            onChange={(e) => onInputChange("contact_email", e.target.value)}
-            className={`bg-card border-border text-foreground ${
-              formErrors.contact_email ? "border-red-500" : ""
-            }`}
-            placeholder="contact@yourorg.com"
-          />
-          {formErrors.contact_email && (
-            <p className="text-red-400 text-sm">{formErrors.contact_email}</p>
-          )}
-        </div>
-
-        <div className="space-y-2">
-          <Label htmlFor="website" className="text-foreground">
-            Website
-          </Label>
-          <Input
-            id="website"
-            type="url"
-            value={formData.website}
-            onChange={(e) => onInputChange("website", e.target.value)}
-            className={`bg-card border-border text-foreground ${
-              formErrors.website ? "border-red-500" : ""
-            }`}
-            placeholder="https://yourorg.com"
-          />
-          {formErrors.website && (
-            <p className="text-red-400 text-sm">{formErrors.website}</p>
-          )}
+          <div className="space-y-2">
+            <Label htmlFor="website" className="text-foreground">
+              Website
+            </Label>
+            <Input
+              id="website"
+              type="url"
+              value={formData.website}
+              onChange={(e) => onInputChange("website", e.target.value)}
+              className={`bg-card border-border text-foreground ${
+                formErrors.website ? "border-red-500" : ""
+              }`}
+              placeholder="https://yourorg.com"
+            />
+            {formErrors.website && (
+              <p className="text-red-400 text-sm">{formErrors.website}</p>
+            )}
+          </div>
         </div>
 
         <LogoUpload

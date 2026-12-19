@@ -1,11 +1,8 @@
 import { config } from "@/utils/env";
 import { EditionPolicyService } from "@/services/edition-policy.service";
-import { OrgFeatureGrantService } from "@/services/org-feature-grant.service";
 import {
-	applyOverlay,
 	eeFeaturesForPlan,
 	limitsForPlan,
-	normalizeOverlayFeatures,
 	parsePlanId,
 	planChannel,
 	type HostedOverlayFlag,
@@ -33,28 +30,8 @@ export class PlanService {
 
 	public static async resolve(orgId?: string | null): Promise<ResolvedPlan> {
 		if (EditionPolicyService.isHosted() && orgId) {
-			const grant = await OrgFeatureGrantService.getGrant(orgId);
-			if (grant) {
-				const plan = parsePlanId(grant.plan, "developer");
-				const overlay = normalizeOverlayFeatures(grant.overlay_features);
-				const baseFeatures = [...new Set([...eeFeaturesForPlan(plan), ...grant.features])];
-				const applied = applyOverlay(grant.limits ?? limitsForPlan(plan, "hosted"), baseFeatures, overlay);
-				return {
-					plan,
-					limits: applied.limits,
-					features: applied.features,
-					overlay_features: overlay,
-					source: grant.source,
-				};
-			}
-			const plan = this.hostedMissingGrantPlan();
-			return {
-				plan,
-				limits: limitsForPlan(plan, "hosted"),
-				features: eeFeaturesForPlan(plan),
-				overlay_features: [],
-				source: "hosted_default",
-			};
+			const { HostedEntitlementService } = await import("@/services/hosted-entitlement");
+			return HostedEntitlementService.read(orgId);
 		}
 
 		const plan = this.installPlan();

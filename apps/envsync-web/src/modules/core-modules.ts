@@ -7,6 +7,7 @@ import {
   Key,
   KeyRound,
   LayoutDashboard,
+  MessageSquare,
   Settings,
   ShieldAlert,
   ShieldCheck,
@@ -24,7 +25,9 @@ import {
   orgUsersPath,
   orgChangeRequestsPath,
   orgAgentAccessPath,
+  orgAgentVaultPath,
   orgAgentWorkspacePath,
+  agentPath,
   orgPreferencesPath,
   orgSettingsPath,
   orgWebhooksPath,
@@ -57,6 +60,12 @@ export const coreWebModules: WebModule[] = [
         layout: "standalone",
         path: "/login",
         loadComponent: () => import("@/pages/Login"),
+      },
+      {
+        id: "first-visit",
+        layout: "standalone",
+        path: "/setup",
+        loadComponent: () => import("@/pages/FirstVisit"),
       },
       {
         id: "auth-callback",
@@ -197,6 +206,7 @@ export const coreWebModules: WebModule[] = [
         layout: "root",
         path: orgAgentAccessPath().slice(1),
         loadComponent: () => import("@/pages/AgentAccess"),
+        requiredFlag: "mcp_server",
       },
       {
         id: "org-preferences",
@@ -205,10 +215,23 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/Preferences"),
       },
       {
+        id: "byok-agent",
+        layout: "root",
+        path: agentPath().slice(1),
+        loadComponent: () => import("@/pages/Agent/AgentWorkspace"),
+      },
+      {
         id: "org-agent-workspace",
         layout: "root",
         path: orgAgentWorkspacePath().slice(1),
         loadComponent: () => import("@/pages/AgentWorkspace"),
+      },
+      {
+        id: "org-agent-vault",
+        layout: "root",
+        path: orgAgentVaultPath().slice(1),
+        loadComponent: () => import("@/pages/AgentVault"),
+        requiredFlag: "agentic_vault",
       },
       {
         id: "org-index",
@@ -301,7 +324,9 @@ export const coreWebModules: WebModule[] = [
       {
         label: "Agents",
         items: [
+          { id: "byok-agent", name: "Agent", href: agentPath(), icon: MessageSquare },
           { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: Bot },
+          { id: "agent-vault", name: "Agent Vault", href: orgAgentVaultPath(), icon: Bot },
         ],
       },
     ],
@@ -318,7 +343,10 @@ export const coreWebModules: WebModule[] = [
         && planAllows(user, "change_requests"),
       organisation: user => user.role.is_admin || user.role.is_master,
       preferences: user => user.role.is_admin || user.role.is_master,
+      "byok-agent": () => true,
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
+      "agent-vault": user =>
+        (user.role.is_admin || user.role.is_master) && Boolean(user.features?.includes("agentic_vault")),
       audit: user => user.role.is_admin || user.role.is_master,
       settings: () => true,
       webhooks: () => true,

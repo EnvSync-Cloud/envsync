@@ -10,9 +10,12 @@ import type { Database } from "@/types/db";
 
 // Tables in FK-safe truncation order (children first)
 const TABLES_IN_ORDER = [
+	"byok_message",
+	"byok_conversation",
 	"acme_orders",
 	"acme_accounts",
 	"org_acme_eab",
+	"kms_edit_revision",
 	"org_kms_rewrap_job",
 	"org_kms_config",
 	"sync_audit_event",
@@ -36,6 +39,16 @@ const TABLES_IN_ORDER = [
 	"service_tokens",
 	"token_vault_reference",
 	"token_vault_attachment",
+	"machine_identity_audit",
+	"machine_identity_policy",
+	"machine_identity",
+	"secret_rotation_versions",
+	"vault_access_policies",
+	"dynamic_secret_leases",
+	"dynamic_secret_engines",
+	"org_egress_allowlist",
+	"rotation_state",
+	"rotation_policies",
 	"session_devices",
 	"mcp_change_request",
 	"mcp_agent_token",
@@ -45,6 +58,7 @@ const TABLES_IN_ORDER = [
 	"org_certificates",
 	"gpg_keys",
 	"settings",
+	"product_tour_state",
 	"env_type",
 	"app",
 	"users",
@@ -55,6 +69,9 @@ const TABLES_IN_ORDER = [
 	"install_state",
 	"saml_providers",
 	"org_feature_grant",
+	"atrium_org_member_link",
+	"atrium_org_link",
+	"first_visit_claim",
 	"orgs",
 ] as const;
 
@@ -75,6 +92,8 @@ const DEFAULT_ROLES = [
 		is_master: true,
 		toggle_token_vault: true,
 		configure_token_vault: true,
+		use_ai_gateway: true,
+		manage_ai_gateway: true,
 		color: "#FF5733",
 	},
 	{
@@ -92,6 +111,8 @@ const DEFAULT_ROLES = [
 		is_master: false,
 		toggle_token_vault: false,
 		configure_token_vault: false,
+		use_ai_gateway: false,
+		manage_ai_gateway: false,
 		color: "#33FF57",
 	},
 	{
@@ -109,6 +130,8 @@ const DEFAULT_ROLES = [
 		is_master: false,
 		toggle_token_vault: false,
 		configure_token_vault: true,
+		use_ai_gateway: true,
+		manage_ai_gateway: false,
 		color: "#3357FF",
 	},
 	{
@@ -126,6 +149,8 @@ const DEFAULT_ROLES = [
 		is_master: false,
 		toggle_token_vault: false,
 		configure_token_vault: false,
+		use_ai_gateway: false,
+		manage_ai_gateway: false,
 		color: "#572F13",
 	},
 	{
@@ -143,6 +168,8 @@ const DEFAULT_ROLES = [
 		is_master: false,
 		toggle_token_vault: false,
 		configure_token_vault: false,
+		use_ai_gateway: false,
+		manage_ai_gateway: false,
 		color: "#FF33A1",
 	},
 ] as const;
@@ -346,16 +373,19 @@ export async function seedEnvType(
  */
 export async function cleanupDB(): Promise<void> {
 	const db = await DB.getInstance();
-	for (const table of TABLES_IN_ORDER) {
-		try {
-			await sql`TRUNCATE TABLE ${sql.raw(table)} CASCADE`.execute(db);
-		} catch (error) {
-			if ((error as { code?: string }).code === "42P01") {
-				continue;
-			}
-			throw error;
-		}
+	// One TRUNCATE statement for every table that exists: dozens of sequential
+	// truncates push beforeEach past its timeout on a loaded machine and leave
+	// hooks interleaving mid-seed.
+	const existing = await sql<{ table_name: string }>`
+		SELECT table_name FROM information_schema.tables
+		WHERE table_schema = 'public'
+	`.execute(db);
+	const present = new Set(existing.rows.map(row => row.table_name));
+	const tables = TABLES_IN_ORDER.filter(table => present.has(table));
+	if (tables.length === 0) {
+		return;
 	}
+	await sql`TRUNCATE TABLE ${sql.raw(tables.map(table => `"${table}"`).join(", "))} CASCADE`.execute(db);
 }
 
 /**

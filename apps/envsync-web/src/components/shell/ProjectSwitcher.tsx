@@ -44,6 +44,7 @@ export function ProjectSwitcher({ expanded, appId, projects }: ProjectSwitcherPr
       <PopoverTrigger asChild>
         <button
           data-testid="project-switcher-trigger"
+          data-tour="tour-environments"
           className={cn(
             "flex w-full items-center rounded-lg border border-sidebar-border bg-background text-left text-foreground transition-colors hover:bg-sidebar-accent",
             expanded ? "gap-2 px-3 py-2" : "justify-center p-2",

@@ -7,6 +7,7 @@ import { DB, JsonValue } from "@/libs/db";
 import { orNotFound, BusinessRuleError, NotFoundError } from "@/libs/errors";
 import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
+import { assertMemberVaultScope, GPG_VAULT_SCOPE_ID } from "@/services/vault-scope.service";
 import { runSaga } from "@/helpers/saga";
 import { randomBytes } from "node:crypto";
 
@@ -95,6 +96,7 @@ export class GpgKeyService {
 			{
 				name: "vault-write",
 				execute: async () => {
+					await assertMemberVaultScope(user_id, org_id, GPG_VAULT_SCOPE_ID);
 					const kms = await KMSClient.getInstance();
 					const sessionToken = await getVaultSessionToken(user_id, org_id, "vault:write");
 					const blob = JSON.stringify({ armored_private_key: privateKey, passphrase });
@@ -111,6 +113,7 @@ export class GpgKeyService {
 					);
 				},
 				compensate: async () => {
+					await assertMemberVaultScope(user_id, org_id, GPG_VAULT_SCOPE_ID);
 					const kms = await KMSClient.getInstance();
 					const sessionToken = await getVaultSessionToken(user_id, org_id, "vault:delete");
 					await kms.vaultDestroy(org_id, "gpg", "gpg", fingerprint, undefined, 0, sessionToken);
@@ -190,6 +193,10 @@ export class GpgKeyService {
 		armored_private_key?: string;
 		passphrase?: string;
 	}) => {
+		if (!armored_private_key?.trim()) {
+			throw new BusinessRuleError("GPG key import requires private key material");
+		}
+
 		const parsedPublic = await openpgp.readKey({ armoredKey: armored_public_key });
 		const fingerprint = parsedPublic.getFingerprint().toUpperCase();
 		const keyId = fingerprint.slice(-16);
@@ -224,14 +231,21 @@ export class GpgKeyService {
 				name: "re-encrypt-key",
 				execute: async () => {
 					// Decrypt the original private key
+					let parsedPrivate: openpgp.PrivateKey;
+					try {
+						parsedPrivate = await openpgp.readPrivateKey({ armoredKey: armored_private_key });
+					} catch {
+						throw new BusinessRuleError("Import key contains no private key material");
+					}
+
 					let decryptedKey: openpgp.PrivateKey;
 					if (passphrase) {
 						decryptedKey = await openpgp.decryptKey({
-							privateKey: await openpgp.readPrivateKey({ armoredKey: armored_private_key }),
+							privateKey: parsedPrivate,
 							passphrase,
 						});
 					} else {
-						decryptedKey = await openpgp.readPrivateKey({ armoredKey: armored_private_key });
+						decryptedKey = parsedPrivate;
 					}
 
 					// Re-encrypt with new passphrase
@@ -246,6 +260,7 @@ export class GpgKeyService {
 			sagaSteps.push({
 				name: "vault-write",
 				execute: async () => {
+					await assertMemberVaultScope(user_id, org_id, GPG_VAULT_SCOPE_ID);
 					const kms = await KMSClient.getInstance();
 					const sessionToken = await getVaultSessionToken(user_id, org_id, "vault:write");
 					const blob = JSON.stringify({ armored_private_key: reEncryptedArmor!, passphrase: newPassphrase! });
@@ -262,6 +277,7 @@ export class GpgKeyService {
 					);
 				},
 				compensate: async () => {
+					await assertMemberVaultScope(user_id, org_id, GPG_VAULT_SCOPE_ID);
 					const kms = await KMSClient.getInstance();
 					const sessionToken = await getVaultSessionToken(user_id, org_id, "vault:delete");
 					await kms.vaultDestroy(org_id, "gpg", "gpg", fingerprint, undefined, 0, sessionToken);
@@ -367,6 +383,7 @@ export class GpgKeyService {
 					if (key.private_key_ref) {
 						const parsed = parsePrivateKeyRef(key.private_key_ref);
 						if (parsed) {
+							await assertMemberVaultScope(user_id, parsed.orgId, GPG_VAULT_SCOPE_ID);
 							const kms = await KMSClient.getInstance();
 							const sessionToken = await getVaultSessionToken(user_id, parsed.orgId, "vault:delete");
 							await kms.vaultDestroy(parsed.orgId, "gpg", "gpg", parsed.fingerprint, undefined, 0, sessionToken);
@@ -455,6 +472,7 @@ export class GpgKeyService {
 			throw new NotFoundError("Private key reference", key.private_key_ref);
 		}
 
+		await assertMemberVaultScope(user_id, parsed.orgId, GPG_VAULT_SCOPE_ID);
 		const kms = await KMSClient.getInstance();
 		const sessionToken = await getVaultSessionToken(user_id, parsed.orgId, "vault:read");
 		const result = await kms.vaultRead(

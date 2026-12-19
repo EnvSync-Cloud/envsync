@@ -1,6 +1,8 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
+import type { Kysely } from "kysely";
 import { v4 as uuidv4 } from "uuid";
 
+import type { Database } from "envsync-api/ports";
 import { DB } from "envsync-api/ports/db";
 import { AppError, ConflictError, ForbiddenError, NotFoundError, ValidationError } from "envsync-api/ports/errors";
 import { AppService, EditionPolicyService } from "envsync-api/ports/services";
@@ -43,7 +45,32 @@ export type OrgKmsConfigView = {
 	last_verified_at: string | null;
 	last_error: string | null;
 	implicit: boolean;
+	revision: number;
 };
+
+export type KmsConfigPlan = {
+	source: KmsSource;
+	status: KmsStatus;
+	key_ref: string | null;
+	region: string | null;
+	credential_secret_id: string | null;
+	resetToManaged: boolean;
+};
+
+type KmsConfigRowFields = {
+	org_id: string;
+	source: string;
+	status: string;
+	key_ref?: string | null;
+	region?: string | null;
+	credential_secret_id?: string | null;
+	kek_version: number;
+	last_verified_at?: Date | string | null;
+	last_error?: string | null;
+	revision?: number | null;
+};
+
+type ConfigWriter = Pick<Kysely<Database>, "insertInto" | "updateTable">;
 
 export type OrgKmsJobView = {
 	id: string;
@@ -110,6 +137,88 @@ function isKmsStatus(value: string | undefined): value is KmsStatus {
 	return Boolean(value && (KMS_STATUSES as readonly string[]).includes(value));
 }
 
+function isListedKmsSource(value: string): value is KmsSource {
+	return (KMS_SOURCES as readonly string[]).includes(value);
+}
+
+type ConfigGate = {
+	source: KmsSource;
+	status: KmsStatus;
+	revision: number;
+	keyRef: string | null;
+	region: string | null;
+	credentialSecretId: string | null;
+	kekSha256: string | null;
+};
+
+type ConfigIdentity = {
+	source: string;
+	status: string;
+	revision?: number | null;
+	key_ref?: string | null;
+	region?: string | null;
+	credential_secret_id?: string | null;
+	wrapped_kek?: Buffer | Uint8Array | null;
+};
+
+/** Sha256 of wrapped KEK ciphertext. Callers must not log this or the bytes. */
+export function configKekSha256(value: Buffer | Uint8Array | null | undefined): string | null {
+	if (!hasWrappedKek(value) || !value) return null;
+	return createHash("sha256").update(value).digest("hex");
+}
+
+function configChanged(): ConflictError {
+	return new ConflictError(
+		"KMS configuration changed while wrapping was in progress.",
+		"CMK_CONFIG_CHANGED",
+	);
+}
+
+function gateFromRow(row: ConfigIdentity): ConfigGate {
+	if (!isListedKmsSource(row.source) || !isKmsStatus(row.status)) {
+		throw configChanged();
+	}
+	return {
+		source: row.source,
+		status: row.status,
+		revision: Number(row.revision ?? 1),
+		keyRef: row.key_ref ?? null,
+		region: row.region ?? null,
+		credentialSecretId: row.credential_secret_id ?? null,
+		kekSha256: configKekSha256(row.wrapped_kek),
+	};
+}
+
+function sameConfigIdentity(row: ConfigIdentity, gate: ConfigGate): boolean {
+	return row.source === gate.source
+		&& row.status === gate.status
+		&& Number(row.revision ?? 1) === gate.revision
+		&& (row.key_ref ?? null) === gate.keyRef
+		&& (row.region ?? null) === gate.region
+		&& (row.credential_secret_id ?? null) === gate.credentialSecretId;
+}
+
+function admissionOf(row: ConfigIdentity): {
+	source: string;
+	status: string;
+	revision: number;
+	kek_sha256: string | null;
+} {
+	return {
+		source: row.source,
+		status: row.status,
+		revision: Number(row.revision ?? 1),
+		kek_sha256: configKekSha256(row.wrapped_kek),
+	};
+}
+
+class ManagedDuringEnqueue extends Error {
+	constructor() {
+		super("managed");
+		this.name = "ManagedDuringEnqueue";
+	}
+}
+
 /**
  * Cloud PUT must not brick a managed org (keep pending) or fail-open an
  * unavailable attached org (keep unavailable). Preserve active/rotating only
@@ -158,20 +267,11 @@ function implicitManaged(orgId: string): OrgKmsConfigView {
 		last_verified_at: null,
 		last_error: null,
 		implicit: true,
+		revision: 0,
 	};
 }
 
-function mapConfigRow(row: {
-	org_id: string;
-	source: string;
-	status: string;
-	key_ref?: string | null;
-	region?: string | null;
-	credential_secret_id?: string | null;
-	kek_version: number;
-	last_verified_at?: Date | string | null;
-	last_error?: string | null;
-}): OrgKmsConfigView {
+function mapConfigRow(row: KmsConfigRowFields): OrgKmsConfigView {
 	return {
 		org_id: row.org_id,
 		source: row.source as KmsSource,
@@ -183,7 +283,13 @@ function mapConfigRow(row: {
 		last_verified_at: toIso(row.last_verified_at),
 		last_error: row.last_error ?? null,
 		implicit: false,
+		revision: row.revision ?? 0,
 	};
+}
+
+/** Non-secret config view. Never copies wrapped_kek or credential material. */
+export function toKmsConfigView(orgId: string, row: KmsConfigRowFields | null | undefined): OrgKmsConfigView {
+	return row ? mapConfigRow(row) : implicitManaged(orgId);
 }
 
 function mapJobRow(row: {
@@ -219,6 +325,11 @@ export function registerCmkTenantWrappingProvider() {
 }
 
 export class CmkService {
+	/** Test-only. Awaited after a cloud wrap returns and before the attach transaction. */
+	public static beforeAttachWrite: (() => Promise<void>) | null = null;
+	/** Test-only. Awaited after detach or break-glass reads the row and before its job transaction. */
+	public static beforeJobInsert: (() => Promise<void>) | null = null;
+
 	public static async getConfig(orgId: string): Promise<OrgKmsConfigView> {
 		const row = await this.loadRow(orgId);
 		return row ? mapConfigRow(row) : implicitManaged(orgId);
@@ -230,7 +341,12 @@ export class CmkService {
 		return { ...config, credentials };
 	}
 
-	public static async updateConfig(
+	/**
+	 * Decide the next non-secret config row. Does not write.
+	 * Same rules as the attach-path PUT: hosted-only cloud, detach before a
+	 * source change, rotate before a key_ref change on an attached CMK.
+	 */
+	public static async planConfigWrite(
 		orgId: string,
 		input: {
 			source: KmsSource;
@@ -238,11 +354,26 @@ export class CmkService {
 			region?: string | null;
 			credential_secret_id?: string | null;
 		},
-	): Promise<OrgKmsConfigView> {
-		await this.assertNoActiveJob(orgId);
-
+		existing: {
+			source: string;
+			status: string;
+			key_ref?: string | null;
+			region?: string | null;
+			credential_secret_id?: string | null;
+		} | null,
+	): Promise<KmsConfigPlan> {
 		if (input.source === "managed") {
-			return this.upsertManaged(orgId);
+			if (existing && existing.source !== "managed" && !isNeverAttachedConfig(existing)) {
+				throw new ValidationError("Detach to managed before clearing a cloud source.", "CMK_DETACH_REQUIRED");
+			}
+			return {
+				source: "managed",
+				status: "active",
+				key_ref: null,
+				region: null,
+				credential_secret_id: null,
+				resetToManaged: true,
+			};
 		}
 
 		if (!EditionPolicyService.isHosted()) {
@@ -256,10 +387,6 @@ export class CmkService {
 			await CmkCredentialService.getForOrg(orgId, input.credential_secret_id);
 		}
 
-		// Persist-as-pending until attach. Never promote managed→active cloud.
-		const now = new Date();
-		const db = await DB.getInstance();
-		const existing = await this.loadRow(orgId);
 		if (
 			existing
 			&& isCloudSource(existing.source)
@@ -281,40 +408,107 @@ export class CmkService {
 				);
 			}
 		}
-		const nextStatus = nextCloudPutStatus(existing, input.source);
+
+		// Persist-as-pending until attach. Never promote managed→active cloud.
+		return {
+			source: input.source,
+			status: nextCloudPutStatus(existing ?? undefined, input.source),
+			key_ref: input.key_ref ?? null,
+			region: input.region ?? null,
+			credential_secret_id: input.credential_secret_id ?? null,
+			resetToManaged: false,
+		};
+	}
+
+	/** Persist a planned config. Bumps revision. Does not copy key material into the plan. */
+	public static async applyConfigPlan(
+		db: ConfigWriter,
+		orgId: string,
+		existing: { revision?: number | null } | null,
+		plan: KmsConfigPlan,
+	): Promise<number> {
+		const now = new Date();
+		const nextRevision = (existing?.revision ?? 0) + 1;
 		if (existing) {
-			await db
-				.updateTable("org_kms_config")
-				.set({
-					source: input.source,
-					status: nextStatus,
-					key_ref: input.key_ref ?? null,
-					region: input.region ?? null,
-					credential_secret_id: input.credential_secret_id ?? null,
-					updated_at: now,
-				})
-				.where("org_id", "=", orgId)
-				.execute();
+			if (plan.resetToManaged) {
+				await db
+					.updateTable("org_kms_config")
+					.set({
+						source: plan.source,
+						status: plan.status,
+						key_ref: null,
+						region: null,
+						credential_secret_id: null,
+						wrapped_kek: null,
+						last_error: null,
+						revision: nextRevision,
+						updated_at: now,
+					})
+					.where("org_id", "=", orgId)
+					.execute();
+			} else {
+				await db
+					.updateTable("org_kms_config")
+					.set({
+						source: plan.source,
+						status: plan.status,
+						key_ref: plan.key_ref,
+						region: plan.region,
+						credential_secret_id: plan.credential_secret_id,
+						revision: nextRevision,
+						updated_at: now,
+					})
+					.where("org_id", "=", orgId)
+					.execute();
+			}
 		} else {
 			await db
 				.insertInto("org_kms_config")
 				.values({
 					org_id: orgId,
-					source: input.source,
-					status: "pending",
-					key_ref: input.key_ref ?? null,
-					region: input.region ?? null,
-					credential_secret_id: input.credential_secret_id ?? null,
+					source: plan.source,
+					status: plan.status,
+					key_ref: plan.key_ref,
+					region: plan.region,
+					credential_secret_id: plan.credential_secret_id,
 					wrapped_kek: null,
 					kek_version: 1,
 					last_verified_at: null,
 					last_error: null,
+					revision: nextRevision,
 					created_at: now,
 					updated_at: now,
 				})
 				.execute();
 		}
+		return nextRevision;
+	}
 
+	public static async updateConfig(
+		orgId: string,
+		input: {
+			source: KmsSource;
+			key_ref?: string | null;
+			region?: string | null;
+			credential_secret_id?: string | null;
+		},
+	): Promise<OrgKmsConfigView> {
+		await this.assertNoActiveJob(orgId);
+		const db = await DB.getInstance();
+		const plan = await db.transaction().execute(async trx => {
+			const locked = await trx
+				.selectFrom("org_kms_config")
+				.selectAll()
+				.where("org_id", "=", orgId)
+				.forUpdate()
+				.executeTakeFirst();
+			const next = await this.planConfigWrite(orgId, input, locked ?? null);
+			await this.applyConfigPlan(trx, orgId, locked ?? null, next);
+			return next;
+		});
+		if (plan.resetToManaged) {
+			this.clearKekCache(orgId);
+		}
 		infoLogs(`kms_source_changed org=${orgId} source=${input.source}`, LogTypes.LOGS, "CmkService");
 		return this.getConfig(orgId);
 	}
@@ -404,14 +598,19 @@ export class CmkService {
 			throw unavailableError();
 		}
 		this.assertHostedCloud();
+		await this.assertNoActiveJob(orgId);
+		const row = await this.requireCloudRow(orgId);
+		const gate = gateFromRow(row);
 		try {
-			const row = await this.requireCloudRow(orgId);
 			if (hasWrappedKek(row.wrapped_kek)) {
 				await this.unwrapCloudKek(row);
 			} else {
 				await this.firstWrapKek(orgId);
 			}
 		} catch (error) {
+			if (error instanceof ConflictError) {
+				throw error;
+			}
 			if (config.status === "active") {
 				await this.markUnavailable(orgId, sanitizeCloudError(error));
 				infoLogs(`kms_unavailable org=${orgId} reason=verify_failed`, LogTypes.ERROR, "CmkService");
@@ -420,12 +619,15 @@ export class CmkService {
 			throw error;
 		}
 		const now = new Date();
-		const db = await DB.getInstance();
-		await db
-			.updateTable("org_kms_config")
-			.set({ last_verified_at: now, last_error: null, updated_at: now })
-			.where("org_id", "=", orgId)
-			.execute();
+		const stamped = await this.casConfig(
+			orgId,
+			gate,
+			{ last_verified_at: now, last_error: null, updated_at: now },
+			"ignore",
+		);
+		if (!stamped) {
+			throw configChanged();
+		}
 		const updated = await this.getConfig(orgId);
 		infoLogs(`kms_verify org=${orgId} source=${updated.source} ok=true`, LogTypes.LOGS, "CmkService");
 		return {
@@ -445,21 +647,27 @@ export class CmkService {
 			throw unavailableError();
 		}
 		this.assertHostedCloud();
+		await this.assertNoActiveJob(orgId);
 		const row = await this.requireCloudRow(orgId);
+		const gate = gateFromRow(row);
 		const kek = await this.unwrapCloudKek(row);
 		const wrapped = await this.wrapCloudKek(row, kek);
 		const now = new Date();
-		const db = await DB.getInstance();
-		await db
-			.updateTable("org_kms_config")
-			.set({
+		const previous = Buffer.from(row.wrapped_kek as Buffer);
+		const stamped = await this.casConfig(
+			orgId,
+			gate,
+			{
 				wrapped_kek: wrapped,
 				last_verified_at: now,
 				last_error: null,
 				updated_at: now,
-			})
-			.where("org_id", "=", orgId)
-			.execute();
+			},
+			previous,
+		);
+		if (!stamped) {
+			throw configChanged();
+		}
 		this.clearKekCache(orgId);
 		infoLogs(`kms_kek_rotated org=${orgId} source=${row.source}`, LogTypes.LOGS, "CmkService");
 		return this.getConfig(orgId);
@@ -473,37 +681,68 @@ export class CmkService {
 		}
 		this.assertHostedCloud();
 		const row = await this.requireCloudRow(orgId);
+		const gate = gateFromRow(row);
 		if (!hasWrappedKek(row.wrapped_kek)) {
 			await this.firstWrapKek(orgId);
 		}
+		if (this.beforeAttachWrite) {
+			await this.beforeAttachWrite();
+		}
 		const now = new Date();
-		const jobRow = {
-			id: uuidv4(),
-			org_id: orgId,
-			app_id: null,
-			kind: "dek_rewrap" as const,
-			status: "pending" as const,
-			progress: {
-				allow_root_unwrap: true,
-				previous_status: config.status,
-				target: "TENANT_KEK",
-			},
-			error_message: null,
-			created_by: createdBy,
-			created_at: now,
-			updated_at: now,
-		};
 		const db = await DB.getInstance();
 		try {
-			// Same txn: never leave status=rotating without a job row.
-			await db.transaction().execute(async trx => {
+			const jobRow = await db.transaction().execute(async trx => {
+				const locked = await trx
+					.selectFrom("org_kms_config")
+					.selectAll()
+					.where("org_id", "=", orgId)
+					.forUpdate()
+					.executeTakeFirst();
+				if (!locked || !sameConfigIdentity(locked, gate) || !hasWrappedKek(locked.wrapped_kek)) {
+					throw configChanged();
+				}
+				const active = await trx
+					.selectFrom("org_kms_rewrap_job")
+					.select("id")
+					.where("org_id", "=", orgId)
+					.where("status", "in", ["pending", "running"])
+					.forUpdate()
+					.executeTakeFirst();
+				if (active) {
+					throw new ConflictError(
+						"A KMS rewrap job is already in progress for this organization.",
+						"KMS_JOB_IN_PROGRESS",
+					);
+				}
+				const id = uuidv4();
+				const progress = {
+					allow_root_unwrap: true,
+					previous_status: locked.status,
+					target: "TENANT_KEK",
+					admission: admissionOf(locked),
+				};
 				await trx
 					.updateTable("org_kms_config")
 					.set({ status: "rotating", last_error: null, updated_at: now })
 					.where("org_id", "=", orgId)
 					.execute();
-				await trx.insertInto("org_kms_rewrap_job").values(jobRow).execute();
+				const inserted = {
+					id,
+					org_id: orgId,
+					app_id: null,
+					kind: "dek_rewrap" as const,
+					status: "pending" as const,
+					progress,
+					error_message: null,
+					created_by: createdBy,
+					created_at: now,
+					updated_at: now,
+				};
+				await trx.insertInto("org_kms_rewrap_job").values(inserted).execute();
+				return inserted;
 			});
+			infoLogs(`kms_dek_rewrap_enqueued org=${orgId} kind=dek_rewrap job=${jobRow.id}`, LogTypes.LOGS, "CmkService");
+			return mapJobRow(jobRow);
 		} catch (error) {
 			const code = (error as { code?: string }).code;
 			if (code === "23505") {
@@ -511,40 +750,41 @@ export class CmkService {
 			}
 			throw error;
 		}
-		infoLogs(`kms_dek_rewrap_enqueued org=${orgId} kind=dek_rewrap job=${jobRow.id}`, LogTypes.LOGS, "CmkService");
-		return mapJobRow(jobRow);
 	}
 
 	public static async detach(orgId: string, createdBy: string): Promise<OrgKmsJobView> {
 		await this.assertNoActiveJob(orgId);
-		const config = await this.getConfig(orgId);
-		if (config.source === "managed") {
+		const row = await this.loadRow(orgId);
+		if (!row || row.source === "managed" || !isCloudSource(row.source)) {
+			await this.repairStrandedManaged(orgId);
 			throw new ValidationError("Organization is already on managed wrapping.", "CMK_ALREADY_MANAGED");
 		}
-		return this.enqueueJob(orgId, "detach_managed", createdBy, {
-			allow_warmup: config.status !== "unavailable",
-		});
+		const gate = gateFromRow(row);
+		if (this.beforeJobInsert) {
+			await this.beforeJobInsert();
+		}
+		return this.enqueueLockedJob(orgId, "detach_managed", createdBy, {
+			allow_warmup: row.status !== "unavailable",
+		}, gate, "throw");
 	}
 
 	public static async breakGlassDetach(orgId: string, createdBy = "platform"): Promise<OrgKmsJobView> {
-		const config = await this.getConfig(orgId);
-		if (config.source === "managed") {
-			return {
-				id: "already-managed",
-				org_id: orgId,
-				app_id: null,
-				kind: "detach_managed",
-				status: "succeeded",
-				progress: { already_managed: true },
-				error_message: null,
-				created_by: createdBy,
-				created_at: new Date().toISOString(),
-				updated_at: new Date().toISOString(),
-			};
+		const row = await this.loadRow(orgId);
+		if (!row || row.source === "managed") {
+			await this.repairStrandedManaged(orgId);
+			return alreadyManagedJob(orgId, createdBy);
 		}
 		await this.assertNoActiveJob(orgId);
+		if (!isCloudSource(row.source)) {
+			await this.repairStrandedManaged(orgId);
+			return alreadyManagedJob(orgId, createdBy);
+		}
+		const gate = gateFromRow(row);
+		if (this.beforeJobInsert) {
+			await this.beforeJobInsert();
+		}
 		infoLogs(`kms_break_glass_detach org=${orgId}`, LogTypes.LOGS, "CmkService");
-		return this.enqueueJob(orgId, "detach_managed", createdBy, { allow_warmup: false });
+		return this.enqueueLockedJob(orgId, "detach_managed", createdBy, { allow_warmup: false }, gate, "already");
 	}
 
 	public static async getJob(orgId: string, jobId: string): Promise<OrgKmsJobView> {
@@ -608,6 +848,33 @@ export class CmkService {
 		);
 	}
 
+	public static async repairStrandedManaged(orgId: string, db?: Kysely<Database>): Promise<void> {
+		const executor = db ?? await DB.getInstance();
+		const row = await executor
+			.selectFrom("org_kms_config")
+			.selectAll()
+			.where("org_id", "=", orgId)
+			.executeTakeFirst();
+		if (!row || row.source !== "managed") return;
+		if (row.status !== "rotating" && !hasWrappedKek(row.wrapped_kek)) return;
+		const now = new Date();
+		const nextStatus: KmsStatus = row.status === "rotating" ? "active" : row.status;
+		const result = await executor
+			.updateTable("org_kms_config")
+			.set({
+				status: nextStatus,
+				wrapped_kek: null,
+				last_error: null,
+				updated_at: now,
+			})
+			.where("org_id", "=", orgId)
+			.where("source", "=", "managed")
+			.executeTakeFirst();
+		if (Number(result?.numUpdatedRows ?? 0) > 0) {
+			this.clearKekCache(orgId);
+		}
+	}
+
 	public static async resetToManaged(orgId: string): Promise<void> {
 		const now = new Date();
 		const db = await DB.getInstance();
@@ -640,10 +907,11 @@ export class CmkService {
 		await this.setSidecarKek(row, { allowRootUnwrap: false, markUnavailableOnFail: false });
 	}
 
-	public static async markAttachSucceeded(orgId: string): Promise<void> {
+	public static async markAttachSucceeded(orgId: string, source: string): Promise<boolean> {
+		if (!isListedKmsSource(source) || source === "managed") return false;
 		const now = new Date();
 		const db = await DB.getInstance();
-		await db
+		const result = await db
 			.updateTable("org_kms_config")
 			.set({
 				status: "active",
@@ -652,8 +920,12 @@ export class CmkService {
 				updated_at: now,
 			})
 			.where("org_id", "=", orgId)
-			.execute();
-		this.clearKekCache(orgId);
+			.where("status", "=", "rotating")
+			.where("source", "=", source)
+			.executeTakeFirst();
+		const marked = Number(result?.numUpdatedRows ?? 0) > 0;
+		if (marked) this.clearKekCache(orgId);
+		return marked;
 	}
 
 	public static async revertAttachFailure(orgId: string, previousStatus?: string): Promise<void> {
@@ -750,20 +1022,24 @@ export class CmkService {
 		if (hasWrappedKek(row.wrapped_kek)) {
 			return this.unwrapCloudKek(row);
 		}
+		const gate = gateFromRow(row);
 		const kek = randomBytes(KEK_BYTES);
 		const wrapped = await this.wrapCloudKek(row, kek);
 		const now = new Date();
-		const db = await DB.getInstance();
-		await db
-			.updateTable("org_kms_config")
-			.set({
+		const stamped = await this.casConfig(
+			orgId,
+			gate,
+			{
 				wrapped_kek: wrapped,
 				last_verified_at: now,
 				last_error: null,
 				updated_at: now,
-			})
-			.where("org_id", "=", orgId)
-			.execute();
+			},
+			"null",
+		);
+		if (!stamped) {
+			throw configChanged();
+		}
 		return kek;
 	}
 
@@ -832,52 +1108,7 @@ export class CmkService {
 		}
 	}
 
-	private static async upsertManaged(orgId: string): Promise<OrgKmsConfigView> {
-		const now = new Date();
-		const db = await DB.getInstance();
-		const existing = await this.loadRow(orgId);
-		if (existing) {
-			if (existing.source !== "managed" && !isNeverAttachedConfig(existing)) {
-				throw new ValidationError("Detach to managed before clearing a cloud source.", "CMK_DETACH_REQUIRED");
-			}
-			await db
-				.updateTable("org_kms_config")
-				.set({
-					source: "managed",
-					status: "active",
-					key_ref: null,
-					region: null,
-					credential_secret_id: null,
-					wrapped_kek: null,
-					last_error: null,
-					updated_at: now,
-				})
-				.where("org_id", "=", orgId)
-				.execute();
-			this.clearKekCache(orgId);
-		} else {
-			await db
-				.insertInto("org_kms_config")
-				.values({
-					org_id: orgId,
-					source: "managed",
-					status: "active",
-					key_ref: null,
-					region: null,
-					credential_secret_id: null,
-					wrapped_kek: null,
-					kek_version: 1,
-					last_verified_at: null,
-					last_error: null,
-					created_at: now,
-					updated_at: now,
-				})
-				.execute();
-		}
-		return this.getConfig(orgId);
-	}
-
-	private static async assertNoActiveJob(orgId: string) {
+	public static async assertNoActiveJob(orgId: string) {
 		const { CmkRewrapWorker } = await import("./cmk-rewrap.worker");
 		await CmkRewrapWorker.reclaimStaleJobs();
 		const db = await DB.getInstance();
@@ -902,36 +1133,120 @@ export class CmkService {
 		}
 	}
 
-	private static async enqueueJob(
+	private static async casConfig(
+		orgId: string,
+		gate: ConfigGate,
+		values: {
+			wrapped_kek?: Buffer | null;
+			last_verified_at?: Date;
+			last_error?: string | null;
+			updated_at: Date;
+		},
+		kek: "null" | "ignore" | Buffer,
+	): Promise<boolean> {
+		const db = await DB.getInstance();
+		let query = db
+			.updateTable("org_kms_config")
+			.set(values)
+			.where("org_id", "=", orgId)
+			.where("source", "=", gate.source)
+			.where("status", "=", gate.status)
+			.where("revision", "=", gate.revision);
+		query = gate.keyRef === null ? query.where("key_ref", "is", null) : query.where("key_ref", "=", gate.keyRef);
+		query = gate.region === null ? query.where("region", "is", null) : query.where("region", "=", gate.region);
+		query = gate.credentialSecretId === null
+			? query.where("credential_secret_id", "is", null)
+			: query.where("credential_secret_id", "=", gate.credentialSecretId);
+		if (kek === "null") query = query.where("wrapped_kek", "is", null);
+		else if (kek !== "ignore") query = query.where("wrapped_kek", "=", kek);
+		const result = await query.executeTakeFirst();
+		return Number(result?.numUpdatedRows ?? 0) > 0;
+	}
+
+	private static async enqueueLockedJob(
 		orgId: string,
 		kind: KmsJobKind,
 		createdBy: string,
 		progress: Record<string, unknown>,
+		gate: ConfigGate,
+		onManaged: "throw" | "already",
 	): Promise<OrgKmsJobView> {
 		const db = await DB.getInstance();
 		const now = new Date();
-		const row = {
-			id: uuidv4(),
-			org_id: orgId,
-			app_id: null,
-			kind,
-			status: "pending" as const,
-			progress,
-			error_message: null,
-			created_by: createdBy,
-			created_at: now,
-			updated_at: now,
-		};
 		try {
-			await db.insertInto("org_kms_rewrap_job").values(row).execute();
+			const jobRow = await db.transaction().execute(async trx => {
+				const locked = await trx
+					.selectFrom("org_kms_config")
+					.selectAll()
+					.where("org_id", "=", orgId)
+					.forUpdate()
+					.executeTakeFirst();
+				if (!locked) throw configChanged();
+				if (locked.source === "managed") {
+					if (onManaged === "already") {
+						await this.repairStrandedManaged(orgId, trx);
+						return null;
+					}
+					throw new ManagedDuringEnqueue();
+				}
+				if (!sameConfigIdentity(locked, gate)) throw configChanged();
+				const active = await trx
+					.selectFrom("org_kms_rewrap_job")
+					.select("id")
+					.where("org_id", "=", orgId)
+					.where("status", "in", ["pending", "running"])
+					.forUpdate()
+					.executeTakeFirst();
+				if (active) {
+					throw new ConflictError(
+						"A KMS rewrap job is already in progress for this organization.",
+						"KMS_JOB_IN_PROGRESS",
+					);
+				}
+				const row = {
+					id: uuidv4(),
+					org_id: orgId,
+					app_id: null,
+					kind,
+					status: "pending" as const,
+					progress: { ...progress, admission: admissionOf(locked) },
+					error_message: null,
+					created_by: createdBy,
+					created_at: now,
+					updated_at: now,
+				};
+				await trx.insertInto("org_kms_rewrap_job").values(row).execute();
+				return row;
+			});
+			if (!jobRow) return alreadyManagedJob(orgId, createdBy);
+			infoLogs(`kms_dek_rewrap_enqueued org=${orgId} kind=${kind} job=${jobRow.id}`, LogTypes.LOGS, "CmkService");
+			return mapJobRow(jobRow);
 		} catch (error) {
+			if (error instanceof ManagedDuringEnqueue) {
+				await this.repairStrandedManaged(orgId);
+				throw new ValidationError("Organization is already on managed wrapping.", "CMK_ALREADY_MANAGED");
+			}
 			const code = (error as { code?: string }).code;
 			if (code === "23505") {
 				throw new ConflictError("A KMS rewrap job is already in progress for this organization.", "KMS_JOB_IN_PROGRESS");
 			}
 			throw error;
 		}
-		infoLogs(`kms_dek_rewrap_enqueued org=${orgId} kind=${kind} job=${row.id}`, LogTypes.LOGS, "CmkService");
-		return mapJobRow(row);
 	}
+}
+
+function alreadyManagedJob(orgId: string, createdBy: string): OrgKmsJobView {
+	const now = new Date().toISOString();
+	return {
+		id: "already-managed",
+		org_id: orgId,
+		app_id: null,
+		kind: "detach_managed",
+		status: "succeeded",
+		progress: { already_managed: true },
+		error_message: null,
+		created_by: createdBy,
+		created_at: now,
+		updated_at: now,
+	};
 }

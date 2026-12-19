@@ -999,9 +999,12 @@ async function ensureUiHarnessPlan(orgId: string) {
 	const { EditionPolicyService } = await import("../src/services/edition-policy.service");
 	if (!EditionPolicyService.isHosted()) return;
 	const { OrgFeatureGrantService } = await import("../src/services/org-feature-grant.service");
+	const { CONTROL_FLAGS } = await import("../src/services/entitlement.types");
+	const { eeFeaturesForPlan } = await import("../src/services/plan.catalog");
 	const grant = await OrgFeatureGrantService.replaceGrant({
 		orgId,
 		plan: "enterprise",
+		features: [...eeFeaturesForPlan("enterprise"), ...CONTROL_FLAGS],
 		source: "seed",
 		updatedBy: "ui-harness",
 	});
@@ -1264,11 +1267,16 @@ async function grantOrgFeatures() {
 		throw new Error(`Organization not found for slug ${orgSlug}`);
 	}
 
-	const { OrgFeatureGrantService } = await import("../src/services/org-feature-grant.service");
+	const { HostedEntitlementService } = await import("../src/services/hosted-entitlement");
 	const clear = rawArgs.includes("--clear");
 	if (clear) {
-		await OrgFeatureGrantService.deleteGrant(org.id);
-		console.log(`Cleared org feature grant for ${org.slug} (${org.id}); unrestricted`);
+		await HostedEntitlementService.save(org.id, {
+			plan: "developer",
+			features: [],
+			controls: { agentic_vault: false, mcp_server: false, project_integrations: false },
+			updatedBy: "cli",
+		});
+		console.log(`Cleared Flagsmith grant for ${org.slug} (${org.id}); developer plan`);
 		return;
 	}
 
@@ -1282,8 +1290,7 @@ async function grantOrgFeatures() {
 		.filter(Boolean);
 	const source = getFlagValue(rawArgs, "source") ?? "seed";
 	const planFlag = getFlagValue(rawArgs, "plan");
-	const grant = await OrgFeatureGrantService.replaceGrant({
-		orgId: org.id,
+	const grant = await HostedEntitlementService.save(org.id, {
 		features,
 		plan: planFlag === "developer" || planFlag === "plus" || planFlag === "enterprise" ? planFlag : undefined,
 		source,
@@ -1309,9 +1316,8 @@ async function setOrgPlan() {
 	if (!org) {
 		throw new Error(`Organization not found for slug ${orgSlug}`);
 	}
-	const { OrgFeatureGrantService } = await import("../src/services/org-feature-grant.service");
-	const grant = await OrgFeatureGrantService.replaceGrant({
-		orgId: org.id,
+	const { HostedEntitlementService } = await import("../src/services/hosted-entitlement");
+	const grant = await HostedEntitlementService.save(org.id, {
 		plan,
 		source: getFlagValue(rawArgs, "source") ?? "support",
 		updatedBy: "cli",
@@ -1328,11 +1334,11 @@ async function backfillHostedPlans() {
 	const dryRun = rawArgs.includes("--dry-run");
 	const db = await DB.getInstance();
 	const orgs = await db.selectFrom("orgs").select(["id", "slug"]).execute();
-	const { OrgFeatureGrantService } = await import("../src/services/org-feature-grant.service");
+	const { HostedEntitlementService } = await import("../src/services/hosted-entitlement");
 	let written = 0;
 	for (const org of orgs) {
-		const existing = await OrgFeatureGrantService.getGrant(org.id);
-		if (existing) {
+		const existing = await HostedEntitlementService.view(org.id);
+		if (existing.plan !== "developer" || existing.features.length > 0) {
 			console.log(`skip ${org.slug} already plan=${existing.plan}`);
 			continue;
 		}
@@ -1341,8 +1347,7 @@ async function backfillHostedPlans() {
 			written += 1;
 			continue;
 		}
-		await OrgFeatureGrantService.replaceGrant({
-			orgId: org.id,
+		await HostedEntitlementService.save(org.id, {
 			plan,
 			source: "backfill",
 			updatedBy: "cli",

@@ -27,7 +27,7 @@ export function PreferencesSettingsLink() {
 function policyNote(settings: TokenVaultSettings | null) {
   return readAutoApproveNonProtected(settings)
     ? "Non-protected: auto-approve is on."
-    : "Non-protected: auto-approve is off, so a human authorizes every request.";
+    : "Non-protected: a person approves each release.";
 }
 
 export function TokenVaultPreferences({
@@ -101,8 +101,7 @@ export function TokenVaultPreferences({
           <div>
             <h2 className="text-sm font-medium text-foreground">Token Vault</h2>
             <p className="mt-1 text-sm text-muted-foreground">
-              Let AI agents use your secrets by reference only. Agents never see
-              real values: EnvSync injects them at execution time.
+              Agents ask for a secret by name. EnvSync injects the value when the job runs.
             </p>
           </div>
           <Switch
@@ -118,12 +117,8 @@ export function TokenVaultPreferences({
           className="mt-3 text-xs text-muted-foreground"
         >
           {enabled
-            ? "On. Agents can now request secrets; protected requests are authorized with one click in the agent workspace."
-            : "Off (default). Agents cannot request secrets until this is on."}
-        </p>
-        <p className="mt-2 text-xs text-muted-foreground">
-          Open: this switch may move to the Capability Gates page (
-          <span className="font-mono">token-vault</span>) once it exists.
+            ? "On. Agents can request secrets."
+            : "Off. Agents cannot request secrets."}
         </p>
 
         <div
@@ -134,11 +129,7 @@ export function TokenVaultPreferences({
             Approval Policy
           </h2>
           <p className="mt-1 text-sm text-muted-foreground">
-            Decides whether a human must approve before a secret is released or
-            a command runs with it. It follows each environment&apos;s existing
-            type: environments of type{" "}
-            <span className="font-mono">protected</span> always require
-            approval.
+            Protected environments always need approval. Other environments follow the switch.
           </p>
 
           <div className="mt-3 flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-3">
@@ -150,8 +141,7 @@ export function TokenVaultPreferences({
                 </span>
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Human approval is always required before any secret is released
-                or any command is executed. This can&apos;t be turned off.
+                A person approves each release. This stays on.
               </p>
             </div>
             <span className="shrink-0 text-xs text-muted-foreground">
@@ -168,8 +158,7 @@ export function TokenVaultPreferences({
                 </span>
               </p>
               <p className="mt-1 text-xs text-muted-foreground">
-                Auto-approve: the agent proceeds without human involvement.
-                Every release is still written to the audit log.
+                When this is on, the agent continues without a person. Each release stays in the audit log.
               </p>
             </div>
             <Switch

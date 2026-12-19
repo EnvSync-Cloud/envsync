@@ -12,6 +12,8 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { mock } from "bun:test";
+import { assertLocalMockDatabaseHost } from "./mock-database-host";
+import { resolveMockDatabaseName } from "./mock-database-name";
 
 const isE2E = process.env.TEST_MODE === "e2e";
 
@@ -67,7 +69,8 @@ async function waitForPort(host: string, port: number, attempts = 30) {
 }
 
 async function ensureMockPostgres() {
-	const host = process.env.DATABASE_HOST ?? "localhost";
+	const host = (process.env.DATABASE_HOST ?? "localhost").trim();
+	assertLocalMockDatabaseHost(host);
 	const port = Number(process.env.DATABASE_PORT ?? "5432");
 	if (!(await canConnect(host, port))) {
 		const dockerInfo = spawnSync("docker", ["info"], {
@@ -90,7 +93,7 @@ async function ensureMockPostgres() {
 	}
 
 	await waitForPort(host, port);
-	const dbName = process.env.DATABASE_NAME ?? "envsync_test";
+	const dbName = resolveMockDatabaseName();
 	const dbUser = process.env.DATABASE_USER ?? "postgres";
 	const dbPassword = process.env.DATABASE_PASSWORD ?? "postgres";
 	const adminDb = process.env.DATABASE_ADMIN_NAME ?? "postgres";
@@ -130,13 +133,13 @@ if (!isE2E) {
 			NODE_ENV: "development",
 			PORT: "0",
 			DB_LOGGING: "false",
-			DB_AUTO_MIGRATE: "true",
+			DB_AUTO_MIGRATE: process.env.DB_AUTO_MIGRATE ?? "true",
 			DATABASE_SSL: "false",
 			DATABASE_HOST: process.env.DATABASE_HOST ?? "127.0.0.1",
 			DATABASE_PORT: process.env.DATABASE_PORT ?? "5432",
 			DATABASE_USER: process.env.DATABASE_USER ?? "postgres",
 			DATABASE_PASSWORD: process.env.DATABASE_PASSWORD ?? "postgres",
-			DATABASE_NAME: "envsync_test",
+			DATABASE_NAME: resolveMockDatabaseName(),
 			// S3
 			S3_BUCKET: "test-bucket",
 			S3_REGION: "us-east-1",
@@ -300,6 +303,8 @@ if (!isE2E) {
 
 		const { cleanupDB } = await import("./db");
 		await cleanupDB();
+		const { setAtriumOrgSyncPausedForTests } = await import("@/services/atrium-org-link.service");
+		setAtriumOrgSyncPausedForTests(true);
 	})().catch(error => {
 		console.error(error instanceof Error ? error.message : String(error));
 		process.exit(1);

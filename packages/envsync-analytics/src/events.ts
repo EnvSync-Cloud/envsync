@@ -26,9 +26,20 @@ export const BROWSER_EVENTS = [
 	"sso_test_login_started",
 	"kms_attach_started",
 	"integration_sync_started",
+	"product_tour_started",
+	"product_tour_completed",
+	"product_tour_skipped",
 ] as const;
 
 export type BrowserAnalyticsEvent = (typeof BROWSER_EVENTS)[number];
+
+/**
+ * API-side product events, emitted through the API's PostHog capture path.
+ * These are not browser events and not audit actions.
+ */
+export const PRODUCT_EVENTS = ["feature_flag_exposure"] as const;
+
+export type ProductAnalyticsEvent = (typeof PRODUCT_EVENTS)[number];
 
 /**
  * Scalar metadata copied onto PostHog events.
@@ -45,6 +56,7 @@ export const ANALYTICS_PROPERTY_ALLOWLIST = [
 	"change_request_id",
 	"count",
 	"credential_id",
+	"degraded",
 	"deployment_mode",
 	"edition",
 	"email",
@@ -60,6 +72,8 @@ export const ANALYTICS_PROPERTY_ALLOWLIST = [
 	"envsync_pki_role",
 	"expires_in_days",
 	"fingerprint",
+	"flag_key",
+	"flag_kind",
 	"from_pit_id",
 	"from_timestamp",
 	"gpg_key_id",
@@ -120,6 +134,7 @@ export const ANALYTICS_PROPERTY_ALLOWLIST = [
 	"to_timestamp",
 	"user_id",
 	"variable_key",
+	"variant",
 	"webhook_id",
 ] as const;
 

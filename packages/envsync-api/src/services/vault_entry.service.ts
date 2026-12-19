@@ -7,6 +7,7 @@ import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
 
 import { AuthorizationService } from "./authorization.service";
+import { assertMemberVaultScope } from "./vault-scope.service";
 import { EnvStorePiTService } from "./env_store_pit.service";
 import { EnvTypeService } from "./env_type.service";
 import { KeyValidationService } from "./key_validation.service";
@@ -84,6 +85,13 @@ function resourceName(entryType: VaultEntryType) {
 	return entryType === "env" ? "Env" : "Secret";
 }
 
+/**
+ * System-initiated writes (scheduled secret rotation) carry this sentinel as
+ * their actor. It is never a real user id: the operation itself is gated by the
+ * rotation policy, deny by default for anything a person triggers.
+ */
+export const SYSTEM_ACTOR = "system";
+
 export class VaultEntryService {
 	public static assertMutableEnvType = async ({
 		env_type_id,
@@ -106,12 +114,14 @@ export class VaultEntryService {
 			throw new ForbiddenError("Environment type does not belong to this application.");
 		}
 
-		const canEdit = await AuthorizationService.check(
-			user_id,
-			envType.is_protected ? "can_manage_protected" : "can_edit",
-			"env_type",
-			env_type_id,
-		);
+		const canEdit =
+			user_id === SYSTEM_ACTOR ||
+			(await AuthorizationService.check(
+				user_id,
+				envType.is_protected ? "can_manage_protected" : "can_edit",
+				"env_type",
+				env_type_id,
+			));
 		if (!canEdit) {
 			throw new ForbiddenError("You do not have permission to perform this action.");
 		}
@@ -130,6 +140,7 @@ export class VaultEntryService {
 		input: VaultKeyInput,
 		options?: VaultMutationOptions,
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		await this.assertMutableEnvType({
 			env_type_id: input.env_type_id,
 			org_id: input.org_id,
@@ -185,6 +196,7 @@ export class VaultEntryService {
 		entryType: VaultEntryType,
 		input: Omit<VaultKeyInput, "value">,
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		const kms = await KMSClient.getInstance();
 		const sessionToken = await getVaultSessionToken(input.user_id, input.org_id, "vault:read");
 		try {
@@ -220,6 +232,7 @@ export class VaultEntryService {
 		input: VaultKeyInput,
 		options?: VaultMutationOptions,
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		await this.assertMutableEnvType({
 			env_type_id: input.env_type_id,
 			org_id: input.org_id,
@@ -268,6 +281,7 @@ export class VaultEntryService {
 		input: Omit<VaultKeyInput, "value">,
 		options?: VaultMutationOptions,
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		await this.assertMutableEnvType({
 			env_type_id: input.env_type_id,
 			org_id: input.org_id,
@@ -322,6 +336,7 @@ export class VaultEntryService {
 		entryType: VaultEntryType,
 		input: Omit<VaultKeyInput, "key" | "value">,
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		const candidates =
 			entryType === "env"
 				? await EnvStorePiTService.getCurrentEnvState({
@@ -411,6 +426,7 @@ export class VaultEntryService {
 		input: Omit<VaultKeyInput, "key" | "value"> & { entries: Array<{ key: string; value: string }> },
 		options?: VaultMutationOptions,
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		await this.assertMutableEnvType({
 			env_type_id: input.env_type_id,
 			org_id: input.org_id,
@@ -463,6 +479,7 @@ export class VaultEntryService {
 		input: Omit<VaultKeyInput, "key" | "value"> & { entries: Array<{ key: string; value: string }> },
 		options?: VaultMutationOptions,
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		await this.assertMutableEnvType({
 			env_type_id: input.env_type_id,
 			org_id: input.org_id,
@@ -499,6 +516,7 @@ export class VaultEntryService {
 		input: Omit<VaultKeyInput, "key" | "value"> & { keys: string[] },
 		options?: VaultMutationOptions,
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		await this.assertMutableEnvType({
 			env_type_id: input.env_type_id,
 			org_id: input.org_id,
@@ -522,6 +540,7 @@ export class VaultEntryService {
 		entryType: VaultEntryType,
 		input: { app_id: string; org_id: string; user_id: string },
 	) => {
+		await assertMemberVaultScope(input.user_id, input.org_id, input.app_id);
 		const db = await DB.getInstance();
 		const envTypes = await db
 			.selectFrom("env_type")

@@ -189,7 +189,14 @@ type DynamicSecretAuditActions =
 	| "dynamic_secret_engine_updated"
 	| "dynamic_secret_engine_deleted"
 	| "dynamic_secret_lease_created"
+	| "dynamic_secret_lease_used"
+	| "dynamic_secret_lease_expired"
+	| "dynamic_secret_access_denied"
 	| "dynamic_secret_lease_revoked";
+
+type VaultPolicyAuditActions =
+	| "vault_policy_created"
+	| "vault_policy_deleted";
 
 type EnterpriseAuditActions =
 	| "enterprise_provider_connection_created"
@@ -209,15 +216,32 @@ type TokenVaultAuditActions =
 	| "token_vault_collection_stored"
 	| "token_vault_request_authorized";
 
+type AgentVaultAuditActions =
+	| "machine_identity_created"
+	| "machine_identity_token_rotated"
+	| "machine_identity_revoked"
+	| "machine_identity_policy_changed"
+	| "machine_identity_read"
+	| "machine_identity_inject";
+
+type AiGatewayAuditActions =
+	| "ai_gateway_created"
+	| "ai_gateway_updated"
+	| "ai_gateway_deleted"
+	| "ai_gateway_allowlist_host_added";
+
 type KmsAuditActions =
 	| "kms_source_changed"
 	| "kms_credential_created"
+	| "kms_credential_edited"
 	| "kms_verify"
 	| "kms_unavailable"
 	| "kms_kek_rotated"
 	| "kms_dek_rewrap_enqueued"
 	| "kms_detach_enqueued"
-	| "kms_break_glass_detach";
+	| "kms_break_glass_detach"
+	| "kms_config_edited"
+	| "kms_edit_rolled_back";
 
 type AuditActions =
 	| AppAuditActions
@@ -243,5 +267,8 @@ type AuditActions =
 	| SamlAuditActions
 	| RotationAuditActions
 	| DynamicSecretAuditActions
+	| VaultPolicyAuditActions
 	| KmsAuditActions
-	| TokenVaultAuditActions;
+	| TokenVaultAuditActions
+	| AgentVaultAuditActions
+	| AiGatewayAuditActions;

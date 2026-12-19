@@ -1,6 +1,6 @@
 {
   "name": "envsync-api",
-  "version": "0.27.0-rc.24",
+  "version": "0.27.0-rc.86",
   "license": "MIT",
   "type": "module",
   "module": "index.ts",
@@ -30,7 +30,8 @@
     "test:all": "bun test tests/ --timeout 30000",
     "e2e:init": "bun run ../../scripts/e2e-setup.ts init",
     "e2e:cleanup": "bun run ../../scripts/e2e-setup.ts cleanup",
-    "sim": "bun run scripts/sim.ts"
+    "sim": "bun run scripts/sim.ts",
+    "atrium:backfill": "bun run scripts/atrium-org-backfill.ts"
   },
   "dependencies": {
     "envsync-kernel": "workspace:*",

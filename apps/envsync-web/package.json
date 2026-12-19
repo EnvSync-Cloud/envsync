@@ -1,7 +1,7 @@
 {
   "name": "envsync-web",
   "private": true,
-  "version": "0.27.0-rc.24",
+  "version": "0.27.0-rc.86",
   "license": "MIT",
   "type": "module",
   "scripts": {
@@ -91,6 +91,7 @@
     "clsx": "^2.1.1",
     "cmdk": "^1.1.1",
     "date-fns": "^3.6.0",
+    "driver.js": "1.14.0",
     "embla-carousel-react": "^8.6.0",
     "lucide-react": "^0.462.0",
     "next-themes": "^0.3.0",

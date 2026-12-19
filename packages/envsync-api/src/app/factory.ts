@@ -32,6 +32,7 @@ import oauthDiscoveryRoutes from "@/routes/oauth-discovery.route";
 import { obsProxyRouter, posthogProxyRouter } from "@/routes/telemetry-proxy.route";
 import { expandBrowserOrigins } from "@/libs/browser-origins";
 import { evaluateReadiness } from "@/libs/readiness";
+import { mcpOriginMiddleware } from "@/services/mcp/cors";
 import { config } from "@/utils/env";
 import { version } from "package.json";
 
@@ -90,6 +91,8 @@ function restoreWrappedOpenApiHandlers(app: Hono): void {
 export async function createApiApp(surface: ApiSurface) {
 	const app = new Hono();
 	registerApiErrorHandler(app);
+	// Before the product CORS middleware so alias preflight and 403s are ours.
+	app.use(mcpOriginMiddleware("api"));
 	const isManagement = surface === "management";
 	// Product path is always /api/v1/manage/{module}/... (core process when EE enabled;
 	// surface "management" is tests/OpenAPI codegen only — no second process in prod).
@@ -242,6 +245,7 @@ export async function createApiApp(surface: ApiSurface) {
 				"X-EnvSync-Org-Id",
 				"X-EnvSync-Client",
 				"X-EnvSync-Platform-Token",
+				"X-EnvSync-Setup-Token",
 				"DPoP",
 			],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -275,6 +279,7 @@ export async function createApiApp(surface: ApiSurface) {
 				"/api/system/status",
 				"/api/setup/status",
 				"/api/setup/org",
+				"/api/setup/first-visit",
 				"/api/platform/organizations",
 			];
 	const publicSamlAllow = manageMounted

@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/domain"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
@@ -15,6 +16,9 @@ import (
 
 type pullUseCase struct {
 	syncService services.SyncService
+	// rename, when set, replaces the temporary pull file. Tests set it to fail
+	// the replace. Nil uses os.Rename.
+	rename func(oldPath, newPath string) error
 }
 
 func NewPullUseCase() PullUseCase {
@@ -24,20 +28,48 @@ func NewPullUseCase() PullUseCase {
 	}
 }
 
-func (uc *pullUseCase) Execute(ctx context.Context, configPath string) (result SyncResponse, err error) {
+// NewPullUseCaseWithService returns a pull use case that reads the remote
+// environment from service. Local writes still use the filesystem.
+func NewPullUseCaseWithService(service services.SyncService) PullUseCase {
+	return &pullUseCase{syncService: service}
+}
+
+func (uc *pullUseCase) Execute(ctx context.Context, opts SyncOptions) (result SyncResponse, err error) {
 	ctx, end := telemetry.StartSpan(ctx, "sync.pull",
-		trace.WithAttributes(attribute.String("file.path", configPath)))
+		trace.WithAttributes(
+			attribute.String("file.path", opts.ConfigPath),
+			attribute.String("env.name", opts.EnvName),
+		))
 	defer end(&err)
 
 	// Check if the configuration file exists
-	if err := uc.checkConfigFileExists(configPath); err != nil {
+	if err := uc.checkConfigFileExists(opts.ConfigPath); err != nil {
 		return SyncResponse{}, NewFileSystemError("configuration file check failed", err)
 	}
 
-	// Read remote remote environment variables
-	remoteEnv, err := uc.syncService.ReadRemoteEnv(ctx)
+	outputPath := strings.TrimSpace(opts.OutputPath)
+	var (
+		outputExists bool
+		outputEnv    map[string]string
+	)
+	if outputPath != "" {
+		// Reject a bad destination before the remote environment is fetched.
+		var prepErr error
+		outputEnv, outputExists, prepErr = preparePullOutput(outputPath)
+		if prepErr != nil {
+			return SyncResponse{}, prepErr
+		}
+	}
+
+	syncService, err := serviceForOptions(uc.syncService, opts)
 	if err != nil {
-		return SyncResponse{}, NewServiceError("failed to read remote environment variables", err)
+		return SyncResponse{}, err
+	}
+
+	// Read remote remote environment variables
+	remoteEnv, err := syncService.ReadRemoteEnv(ctx)
+	if err != nil {
+		return SyncResponse{}, remoteError(opts, "failed to read remote environment variables", err)
 	}
 
 	// Convert remote env variables to map for processing
@@ -46,8 +78,12 @@ func (uc *pullUseCase) Execute(ctx context.Context, configPath string) (result S
 		remoteEnvMap[env.Key] = env.Value
 	}
 
+	if outputPath != "" {
+		return uc.finishPullOutput(outputPath, remoteEnvMap, outputEnv, outputExists, opts)
+	}
+
 	// Read local environment variables from the specified config file
-	localEnv, err := uc.syncService.ReadLocalEnv()
+	localEnv, err := syncService.ReadLocalEnv()
 	if err != nil {
 		return SyncResponse{}, NewFileSystemError("failed to read local environment variables", err)
 	}

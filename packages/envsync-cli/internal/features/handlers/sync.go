@@ -1,12 +1,17 @@
 package handlers
 
 import (
+	"bufio"
 	"context"
+	"errors"
 	"fmt"
+	"io"
 	"os"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/domain"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/sync"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/formatters"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/spinner"
@@ -31,18 +36,39 @@ func NewSyncHandler(
 }
 
 func (h *SyncHandler) Pull(ctx context.Context, cmd *cli.Command) error {
-	config := cmd.String("config")
+	outputPath := strings.TrimSpace(cmd.String("output"))
+	opts := sync.SyncOptions{
+		ConfigPath: cmd.String("config"),
+		EnvName:    cmd.String("env"),
+		OutputPath: outputPath,
+		Force:      cmd.Bool("force"),
+	}
+	if outputPath != "" && outputPath != "-" && !opts.Force {
+		in := cmd.Reader
+		if in == nil {
+			in = os.Stdin
+		}
+		if file, ok := in.(*os.File); ok && spinner.IsTerminal(file) {
+			opts.ConfirmOverwrite = func(path string) (bool, error) {
+				return confirmOverwrite(cmd, file, path)
+			}
+		}
+	}
 
 	s := spinner.New("Fetching variables...", true, os.Stdout)
 	if !cmd.Bool("json") {
 		s.Start()
 	}
-	diff, err := h.pullUseCase.Execute(ctx, config)
+	diff, err := h.pullUseCase.Execute(ctx, opts)
 	if !cmd.Bool("json") {
 		s.Stop()
 	}
 	if err != nil {
 		return h.formatUseCaseError(cmd, err)
+	}
+
+	if outputPath != "" {
+		return h.reportPullOutput(cmd.Writer, outputPath, diff)
 	}
 
 	if len(diff.Warnings) > 0 {
@@ -58,12 +84,66 @@ func (h *SyncHandler) Pull(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
-func (h *SyncHandler) Push(ctx context.Context, cmd *cli.Command) error {
-	config := cmd.String("config")
+// reportPullOutput prints the destination, the variable count, and key names.
+func (h *SyncHandler) reportPullOutput(w io.Writer, path string, diff sync.SyncResponse) error {
+	if w == nil {
+		w = os.Stdout
+	}
+	return h.formatter.FormatPullOutput(w, formatters.PullOutputSummary{
+		Path:          path,
+		VariableCount: diff.VariableCount,
+		UpToDate:      diff.UpToDate,
+		Added:         environmentKeys(diff.Added),
+		Changed:       environmentKeys(diff.Updated),
+		Removed:       environmentKeys(diff.Deleted),
+	})
+}
 
-	diff, err := h.pushUseCase.Execute(ctx, config)
+func environmentKeys(vars []domain.EnvironmentVariable) []string {
+	if len(vars) == 0 {
+		return nil
+	}
+	names := make([]string, 0, len(vars))
+	for _, variable := range vars {
+		if variable.Key == "" {
+			continue
+		}
+		names = append(names, variable.Key)
+	}
+	return names
+}
+
+// confirmOverwrite asks before replacing an existing output file. An empty
+// answer keeps the file. The answer is not echoed back.
+func confirmOverwrite(cmd *cli.Command, in io.Reader, path string) (bool, error) {
+	w := cmd.ErrWriter
+	if w == nil {
+		w = os.Stderr
+	}
+	if _, err := fmt.Fprintf(w, "Overwrite %s? [y/N] ", path); err != nil {
+		return false, err
+	}
+	line, err := bufio.NewReader(in).ReadString('\n')
+	if err != nil && !errors.Is(err, io.EOF) {
+		return false, err
+	}
+	switch strings.ToLower(strings.TrimSpace(line)) {
+	case "y", "yes":
+		return true, nil
+	default:
+		return false, nil
+	}
+}
+
+func (h *SyncHandler) Push(ctx context.Context, cmd *cli.Command) error {
+	opts := sync.SyncOptions{
+		ConfigPath: cmd.String("config"),
+		EnvName:    cmd.String("env"),
+	}
+
+	diff, err := h.pushUseCase.Execute(ctx, opts)
 	if err != nil {
-		return err
+		return h.formatUseCaseError(cmd, err)
 	}
 
 	if len(diff.Warnings) > 0 {
@@ -85,30 +165,38 @@ func (h *SyncHandler) Push(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
+// formatUseCaseError renders a use case failure. The text is built from the
+// structured error's message only, so error text never carries a secret value
+// out of a wrapped cause.
 func (h *SyncHandler) formatUseCaseError(cmd *cli.Command, err error) error {
+	message := describeUseCaseError(err)
 	if cmd.Bool("json") {
-		return h.formatter.FormatJSONError(cmd.Writer, err)
+		return h.formatter.FormatJSONError(cmd.Writer, errors.New(message))
 	}
-	// Handle different types of use case errors
+	return h.formatter.FormatError(cmd.ErrWriter, message)
+}
+
+// describeUseCaseError maps a use case error onto the user-facing message.
+func describeUseCaseError(err error) string {
 	switch e := err.(type) {
 	case *sync.SyncError:
 		switch e.Code {
 		case sync.SyncErrorCodeValidation:
-			return h.formatter.FormatError(cmd.ErrWriter, "Validation error: "+e.Message)
+			return "Validation error: " + e.Message
 		case sync.SyncErrorCodeFileSystem:
-			return h.formatter.FormatError(cmd.ErrWriter, "File system error: "+e.Message)
+			return "File system error: " + e.Message
 		case sync.SyncErrorCodePermission:
-			return h.formatter.FormatError(cmd.ErrWriter, "Permission error: "+e.Message)
+			return "Permission error: " + e.Message
 		case sync.SyncErrorCodeNotFound:
-			return h.formatter.FormatError(cmd.ErrWriter, "Not found error: "+e.Message)
+			return "Not found error: " + e.Message
 		case sync.SyncErrorCodeCorrupted:
-			return h.formatter.FormatError(cmd.ErrWriter, "Corrupted file error: "+e.Message)
+			return "Corrupted file error: " + e.Message
 		case sync.SyncErrorCodeServiceError:
-			return h.formatter.FormatError(cmd.ErrWriter, "Service error: "+e.Message)
+			return "Service error: " + e.Message
 		default:
-			return h.formatter.FormatError(cmd.ErrWriter, "Service error: "+e.Message)
+			return "Service error: " + e.Message
 		}
 	default:
-		return h.formatter.FormatError(cmd.ErrWriter, "Unexpected error: "+err.Error())
+		return "Unexpected error: " + err.Error()
 	}
 }

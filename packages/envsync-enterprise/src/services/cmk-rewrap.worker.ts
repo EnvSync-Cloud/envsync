@@ -6,7 +6,7 @@ import { KMSClient } from "envsync-api/ports/kms";
 import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 
 import { sanitizeCloudError } from "./cmk-cloud.provider";
-import { CmkService, isNeverAttachedConfig } from "./cmk.service";
+import { CmkService, configKekSha256, isNeverAttachedConfig } from "./cmk.service";
 
 type ClaimedJob = {
 	id: string;
@@ -195,7 +195,17 @@ export class CmkRewrapWorker {
 	private static async runDekRewrap(job: ClaimedJob): Promise<void> {
 		const row = await CmkService.loadRow(job.org_id);
 		if (!row || row.source === "managed") {
+			if (row) await CmkService.repairStrandedManaged(job.org_id);
 			await this.succeedJob(job.id, { already_managed: true });
+			return;
+		}
+		const admission = readAdmission(job.progress);
+		if (admission && !dekAdmissionMatches(row, admission)) {
+			await this.failJob(
+				job.id,
+				"CMK_CONFIG_CHANGED",
+				"KMS configuration changed before the rewrap job ran.",
+			);
 			return;
 		}
 
@@ -232,7 +242,15 @@ export class CmkRewrapWorker {
 			allowRootUnwrap: false,
 		});
 
-		await CmkService.markAttachSucceeded(job.org_id);
+		const marked = await CmkService.markAttachSucceeded(job.org_id, row.source);
+		if (!marked) {
+			await this.failJob(
+				job.id,
+				"CMK_CONFIG_CHANGED",
+				"KMS configuration changed before attach could finish.",
+			);
+			return;
+		}
 		infoLogs(`kms_dek_rewrap_succeeded job=${job.id} org=${job.org_id} kind=dek_rewrap`, LogTypes.LOGS, "CmkRewrapWorker");
 		await this.succeedJob(job.id, { target: "TENANT_KEK", allow_root_unwrap: false });
 	}
@@ -244,7 +262,17 @@ export class CmkRewrapWorker {
 	private static async runDetachManaged(job: ClaimedJob): Promise<void> {
 		const row = await CmkService.loadRow(job.org_id);
 		if (!row || row.source === "managed") {
+			if (row) await CmkService.repairStrandedManaged(job.org_id);
 			await this.succeedJob(job.id, { already_managed: true });
+			return;
+		}
+		const admission = readAdmission(job.progress);
+		if (admission && !detachAdmissionMatches(row, admission)) {
+			await this.failJob(
+				job.id,
+				"CMK_CONFIG_CHANGED",
+				"KMS configuration changed before detach ran.",
+			);
 			return;
 		}
 
@@ -369,6 +397,49 @@ export class CmkRewrapWorker {
 			.where("id", "=", id)
 			.execute();
 	}
+}
+
+type JobAdmission = {
+	source: string;
+	status: string;
+	revision: number;
+	kek_sha256: string | null;
+};
+
+function readAdmission(progress: Record<string, unknown>): JobAdmission | null {
+	const raw = progress.admission;
+	if (!raw || typeof raw !== "object") return null;
+	const row = raw as Record<string, unknown>;
+	if (typeof row.source !== "string" || typeof row.status !== "string" || typeof row.revision !== "number") {
+		return null;
+	}
+	if (typeof row.kek_sha256 !== "string" && row.kek_sha256 !== null) return null;
+	return {
+		source: row.source,
+		status: row.status,
+		revision: row.revision,
+		kek_sha256: row.kek_sha256,
+	};
+}
+
+function dekAdmissionMatches(
+	row: { source: string; status: string; revision?: number | null; wrapped_kek?: Buffer | Uint8Array | null },
+	admission: JobAdmission,
+): boolean {
+	if (row.source !== admission.source) return false;
+	if (Number(row.revision ?? 1) !== admission.revision) return false;
+	if (configKekSha256(row.wrapped_kek) !== admission.kek_sha256) return false;
+	return row.status === admission.status || row.status === "rotating";
+}
+
+function detachAdmissionMatches(
+	row: { source: string; status: string; revision?: number | null; wrapped_kek?: Buffer | Uint8Array | null },
+	admission: JobAdmission,
+): boolean {
+	return row.source === admission.source
+		&& row.status === admission.status
+		&& Number(row.revision ?? 1) === admission.revision
+		&& configKekSha256(row.wrapped_kek) === admission.kek_sha256;
 }
 
 function sanitizeJobError(error: unknown): string {

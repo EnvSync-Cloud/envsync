@@ -10,6 +10,7 @@ import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { AgentAccessSettingsLink } from "@/components/org-settings/agent-access-queue";
 import { PreferencesSettingsLink } from "@/components/token-vault/preferences-card";
 import { getSettingsSections } from "@/modules/load-modules";
+import { hasEntitledFeature } from "@/lib/entitlements";
 import { runtimeConfig } from "@/utils/runtime-config";
 
 export const OrgSettings = () => {
@@ -105,7 +106,7 @@ export const OrgSettings = () => {
             </a>
           ) : null}
           <PreferencesSettingsLink />
-          <AgentAccessSettingsLink />
+          {hasEntitledFeature(user, "mcp_server") ? <AgentAccessSettingsLink /> : null}
         </div>
         {showEnterpriseCard ? (
           <nav className="space-y-1">

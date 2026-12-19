@@ -14,6 +14,7 @@ import {
 	seedE2EOrg,
 	type E2ESeed,
 } from "../helpers/real-auth";
+import { VaultPolicyService } from "envsync-enterprise/services/vault-policy.service.ts";
 
 let seed: E2ESeed;
 let appId: string;
@@ -107,6 +108,15 @@ describe("Rotation Policy E2E", () => {
 		expect(body.dual_window_minutes).toBe(120);
 		expect(body.enabled).toBe(true);
 		policyId = body.id;
+
+		// Rotating a secret is deny-by-default: this flow's actor needs a vault
+		// policy on this rotation policy (V1b-AC-3).
+		await VaultPolicyService.createPolicy({
+			org_id: seed.org.id,
+			subject: seed.masterUser.id,
+			action: "rotate",
+			resource: policyId,
+		});
 	});
 
 	test("list rotation policies returns created policy", async () => {

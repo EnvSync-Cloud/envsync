@@ -186,6 +186,9 @@ async function requestCollection(token: string, args: Record<string, unknown>) {
 		throw new Error(`request failed status=${res.status} code=${body.code ?? ""}`);
 	}
 	const item = JSON.parse(body.result.content[0].text) as Record<string, unknown>;
+	if (body.result.content[0].type !== "text" || JSON.stringify(body.result.structuredContent) !== JSON.stringify(item)) {
+		throw new Error("token vault tool result is missing a content block");
+	}
 	return { body, item };
 }
 
@@ -1199,13 +1202,19 @@ describe.serial("token vault", () => {
 		}
 
 		expect(await toolNames(consentedOff)).toEqual([]);
-		await expectError(await toolCall(consentedOff, "token_vault_list", {}), 403, "TOKEN_VAULT_SCOPE_REQUIRED");
+		const deniedList = await toolCall(consentedOff, "token_vault_list", {});
+		const deniedBody = await expectError(deniedList, 403, "TOKEN_VAULT_SCOPE_REQUIRED");
+		expect(deniedBody.error).toContain("Token Vault access");
+		const deniedHeader = deniedList.headers.get("WWW-Authenticate") ?? "";
+		expect(deniedHeader).toContain('error="insufficient_scope"');
+		expect(deniedHeader).toContain('scope="token_vault"');
+		expect(deniedHeader).toContain("resource_metadata=");
 		await expectError(await toolCall(consentedOff, "token_vault_read", { reference: "missing" }), 403, "TOKEN_VAULT_SCOPE_REQUIRED");
 
 		const started = await mcp(consentedOff, { jsonrpc: "2.0", id: "init", method: "initialize" });
 		const startedBody = await readBody(started);
 		expect(started.status).toBe(200);
-		expect(startedBody.result.protocolVersion).toBe("2024-11-05");
+		expect(startedBody.result.protocolVersion).toBe("2025-11-25");
 
 		await withRequireScope("on", async () => {
 			expect(await toolNames(legacy)).toEqual([]);

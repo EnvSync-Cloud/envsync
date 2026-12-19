@@ -1,10 +1,39 @@
 import type { Context } from "hono";
 
-import { AgentClientService } from "@/services/mcp/agent-client.service";
+import {
+	resolveAtriumMcpMembership,
+	resolveLinkedEnvSyncOrgId,
+} from "@/services/atrium-org-link.service";
+import { AgentClientService, type AgentRecord } from "@/services/mcp/agent-client.service";
+import {
+	isCompactJwt,
+	requestTargetsOtherOrg,
+	verifyAtriumMcpAccessToken,
+	type AtriumMcpAccessToken,
+} from "@/services/mcp/atrium-access-token";
 import { atriumAgentDcrAllows, atriumAgentDcrClientView, readBasicCredentials, registrarMatches } from "@/services/mcp/atrium-dcr";
 import { applyMcpChange } from "@/services/mcp/mcp-apply.service";
-import { callMcpTool, MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
+import { agentGuideResources, readAgentGuide } from "@/services/mcp/mcp-guide";
+import { tokenHasMcpScope } from "@/services/mcp/mcp-scopes";
+import { callMcpTool, MCP_TOOLS, type McpGrant } from "@/services/mcp/mcp-tool.service";
+import { tokenVaultScopeDenied } from "@/services/mcp/oauth-discovery";
+import {
+	isJsonRpcNotification,
+	jsonRpcMethodNotFound,
+	jsonRpcResult,
+	mcpInitializeResult,
+} from "@/services/mcp/streamable-http";
 import { RoleService } from "@/services/role.service";
+import { TOKEN_VAULT_OAUTH_SCOPE } from "@/services/token-vault.contract";
+import {
+	handleTokenVaultMcp,
+	isTokenVaultToolName,
+	TOKEN_VAULT_TOOLS,
+	tokenVaultCallerForAtriumMember,
+} from "@/services/token-vault.mcp";
+import { TokenVaultService } from "@/services/token-vault.service";
+
+type VerifiedAtrium = Extract<AtriumMcpAccessToken, { ok: true }>;
 
 function jsonError(c: Context, status: 400 | 401 | 403 | 404 | 409, error: string, code: string) {
 	return c.json({ error, code }, status);
@@ -33,6 +62,85 @@ function requireRegistrar(c: Context) {
 		return jsonError(c, 401, "Agent registration authentication failed", "AGENT_DCR_AUTH_REJECTED");
 	}
 	return null;
+}
+
+/**
+ * One MCP server. Main tool names stay as they are. Token Vault names are
+ * appended only when the Atrium access token includes token_vault and the
+ * org gate is open. An opaque mcp_agent_token has no scope claim, so its
+ * list stays the main tools. A direct Token Vault tools/call without the
+ * scope is HTTP 403 on this streamable HTTP transport.
+ */
+function elevatedUntilFrom(token: string) {
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as { elevated_until?: unknown };
+		return typeof payload.elevated_until === "number" ? new Date(payload.elevated_until * 1000) : null;
+	} catch {
+		return null;
+	}
+}
+
+function mainToolsFor(scopes: readonly string[]) {
+	if (!tokenHasMcpScope(scopes)) return MCP_TOOLS;
+	return MCP_TOOLS.filter(tool => "scope" in tool && scopes.includes(String(tool.scope)));
+}
+
+function grantFor(scopes: readonly string[] | null, token: string): McpGrant {
+	return { scopes, elevatedUntil: elevatedUntilFrom(token) };
+}
+
+async function toolsFor(orgId: string, scopes: readonly string[]) {
+	const main = mainToolsFor(scopes);
+	if (!scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) return main;
+	const flags = await TokenVaultService.readFlags(orgId);
+	if (!flags.enabled) return main;
+	return [...main, ...TOKEN_VAULT_TOOLS];
+}
+
+async function callTokenVaultTool(
+	c: Context,
+	agent: AgentRecord,
+	atrium: VerifiedAtrium | null,
+	body: Record<string, unknown>,
+) {
+	if (agent.approval_status === "revoked") {
+		return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
+	}
+	if (agent.approval_status !== "approved") {
+		return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
+	}
+	if (!atrium || !atrium.scopes?.includes(TOKEN_VAULT_OAUTH_SCOPE)) {
+		return tokenVaultScopeDenied(c, "mcp");
+	}
+	const caller = await tokenVaultCallerForAtriumMember({
+		orgId: agent.org_id,
+		directoryUserId: atrium.sub,
+		clientId: atrium.oauthClientId,
+		scopes: atrium.scopes,
+	});
+	if (!caller) {
+		return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
+	}
+	await TokenVaultService.assertPrincipal(caller);
+	await TokenVaultService.assertEnabled(caller.orgId);
+	const result = await handleTokenVaultMcp(caller, body);
+	return c.json(result);
+}
+
+async function mcpFlagDenied(c: Context, orgId: string) {
+	try {
+		const { EntitlementService } = await import("@/services/entitlement.service");
+		await EntitlementService.assertOrgFeature(orgId, "mcp_server");
+		return null;
+	} catch (error) {
+		const { ForbiddenError } = await import("@/libs/errors");
+		if (error instanceof ForbiddenError) {
+			return jsonError(c, 403, "EnvSync MCP is turned off for this organization", error.code);
+		}
+		throw error;
+	}
 }
 
 function actor(c: Context) {
@@ -108,16 +216,116 @@ export class McpController {
 		const authorization = c.req.header("Authorization") ?? "";
 		const match = /^Bearer\s+(\S+)/i.exec(authorization);
 		if (!match) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
-		const agent = await AgentClientService.findByAccessToken(match[1]);
+		const presented = match[1];
+		const atrium = isCompactJwt(presented) ? await verifyAtriumMcpAccessToken(presented) : null;
+		if (atrium && !atrium.ok) {
+			return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		}
+		let agent: AgentRecord | null;
+		if (atrium?.ok) {
+			const linkedOrgId = await resolveLinkedEnvSyncOrgId(atrium.orgId);
+			if (!linkedOrgId) {
+				return jsonError(c, 403, "This organization is not linked to a tenant", "MCP_ORG_UNLINKED");
+			}
+			const membership = await resolveAtriumMcpMembership(linkedOrgId, atrium.sub);
+			if (membership === "inactive") {
+				return jsonError(
+					c,
+					403,
+					"Your access to this organization is turned off",
+					"MCP_MEMBER_INACTIVE",
+				);
+			}
+			if (membership !== "active") {
+				return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
+			}
+			agent = {
+				id: `atrium:${atrium.sub}`,
+				org_id: linkedOrgId,
+				client_id: "atrium",
+				client_name: atrium.oauthClientName ?? "Atrium",
+				approval_status: "approved",
+				atrium: {
+					sub: atrium.sub,
+					oauthClientId: atrium.oauthClientId,
+					oauthClientName: atrium.oauthClientName,
+				},
+			};
+		} else {
+			agent = await AgentClientService.findByAccessToken(presented);
+		}
 		if (!agent) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		try {
+			const { EntitlementService } = await import("@/services/entitlement.service");
+			await EntitlementService.assertOrgFeature(agent.org_id, "mcp_server");
+		} catch (error) {
+			const { ForbiddenError } = await import("@/libs/errors");
+			if (error instanceof ForbiddenError) {
+				return jsonError(c, 403, "EnvSync MCP is turned off for this organization", error.code);
+			}
+			throw error;
+		}
 
 		const body = await readObject(c);
 		if (!body || body.jsonrpc !== "2.0" || typeof body.method !== "string") {
 			return jsonError(c, 400, "MCP request is invalid", "MCP_INVALID");
 		}
 		const id = "id" in body ? body.id : null;
+		if (atrium?.ok && requestTargetsOtherOrg(agent.org_id, c.req.header("X-EnvSync-Org-Id"), body)) {
+			return jsonError(c, 403, "Token is bound to a different organization", "MCP_ORG_FORBIDDEN");
+		}
+		if (atrium?.ok && atrium.oauthClientId) {
+			try {
+				await AgentClientService.syncAtriumClientName({
+					orgId: agent.org_id,
+					atriumClientId: atrium.oauthClientId,
+					claimName: atrium.oauthClientName,
+				});
+			} catch {
+				// Registered-name lookup must not block authentication or tool calls.
+			}
+		}
 		if (agent.approval_status === "revoked") {
 			return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
+		}
+		if (isJsonRpcNotification(body)) {
+			return c.newResponse(null, 202);
+		}
+		if (
+			body.method === "initialize" ||
+			body.method === "ping" ||
+			body.method === "resources/list" ||
+			body.method === "resources/read" ||
+			body.method === "prompts/list" ||
+			body.method === "tools/list"
+		) {
+			if (agent.approval_status !== "approved") {
+				return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
+			}
+		}
+		if (body.method === "initialize") {
+			return c.json(mcpInitializeResult(id, body.params, "envsync-mcp"));
+		}
+		if (body.method === "ping") {
+			return c.json(jsonRpcResult(id, {}));
+		}
+		if (body.method === "resources/list") {
+			return c.json(jsonRpcResult(id, { resources: agentGuideResources(MCP_TOOLS) }));
+		}
+		if (body.method === "resources/read") {
+			const params =
+				body.params && typeof body.params === "object" && !Array.isArray(body.params)
+					? (body.params as Record<string, unknown>)
+					: {};
+			const uri = typeof params.uri === "string" ? params.uri : "";
+			const page = readAgentGuide(MCP_TOOLS, uri);
+			if (!page) return c.json(jsonRpcMethodNotFound(id));
+			return c.json(jsonRpcResult(id, {
+				contents: [{ uri, mimeType: "application/json", text: JSON.stringify(page) }],
+			}));
+		}
+		if (body.method === "prompts/list") {
+			return c.json(jsonRpcResult(id, { prompts: [] }));
 		}
 
 		if (body.method === "tools/call") {
@@ -126,11 +334,15 @@ export class McpController {
 					? (body.params as Record<string, unknown>)
 					: {};
 			const name = typeof params.name === "string" ? params.name : "";
+			if (isTokenVaultToolName(name)) {
+				return callTokenVaultTool(c, agent, atrium?.ok ? atrium : null, body);
+			}
 			const args =
 				params.arguments && typeof params.arguments === "object" && !Array.isArray(params.arguments)
 					? (params.arguments as Record<string, unknown>)
 					: {};
-			const result = await callMcpTool(agent, name, args);
+			const scopes = atrium?.ok ? atrium.scopes : [];
+			const result = await callMcpTool(agent, name, args, grantFor(scopes, presented));
 			if (result.status !== 200) return c.json(result.body, result.status);
 			return c.json({ jsonrpc: "2.0", id, result: result.body });
 		}
@@ -139,14 +351,17 @@ export class McpController {
 			return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
 		}
 		if (body.method === "tools/list") {
-			return c.json({ jsonrpc: "2.0", id, result: { tools: MCP_TOOL_NAMES } });
+			const tools = await toolsFor(agent.org_id, atrium?.ok ? atrium.scopes ?? [] : []);
+			return c.json(jsonRpcResult(id, { tools }));
 		}
-		return jsonError(c, 404, "Unknown MCP method", "MCP_METHOD");
+		return c.json(jsonRpcMethodNotFound(id));
 	};
 
 	public static readonly listAgentAccess = async (c: Context) => {
 		const current = actor(c);
 		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const denied = await mcpFlagDenied(c, current.orgId);
+		if (denied) return denied;
 		const items = await AgentClientService.list(current.orgId);
 		return c.json({ queue: "agent_access", items });
 	};
@@ -178,6 +393,8 @@ export class McpController {
 	public static readonly getRegistration = async (c: Context) => {
 		const current = actor(c);
 		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const denied = await mcpFlagDenied(c, current.orgId);
+		if (denied) return denied;
 		const enabled = await AgentClientService.registrationFlag(current.orgId);
 		return c.json({ agent_dcr_registration: enabled });
 	};
@@ -185,6 +402,8 @@ export class McpController {
 	public static readonly setRegistration = async (c: Context) => {
 		const current = actor(c);
 		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const denied = await mcpFlagDenied(c, current.orgId);
+		if (denied) return denied;
 		const body = await readObject(c);
 		const enabled =
 			typeof body?.enabled === "boolean"
