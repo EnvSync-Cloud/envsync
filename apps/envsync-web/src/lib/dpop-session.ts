@@ -14,6 +14,16 @@ const STORE = "keys";
 const KEY_ID = "session";
 const LOGIN_STATE_KEY = "envsync_login_state";
 const DPOP_COOKIE = "envsync_dpop";
+const CSRF_COOKIE = "envsync_csrf";
+
+/** Same cookie `apiFetch` sends as `X-CSRF-Token` on unsafe methods. */
+export function readCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie
+    .split("; ")
+    .find((entry) => entry.startsWith(`${CSRF_COOKIE}=`));
+  return match ? decodeURIComponent(match.split("=").slice(1).join("=")) : null;
+}
 
 /** P-256 key kept for http://*.lvh.me, where browsers hide crypto.subtle. */
 export type SoftwarePrivateKey = {
@@ -401,14 +411,16 @@ export async function exchangeStepUp(code: string, state: string): Promise<strin
   const key = await ensureDeviceKey();
   const dpopProof = await signProof({ key, method: "POST", url: atriumTokenUrl() });
   const apiUrl = `${runtimeConfig.apiBaseUrl}/api/machine_vault/step-up/exchange`;
-  const headers = await resourceProofHeaders("POST", apiUrl);
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(await resourceProofHeaders("POST", apiUrl)),
+  };
+  const csrfToken = readCsrfToken();
+  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
   const response = await fetch(apiUrl, {
     method: "POST",
     credentials: "include",
-    headers: {
-      "Content-Type": "application/json",
-      ...headers,
-    },
+    headers,
     body: JSON.stringify({ code, state, dpop_proof: dpopProof }),
   });
   const body = (await response.json().catch(() => null)) as {

@@ -1,9 +1,19 @@
-import { generateKeyPairSync } from "node:crypto";
+import { generateKeyPairSync, randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
+import {
+	calculateJwkThumbprint,
+	exportJWK,
+	generateKeyPair,
+	SignJWT,
+	type JWK,
+	type JWTHeaderParameters,
+} from "jose";
 
 import * as identity from "@/helpers/identity";
 import { DB } from "@/libs/db";
+import { StepUpService } from "@/services/step-up.service";
+import type { TokenVaultCaller } from "@/services/token-vault.service";
 import { signTestJwt, verifySignedTestJwt } from "../helpers/signed-jwt";
 import { seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
@@ -24,13 +34,49 @@ function deviceKey() {
 }
 
 const device = deviceKey();
+let deviceJkt = "";
+let proofKey: CryptoKey | undefined;
+let proofJwk: JWK | undefined;
 
 async function adminToken(elevated = false) {
 	const exp = Math.floor(Date.now() / 1000) + 15 * 60;
 	return signTestJwt(seed.masterUser.authServiceId, {
 		scope: "openid email profile",
+		cnf: { jkt: deviceJkt },
 		...(elevated ? { elevated_until: exp } : {}),
 	});
+}
+
+async function unboundToken() {
+	return signTestJwt(seed.masterUser.authServiceId, {
+		scope: "openid email profile",
+	});
+}
+
+async function tokenEndpointProof() {
+	if (!proofKey || !proofJwk) throw new Error("device key was not created");
+	return new SignJWT({
+		htm: "POST",
+		htu: identity.publicTokenEndpoint(),
+		jti: randomUUID(),
+	})
+		.setProtectedHeader({
+			alg: "ES256",
+			typ: "dpop+jwt",
+			jwk: proofJwk as JWTHeaderParameters["jwk"],
+		})
+		.setIssuedAt()
+		.sign(proofKey);
+}
+
+function boundCaller(sessionKey: string | undefined): TokenVaultCaller {
+	return {
+		userId: seed.masterUser.id,
+		orgId: seed.org.id,
+		authType: "user",
+		directoryUserId: seed.masterUser.authServiceId,
+		deviceJkt: sessionKey,
+	};
 }
 
 function expectAuthorizeUrl(value: string) {
@@ -51,6 +97,17 @@ async function stateRow(state: string) {
 	return db.selectFrom("step_up_oauth_state").selectAll().where("state", "=", state).executeTakeFirst();
 }
 
+async function emptySessionStates() {
+	const db = await DB.getInstance();
+	const rows = await db
+		.selectFrom("step_up_oauth_state")
+		.select("state")
+		.where("user_id", "=", seed.masterUser.id)
+		.where("session_key", "=", "")
+		.execute();
+	return rows.length;
+}
+
 async function elevationRows() {
 	const db = await DB.getInstance();
 	return db
@@ -68,11 +125,15 @@ async function begin(token: string, returnPath?: string) {
 	});
 }
 
-async function exchangeCode(token: string, state: string, code: string) {
+async function exchangeCode(token: string, state: string, code: string, proof = false) {
 	return testRequest("/api/machine_vault/step-up/exchange", {
 		method: "POST",
 		token,
-		body: { code, state },
+		body: {
+			code,
+			state,
+			...(proof ? { dpop_proof: await tokenEndpointProof() } : {}),
+		},
 	});
 }
 
@@ -86,6 +147,10 @@ async function createIdentity(token: string, name: string) {
 
 describe.serial("agent vault browser step-up", () => {
 	beforeAll(async () => {
+		const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+		proofKey = privateKey;
+		proofJwk = await exportJWK(publicKey);
+		deviceJkt = await calculateJwkThumbprint(proofJwk, "sha256");
 		seed = await seedOrg();
 		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
 			is_master: true,
@@ -146,7 +211,7 @@ describe.serial("agent vault browser step-up", () => {
 		expect(row?.user_id).toBe(seed.masterUser.id);
 		expect(row?.org_id).toBe(seed.org.id);
 		expect(row?.directory_user_id).toBe(seed.masterUser.authServiceId);
-		expect(row?.session_key).toBe("");
+		expect(row?.session_key).toBe(deviceJkt);
 		expect(row?.consumed_at).toBeNull();
 		expect(row?.return_path).toBe("/org/agent-vault");
 	});
@@ -183,7 +248,11 @@ describe.serial("agent vault browser step-up", () => {
 
 		const started = await begin(token, "/org/agent-vault");
 		const startedBody = await started.json<{ state: string }>();
-		const mismatch = await exchangeCode(other.token, startedBody.state, "other-user-code");
+		const otherBound = await signTestJwt(other.authServiceId, {
+			scope: "openid email profile",
+			cnf: { jkt: "other-device-jkt" },
+		});
+		const mismatch = await exchangeCode(otherBound, startedBody.state, "other-user-code");
 		expect(mismatch.status).toBe(403);
 		expect((await mismatch.json<{ code: string }>()).code).toBe("STEP_UP_USER_MISMATCH");
 		expect(exchange?.mock.calls.length).toBe(callsBefore);
@@ -205,19 +274,19 @@ describe.serial("agent vault browser step-up", () => {
 
 		const subjectStart = await begin(token);
 		const subjectBody = await subjectStart.json<{ state: string }>();
-		const subject = await exchangeCode(token, subjectBody.state, "other:subject");
+		const subject = await exchangeCode(token, subjectBody.state, "other:subject", true);
 		expect(subject.status).toBe(403);
 		expect((await subject.json<{ code: string }>()).code).toBe("STEP_UP_USER_MISMATCH");
 
 		const scopeStart = await begin(token);
 		const scopeBody = await scopeStart.json<{ state: string }>();
-		const scope = await exchangeCode(token, scopeBody.state, "noscope:token");
+		const scope = await exchangeCode(token, scopeBody.state, "noscope:token", true);
 		expect(scope.status).toBe(403);
 		expect((await scope.json<{ code: string }>()).code).toBe("STEP_UP_SCOPE_MISSING");
 
 		const clientStart = await begin(token);
 		const clientBody = await clientStart.json<{ state: string }>();
-		const client = await exchangeCode(token, clientBody.state, "client:other");
+		const client = await exchangeCode(token, clientBody.state, "client:other", true);
 		expect(client.status).toBe(403);
 		expect((await client.json<{ code: string }>()).code).toBe("STEP_UP_CLIENT_MISMATCH");
 
@@ -248,7 +317,7 @@ describe.serial("agent vault browser step-up", () => {
 		const state = expectAuthorizeUrl(startedBody.authorize_url);
 		expect(state).toBe(startedBody.state);
 
-		const done = await exchangeCode(token, state, `ok:${state}`);
+		const done = await exchangeCode(token, state, `ok:${state}`, true);
 		expect(done.status).toBe(200);
 		const doneBody = await done.json<{ elevated_until: string; return_path: string }>();
 		expect(doneBody.return_path).toBe("/org/agent-vault");
@@ -285,5 +354,92 @@ describe.serial("agent vault browser step-up", () => {
 		const created = await createIdentity(await adminToken(true), "cli-agent");
 		expect(created.status).toBe(201);
 		expect((await created.json<{ token: string }>()).token).toStartWith("miv1.");
+	});
+
+	test("an unbound session cannot store, exchange, or inherit elevation", async () => {
+		const unbound = boundCaller("");
+		const statesBefore = await emptySessionStates();
+		await expect(StepUpService.begin(unbound, "/org/agent-vault")).rejects.toMatchObject({
+			statusCode: 403,
+			code: "STEP_UP_REQUIRED",
+		});
+		await expect(StepUpService.begin(boundCaller(undefined), "/org/agent-vault")).rejects.toMatchObject({
+			statusCode: 403,
+			code: "STEP_UP_REQUIRED",
+		});
+		await expect(StepUpService.begin(boundCaller("   "), "/org/agent-vault")).rejects.toMatchObject({
+			statusCode: 403,
+			code: "STEP_UP_REQUIRED",
+		});
+		expect(await emptySessionStates()).toBe(statesBefore);
+
+		const started = await StepUpService.begin(boundCaller(deviceJkt), "/org/agent-vault");
+		const callsBefore = exchange?.mock.calls.length ?? 0;
+		await expect(
+			StepUpService.exchange(unbound, {
+				code: `ok:${started.state}`,
+				state: started.state,
+				dpopProof: "not-a-proof",
+			}),
+		).rejects.toMatchObject({ statusCode: 403, code: "STEP_UP_REQUIRED" });
+		await expect(
+			StepUpService.exchange(boundCaller(undefined), {
+				code: `ok:${started.state}`,
+				state: started.state,
+				dpopProof: "",
+			}),
+		).rejects.toMatchObject({ statusCode: 403, code: "STEP_UP_REQUIRED" });
+		expect(exchange?.mock.calls.length).toBe(callsBefore);
+		expect((await stateRow(started.state))?.consumed_at).toBeNull();
+
+		const db = await DB.getInstance();
+		const until = new Date(Date.now() + 5 * 60 * 1000);
+		await db
+			.insertInto("step_up_elevation")
+			.values({
+				id: randomUUID(),
+				user_id: seed.masterUser.id,
+				org_id: seed.org.id,
+				directory_user_id: seed.masterUser.authServiceId,
+				session_key: "",
+				elevated_until: until,
+				created_at: new Date(),
+			})
+			.execute();
+		await db
+			.insertInto("step_up_elevation")
+			.values({
+				id: randomUUID(),
+				user_id: seed.masterUser.id,
+				org_id: seed.org.id,
+				directory_user_id: seed.masterUser.authServiceId,
+				session_key: deviceJkt,
+				elevated_until: until,
+				created_at: new Date(),
+			})
+			.execute();
+
+		const lookup = {
+			userId: seed.masterUser.id,
+			orgId: seed.org.id,
+			directoryUserId: seed.masterUser.authServiceId,
+		};
+		await expect(StepUpService.liveElevation({ ...lookup, sessionKey: "" })).rejects.toMatchObject({
+			statusCode: 403,
+			code: "STEP_UP_REQUIRED",
+		});
+		await expect(
+			StepUpService.liveElevation({ ...lookup, sessionKey: undefined }),
+		).rejects.toMatchObject({ statusCode: 403, code: "STEP_UP_REQUIRED" });
+		expect(await StepUpService.liveElevation({ ...lookup, sessionKey: "other-device-jkt" })).toBeNull();
+		expect(await StepUpService.liveElevation({ ...lookup, sessionKey: deviceJkt })).toBeInstanceOf(Date);
+
+		const denied = await createIdentity(await unboundToken(), "unbound-cannot-inherit");
+		expect(denied.status).toBe(403);
+		expect((await denied.json<{ code: string }>()).code).toBe("STEP_UP_REQUIRED");
+		const httpBegin = await begin(await unboundToken());
+		expect(httpBegin.status).toBe(403);
+		expect((await httpBegin.json<{ code: string }>()).code).toBe("STEP_UP_REQUIRED");
+		expect(await emptySessionStates()).toBe(statesBefore);
 	});
 });

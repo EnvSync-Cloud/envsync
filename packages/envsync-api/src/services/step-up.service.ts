@@ -9,6 +9,7 @@ import infoLogs, { LogTypes } from "@/libs/logger";
 import {
 	createStepUpState,
 	isStepUpState,
+	requireBoundSessionKey,
 	safeStepUpReturnPath,
 	stepUpAuthorizeUrl,
 	STEP_UP_ELEVATION_MS,
@@ -32,7 +33,7 @@ function requireStepUpCaller(caller: TokenVaultCaller) {
 		userId: caller.userId,
 		orgId: caller.orgId,
 		directoryUserId,
-		sessionKey: caller.deviceJkt ?? "",
+		sessionKey: requireBoundSessionKey(caller.deviceJkt),
 	};
 }
 
@@ -129,14 +130,12 @@ export class StepUpService {
 		}
 
 		const dpopProof = input.dpopProof.trim();
-		if (identity.sessionKey) {
-			await verifyDpopProof({
-				proof: dpopProof,
-				method: "POST",
-				url: publicTokenEndpoint(),
-				expectedJkt: identity.sessionKey,
-			});
-		}
+		await verifyDpopProof({
+			proof: dpopProof,
+			method: "POST",
+			url: publicTokenEndpoint(),
+			expectedJkt: identity.sessionKey,
+		});
 
 		const consumed = await StepUpService.consume(state);
 		if (!consumed) {
@@ -201,13 +200,18 @@ export class StepUpService {
 		}
 	}
 
-	/** Live browser elevation for this user and session, when the JWT has none. */
+	/**
+	 * Live browser elevation for this user and device, when the JWT has none.
+	 * An empty binding is rejected so a row stored with `session_key = ""`
+	 * cannot be inherited by another unbound credential.
+	 */
 	public static async liveElevation(input: {
 		userId: string;
 		orgId: string;
 		directoryUserId: string;
-		sessionKey: string;
+		sessionKey: string | null | undefined;
 	}): Promise<Date | null> {
+		const sessionKey = requireBoundSessionKey(input.sessionKey);
 		const db = await DB.getInstance();
 		const row = await db
 			.selectFrom("step_up_elevation")
@@ -215,7 +219,8 @@ export class StepUpService {
 			.where("user_id", "=", input.userId)
 			.where("org_id", "=", input.orgId)
 			.where("directory_user_id", "=", input.directoryUserId)
-			.where("session_key", "=", input.sessionKey)
+			.where("session_key", "=", sessionKey)
+			.where("session_key", "!=", "")
 			.where("elevated_until", ">", new Date())
 			.orderBy("elevated_until", "desc")
 			.executeTakeFirst();

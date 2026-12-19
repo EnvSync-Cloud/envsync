@@ -5,6 +5,7 @@ import { p256 } from "@noble/curves/nist.js";
 
 import {
   clearAccessToken,
+  exchangeStepUp,
   proofUrl,
   resourceRequestUrl,
   setAccessToken,
@@ -35,6 +36,110 @@ async function deviceKey(): Promise<DeviceKey> {
       y: exported.y,
     },
   };
+}
+
+function installBrowserShims() {
+  if (typeof globalThis.sessionStorage === "undefined") {
+    const data = new Map<string, string>();
+    Object.defineProperty(globalThis, "sessionStorage", {
+      configurable: true,
+      value: {
+        getItem: (key: string) => data.get(key) ?? null,
+        setItem: (key: string, value: string) => {
+          data.set(key, value);
+        },
+        removeItem: (key: string) => {
+          data.delete(key);
+        },
+        key: (index: number) => [...data.keys()][index] ?? null,
+        get length() {
+          return data.size;
+        },
+        clear: () => data.clear(),
+      },
+    });
+  }
+  if (typeof globalThis.document === "undefined") {
+    const jar = new Map<string, string>();
+    Object.defineProperty(globalThis, "document", {
+      configurable: true,
+      value: {
+        get cookie() {
+          return [...jar.entries()].map(([name, value]) => `${name}=${value}`).join("; ");
+        },
+        set cookie(assignment: string) {
+          const [pair] = assignment.split(";");
+          const separator = pair.indexOf("=");
+          if (separator < 0) return;
+          jar.set(pair.slice(0, separator).trim(), pair.slice(separator + 1).trim());
+        },
+      },
+    });
+  }
+  if (typeof globalThis.indexedDB !== "undefined") return;
+  const databases = new Map<string, Map<string, Map<unknown, unknown>>>();
+  const factory = {
+    open(name: string) {
+      const stores = databases.get(name) ?? new Map<string, Map<unknown, unknown>>();
+      const isNew = !databases.has(name);
+      databases.set(name, stores);
+      const request: {
+        result?: {
+          objectStoreNames: { contains(store: string): boolean };
+          createObjectStore(store: string): void;
+          transaction(store: string): { objectStore(): Record<string, (key: unknown, value?: unknown) => { result?: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null; error: null }> };
+          close(): void;
+        };
+        error: null;
+        onupgradeneeded: (() => void) | null;
+        onsuccess: (() => void) | null;
+        onerror: (() => void) | null;
+      } = { error: null, onupgradeneeded: null, onsuccess: null, onerror: null };
+      request.result = {
+        objectStoreNames: { contains: (store: string) => stores.has(store) },
+        createObjectStore(store: string) {
+          if (!stores.has(store)) stores.set(store, new Map());
+        },
+        transaction(store: string) {
+          const bucket = stores.get(store) ?? new Map<unknown, unknown>();
+          stores.set(store, bucket);
+          const deferred = (result: unknown) => {
+            const query: { result?: unknown; onsuccess: (() => void) | null; onerror: (() => void) | null; error: null } = {
+              result,
+              onsuccess: null,
+              onerror: null,
+              error: null,
+            };
+            queueMicrotask(() => query.onsuccess?.());
+            return query;
+          };
+          return {
+            objectStore: () => ({
+              get: (key: unknown) => deferred(bucket.get(key)),
+              put: (value: unknown, key: unknown) => {
+                bucket.set(key, value);
+                return deferred(key);
+              },
+              delete: (key: unknown) => {
+                bucket.delete(key);
+                return deferred(undefined);
+              },
+            }),
+          };
+        },
+        close() {},
+      };
+      queueMicrotask(() => {
+        if (isNew) request.onupgradeneeded?.();
+        request.onsuccess?.();
+      });
+      return request;
+    },
+  };
+  Object.defineProperty(globalThis, "indexedDB", {
+    configurable: true,
+    value: factory,
+  });
 }
 
 function storageContains(token: string) {
@@ -141,6 +246,36 @@ describe("dashboard DPoP session", () => {
       + "=".repeat((4 - (encodedSignature.length % 4)) % 4);
     const signature = Uint8Array.from(atob(paddedSignature), (char) => char.charCodeAt(0));
     expect(p256.verify(signature, signingInput, uncompressed, { lowS: true, prehash: true })).toBe(true);
+  });
+
+  test("exchangeStepUp sends the CSRF cookie as X-CSRF-Token", async () => {
+    installBrowserShims();
+    const csrf = "csrf-token-value";
+    document.cookie = `envsync_csrf=${encodeURIComponent(csrf)}`;
+    sessionStorage.removeItem("envsync_step_up_state");
+    clearAccessToken();
+    const calls: Array<RequestInit | undefined> = [];
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      calls.push(init);
+      return new Response(JSON.stringify({ return_path: "/org/agent-vault" }), {
+        status: 200,
+        headers: { "Content-Type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const returnPath = await exchangeStepUp("step-up-code", `su_${"a".repeat(32)}`);
+      expect(returnPath).toBe("/org/agent-vault");
+      expect(calls.length).toBeGreaterThan(0);
+      const headers = new Headers(calls[0]?.headers);
+      expect(headers.get("X-CSRF-Token")).toBe(csrf);
+      expect(headers.get("Content-Type")).toBe("application/json");
+      expect(calls[0]?.credentials).toBe("include");
+      expect(calls[0]?.method).toBe("POST");
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearAccessToken();
+    }
   });
 
   test("fills path parameters before the proof URL is signed", () => {

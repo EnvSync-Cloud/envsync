@@ -1,5 +1,6 @@
 import { randomBytes } from "node:crypto";
 
+import { ForbiddenError } from "@/libs/errors";
 import { config } from "@/utils/env";
 
 /** Scopes the browser step-up authorize request asks Atrium for. */
@@ -16,6 +17,28 @@ export const STEP_UP_STATE_TTL_MS = 10 * 60 * 1000;
 export const STEP_UP_RETURN_PATH = "/org/agent-vault";
 
 const STEP_UP_STATE_PATTERN = /^su_[A-Za-z0-9_-]{32,128}$/;
+
+/**
+ * Confirmed device thumbprint. Blank is not a session: login tokens, API keys,
+ * and cookie-only callers would otherwise share `session_key = ""`.
+ */
+export function boundSessionKey(sessionKey: string | null | undefined): string | null {
+	if (typeof sessionKey !== "string") return null;
+	const key = sessionKey.trim();
+	return key.length > 0 ? key : null;
+}
+
+/** Step-up may be stored and read only for a device-bound session. */
+export function requireBoundSessionKey(sessionKey: string | null | undefined): string {
+	const key = boundSessionKey(sessionKey);
+	if (!key) {
+		throw new ForbiddenError(
+			"A device-bound session is required for step-up.",
+			"STEP_UP_REQUIRED",
+		);
+	}
+	return key;
+}
 
 /** Fresh `su_` state. Callers that store a transaction must persist this value. */
 export function createStepUpState(): string {

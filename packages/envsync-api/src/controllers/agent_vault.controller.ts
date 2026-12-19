@@ -44,13 +44,19 @@ async function callerFrom(c: Context): Promise<TokenVaultCaller> {
 	const directoryUserId = text(c.get("directory_user_id"));
 	const orgId = text(c.get("org_id"));
 	// Atrium rc.25 does not emit elevated_until. A fresh browser step-up is stored for this session.
+	// An unbound credential is not elevated; reads stay available and mutations still require step-up.
 	if (!(elevatedUntil && elevatedUntil.getTime() > Date.now()) && userId && directoryUserId && orgId) {
-		elevatedUntil = await StepUpService.liveElevation({
-			userId,
-			orgId,
-			directoryUserId,
-			sessionKey: deviceJkt,
-		});
+		try {
+			elevatedUntil = await StepUpService.liveElevation({
+				userId,
+				orgId,
+				directoryUserId,
+				sessionKey: deviceJkt,
+			});
+		} catch (error) {
+			if (!(error instanceof ForbiddenError) || error.code !== "STEP_UP_REQUIRED") throw error;
+			elevatedUntil = null;
+		}
 	}
 	return {
 		userId,
