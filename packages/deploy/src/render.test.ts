@@ -483,7 +483,7 @@ describe("renderAtriumClients", () => {
 		expect(web.dpop_bound_access_tokens).toBe(true);
 		expect(web.skip_consent).toBe(true);
 		expect(web.scopes).not.toContain("token_vault");
-		expect(web.optional_scopes).toBeUndefined();
+		expect(web.optional_scopes).toEqual(["step_up"]);
 		const parsed = JSON.parse(clients);
 		const cli = parsed.clients.find((client: { id: string }) => client.id === "envsync-cli");
 		expect(cli.scopes).toContain("token_vault");
@@ -493,6 +493,12 @@ describe("renderAtriumClients", () => {
 			{
 				name: "token_vault",
 				label: "Provide agent access to Token Vault",
+				optional: true,
+				is_default: false,
+			},
+			{
+				name: "step_up",
+				label: "Step up for five minutes",
 				optional: true,
 				is_default: false,
 			},
@@ -515,6 +521,9 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("    - openid");
 		expect(configYaml).toContain("    - offline_access");
 		expect(configYaml).toContain("    - token_vault");
+		expect(configYaml).toContain("    - step_up");
+		expect(configYaml).toContain("name: step_up");
+		expect(configYaml).toContain('label: "Step up for five minutes"');
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
 		expect(configYaml).toContain("org:\n  enabled: true");

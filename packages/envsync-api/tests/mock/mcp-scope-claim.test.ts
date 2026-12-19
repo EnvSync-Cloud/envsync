@@ -76,23 +76,28 @@ describe("mcp scope claim parser", () => {
 		expect(isKnownScope(null)).toBe(false);
 	});
 
-	test("step-up authorize url has no client id", () => {
+	test("step-up authorize url includes the web oauth client", () => {
 		config.ATRIUM_PUBLIC_URL = "https://atrium.example.test/";
-		expect(stepUpAuthorizeUrl()).toBe(
-			"https://atrium.example.test/oauth/authorize?prompt=login&max_age=0&scope=step_up",
-		);
-		const url = stepUpAuthorizeUrl();
-		expect(url).toContain("prompt=login");
-		expect(url).toContain("max_age=0");
-		expect(url).toContain("scope=step_up");
-		expect(url).not.toContain("client_id");
-		expect(url).not.toContain("redirect_uri");
-		expect(url).not.toContain("response_type");
+		const url = new URL(stepUpAuthorizeUrl());
+		expect(url.origin).toBe("https://atrium.example.test");
+		expect(url.pathname).toBe("/oauth/authorize");
+		expect(url.searchParams.get("client_id")).toBe(config.ATRIUM_WEB_CLIENT_ID);
+		expect(url.searchParams.get("response_type")).toBe("code");
+		expect(url.searchParams.get("redirect_uri")).toBe(config.ATRIUM_WEB_CALLBACK_URL);
+		expect(url.searchParams.get("state")).toMatch(/^su_[A-Za-z0-9_-]{32,}$/);
+		expect(url.searchParams.get("prompt")).toBe("login");
+		expect(url.searchParams.get("max_age")).toBe("0");
+		expect(url.searchParams.get("scope")).toBe("openid email profile step_up");
 
 		config.ATRIUM_PUBLIC_URL = "";
 		config.ATRIUM_ISSUER = "https://issuer.example.test/";
-		expect(stepUpAuthorizeUrl()).toBe(
-			"https://issuer.example.test/oauth/authorize?prompt=login&max_age=0&scope=step_up",
-		);
+		const fallback = new URL(stepUpAuthorizeUrl());
+		expect(fallback.origin).toBe("https://issuer.example.test");
+		expect(fallback.pathname).toBe("/oauth/authorize");
+		expect(fallback.searchParams.get("client_id")).toBe(config.ATRIUM_WEB_CLIENT_ID);
+		expect(fallback.searchParams.get("response_type")).toBe("code");
+		expect(fallback.searchParams.get("redirect_uri")).toBe(config.ATRIUM_WEB_CALLBACK_URL);
+		expect(fallback.searchParams.get("prompt")).toBe("login");
+		expect(fallback.searchParams.get("scope")).toBe("openid email profile step_up");
 	});
 });

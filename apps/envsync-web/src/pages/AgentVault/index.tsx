@@ -1,4 +1,4 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -35,13 +35,14 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAuthContext } from "@/contexts/auth";
+import { orgAgentVaultPath } from "@/lib/app-routes";
 import { formatDate } from "@/lib/utils";
 
 import { CreateIdentityDialog } from "./CreateIdentityDialog";
 import { PolicyEditorDialog } from "./PolicyEditorDialog";
 import { RevealMachineTokenDialog } from "./RevealMachineTokenDialog";
 import { StepUpNotice } from "./StepUpNotice";
-import { stepUpUrlFromError } from "./step-up";
+import { consumeStepUpCompleted, stepUpUrlFromError } from "./step-up";
 
 const ALL_FILTER_VALUE = "*";
 
@@ -74,6 +75,12 @@ export const AgentVault = () => {
   const [auditIdentity, setAuditIdentity] = useState<string>(ALL_FILTER_VALUE);
   const [auditAction, setAuditAction] = useState<string>(ALL_FILTER_VALUE);
   const [auditDecision, setAuditDecision] = useState<string>(ALL_FILTER_VALUE);
+
+  useEffect(() => {
+    if (consumeStepUpCompleted()) {
+      toast.success("Step-up complete. You can create a machine identity for the next 5 minutes.");
+    }
+  }, []);
 
   const identitiesQuery = api.agentVault.machineIdentities({ enabled: authEnabled });
   const identities = useMemo(() => identitiesQuery.data ?? [], [identitiesQuery.data]);
@@ -145,7 +152,7 @@ export const AgentVault = () => {
     >
       {stepUpUrl ? (
         <div className="mb-4">
-          <StepUpNotice authorizeUrl={stepUpUrl} />
+          <StepUpNotice authorizeUrl={stepUpUrl} returnPath={orgAgentVaultPath()} />
         </div>
       ) : null}
 

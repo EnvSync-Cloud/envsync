@@ -190,7 +190,14 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 		expect(denied.status).toBe(403);
 		const deniedBody = await denied.json<{ code: string; authorize_url: string }>();
 		expect(deniedBody.code).toBe("STEP_UP_REQUIRED");
-		expect(deniedBody.authorize_url).toContain("/oauth/authorize");
+		const authorizeUrl = new URL(deniedBody.authorize_url);
+		expect(authorizeUrl.pathname).toBe("/oauth/authorize");
+		expect(authorizeUrl.searchParams.get("client_id")).toBe("envsync-web");
+		expect(authorizeUrl.searchParams.get("response_type")).toBe("code");
+		expect(authorizeUrl.searchParams.get("redirect_uri")).toBe("http://app.lvh.me:8001/auth/callback");
+		expect(authorizeUrl.searchParams.get("state")).toMatch(/^su_[A-Za-z0-9_-]{32,}$/);
+		expect(authorizeUrl.searchParams.get("prompt")).toBe("login");
+		expect((authorizeUrl.searchParams.get("scope") ?? "").split(/\s+/)).toContain("step_up");
 
 		const created = await createIdentity(device);
 		identityId = created.identity.id;

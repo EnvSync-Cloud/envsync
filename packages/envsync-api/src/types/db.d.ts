@@ -631,6 +631,30 @@ export interface ProductTourState {
 	updated_at: ColumnType<Date, Date | undefined, Date>;
 }
 
+/** Single-use browser step-up authorize state, bound to the user and session that started it. */
+export interface StepUpOAuthState {
+	state: ColumnType<string>;
+	user_id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	directory_user_id: ColumnType<string>;
+	session_key: ColumnType<string, string | undefined, string>;
+	return_path: ColumnType<string, string | undefined, string>;
+	created_at: ColumnType<Date, Date | undefined, Date>;
+	expires_at: ColumnType<Date>;
+	consumed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+}
+
+/** Short-lived EnvSync elevation for a browser session whose JWT has no elevated_until. */
+export interface StepUpElevation {
+	id: ColumnType<string>;
+	user_id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	directory_user_id: ColumnType<string>;
+	session_key: ColumnType<string, string | undefined, string>;
+	elevated_until: ColumnType<Date>;
+	created_at: ColumnType<Date, Date | undefined, Date>;
+}
+
 /** Server-side OAuth transaction for an access tree: single use, bound to user and tree, expiring. */
 export interface AccessTreeOAuthState {
 	id: ColumnType<string>;
@@ -963,6 +987,8 @@ export interface BaseDatabase {
 	token_vault_integration: TokenVaultIntegration;
 	token_vault_user_credential: TokenVaultUserCredential;
 	access_tree_oauth_state: AccessTreeOAuthState;
+	step_up_oauth_state: StepUpOAuthState;
+	step_up_elevation: StepUpElevation;
 	product_tour_state: ProductTourState;
 	machine_identity: MachineIdentity;
 	machine_identity_policy: MachineIdentityPolicy;

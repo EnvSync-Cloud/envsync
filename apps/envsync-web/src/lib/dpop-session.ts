@@ -1,6 +1,11 @@
 import { p256 } from "@noble/curves/nist.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
+import {
+  markStepUpCompleted,
+  safeBrowserReturnPath,
+  STEP_UP_STATE_KEY,
+} from "@/pages/AgentVault/step-up";
 import { runtimeConfig } from "@/utils/runtime-config";
 import { createUuid } from "@/utils/uuid";
 
@@ -385,4 +390,35 @@ export async function exchangeWebLogin(code: string, state: string) {
   }
   setAccessToken(body.access_token);
   sessionStorage.removeItem(LOGIN_STATE_KEY);
+}
+
+/** Exchange a step-up code without replacing the current web session. */
+export async function exchangeStepUp(code: string, state: string): Promise<string> {
+  const expected = sessionStorage.getItem(STEP_UP_STATE_KEY);
+  if (expected && expected !== state) {
+    throw new Error("Step-up state did not match this browser.");
+  }
+  const key = await ensureDeviceKey();
+  const dpopProof = await signProof({ key, method: "POST", url: atriumTokenUrl() });
+  const apiUrl = `${runtimeConfig.apiBaseUrl}/api/machine_vault/step-up/exchange`;
+  const headers = await resourceProofHeaders("POST", apiUrl);
+  const response = await fetch(apiUrl, {
+    method: "POST",
+    credentials: "include",
+    headers: {
+      "Content-Type": "application/json",
+      ...headers,
+    },
+    body: JSON.stringify({ code, state, dpop_proof: dpopProof }),
+  });
+  const body = (await response.json().catch(() => null)) as {
+    return_path?: string;
+    error?: string;
+  } | null;
+  if (!response.ok || typeof body?.return_path !== "string") {
+    throw new Error(body?.error || "Step-up could not be completed.");
+  }
+  sessionStorage.removeItem(STEP_UP_STATE_KEY);
+  markStepUpCompleted();
+  return safeBrowserReturnPath(body.return_path);
 }

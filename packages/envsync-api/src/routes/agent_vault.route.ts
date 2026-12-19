@@ -145,4 +145,39 @@ app.get(
 	AgentVaultController.listAudit,
 );
 
+app.post(
+	"/step-up",
+	describeRoute({
+		operationId: "beginMachineVaultStepUp",
+		summary: "Start an Agent Vault step-up",
+		description:
+			"Stores a single-use state for the current user and returns an Atrium authorize URL. The browser returns to the web callback, then exchanges the code.",
+		tags: ["Agent Vault"],
+		responses: {
+			200: { description: "Authorize URL, state, and return path" },
+			401: { description: "Authentication required" },
+			403: { description: "Manager role required" },
+		},
+	}),
+	AgentVaultController.beginStepUp,
+);
+
+app.post(
+	"/step-up/exchange",
+	describeRoute({
+		operationId: "exchangeMachineVaultStepUp",
+		summary: "Complete an Agent Vault step-up",
+		description:
+			"Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.",
+		tags: ["Agent Vault"],
+		responses: {
+			200: { description: "Elevation recorded" },
+			400: { description: "STEP_UP_STATE_INVALID" },
+			401: { description: "Authentication required or the code exchange failed" },
+			403: { description: "The login was for a different user, client, or scope" },
+		},
+	}),
+	AgentVaultController.exchangeStepUp,
+);
+
 export default app;

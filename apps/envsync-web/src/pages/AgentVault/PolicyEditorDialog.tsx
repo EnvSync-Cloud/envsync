@@ -30,6 +30,7 @@ import {
   TableHeader,
   TableRow,
 } from "@/components/ui/table";
+import { orgAgentVaultPath } from "@/lib/app-routes";
 
 import { StepUpNotice } from "./StepUpNotice";
 import { stepUpUrlFromError } from "./step-up";
@@ -146,7 +147,7 @@ export function PolicyEditorDialog({ open, onOpenChange, identityId, identityNam
           </DialogDescription>
         </DialogHeader>
 
-        {stepUpUrl ? <StepUpNotice authorizeUrl={stepUpUrl} /> : null}
+        {stepUpUrl ? <StepUpNotice authorizeUrl={stepUpUrl} returnPath={orgAgentVaultPath()} /> : null}
 
         <div className="grid gap-3 rounded-xl border border-border p-3 md:grid-cols-2">
           <div className="space-y-2">

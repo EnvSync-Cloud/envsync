@@ -1,5 +1,3 @@
-import { config } from "@/utils/env";
-
 /** OAuth scopes for the EnvSync MCP resource. `step_up` is the short-lived elevation. */
 export const MCP_OAUTH_SCOPES = [
 	"mcp:access.read",
@@ -81,8 +79,4 @@ export function readScopeClaim(value: unknown): ScopeClaim {
 	return { ok: true, scopes };
 }
 
-/** Atrium re-login URL that finishes step-up and returns an elevated token. */
-export function stepUpAuthorizeUrl(): string {
-	const issuer = (config.ATRIUM_PUBLIC_URL || config.ATRIUM_ISSUER || "").replace(/\/$/, "");
-	return `${issuer}/oauth/authorize?prompt=login&max_age=0&scope=${STEP_UP_SCOPE}`;
-}
+export { stepUpAuthorizeUrl } from "@/services/step-up-auth";
