@@ -1,56 +1,34 @@
 # EnvSync Web Dashboard
 
-React web dashboard for managing environments, secrets, teams, and access control.
+React 18 + Vite 7 dashboard shell. Dev server: `bun run dev` → http://localhost:8001. EE pages inject from `packages/envsync-enterprise-web`.
 
-## Stack
+## Skills — load before working
 
-- **Framework:** React 18 + TypeScript
-- **Build:** Vite 7
-- **Styling:** TailwindCSS 3 + Radix UI primitives (shadcn-style components in `src/components/ui/`)
-- **Data fetching:** TanStack React Query v5
-- **Forms:** React Hook Form + Zod validation
-- **Routing:** React Router v6
-- **Icons:** Lucide React
-- **Deployment:** Cloudflare Workers via Wrangler (`wrangler.jsonc`)
+| Task | Skill |
+| ---- | ----- |
+| Modules, routes, nav, settings tabs, build flavors, runtime config | `web-modules` |
+| Playwright specs, seeding, login flows | `ui-e2e` |
+| Styling, tokens, primitives | `design-tokens` |
+| User-facing text | `product-copy` |
 
-## Project structure
+## Orientation
 
-```
-src/
-  App.tsx                # root component with router setup
-  main.tsx               # entry point
-  pages/                 # route pages
-  components/            # shared components
-  components/ui/         # shadcn-style primitives (Radix + Tailwind)
-  api/                   # React Query queries and mutations
-  contexts/              # React Context providers (auth, global state)
-  hooks/                 # custom hooks
-  layout/                # layout components
-  lib/                   # utility library (cn, etc.)
-  constants/             # app constants
-  utils/                 # helper functions
-```
+- **Module system** (`src/modules/`) — pages register as `WebModule[]`: `routes` (`WebRouteDefinition`: id, `layout` root|standalone, path/index, `loadComponent`, `redirectTo`, `requiredFeature`), `navGroups` (items with `requiredPermission`), `SettingsSection`/`ProjectSettingsTab`, `ScopeRule`. Composition: `coreWebModules` + `enterpriseWebModules` (only when `isEnterpriseDashboard`) + `externalWebModules`. There is also a web `load-modules.ts` mirroring the API's.
+- **EE injection** — Vite alias `@enterprise-modules` resolves `envsync-enterprise-web` (enterprise/hosted builds) or `enterprise-modules.stub.ts` (OSS). `@shell` maps to this app's `src/` — the sanctioned import surface for EE pages.
+- **Data** — API calls via `@envsync-cloud/envsync-ts-sdk` only (`src/api/base.ts` `getSDK()`); hooks per resource in `src/api/{resource}.api.ts`. Server state: React Query; client state: Context (`src/contexts/`).
+- **Entitlements** — `requiredFeature` routes gate with `hasEntitledFeature` (`src/lib/entitlements`); nav items gate with `requiredPermission` against effective permissions.
+- **Runtime config** — `window.__ENVSYNC_RUNTIME_CONFIG__` (`src/utils/runtime-config.ts`); only `VITE_*` variables reach the client, `VITE_API_BASE_URL` is the fallback origin.
 
-## Commands
+## Engineering principles
 
-| Command | Description |
-|---------|-------------|
-| `bun run dev` | Vite dev server |
-| `bun run build` | Production build |
-| `bun run lint` | ESLint |
-| `bun run deploy` | Build + deploy to Cloudflare Workers |
+- Register new dashboard surfaces as modules (`src/modules/core-modules.ts` or EE `WebModule[]`) — never ad-hoc entries in the router.
+- Feature-gated UI must verify both states (gate on/off) before merging.
+- Shared tokens come from `envsync-ui`; don't fork `:root`/`.dark`. App `src/components/ui/*` are shadcn copies — fix primitives upstream.
 
-## SDK
+## Non-deducible repo traps
 
-Uses **`@envsync-cloud/envsync-ts-sdk` only** (workspace link) for API types and client — product and Enterprise manage routes. Do not introduce a second management SDK.
-
-- Shell client: `src/api/base.ts` → `getSDK()` with API origin as `BASE`
-- EE pages: `envsync-enterprise-web` → same package, manage paths under `/api/v1/manage/...`
-- Builds: `build:oss` (no EE modules), `build:enterprise` / `build:hosted` (inject enterprise-web)
-
-## Conventions
-
-- Server state managed via React Query — queries/mutations in `src/api/`
-- Client state via React Context in `src/contexts/`
-- Only `VITE_*` env vars are exposed to the client (Vite convention). Runtime config is `window.__ENVSYNC_RUNTIME_CONFIG__` in `src/utils/runtime-config.ts`. `VITE_API_BASE_URL` is the fallback API origin when that object is absent.
-- UI components follow shadcn patterns: Radix primitive + Tailwind styling in `src/components/ui/`
+- Build flavors: `build:oss`, `build:enterprise`, `build:hosted`. Hosted Cloudflare (`deploy-fe` workflow) must use `build:hosted` — `build:oss` leaves EE modules empty.
+- `bun run check:auth` fails on direct `useAuth` usage (`scripts/check-no-direct-use-auth.ts`) — go through the sanctioned hooks.
+- UI E2E: CI prepares with `bun run e2e-setup reset` and builds the merged UI E2E env; regression runs with `ENVSYNC_UI_REQUIRE_FRESH_LOGIN=1`, `ENVSYNC_UI_WORKERS=1`. Local runs need the merged env layering, not just the root `.env`.
+- User-facing copy says **Organization**; the only org-create API is `POST /auth/create-organization`.
+- Run `bun run lint` before pushing.
