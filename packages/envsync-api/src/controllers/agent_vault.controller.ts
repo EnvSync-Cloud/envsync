@@ -3,7 +3,9 @@ import type { Context, Next } from "hono";
 import { confirmationThumbprint } from "@/helpers/dpop";
 import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import infoLogs, { LogTypes } from "@/libs/logger";
-import { AccessTreeService, stepUpAuthorizeUrl } from "@/services/access-tree.service";
+import { AccessTreeService } from "@/services/access-tree.service";
+
+import { StepUpService } from "@/services/step-up.service";
 import {
 	canonicalizePath,
 	MachineIdentityService,
@@ -29,20 +31,38 @@ function verifiedClaims(c: Context): Record<string, unknown> | null {
  * Human/admin caller from the verified JWT. Mirrors access-tree.controller:
  * a missing payload has no elevation and no scope.
  */
-function callerFrom(c: Context): TokenVaultCaller {
+async function callerFrom(c: Context): Promise<TokenVaultCaller> {
 	const payload = verifiedClaims(c);
 	const clientId = typeof payload?.client_id === "string" ? payload.client_id : "";
 	let deviceJkt = text(c.get("dpop_jkt"));
 	if (!deviceJkt && payload) deviceJkt = confirmationThumbprint(payload);
 	let elevatedUntil: Date | null = null;
-	if (payload && typeof payload.elevated_until === "number") {
+	if (payload && typeof payload.elevated_until === "number" && Number.isFinite(payload.elevated_until)) {
 		elevatedUntil = new Date(payload.elevated_until * 1000);
 	}
+	const userId = text(c.get("user_id"));
+	const directoryUserId = text(c.get("directory_user_id"));
+	const orgId = text(c.get("org_id"));
+	// Atrium rc.25 does not emit elevated_until. A fresh browser step-up is stored for this session.
+	// An unbound credential is not elevated; reads stay available and mutations still require step-up.
+	if (!(elevatedUntil && elevatedUntil.getTime() > Date.now()) && userId && directoryUserId && orgId) {
+		try {
+			elevatedUntil = await StepUpService.liveElevation({
+				userId,
+				orgId,
+				directoryUserId,
+				sessionKey: deviceJkt,
+			});
+		} catch (error) {
+			if (!(error instanceof ForbiddenError) || error.code !== "STEP_UP_REQUIRED") throw error;
+			elevatedUntil = null;
+		}
+	}
 	return {
-		userId: text(c.get("user_id")),
-		orgId: text(c.get("org_id")),
+		userId,
+		orgId,
 		authType: text(c.get("auth_type")),
-		directoryUserId: text(c.get("directory_user_id")),
+		directoryUserId,
 		clientId,
 		deviceJkt,
 		elevatedUntil,
@@ -95,21 +115,40 @@ async function assertAgentVaultAdmin(caller: TokenVaultCaller) {
 	}
 }
 
-function stepUpOrThrow(error: unknown): Response | null {
-	if (error instanceof ForbiddenError && error.code === "STEP_UP_REQUIRED") {
-		return Response.json(
-			{ error: error.message, code: "STEP_UP_REQUIRED", authorize_url: stepUpAuthorizeUrl() },
-			{ status: 403 },
-		);
+function stepUpDenied(message: string, authorizeUrl?: string) {
+	return Response.json(
+		{
+			error: message,
+			code: "STEP_UP_REQUIRED",
+			...(authorizeUrl ? { authorize_url: authorizeUrl } : {}),
+		},
+		{ status: 403 },
+	);
+}
+
+async function stepUpResponse(c: Context, error: unknown): Promise<Response | null> {
+	if (!(error instanceof ForbiddenError) || error.code !== "STEP_UP_REQUIRED") return null;
+	const caller = await callerFrom(c);
+	if (!caller.userId || !caller.directoryUserId || !caller.orgId) {
+		return stepUpDenied(error.message);
 	}
-	return null;
+	try {
+		const started = await StepUpService.begin(caller, "/org/agent-vault");
+		return stepUpDenied(error.message, started.authorize_url);
+	} catch (beginError) {
+		infoLogs("step-up state could not be stored", LogTypes.ERROR, "AgentVaultController");
+		if (beginError instanceof ForbiddenError && beginError.code === "STEP_UP_REQUIRED") {
+			return stepUpDenied(beginError.message);
+		}
+		return stepUpDenied("Step-up could not be started.");
+	}
 }
 
 export class AgentVaultController {
 	// ── Admin: machine identities ──────────────────────────────────────────
 
 	public static readonly createIdentity = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		const body = await bodyOf(c);
 		try {
@@ -121,43 +160,43 @@ export class AgentVaultController {
 			});
 			return c.json(created, 201);
 		} catch (error) {
-			const mapped = stepUpOrThrow(error);
+			const mapped = await stepUpResponse(c, error);
 			if (mapped) return mapped;
 			throw error;
 		}
 	};
 
 	public static readonly listIdentities = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		return c.json({ identities: await MachineIdentityService.list(caller) });
 	};
 
 	public static readonly getIdentity = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		return c.json({ identity: await MachineIdentityService.get(caller, c.req.param("id")) });
 	};
 
 	public static readonly rotateIdentity = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		try {
 			return c.json(await MachineIdentityService.rotate(caller, c.req.param("id")));
 		} catch (error) {
-			const mapped = stepUpOrThrow(error);
+			const mapped = await stepUpResponse(c, error);
 			if (mapped) return mapped;
 			throw error;
 		}
 	};
 
 	public static readonly revokeIdentity = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		try {
 			return c.json({ identity: await MachineIdentityService.revoke(caller, c.req.param("id")) });
 		} catch (error) {
-			const mapped = stepUpOrThrow(error);
+			const mapped = await stepUpResponse(c, error);
 			if (mapped) return mapped;
 			throw error;
 		}
@@ -166,13 +205,13 @@ export class AgentVaultController {
 	// ── Admin: policies ────────────────────────────────────────────────────
 
 	public static readonly listPolicies = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		return c.json({ policies: await MachinePolicyService.list(caller, c.req.param("id")) });
 	};
 
 	public static readonly upsertPolicy = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		const body = await bodyOf(c);
 		try {
@@ -184,20 +223,20 @@ export class AgentVaultController {
 			});
 			return c.json({ policy }, 201);
 		} catch (error) {
-			const mapped = stepUpOrThrow(error);
+			const mapped = await stepUpResponse(c, error);
 			if (mapped) return mapped;
 			throw error;
 		}
 	};
 
 	public static readonly removePolicy = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		try {
 			await MachinePolicyService.remove(caller, c.req.param("id"), c.req.param("policyId"));
 			return c.json({ removed: true });
 		} catch (error) {
-			const mapped = stepUpOrThrow(error);
+			const mapped = await stepUpResponse(c, error);
 			if (mapped) return mapped;
 			throw error;
 		}
@@ -206,7 +245,7 @@ export class AgentVaultController {
 	// ── Admin: agent audit ─────────────────────────────────────────────────
 
 	public static readonly listAudit = async (c: Context) => {
-		const caller = callerFrom(c);
+		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		const identityId = c.req.query("identity_id") || "";
 		const action = c.req.query("action") || "";
@@ -225,6 +264,30 @@ export class AgentVaultController {
 		return c.json({ entries });
 	};
 
+	/** Start a browser step-up. The authorize URL carries a stored single-use state. */
+	public static readonly beginStepUp = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		const body = await bodyOf(c);
+		const started = await StepUpService.begin(caller, body.return_path);
+		return c.json(started);
+	};
+
+	/**
+	 * Finish a browser step-up. The Atrium code is exchanged and, when it is
+	 * the same user, elevation is recorded for this session for 5 minutes.
+	 */
+	public static readonly exchangeStepUp = async (c: Context) => {
+		const caller = await callerFrom(c);
+		const body = await bodyOf(c);
+		const result = await StepUpService.exchange(caller, {
+			code: text(body.code),
+			state: text(body.state),
+			dpopProof: text(body.dpop_proof) || text(c.req.header("x-step-up-dpop")),
+		});
+		return c.json(result);
+	};
+
 	// ── Machine callers: the direct inject API ─────────────────────────────
 
 	/**
@@ -241,7 +304,7 @@ export class AgentVaultController {
 				if (action === "inject") return await AgentVaultController.machineInject(c);
 				return await AgentVaultController.machineEnv(c);
 			} catch (error) {
-				const mapped = stepUpOrThrow(error);
+				const mapped = await stepUpResponse(c, error);
 				if (mapped) return mapped;
 				if (error instanceof ForbiddenError) {
 					const status = error.code === "MACHINE_TOKEN_INVALID" ||

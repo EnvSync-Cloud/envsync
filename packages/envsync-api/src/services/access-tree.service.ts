@@ -13,8 +13,9 @@ import type { Selectable } from "kysely";
 import { config } from "@/utils/env";
 
 const ENTRY_TYPE = "integration";
-const STEP_UP_URL_SCOPE = "step_up";
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+export { stepUpAuthorizeUrl } from "@/services/step-up-auth";
 
 type IntegrationRow = Selectable<TokenVaultIntegration>;
 type OAuthStateRow = Selectable<AccessTreeOAuthState>;
@@ -72,11 +73,6 @@ function isUniqueViolation(error: unknown) {
 
 function vaultKeyFor(integrationId: string, userId?: string) {
 	return userId ? `access:${integrationId}:${userId}` : `access:${integrationId}`;
-}
-
-export function stepUpAuthorizeUrl() {
-	const issuer = (config.ATRIUM_PUBLIC_URL || config.ATRIUM_ISSUER || "").replace(/\/$/, "");
-	return `${issuer}/oauth/authorize?prompt=login&max_age=0&scope=${STEP_UP_URL_SCOPE}`;
 }
 
 function assertElevated(caller: TokenVaultCaller, required: boolean) {

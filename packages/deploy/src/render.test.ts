@@ -483,7 +483,7 @@ describe("renderAtriumClients", () => {
 		expect(web.dpop_bound_access_tokens).toBe(true);
 		expect(web.skip_consent).toBe(true);
 		expect(web.scopes).not.toContain("token_vault");
-		expect(web.optional_scopes).toBeUndefined();
+		expect(web.optional_scopes).toEqual(["step_up"]);
 		const parsed = JSON.parse(clients);
 		const cli = parsed.clients.find((client: { id: string }) => client.id === "envsync-cli");
 		expect(cli.scopes).toContain("token_vault");
@@ -493,6 +493,12 @@ describe("renderAtriumClients", () => {
 			{
 				name: "token_vault",
 				label: "Provide agent access to Token Vault",
+				optional: true,
+				is_default: false,
+			},
+			{
+				name: "step_up",
+				label: "Step up for five minutes",
 				optional: true,
 				is_default: false,
 			},
@@ -515,6 +521,9 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("    - openid");
 		expect(configYaml).toContain("    - offline_access");
 		expect(configYaml).toContain("    - token_vault");
+		expect(configYaml).toContain("    - step_up");
+		expect(configYaml).toContain("name: step_up");
+		expect(configYaml).toContain('label: "Step up for five minutes"');
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
 		expect(configYaml).toContain("org:\n  enabled: true");
@@ -1057,6 +1066,17 @@ describe("fixture:atrium-ha-ac2", () => {
 			"atrium_db",
 			"atrium_seed",
 		]);
+		const seedCommand = stack.services.atrium_seed.command;
+		const seedScript = Array.isArray(seedCommand) ? seedCommand.join("\n") : String(seedCommand ?? "");
+		expect(seedScript).toContain("merge_client \"$ATRIUM_WEB_CLIENT_ID\" required 'step_up'");
+		expect(seedScript).toContain("merge_client \"$ATRIUM_CLI_CLIENT_ID\" optional 'token_vault'");
+		expect(seedScript).toContain("dpop_bound_access_tokens");
+		expect(seedScript).toContain("/api/restore?force=true");
+		expect(seedScript).not.toContain('if [ "$code" = "200" ]; then exit 0; fi');
+		expect(serviceEnvLines(stack.services.atrium_seed)).toEqual(expect.arrayContaining([
+			"ATRIUM_WEB_CLIENT_ID=envsync-web",
+			"ATRIUM_CLI_CLIENT_ID=envsync-cli",
+		]));
 		const atriumConfig = parse(renderAtriumConfig(config, buildRuntimeEnv(config, generated))) as {
 			database: { migrations: boolean };
 			log: { format: string };

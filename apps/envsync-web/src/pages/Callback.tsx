@@ -1,8 +1,10 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { exchangeWebLogin } from "@/lib/dpop-session";
+import { orgAgentVaultPath } from "@/lib/app-routes";
+import { exchangeStepUp, exchangeWebLogin } from "@/lib/dpop-session";
 import { readLoginMethod } from "@/lib/login-auth";
+import { isStepUpCallbackState } from "@/pages/AgentVault/step-up";
 import { trackAction } from "@/telemetry";
 
 function trackLoginFailed(reason: string) {
@@ -17,17 +19,28 @@ function trackLoginFailed(reason: string) {
 }
 
 const Callback = () => {
-  const [message, setMessage] = useState("Finishing sign-in...");
+  const callbackState = new URLSearchParams(window.location.search).get("state");
+  const [message, setMessage] = useState(
+    isStepUpCallbackState(callbackState) ? "Finishing step-up..." : "Finishing sign-in...",
+  );
   const [failed, setFailed] = useState(false);
+  const [stepUpFlow, setStepUpFlow] = useState(isStepUpCallbackState(callbackState));
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
     const state = params.get("state");
     const providerError = params.get("error");
+    const stepUp = isStepUpCallbackState(state);
     window.history.replaceState({}, "", "/auth/callback");
 
     if (providerError || !code || !state) {
+      if (stepUp) {
+        setStepUpFlow(true);
+        setFailed(true);
+        setMessage("Step-up did not complete. Return to Agent Vault and try again.");
+        return;
+      }
       trackLoginFailed(providerError ? "provider_rejected" : "missing_callback");
       setFailed(true);
       setMessage("Sign-in did not complete. Start again from the login page.");
@@ -35,6 +48,24 @@ const Callback = () => {
     }
 
     let cancelled = false;
+    if (stepUp) {
+      setStepUpFlow(true);
+      setMessage("Finishing step-up...");
+      void exchangeStepUp(code, state)
+        .then((returnPath) => {
+          if (cancelled) return;
+          window.location.assign(returnPath);
+        })
+        .catch((error: unknown) => {
+          if (cancelled) return;
+          setFailed(true);
+          setMessage(error instanceof Error ? error.message : "Step-up could not be completed.");
+        });
+      return () => {
+        cancelled = true;
+      };
+    }
+
     void exchangeWebLogin(code, state)
       .then(() => {
         if (cancelled) return;
@@ -74,10 +105,10 @@ const Callback = () => {
         <p className="text-sm text-muted-foreground">{message}</p>
         {failed && (
           <Link
-            to="/login"
+            to={stepUpFlow ? orgAgentVaultPath() : "/login"}
             className="text-sm text-accent-ink underline-offset-4 hover:underline"
           >
-            Back to sign in
+            {stepUpFlow ? "Back to Agent Vault" : "Back to sign in"}
           </Link>
         )}
       </div>
