@@ -8,8 +8,9 @@ import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { DB } from "@/libs/db";
 import { AccessTreeService } from "@/services/access-tree.service";
 import { MachineIdentityService } from "@/services/machine-identity.service";
+import { RoleService } from "@/services/role.service";
 import { config } from "@/utils/env";
-import { getDB, seedOrg, type SeedOrgResult } from "../helpers/db";
+import { getDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 import { testRequest } from "../helpers/request";
 import { signTestJwt, verifySignedTestJwt } from "../helpers/signed-jwt";
@@ -567,5 +568,78 @@ describe.serial("broker agent sessions", () => {
 			startDevice.mockRestore();
 			exchange.mockRestore();
 		}
+	});
+
+	test("dropping configure_token_vault forbids inject and env on the open broker device", async () => {
+		const manager = await seedUser(seed.org.id, seed.roles.manager.id);
+		setupUserOrgTuples(manager.id, seed.org.id, { can_view: true });
+		const managerDevice = await makeDevice();
+		const tokenFor = () =>
+			signTestJwt(manager.authServiceId, {
+				scope: "openid email profile token_vault",
+				client_id: config.ATRIUM_CLI_CLIENT_ID,
+				cnf: { jkt: managerDevice.jkt },
+			});
+		const call = async (method: string, path: string, body?: unknown) => {
+			const access = await tokenFor();
+			const url = `http://localhost${path}`;
+			const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(access));
+			const proof = await new SignJWT({
+				htm: method,
+				htu: url,
+				jti: randomUUID(),
+				ath: Buffer.from(digest).toString("base64url"),
+			})
+				.setProtectedHeader({
+					alg: "ES256",
+					typ: "dpop+jwt",
+					jwk: managerDevice.jwk as JWTHeaderParameters["jwk"],
+				})
+				.setIssuedAt()
+				.sign(managerDevice.privateKey);
+			return testRequest(path, {
+				method,
+				token: access,
+				headers: { DPoP: proof, Authorization: `DPoP ${access}` },
+				body,
+			});
+		};
+
+		const registered = await call("POST", "/api/access/cli/session");
+		expect(registered.status).toBe(200);
+
+		const treeName = "demoted-broker-tree";
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" }),
+			body: { name: treeName, step_up_required: false },
+		});
+		expect(created.status).toBe(201);
+
+		const opened = await call("POST", "/api/machine_vault/broker-sessions", { access: treeName });
+		expect(opened.status).toBe(200);
+		const before = await call("POST", `/api/token_vault/access/${treeName}/env`, {});
+		expect(before.status).toBe(200);
+
+		const db = await getDB();
+		await db.updateTable("users").set({ role_id: seed.roles.viewer.id }).where("id", "=", manager.id).execute();
+		const role = await db
+			.selectFrom("users")
+			.select("role_id")
+			.where("id", "=", manager.id)
+			.executeTakeFirstOrThrow();
+		expect(role.role_id).toBe(seed.roles.viewer.id);
+		expect(await RoleService.checkPermission(role.role_id, "can_view")).toBe(true);
+		expect(await RoleService.checkPermission(role.role_id, "configure_token_vault")).toBe(false);
+
+		const inject = await call("POST", `/api/token_vault/access/${treeName}/inject`, {
+			host: "api.fixture.test",
+			path: "/",
+		});
+		expect(inject.status).toBe(403);
+		expect((await inject.json()).code).toBe("ACCESS_MANAGER_ROLE_REQUIRED");
+		const env = await call("POST", `/api/token_vault/access/${treeName}/env`, {});
+		expect(env.status).toBe(403);
+		expect((await env.json()).code).toBe("ACCESS_MANAGER_ROLE_REQUIRED");
 	});
 });

@@ -100,6 +100,9 @@ function isElevated(caller: TokenVaultCaller) {
  * Inject and env read hand out integration secrets, so they need a
  * manager-level role. `configure_token_vault` is the manager-level grant
  * (org admins and the Manager role); viewers and developers do not have it.
+ * CLI broker calls check it again on every read: the session open checked it
+ * once, and that 15-minute row would otherwise keep serving secrets after the
+ * grant is removed.
  */
 async function assertManagerRole(caller: TokenVaultCaller) {
 	const allowed = await TokenVaultService.userHasPermission(
@@ -440,6 +443,7 @@ export class AccessTreeService {
 		const cli = !machine && isCliDpopCaller(caller);
 		let broker: BrokerGrant | null = null;
 		if (cli) {
+			await assertManagerRole(caller);
 			broker = await BrokerAgentService.authorize(caller, treeName, "inject", input.path ?? "/");
 		} else if (!machine) {
 			await assertAccessPrincipal(caller);
@@ -512,6 +516,7 @@ export class AccessTreeService {
 		const cli = !machine && isCliDpopCaller(caller);
 		let broker: BrokerGrant | null = null;
 		if (cli) {
+			await assertManagerRole(caller);
 			broker = await BrokerAgentService.authorize(caller, treeName, "read", machinePath ?? "/");
 		} else if (!machine) {
 			await assertAccessPrincipal(caller);

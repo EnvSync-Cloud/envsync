@@ -43,6 +43,15 @@ const darwinOpenBin = "/usr/bin/open"
 // It never carries the link itself: the caller logs the host only.
 var errUnsafeLoginLink = errors.New("provider login link is not a safe https URL")
 
+// errBrowserLaunchUnsupported is returned when this platform cannot open a
+// browser. The step-up prompt then prints the verification URL for the user.
+var errBrowserLaunchUnsupported = errors.New("opening a browser is not supported on this platform")
+
+// loginGOOS selects the browser launcher. Production uses runtime.GOOS.
+// Tests set linux or windows so the manual-link fallback runs without
+// starting a browser.
+var loginGOOS = runtime.GOOS
+
 // unsafeLoginHosts are hostnames a provider login link must never target:
 // loopback names and the cloud instance-metadata services. Metadata addresses
 // are compared as IPs so every textual form matches, not only these names.
@@ -311,8 +320,8 @@ func openBrowserCommand(link string) *exec.Cmd {
 }
 
 func openLoginLink(link string) error {
-	if runtime.GOOS != "darwin" {
-		return nil
+	if loginGOOS != "darwin" {
+		return errBrowserLaunchUnsupported
 	}
 	return openBrowserCommand(link).Start()
 }

@@ -254,9 +254,25 @@ func (c *Client) completeCliStepUp(ctx context.Context, step *StepUpError, acces
 	}, nil)
 }
 
+// deviceTokenAllowsHTTP reports whether an http device-code token endpoint is
+// a local development host. Remote issuers must be https: the CLI posts the
+// device code and receives the access token on this URL.
+func deviceTokenAllowsHTTP(host string) bool {
+	host = strings.TrimSpace(strings.ToLower(host))
+	host = strings.Trim(host, "[]")
+	host = strings.TrimRight(host, ".")
+	switch host {
+	case "localhost", "127.0.0.1", "::1":
+		return true
+	default:
+		return false
+	}
+}
+
 // allowDeviceTokenURL accepts the device-code token endpoint.
-// The CLI posts the device code here; it does not open the URL. Loopback is
-// allowed only when it is the API host this process is already calling.
+// The CLI posts the device code here; it does not open the URL. http is
+// allowed only for an explicit loopback host (localhost, 127.0.0.1, ::1),
+// and only when that host is the API this process is already calling.
 // Link-local and metadata hosts are rejected. The path is only /oauth/token.
 func (c *Client) allowDeviceTokenURL(raw string) error {
 	parsed, err := url.Parse(raw)
@@ -264,6 +280,9 @@ func (c *Client) allowDeviceTokenURL(raw string) error {
 		return fmt.Errorf("step-up token endpoint is not a safe URL")
 	}
 	if parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return fmt.Errorf("step-up token endpoint is not a safe URL")
+	}
+	if parsed.Scheme == "http" && !deviceTokenAllowsHTTP(parsed.Hostname()) {
 		return fmt.Errorf("step-up token endpoint is not a safe URL")
 	}
 	if parsed.Path != "/oauth/token" {

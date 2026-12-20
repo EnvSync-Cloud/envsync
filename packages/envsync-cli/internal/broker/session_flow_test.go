@@ -420,13 +420,15 @@ func TestDeviceTokenURLPolicy(t *testing.T) {
 	remote := &Client{BaseURL: "https://api.envsync.example"}
 	for _, raw := range []string{
 		"https://accounts.example/oauth/token",
-		"http://auth.lvh.me:8080/oauth/token",
+		"https://auth.lvh.me:8443/oauth/token",
 	} {
 		if err := remote.allowDeviceTokenURL(raw); err != nil {
 			t.Fatalf("rejected %s: %v", raw, err)
 		}
 	}
 	for _, raw := range []string{
+		"http://auth.lvh.me:8080/oauth/token",
+		"http://accounts.example/oauth/token",
 		"http://169.254.169.254/latest/meta-data",
 		"http://127.0.0.1:1/oauth/token",
 		"http://metadata.google.internal/computeMetadata/v1/",
@@ -444,6 +446,32 @@ func TestDeviceTokenURLPolicy(t *testing.T) {
 	}
 	if err := local.allowDeviceTokenURL("http://127.0.0.1:10/oauth/token"); err == nil {
 		t.Fatal("loopback token URL on another port was accepted")
+	}
+}
+
+func TestDeviceTokenURLRequiresHTTPSOffLoopback(t *testing.T) {
+	remote := &Client{BaseURL: "https://api.envsync.example"}
+	if err := remote.allowDeviceTokenURL("https://accounts.example/oauth/token"); err != nil {
+		t.Fatalf("https token endpoint rejected: %v", err)
+	}
+	for _, raw := range []string{
+		"http://accounts.example/oauth/token",
+		"http://auth.lvh.me:8080/oauth/token",
+		"http://issuer.example/oauth/token",
+	} {
+		if err := remote.allowDeviceTokenURL(raw); err == nil {
+			t.Fatalf("accepted cleartext remote endpoint %s", raw)
+		}
+	}
+	plain := &Client{BaseURL: "http://issuer.example"}
+	if err := plain.allowDeviceTokenURL("http://issuer.example/oauth/token"); err == nil {
+		t.Fatal("accepted a non-loopback http token endpoint")
+	}
+	for _, base := range []string{"http://127.0.0.1:9", "http://localhost:9", "http://[::1]:9"} {
+		client := &Client{BaseURL: base}
+		if err := client.allowDeviceTokenURL(base + "/oauth/token"); err != nil {
+			t.Fatalf("rejected loopback %s: %v", base, err)
+		}
 	}
 }
 
@@ -504,6 +532,79 @@ func TestStepUpManualLinkShowsHTTPAndHidesLoopback(t *testing.T) {
 			}
 			if strings.Contains(out, "secret=hidden") || strings.Contains(out, tc.link) {
 				t.Fatalf("log showed an unsafe link: %q", out)
+			}
+		})
+	}
+}
+
+func TestStepUpShowsVerificationURLWhenBrowserCannotLaunch(t *testing.T) {
+	const (
+		link     = "https://accounts.example/device?user_code=ABCD-EFGH"
+		userCode = "ABCD-EFGH"
+	)
+	for _, goos := range []string{"linux", "windows"} {
+		t.Run(goos, func(t *testing.T) {
+			previous := loginGOOS
+			loginGOOS = goos
+			t.Cleanup(func() { loginGOOS = previous })
+			if loginGOOS == "darwin" {
+				t.Fatal("this test would launch a browser")
+			}
+			if err := openLoginLink(link); !errors.Is(err, errBrowserLaunchUnsupported) {
+				t.Fatalf("openLoginLink error = %v", err)
+			}
+
+			calls := 0
+			api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if strings.HasSuffix(r.URL.Path, "/broker-sessions") {
+					calls++
+					if calls == 1 {
+						w.WriteHeader(http.StatusForbidden)
+						raw, err := json.Marshal(map[string]any{
+							"code":          "STEP_UP_REQUIRED",
+							"authorize_url": link,
+							"user_code":     userCode,
+						})
+						if err != nil {
+							t.Errorf("marshal challenge: %v", err)
+							return
+						}
+						_, _ = w.Write(raw)
+						return
+					}
+					_, _ = w.Write([]byte(`{"id":"agent-1","name":"CLI","expires_at":"2026-12-21T00:15:00Z"}`))
+					return
+				}
+				if strings.HasSuffix(r.URL.Path, "/env") {
+					_, _ = w.Write([]byte(`{"env":{}}`))
+					return
+				}
+				_, _ = w.Write([]byte(`{"integrations":[]}`))
+			}))
+			defer api.Close()
+
+			var stderr strings.Builder
+			session := Session{
+				Access:   "research-tooling",
+				Argv:     []string{"/bin/sh", "-c", "true"},
+				BaseURL:  api.URL,
+				Token:    "session-token",
+				Stdout:   io.Discard,
+				Stderr:   &stderr,
+				pollWait: time.Millisecond,
+			}
+			if err := session.Start(context.Background()); err != nil {
+				t.Fatal(err)
+			}
+			out := stderr.String()
+			if strings.Count(out, link) != 1 {
+				t.Fatalf("verification URL count = %d, log = %q", strings.Count(out, link), out)
+			}
+			if !strings.Contains(out, "could not open the step-up page") || !strings.Contains(out, errBrowserLaunchUnsupported.Error()) {
+				t.Fatalf("log = %q", out)
+			}
+			if !strings.Contains(out, "step-up code: "+userCode) {
+				t.Fatalf("log hid the user code: %q", out)
 			}
 		})
 	}
