@@ -8,7 +8,10 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"os"
 	"strings"
+
+	sessionauth "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/auth"
 )
 
 type InjectResult struct {
@@ -46,6 +49,32 @@ func (c *Client) httpClient() *http.Client {
 	return http.DefaultClient
 }
 
+// authorize attaches the device proof when this login already has a DPoP key.
+// A missing key stays on Bearer so tests and older sessions keep their path.
+// The key is not created here: a new key would not match the token's cnf.jkt.
+func (c *Client) authorize(req *http.Request) error {
+	token := c.Token
+	path, err := sessionauth.KeyPath()
+	if err != nil {
+		return err
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		req.Header.Set("Authorization", "Bearer "+token)
+		return nil
+	}
+	key, err := sessionauth.LoadOrCreateKey(path)
+	if err != nil {
+		return err
+	}
+	proof, err := key.Proof(req.Method, req.URL.String(), token)
+	if err != nil {
+		return err
+	}
+	req.Header.Set("Authorization", "DPoP "+token)
+	req.Header.Set("DPoP", proof)
+	return nil
+}
+
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
 	var reader io.Reader
 	if body != nil {
@@ -59,7 +88,9 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if err != nil {
 		return err
 	}
-	req.Header.Set("Authorization", "Bearer "+c.Token)
+	if err := c.authorize(req); err != nil {
+		return err
+	}
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -121,6 +152,18 @@ func (c *Client) Inject(ctx context.Context, name, host, path string, query map[
 		"query": query,
 	}, &result)
 	return result, err
+}
+
+type BrokerSession struct {
+	ID        string `json:"id"`
+	Name      string `json:"name"`
+	ExpiresAt string `json:"expires_at"`
+}
+
+func (c *Client) OpenBrokerSession(ctx context.Context, access string) (BrokerSession, error) {
+	var session BrokerSession
+	err := c.do(ctx, http.MethodPost, "/api/machine_vault/broker-sessions", map[string]any{"access": access}, &session)
+	return session, err
 }
 
 func (c *Client) OAuthStart(ctx context.Context, name, integrationID string) (string, error) {

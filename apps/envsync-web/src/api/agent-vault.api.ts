@@ -10,6 +10,8 @@ export type MachineIdentity = {
   kind: "agent" | "ci";
   client_id: string;
   device_key_hint: string;
+  credential?: "token" | "dpop";
+  access_name?: string;
   token_expires_at: string;
   token_lifetime_seconds: number;
   status: "active" | "revoked";

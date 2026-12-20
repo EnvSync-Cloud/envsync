@@ -785,6 +785,7 @@ export interface AtriumOrgMemberLink {
 
 export type MachineIdentityKind = "agent" | "ci";
 export type MachineIdentityStatus = "active" | "revoked";
+export type MachineIdentityCredential = "token" | "dpop";
 export type MachineIdentityPolicyAction = "read" | "inject";
 export type MachineIdentityAuditAction =
 	| "machine_identity_created"
@@ -807,6 +808,8 @@ export interface MachineIdentity {
 	token_hash: ColumnType<string>;
 	token_expires_at: ColumnType<Date>;
 	token_lifetime_seconds: ColumnType<number>;
+	credential: ColumnType<MachineIdentityCredential, MachineIdentityCredential | undefined, MachineIdentityCredential>;
+	access_name: ColumnType<string, string | undefined, string>;
 	status: ColumnType<MachineIdentityStatus>;
 	revoked_at: ColumnType<Date | null>;
 	revoked_by: ColumnType<string | null>;

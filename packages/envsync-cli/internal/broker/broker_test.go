@@ -200,6 +200,112 @@ func TestKeychainWriteKeepsSecretOutOfProcessArgs(t *testing.T) {
 }
 
 // AC2: the proxy must refuse any bind that is not loopback.
+func TestBrokerStepUpOpensOnceAndRetries(t *testing.T) {
+	opens := 0
+	calls := 0
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/broker-sessions") {
+			calls++
+			if calls == 1 {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = w.Write([]byte(`{"code":"STEP_UP_REQUIRED","authorize_url":"https://accounts.example/oauth/authorize?state=step-secret"}`))
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"agent-1","name":"CLI","expires_at":"2026-12-20T08:00:00Z"}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/env") {
+			_, _ = w.Write([]byte(`{"env":{}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"integrations":[]}`))
+	}))
+	defer api.Close()
+
+	var stderr strings.Builder
+	session := Session{
+		Access:   "research-tooling",
+		Argv:     []string{"/bin/sh", "-c", "true"},
+		BaseURL:  api.URL,
+		Token:    "session-token",
+		Stdout:   io.Discard,
+		Stderr:   &stderr,
+		pollWait: time.Millisecond,
+		openLink: func(link string) error {
+			opens++
+			if !strings.Contains(link, "step-secret") {
+				t.Fatal("step-up link was not opened")
+			}
+			return nil
+		},
+	}
+	if err := session.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if opens != 1 || calls != 2 {
+		t.Fatalf("opens=%d calls=%d", opens, calls)
+	}
+	out := stderr.String()
+	if !strings.Contains(out, "step-up required: accounts.example") {
+		t.Fatalf("step-up log = %q", out)
+	}
+	if !strings.Contains(out, "agent CLI until 2026-12-20T08:00:00Z") {
+		t.Fatalf("agent log = %q", out)
+	}
+	if strings.Contains(out, "step-secret") {
+		t.Fatal("step-up log included the authorize query")
+	}
+}
+
+// Each step-up poll returns a new authorize_url (new state). The browser must
+// still be opened only once across polls.
+func TestBrokerStepUpOpensOnceAcrossChangingAuthorizeURLs(t *testing.T) {
+	opens := 0
+	calls := 0
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasSuffix(r.URL.Path, "/broker-sessions") {
+			calls++
+			if calls <= 2 {
+				w.WriteHeader(http.StatusForbidden)
+				_, _ = fmt.Fprintf(w, `{"code":"STEP_UP_REQUIRED","authorize_url":"https://accounts.example/oauth/authorize?state=step-secret-%d"}`, calls)
+				return
+			}
+			_, _ = w.Write([]byte(`{"id":"agent-1","name":"CLI","expires_at":"2026-12-20T08:00:00Z"}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/env") {
+			_, _ = w.Write([]byte(`{"env":{}}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"integrations":[]}`))
+	}))
+	defer api.Close()
+
+	var stderr strings.Builder
+	session := Session{
+		Access:   "research-tooling",
+		Argv:     []string{"/bin/sh", "-c", "true"},
+		BaseURL:  api.URL,
+		Token:    "session-token",
+		Stdout:   io.Discard,
+		Stderr:   &stderr,
+		pollWait: time.Millisecond,
+		openLink: func(string) error {
+			opens++
+			return nil
+		},
+	}
+	if err := session.Start(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	if opens != 1 || calls != 3 {
+		t.Fatalf("opens=%d calls=%d, want opens=1 calls=3", opens, calls)
+	}
+	if n := strings.Count(stderr.String(), "step-up required"); n != 1 {
+		t.Fatalf("step-up required printed %d times, want 1: %q", n, stderr.String())
+	}
+}
+
 func TestListenRejectsNonLoopbackBind(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()

@@ -1,0 +1,423 @@
+import { randomUUID } from "node:crypto";
+
+import { beforeAll, describe, expect, mock, test } from "bun:test";
+import { calculateJwkThumbprint, exportJWK, generateKeyPair, SignJWT, type JWK, type JWTHeaderParameters } from "jose";
+
+import { setProviderHostResolverForTests } from "@/helpers/provider-url";
+import { DB } from "@/libs/db";
+import { AccessTreeService } from "@/services/access-tree.service";
+import { MachineIdentityService } from "@/services/machine-identity.service";
+import { config } from "@/utils/env";
+import { getDB, seedOrg, type SeedOrgResult } from "../helpers/db";
+import { setupUserOrgTuples } from "../helpers/fga";
+import { testRequest } from "../helpers/request";
+import { signTestJwt, verifySignedTestJwt } from "../helpers/signed-jwt";
+
+mock.module("@/helpers/jwt", () => ({
+	verifyJWTToken: verifySignedTestJwt,
+}));
+
+let seed: SeedOrgResult;
+let device: { privateKey: CryptoKey; jwk: JWK; jkt: string };
+
+async function makeDevice() {
+	const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+	const jwk = await exportJWK(publicKey);
+	const jkt = await calculateJwkThumbprint(jwk, "sha256");
+	return { privateKey, jwk, jkt };
+}
+
+async function proofFor(method: string, path: string, accessToken: string) {
+	const url = `http://localhost${path}`;
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(accessToken));
+	return new SignJWT({
+		htm: method,
+		htu: url,
+		jti: randomUUID(),
+		ath: Buffer.from(digest).toString("base64url"),
+	})
+		.setProtectedHeader({ alg: "ES256", typ: "dpop+jwt", jwk: device.jwk as JWTHeaderParameters["jwk"] })
+		.setIssuedAt()
+		.sign(device.privateKey);
+}
+
+function cliToken(extra: Record<string, unknown> = {}) {
+	return signTestJwt(seed.masterUser.authServiceId, {
+		scope: "openid email profile token_vault",
+		client_id: config.ATRIUM_CLI_CLIENT_ID,
+		cnf: { jkt: device.jkt },
+		...extra,
+	});
+}
+
+async function cliCall(method: string, path: string, body?: unknown, token?: string) {
+	const access = token ?? (await cliToken());
+	const proof = await proofFor(method, path, access);
+	return testRequest(path, {
+		method,
+		token: access,
+		headers: { DPoP: proof, Authorization: `DPoP ${access}` },
+		body,
+	});
+}
+
+async function identities() {
+	const db = await DB.getInstance();
+	return db.selectFrom("machine_identity").selectAll().where("org_id", "=", seed.org.id).execute();
+}
+
+describe.serial("broker agent sessions", () => {
+	beforeAll(async () => {
+		process.env.TOKEN_VAULT = "on";
+		seed = await seedOrg();
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		device = await makeDevice();
+		const manager = await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" });
+		const enabled = await testRequest("/api/token_vault/settings", {
+			method: "PUT",
+			token: manager,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+		const tree = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: manager,
+			body: { name: "research-tooling", step_up_required: false },
+		});
+		if (tree.status !== 201) {
+			throw new Error(`tree create ${tree.status} ${JSON.stringify(await tree.json())}`);
+		}
+		const other = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: manager,
+			body: { name: "other-tree", step_up_required: false },
+		});
+		expect(other.status).toBe(201);
+	}, 120000);
+
+	test("auth login device registration does not create a machine identity", async () => {
+		const token = await cliToken();
+		const path = "/api/access/cli/session";
+		const proof = await proofFor("POST", path, token);
+		const res = await testRequest(path, {
+			method: "POST",
+			headers: { Authorization: `DPoP ${token}`, DPoP: proof },
+		});
+		expect(res.status).toBe(200);
+		expect(await identities()).toHaveLength(0);
+	});
+
+	test("broker start creates one 15-minute dpop agent and returns no bearer secret", async () => {
+		const before = Date.now();
+		const res = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
+		const body = await res.json();
+		expect(res.status).toBe(200);
+		expect(body.token).toBeUndefined();
+		expect(body.name).toBe("CLI");
+		expect(body.id).toBeString();
+		const expires = new Date(body.expires_at).getTime();
+		expect(expires - before).toBeGreaterThan(14 * 60 * 1000);
+		expect(expires - before).toBeLessThanOrEqual(15 * 60 * 1000 + 2000);
+		const rows = await identities();
+		expect(rows).toHaveLength(1);
+		expect(rows[0]?.credential).toBe("dpop");
+		expect(rows[0]?.device_key_hash).toBe(device.jkt);
+		expect(rows[0]?.access_name).toBe("research-tooling");
+		expect(rows[0]?.token_hash).not.toContain("miv1");
+	});
+
+	test("the same tree refreshes one row and another tree gets its own row", async () => {
+		const first = (await identities()).find(row => row.access_name === "research-tooling");
+		const again = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
+		expect(again.status).toBe(200);
+		expect((await again.json()).id).toBe(first?.id);
+		const second = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "other-tree" });
+		expect(second.status).toBe(200);
+		const secondBody = await second.json();
+		expect(secondBody.id).not.toBe(first?.id);
+		const rows = await identities();
+		expect(rows).toHaveLength(2);
+		expect(rows.filter(row => row.device_key_hash === device.jkt)).toHaveLength(2);
+	});
+
+	test("env and inject before a session are denied and succeed by default after it", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" }),
+			body: { name: "fresh-tree", step_up_required: false },
+		});
+		expect(created.status).toBe(201);
+		const blocked = await cliCall("POST", "/api/token_vault/access/fresh-tree/env", {});
+		expect(blocked.status).toBe(403);
+		expect((await blocked.json()).code).toBe("BROKER_SESSION_REQUIRED");
+
+		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "fresh-tree" });
+		expect(opened.status).toBe(200);
+		const openedBody = await opened.json();
+		const env = await cliCall("POST", "/api/token_vault/access/fresh-tree/env", {});
+		expect(env.status).toBe(200);
+		expect(await env.json()).toEqual({ env: {} });
+		const inject = await cliCall("POST", "/api/token_vault/access/fresh-tree/inject", {
+			host: "api.fixture.test",
+			path: "/",
+		});
+		expect(inject.status).toBe(200);
+		const db = await getDB();
+		const allows = await db
+			.selectFrom("machine_identity_audit")
+			.selectAll()
+			.where("identity_id", "=", openedBody.id)
+			.where("decision", "=", "allow")
+			.where("reason", "=", "default_allow")
+			.execute();
+		expect(allows.length).toBeGreaterThanOrEqual(2);
+
+		const untouched = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" }),
+			body: { name: "untouched-tree", step_up_required: false },
+		});
+		expect(untouched.status).toBe(201);
+		const other = await cliCall("POST", "/api/token_vault/access/untouched-tree/env", {});
+		expect(other.status).toBe(403);
+		expect((await other.json()).code).toBe("BROKER_SESSION_REQUIRED");
+	});
+
+	test("a dashboard policy narrows the default allow", async () => {
+		const db = await getDB();
+		const row = (await identities()).find(item => item.access_name === "fresh-tree");
+		expect(row?.id).toBeString();
+		const projectId = randomUUID();
+		await db
+			.insertInto("app")
+			.values({
+				id: projectId,
+				org_id: seed.org.id,
+				name: "Broker App",
+				description: "",
+				enable_secrets: false,
+				is_managed_secret: false,
+				metadata: {},
+				created_at: new Date(),
+				updated_at: new Date(),
+			})
+			.execute();
+		await db
+			.updateTable("token_vault_access")
+			.set({ app_id: projectId })
+			.where("org_id", "=", seed.org.id)
+			.where("name", "=", "fresh-tree")
+			.execute();
+		await db
+			.insertInto("machine_identity_policy")
+			.values({
+				id: randomUUID(),
+				org_id: seed.org.id,
+				identity_id: row!.id,
+				project_id: projectId,
+				env_id: "*",
+				path_prefix: "/allowed",
+				action: "inject",
+				created_by: seed.masterUser.id,
+				created_at: new Date(),
+				updated_at: new Date(),
+			})
+			.execute();
+		const denied = await cliCall("POST", "/api/token_vault/access/fresh-tree/inject", {
+			host: "api.fixture.test",
+			path: "/other",
+		});
+		expect(denied.status).toBe(403);
+		expect((await denied.json()).code).toBe("MACHINE_POLICY_DENIED");
+		const allowed = await cliCall("POST", "/api/token_vault/access/fresh-tree/inject", {
+			host: "api.fixture.test",
+			path: "/allowed",
+		});
+		expect(allowed.status).toBe(200);
+	});
+
+	test("an expired agent is 401 and whoami still succeeds", async () => {
+		const db = await getDB();
+		await db
+			.updateTable("machine_identity")
+			.set({ token_expires_at: new Date(Date.now() - 1000) })
+			.where("org_id", "=", seed.org.id)
+			.where("access_name", "=", "research-tooling")
+			.execute();
+		const inject = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
+			host: "api.fixture.test",
+			path: "/allowed",
+		});
+		expect(inject.status).toBe(401);
+		expect((await inject.json()).code).toBe("MACHINE_TOKEN_EXPIRED");
+		const token = await cliToken();
+		const proof = await proofFor("GET", "/api/auth/me", token);
+		const who = await testRequest("/api/auth/me", {
+			token,
+			headers: { DPoP: proof, Authorization: `DPoP ${token}` },
+		});
+		expect(who.status).toBe(200);
+	});
+
+	test("revoke denies the next inject and a later broker start opens a new window", async () => {
+		const row = (await identities()).find(item => item.access_name === "research-tooling");
+		await MachineIdentityService.revoke(
+			{
+				userId: seed.masterUser.id,
+				orgId: seed.org.id,
+				authType: "user",
+				directoryUserId: seed.masterUser.authServiceId,
+				deviceJkt: device.jkt,
+				clientId: config.ATRIUM_WEB_CLIENT_ID,
+				elevatedUntil: new Date(Date.now() + 60_000),
+			},
+			row!.id,
+		);
+		const denied = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
+			host: "api.fixture.test",
+			path: "/allowed",
+		});
+		expect(denied.status).toBe(401);
+		expect((await denied.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
+		const restarted = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
+		expect(restarted.status).toBe(200);
+		expect((await restarted.json()).id).toBe(row?.id);
+		const allowed = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
+			host: "api.fixture.test",
+			path: "/allowed",
+		});
+		expect(allowed.status).toBe(200);
+	});
+
+	test("a browser manager call does not use the broker agent path", async () => {
+		const manager = await signTestJwt(seed.masterUser.authServiceId, {
+			scope: "token_vault",
+			elevated_until: Math.floor(Date.now() / 1000) + 300,
+		});
+		const res = await testRequest("/api/token_vault/access/missing-browser-tree/env", {
+			method: "POST",
+			token: manager,
+			body: {},
+		});
+		const body = await res.json();
+		expect(body.code).not.toBe("BROKER_SESSION_REQUIRED");
+		expect(res.status).not.toBe(401);
+	});
+
+	test("a CLI caller without a device key is rejected on env and inject", async () => {
+		const unbound = {
+			userId: seed.masterUser.id,
+			orgId: seed.org.id,
+			authType: "user",
+			directoryUserId: seed.masterUser.authServiceId,
+			clientId: config.ATRIUM_CLI_CLIENT_ID,
+			deviceJkt: "",
+			scopes: ["token_vault"],
+			elevatedUntil: new Date(Date.now() + 60_000),
+		};
+		for (const call of [
+			() => AccessTreeService.env(unbound, "fresh-tree"),
+			() => AccessTreeService.inject(unbound, "fresh-tree", { host: "api.fixture.test", path: "/" }),
+		]) {
+			let caught: unknown;
+			try {
+				await call();
+			} catch (error) {
+				caught = error;
+			}
+			expect(caught).toBeInstanceOf(Error);
+			const err = caught as { statusCode?: number; code?: string };
+			expect(err.statusCode).toBe(403);
+			expect(err.code).toBe("BROKER_CLIENT_REQUIRED");
+		}
+		// Over HTTP the auth middleware refuses the same token earlier.
+		const noCnf = await signTestJwt(seed.masterUser.authServiceId, {
+			scope: "openid email profile token_vault",
+			client_id: config.ATRIUM_CLI_CLIENT_ID,
+		});
+		const res = await testRequest("/api/token_vault/access/fresh-tree/env", {
+			method: "POST",
+			token: noCnf,
+			body: {},
+		});
+		expect(res.status).toBe(401);
+		expect((await res.json()).code).toBe("DPOP_REQUIRED");
+	});
+
+	test("a broker inject that matches an OAuth integration writes the allow audit row", async () => {
+		const manager = await signTestJwt(seed.masterUser.authServiceId, {
+			scope: "token_vault",
+			elevated_until: Math.floor(Date.now() / 1000) + 300,
+		});
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: manager,
+			body: { name: "oauth-tree", step_up_required: false },
+		});
+		expect(created.status).toBe(201);
+		setProviderHostResolverForTests(async () => ["93.184.216.34"]);
+		const added = await testRequest("/api/token_vault/access/oauth-tree/integrations", {
+			method: "POST",
+			token: manager,
+			body: {
+				name: "OAuth API",
+				kind: "oauth",
+				host: "api.oauth.test",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				oauth_authorize_url: "https://accounts.provider.test/authorize",
+				oauth_token_url: "https://accounts.provider.test/token",
+				oauth_scopes: "repo",
+				oauth_client_id: "client-1",
+				oauth_client_secret: "oauth-client-secret-test",
+			},
+		});
+		expect(added.status).toBe(201);
+		setProviderHostResolverForTests(null);
+		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "oauth-tree" });
+		expect(opened.status).toBe(200);
+		const agentId = (await opened.json()).id as string;
+		const db = await getDB();
+		const allows = () =>
+			db
+				.selectFrom("machine_identity_audit")
+				.selectAll()
+				.where("identity_id", "=", agentId)
+				.where("decision", "=", "allow")
+				.where("action", "=", "machine_identity_inject")
+				.execute();
+		const before = (await allows()).length;
+		const inject = await cliCall("POST", "/api/token_vault/access/oauth-tree/inject", {
+			host: "api.oauth.test",
+			path: "/",
+		});
+		expect(inject.status).toBe(200);
+		expect((await inject.json()).matched).toBe(true);
+		expect((await allows()).length).toBe(before + 1);
+	});
+
+	test("concurrent broker starts for the same tree share one row", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" }),
+			body: { name: "race-tree", step_up_required: false },
+		});
+		expect(created.status).toBe(201);
+		const responses = await Promise.all(
+			Array.from({ length: 4 }, () => cliCall("POST", "/api/machine_vault/broker-sessions", { access: "race-tree" })),
+		);
+		const ids = new Set<string>();
+		for (const res of responses) {
+			expect(res.status).toBe(200);
+			ids.add((await res.json()).id);
+		}
+		expect(ids.size).toBe(1);
+		const rows = (await identities()).filter(row => row.access_name === "race-tree");
+		expect(rows).toHaveLength(1);
+	});
+});

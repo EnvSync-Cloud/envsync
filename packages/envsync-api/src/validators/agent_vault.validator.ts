@@ -1,6 +1,12 @@
 import z from "zod";
 import "zod-openapi/extend";
 
+export const openBrokerSessionRequestSchema = z
+	.object({
+		access: z.string().min(1).max(80).openapi({ example: "research-tooling" }),
+	})
+	.openapi({ ref: "OpenBrokerSessionRequest" });
+
 export const createMachineIdentityRequestSchema = z
 	.object({
 		name: z.string().min(1).max(200).openapi({ example: "ci-deploy" }),

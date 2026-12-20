@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/exec"
 	"strconv"
+	"strings"
 )
 
 // KeychainStore writes generic passwords into the login keychain.
@@ -19,7 +20,11 @@ type KeychainStore struct {
 }
 
 func DefaultStore() CredStore {
-	return &KeychainStore{service: "envsync-broker-" + strconv.Itoa(os.Getpid())}
+	// ENVSYNC_BROKER_KEYCHAIN selects a keychain file. Empty uses the login keychain.
+	return &KeychainStore{
+		service:  "envsync-broker-" + strconv.Itoa(os.Getpid()),
+		keychain: strings.TrimSpace(os.Getenv("ENVSYNC_BROKER_KEYCHAIN")),
+	}
 }
 
 func (s *KeychainStore) Put(account, secret string) error {

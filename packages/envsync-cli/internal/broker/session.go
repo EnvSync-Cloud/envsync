@@ -25,6 +25,9 @@ type Session struct {
 	// openLink opens a provider login page in the browser. Tests replace it;
 	// nil means the platform launcher.
 	openLink func(string) error
+	// pollWait is how long the broker waits between step-up retries.
+	// Zero uses the two-second default. Tests set a shorter wait.
+	pollWait time.Duration
 }
 
 // darwinOpenBin is the macOS launcher as an absolute path, so a poisoned PATH
@@ -340,12 +343,15 @@ func (s Session) errf(format string, args ...any) {
 
 func (s Session) Start(ctx context.Context) error {
 	if s.Token == "" {
-		return fmt.Errorf("not logged in")
+		return fmt.Errorf("not logged in; run envsync auth login")
 	}
 	if s.Access == "" {
 		return fmt.Errorf("--access is required")
 	}
 	client := &Client{BaseURL: s.BaseURL, Token: s.Token}
+	if err := s.openBrokerAgent(ctx, client); err != nil {
+		return err
+	}
 	if err := s.waitForOAuth(ctx, client); err != nil {
 		return err
 	}
@@ -409,6 +415,66 @@ type accessInjector struct {
 
 func (a accessInjector) Inject(ctx context.Context, host, path string, query map[string]string) (InjectResult, error) {
 	return a.client.Inject(ctx, a.tree, host, path, query)
+}
+
+func (s Session) pollEvery() time.Duration {
+	if s.pollWait > 0 {
+		return s.pollWait
+	}
+	return 2 * time.Second
+}
+
+// openBrokerAgent opens the 15-minute agent for this access tree.
+// Step-up opens the Atrium URL once, then retries until the API accepts the
+// session or the deadline passes. The long-lived auth login is not refreshed here.
+func (s Session) openBrokerAgent(ctx context.Context, client *Client) error {
+	deadline := time.Now().Add(2 * time.Minute)
+	open := s.openLink
+	if open == nil {
+		open = openLoginLink
+	}
+	opener := &loginOpener{
+		opened: map[string]bool{},
+		open:   open,
+	}
+	// Each poll gets a fresh authorize_url (new OAuth state), so deduping by
+	// URL would open a new tab every poll. Open the page at most once per call,
+	// whether or not the open succeeded.
+	stepUpOpened := false
+	for {
+		session, err := client.OpenBrokerSession(ctx, s.Access)
+		if err == nil {
+			if session.Name != "" || session.ExpiresAt != "" {
+				s.errf("agent %s until %s", session.Name, session.ExpiresAt)
+			}
+			return nil
+		}
+		step, ok := err.(*StepUpError)
+		if !ok {
+			return err
+		}
+		if !stepUpOpened {
+			stepUpOpened = true
+			host := loginHost(step.AuthorizeURL)
+			s.errf("step-up required: %s", host)
+			if openErr := opener.Open(step.AuthorizeURL); openErr != nil {
+				if isHTTPSLoginURL(step.AuthorizeURL) {
+					// The user has to finish step-up by hand, so give them the link once.
+					s.errf("could not open the step-up page for %s: %v; open %s", host, openErr, step.AuthorizeURL)
+				} else {
+					s.errf("could not open the step-up page for %s: %v", host, openErr)
+				}
+			}
+		}
+		if time.Now().After(deadline) {
+			return fmt.Errorf("step-up was not completed")
+		}
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(s.pollEvery()):
+		}
+	}
 }
 
 func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
