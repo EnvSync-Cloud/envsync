@@ -1,4 +1,13 @@
-import { generateKeyPairSync, sign } from "node:crypto";
+import { generateKeyPairSync, randomUUID, sign } from "node:crypto";
+
+import {
+	calculateJwkThumbprint,
+	exportJWK,
+	generateKeyPair,
+	SignJWT,
+	type JWK,
+	type JWTHeaderParameters,
+} from "jose";
 
 import { beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 
@@ -11,7 +20,8 @@ import {
 import { signTestJwt, verifySignedTestJwt } from "../helpers/signed-jwt";
 import { seedApp, seedEnvType, seedOrg, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
-import { testRequest } from "../helpers/request";
+import { testRequest as rawTestRequest, type TestRequestOptions } from "../helpers/request";
+import { config } from "@/utils/env";
 
 mock.module("@/helpers/jwt", () => ({
 	verifyJWTToken: verifySignedTestJwt,
@@ -64,12 +74,70 @@ function proofFor(
 	};
 }
 
+// Step-up is stored per device-bound session (DEV-213), so admin calls run as a
+// browser session: web client_id, cnf.jkt, and a DPoP proof on every request.
+const adminTokens = new Set<string>();
+let adminDevice: { privateKey: CryptoKey; jwk: JWK; jkt: string };
+
 async function adminToken(elevated: boolean) {
 	const exp = Math.floor(Date.now() / 1000) + 15 * 60;
-	return signTestJwt(seed.masterUser.authServiceId, {
+	const token = await signTestJwt(seed.masterUser.authServiceId, {
 		scope: "token_vault",
+		client_id: config.ATRIUM_WEB_CLIENT_ID,
+		cnf: { jkt: adminDevice.jkt },
 		...(elevated ? { elevated_until: exp } : {}),
 	});
+	adminTokens.add(token);
+	return token;
+}
+
+async function adminProof(method: string, path: string, token: string) {
+	const digest = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(token));
+	return new SignJWT({
+		htm: method,
+		htu: "http://localhost" + path.split("?")[0],
+		jti: randomUUID(),
+		ath: Buffer.from(digest).toString("base64url"),
+	})
+		.setProtectedHeader({ alg: "ES256", typ: "dpop+jwt", jwk: adminDevice.jwk as JWTHeaderParameters["jwk"] })
+		.setIssuedAt()
+		.sign(adminDevice.privateKey);
+}
+
+async function testRequest(path: string, options: TestRequestOptions = {}) {
+	const token = options.token;
+	if (!token || !adminTokens.has(token)) return rawTestRequest(path, options);
+	const { token: _token, ...rest } = options;
+	return rawTestRequest(path, {
+		...rest,
+		headers: {
+			...options.headers,
+			Authorization: "DPoP " + token,
+			DPoP: await adminProof(options.method ?? "GET", path, token),
+		},
+	});
+}
+
+async function registerAdminDevice() {
+	const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+	const jwk = await exportJWK(publicKey);
+	adminDevice = { privateKey, jwk, jkt: await calculateJwkThumbprint(jwk, "sha256") };
+	const db = await DB.getInstance();
+	await db
+		.insertInto("session_devices")
+		.values({
+			id: randomUUID(),
+			directory_user_id: seed.masterUser.authServiceId,
+			user_id: seed.masterUser.id,
+			client_id: config.ATRIUM_WEB_CLIENT_ID,
+			jkt: adminDevice.jkt,
+			label: "Browser",
+			created_at: new Date(),
+			last_used_at: new Date(),
+			revoked_at: null,
+			approval_status: "active",
+		})
+		.execute();
 }
 
 function machineHeaders(
@@ -117,6 +185,7 @@ describe.serial("agent vault: machine identities over the direct inject API", ()
 	beforeAll(async () => {
 		process.env.TOKEN_VAULT = "on";
 		seed = await seedOrg();
+		await registerAdminDevice();
 		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
 			is_master: true,
 			is_admin: true,
