@@ -125,7 +125,6 @@ export class StepUpService {
 			pending.directory_user_id !== identity.directoryUserId ||
 			pending.session_key !== identity.sessionKey
 		) {
-			await StepUpService.consume(state);
 			throw new ForbiddenError("Step-up login was for a different user.", "STEP_UP_USER_MISMATCH");
 		}
 

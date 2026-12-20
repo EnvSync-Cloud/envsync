@@ -256,12 +256,16 @@ describe.serial("agent vault browser step-up", () => {
 		expect(mismatch.status).toBe(403);
 		expect((await mismatch.json<{ code: string }>()).code).toBe("STEP_UP_USER_MISMATCH");
 		expect(exchange?.mock.calls.length).toBe(callsBefore);
-		const consumed = await stateRow(startedBody.state);
-		expect(consumed?.consumed_at).not.toBeNull();
+		const pending = await stateRow(startedBody.state);
+		expect(pending?.consumed_at).toBeNull();
+		const retried = await exchangeCode(token, startedBody.state, `ok:${startedBody.state}`, true);
+		expect(retried.status).toBe(200);
+		const db = await DB.getInstance();
+		await db.deleteFrom("step_up_elevation").where("user_id", "=", seed.masterUser.id).execute();
+		const callsAfterRetry = exchange?.mock.calls.length ?? 0;
 
 		const sessionStart = await begin(token);
 		const sessionBody = await sessionStart.json<{ state: string }>();
-		const db = await DB.getInstance();
 		await db
 			.updateTable("step_up_oauth_state")
 			.set({ session_key: "other-jkt" })
@@ -270,7 +274,8 @@ describe.serial("agent vault browser step-up", () => {
 		const sessionMismatch = await exchangeCode(token, sessionBody.state, "session-code");
 		expect(sessionMismatch.status).toBe(403);
 		expect((await sessionMismatch.json<{ code: string }>()).code).toBe("STEP_UP_USER_MISMATCH");
-		expect(exchange?.mock.calls.length).toBe(callsBefore);
+		expect(exchange?.mock.calls.length).toBe(callsAfterRetry);
+		expect((await stateRow(sessionBody.state))?.consumed_at).toBeNull();
 
 		const subjectStart = await begin(token);
 		const subjectBody = await subjectStart.json<{ state: string }>();
@@ -436,7 +441,10 @@ describe.serial("agent vault browser step-up", () => {
 
 		const denied = await createIdentity(await unboundToken(), "unbound-cannot-inherit");
 		expect(denied.status).toBe(403);
-		expect((await denied.json<{ code: string }>()).code).toBe("STEP_UP_REQUIRED");
+		const deniedBody = await denied.json<{ code: string; error: string; authorize_url?: string }>();
+		expect(deniedBody.code).toBe("STEP_UP_REQUIRED");
+		expect(deniedBody.authorize_url).toBeUndefined();
+		expect(deniedBody.error).toBe("A device-bound session is required for step-up.");
 		const httpBegin = await begin(await unboundToken());
 		expect(httpBegin.status).toBe(403);
 		expect((await httpBegin.json<{ code: string }>()).code).toBe("STEP_UP_REQUIRED");

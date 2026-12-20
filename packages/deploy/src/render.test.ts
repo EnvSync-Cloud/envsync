@@ -1068,8 +1068,8 @@ describe("fixture:atrium-ha-ac2", () => {
 		]);
 		const seedCommand = stack.services.atrium_seed.command;
 		const seedScript = Array.isArray(seedCommand) ? seedCommand.join("\n") : String(seedCommand ?? "");
-		expect(seedScript).toContain("merge_client \"$ATRIUM_WEB_CLIENT_ID\" 'step_up'");
-		expect(seedScript).toContain("merge_client \"$ATRIUM_CLI_CLIENT_ID\" 'token_vault'");
+		expect(seedScript).toContain("merge_client \"$ATRIUM_WEB_CLIENT_ID\" required 'step_up'");
+		expect(seedScript).toContain("merge_client \"$ATRIUM_CLI_CLIENT_ID\" optional 'token_vault'");
 		expect(seedScript).toContain("dpop_bound_access_tokens");
 		expect(seedScript).toContain("/api/restore?force=true");
 		expect(seedScript).not.toContain('if [ "$code" = "200" ]; then exit 0; fi');

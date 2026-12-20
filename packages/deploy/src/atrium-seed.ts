@@ -260,19 +260,33 @@ ensure_scope() {
 
 merge_client() {
   id=$1
-  shift
+  mode=$2
+  shift 2
   if [ -z "$id" ] || [ "$#" -eq 0 ]; then
     return 0
   fi
   case "$id" in
     *[!A-Za-z0-9._-]*) echo "atrium client id is not safe to merge" >&2; exit 1 ;;
   esac
-  code=$(curl -s -o "$work/client.json" -w "%{http_code}" \
-    -H "Authorization: Bearer $token" \
-    "$base/api/clients/$id" || true)
-  if [ "$code" != "200" ]; then
-    echo "atrium client $id is not present ($code); left it unchanged" >&2
+  case "$mode" in
+    required|optional) ;;
+    *) echo "atrium client merge mode is not valid" >&2; exit 1 ;;
+  esac
+  if [ "$id" = "$ATRIUM_WEB_CLIENT_ID" ] && [ -s "$work/web-client.json" ]; then
+    cp "$work/web-client.json" "$work/client.json"
+    code=200
+  else
+    code=$(curl -s -o "$work/client.json" -w "%{http_code}" \
+      -H "Authorization: Bearer $token" \
+      "$base/api/clients/$id" || true)
+  fi
+  if [ "$code" = "404" ] && [ "$mode" = "optional" ]; then
+    echo "atrium client $id is not present; left it unchanged" >&2
     return 0
+  fi
+  if [ "$code" != "200" ]; then
+    echo "atrium client $id lookup failed ($code)" >&2
+    exit 1
   fi
   dpop=$(json_bool_token "$work/client.json" dpop_bound_access_tokens "$id") || exit 1
   par=$(json_bool_token "$work/client.json" require_pushed_authorization_requests "$id") || exit 1
@@ -373,8 +387,8 @@ fi
 export function renderAtriumSeedScript(): string {
 	const calls = [
 		...ATRIUM_SCOPE_CATALOG.map(scope => `ensure_scope ${shellQuote(scope.name)} ${shellQuote(scope.label)}`),
-		`merge_client "$ATRIUM_WEB_CLIENT_ID"${scopeArgs(ATRIUM_WEB_OPTIONAL_SCOPES)}`,
-		`merge_client "$ATRIUM_CLI_CLIENT_ID"${scopeArgs(ATRIUM_CLI_OPTIONAL_SCOPES)}`,
+		`merge_client "$ATRIUM_WEB_CLIENT_ID" required${scopeArgs(ATRIUM_WEB_OPTIONAL_SCOPES)}`,
+		`merge_client "$ATRIUM_CLI_CLIENT_ID" optional${scopeArgs(ATRIUM_CLI_OPTIONAL_SCOPES)}`,
 	];
 	// The header is a shell script. The client-id lines are appended after the
 	// fresh-install restore so an existing client is patched in place.

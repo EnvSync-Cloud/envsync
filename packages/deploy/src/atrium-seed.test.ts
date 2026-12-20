@@ -39,10 +39,15 @@ function clientBody(id: string, client: StoredClient): string {
 	return `{"id":${JSON.stringify(id)},"secret":${secret},"redirect_uris":${redirects}${dpop},"require_pushed_authorization_requests":${client.require_pushed_authorization_requests}${optional}${logout}}`;
 }
 
-function startMock(clients: Map<string, StoredClient>, present: boolean, webStatus = 0) {
+function startMock(
+	clients: Map<string, StoredClient>,
+	present: boolean,
+	options: { webStatus?: number; cliStatus?: number; failWebAfterFirst?: boolean } = {},
+) {
 	const puts: Array<{ id: string; body: Record<string, unknown> }> = [];
 	const scopes: string[] = [];
 	const restores: string[] = [];
+	const gets: string[] = [];
 	const server = Bun.serve({
 		hostname: "127.0.0.1",
 		port: 0,
@@ -77,8 +82,16 @@ function startMock(clients: Map<string, StoredClient>, present: boolean, webStat
 			if (!clientMatch) return Response.json({ error: "not_found" }, { status: 404 });
 			const id = decodeURIComponent(clientMatch[1]);
 			if (request.method === "GET") {
-				if (id === "envsync-web" && webStatus !== 0) {
-					return Response.json({ error: "server_error" }, { status: webStatus });
+				gets.push(id);
+				const webReads = gets.filter(name => name === "envsync-web").length;
+				if (id === "envsync-web" && options.failWebAfterFirst && webReads > 1) {
+					return Response.json({ error: "server_error" }, { status: 500 });
+				}
+				if (id === "envsync-web" && options.webStatus) {
+					return Response.json({ error: "server_error" }, { status: options.webStatus });
+				}
+				if (id === "envsync-cli" && options.cliStatus) {
+					return Response.json({ error: "server_error" }, { status: options.cliStatus });
 				}
 				if (!present || !clients.has(id)) return Response.json({ error: "not_found" }, { status: 404 });
 				return new Response(clientBody(id, clients.get(id)!), {
@@ -106,7 +119,7 @@ function startMock(clients: Map<string, StoredClient>, present: boolean, webStat
 			return Response.json({ error: "not_found" }, { status: 404 });
 		},
 	});
-	return { server, puts, scopes, restores };
+	return { server, puts, scopes, restores, gets };
 }
 
 function runSeed(port: number, dir: string, extra: Record<string, string> = {}) {
@@ -165,13 +178,99 @@ describe("atrium seed", () => {
 
 	test("does not restore when the web client lookup fails", async () => {
 		const dir = mkdtempSync(join(tmpdir(), "atrium-seed-"));
-		const mock = startMock(new Map(), true, 500);
+		const mock = startMock(new Map(), true, { webStatus: 500 });
 		try {
 			const result = await runSeed(mock.server.port, dir);
 			expect(result.status).not.toBe(0);
 			expect(mock.restores).toEqual([]);
 			expect(mock.puts).toEqual([]);
 			expect(result.stderr).toContain("atrium web client lookup failed (500)");
+		} finally {
+			mock.server.stop(true);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("reuses the first web client lookup when a later lookup would fail", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "atrium-seed-"));
+		const clients = new Map<string, StoredClient>([
+			["envsync-web", {
+				secret: "web-secret",
+				redirect_uris: ["https://app.example/auth/callback"],
+				dpop_bound_access_tokens: true,
+				require_pushed_authorization_requests: false,
+				optional_scopes: [],
+			}],
+			["envsync-cli", {
+				secret: "cli-secret",
+				redirect_uris: [],
+				dpop_bound_access_tokens: true,
+				require_pushed_authorization_requests: false,
+				optional_scopes: ["token_vault"],
+			}],
+		]);
+		const mock = startMock(clients, true, { failWebAfterFirst: true });
+		try {
+			const result = await runSeed(mock.server.port, dir);
+			expect(result.status, result.stderr).toBe(0);
+			expect(mock.restores).toEqual([]);
+			expect(mock.gets.filter(id => id === "envsync-web")).toEqual(["envsync-web"]);
+			expect(mock.puts.map(put => put.id)).toEqual(["envsync-web"]);
+			expect(clients.get("envsync-web")?.optional_scopes).toEqual(["step_up"]);
+		} finally {
+			mock.server.stop(true);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("skips a missing CLI client and still updates the web client", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "atrium-seed-"));
+		const clients = new Map<string, StoredClient>([
+			["envsync-web", {
+				secret: "web-secret",
+				redirect_uris: ["https://app.example/auth/callback"],
+				dpop_bound_access_tokens: true,
+				require_pushed_authorization_requests: false,
+				optional_scopes: [],
+			}],
+		]);
+		const mock = startMock(clients, true);
+		try {
+			const result = await runSeed(mock.server.port, dir);
+			expect(result.status, result.stderr).toBe(0);
+			expect(mock.restores).toEqual([]);
+			expect(mock.puts.map(put => put.id)).toEqual(["envsync-web"]);
+			expect(result.stderr).toContain("atrium client envsync-cli is not present; left it unchanged");
+		} finally {
+			mock.server.stop(true);
+			rmSync(dir, { recursive: true, force: true });
+		}
+	});
+
+	test("fails when the optional CLI client lookup returns a server error", async () => {
+		const dir = mkdtempSync(join(tmpdir(), "atrium-seed-"));
+		const clients = new Map<string, StoredClient>([
+			["envsync-web", {
+				secret: "web-secret",
+				redirect_uris: ["https://app.example/auth/callback"],
+				dpop_bound_access_tokens: true,
+				require_pushed_authorization_requests: false,
+				optional_scopes: [],
+			}],
+			["envsync-cli", {
+				secret: "cli-secret",
+				redirect_uris: [],
+				dpop_bound_access_tokens: true,
+				require_pushed_authorization_requests: false,
+				optional_scopes: ["token_vault"],
+			}],
+		]);
+		const mock = startMock(clients, true, { cliStatus: 500 });
+		try {
+			const result = await runSeed(mock.server.port, dir);
+			expect(result.status).not.toBe(0);
+			expect(mock.restores).toEqual([]);
+			expect(result.stderr).toContain("atrium client envsync-cli lookup failed (500)");
 		} finally {
 			mock.server.stop(true);
 			rmSync(dir, { recursive: true, force: true });

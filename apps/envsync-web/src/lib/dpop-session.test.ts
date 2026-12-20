@@ -38,12 +38,24 @@ async function deviceKey(): Promise<DeviceKey> {
   };
 }
 
-function installBrowserShims() {
+function installBrowserShims(): () => void {
+  const restore: Array<() => void> = [];
+  const defineMissing = (key: "sessionStorage" | "document" | "indexedDB", value: unknown) => {
+    if (typeof globalThis[key] !== "undefined") return;
+    const previous = Object.getOwnPropertyDescriptor(globalThis, key);
+    Object.defineProperty(globalThis, key, {
+      configurable: true,
+      writable: true,
+      value,
+    });
+    restore.push(() => {
+      if (previous) Object.defineProperty(globalThis, key, previous);
+      else Reflect.deleteProperty(globalThis, key);
+    });
+  };
   if (typeof globalThis.sessionStorage === "undefined") {
     const data = new Map<string, string>();
-    Object.defineProperty(globalThis, "sessionStorage", {
-      configurable: true,
-      value: {
+    defineMissing("sessionStorage", {
         getItem: (key: string) => data.get(key) ?? null,
         setItem: (key: string, value: string) => {
           data.set(key, value);
@@ -56,14 +68,11 @@ function installBrowserShims() {
           return data.size;
         },
         clear: () => data.clear(),
-      },
-    });
+      });
   }
   if (typeof globalThis.document === "undefined") {
     const jar = new Map<string, string>();
-    Object.defineProperty(globalThis, "document", {
-      configurable: true,
-      value: {
+    defineMissing("document", {
         get cookie() {
           return [...jar.entries()].map(([name, value]) => `${name}=${value}`).join("; ");
         },
@@ -73,10 +82,9 @@ function installBrowserShims() {
           if (separator < 0) return;
           jar.set(pair.slice(0, separator).trim(), pair.slice(separator + 1).trim());
         },
-      },
-    });
+      });
   }
-  if (typeof globalThis.indexedDB !== "undefined") return;
+  if (typeof globalThis.indexedDB === "undefined") {
   const databases = new Map<string, Map<string, Map<unknown, unknown>>>();
   const factory = {
     open(name: string) {
@@ -136,10 +144,11 @@ function installBrowserShims() {
       return request;
     },
   };
-  Object.defineProperty(globalThis, "indexedDB", {
-    configurable: true,
-    value: factory,
-  });
+    defineMissing("indexedDB", factory);
+  }
+  return () => {
+    for (const undo of restore.reverse()) undo();
+  };
 }
 
 function storageContains(token: string) {
@@ -249,7 +258,7 @@ describe("dashboard DPoP session", () => {
   });
 
   test("exchangeStepUp sends the CSRF cookie as X-CSRF-Token", async () => {
-    installBrowserShims();
+    const restoreBrowserShims = installBrowserShims();
     const csrf = "csrf-token-value";
     document.cookie = `envsync_csrf=${encodeURIComponent(csrf)}`;
     sessionStorage.removeItem("envsync_step_up_state");
@@ -275,6 +284,7 @@ describe("dashboard DPoP session", () => {
     } finally {
       globalThis.fetch = originalFetch;
       clearAccessToken();
+      restoreBrowserShims();
     }
   });
 

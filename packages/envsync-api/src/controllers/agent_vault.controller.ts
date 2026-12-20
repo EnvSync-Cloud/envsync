@@ -4,7 +4,7 @@ import { confirmationThumbprint } from "@/helpers/dpop";
 import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { AccessTreeService } from "@/services/access-tree.service";
-import { stepUpAuthorizeUrl } from "@/services/step-up-auth";
+
 import { StepUpService } from "@/services/step-up.service";
 import {
 	canonicalizePath,
@@ -115,23 +115,33 @@ async function assertAgentVaultAdmin(caller: TokenVaultCaller) {
 	}
 }
 
+function stepUpDenied(message: string, authorizeUrl?: string) {
+	return Response.json(
+		{
+			error: message,
+			code: "STEP_UP_REQUIRED",
+			...(authorizeUrl ? { authorize_url: authorizeUrl } : {}),
+		},
+		{ status: 403 },
+	);
+}
+
 async function stepUpResponse(c: Context, error: unknown): Promise<Response | null> {
 	if (!(error instanceof ForbiddenError) || error.code !== "STEP_UP_REQUIRED") return null;
 	const caller = await callerFrom(c);
-	let authorizeUrl = stepUpAuthorizeUrl();
-	if (caller.userId && caller.directoryUserId && caller.orgId) {
-		try {
-			const started = await StepUpService.begin(caller, "/org/agent-vault");
-			authorizeUrl = started.authorize_url;
-		} catch {
-			infoLogs("step-up state could not be stored", LogTypes.ERROR, "AgentVaultController");
-			authorizeUrl = stepUpAuthorizeUrl();
-		}
+	if (!caller.userId || !caller.directoryUserId || !caller.orgId) {
+		return stepUpDenied(error.message);
 	}
-	return Response.json(
-		{ error: error.message, code: "STEP_UP_REQUIRED", authorize_url: authorizeUrl },
-		{ status: 403 },
-	);
+	try {
+		const started = await StepUpService.begin(caller, "/org/agent-vault");
+		return stepUpDenied(error.message, started.authorize_url);
+	} catch (beginError) {
+		infoLogs("step-up state could not be stored", LogTypes.ERROR, "AgentVaultController");
+		if (beginError instanceof ForbiddenError && beginError.code === "STEP_UP_REQUIRED") {
+			return stepUpDenied(beginError.message);
+		}
+		return stepUpDenied("Step-up could not be started.");
+	}
 }
 
 export class AgentVaultController {
