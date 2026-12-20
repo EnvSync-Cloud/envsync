@@ -27,11 +27,11 @@ export async function verifySignedTestJwt(token: string) {
 export function signTestJwt(
 	sub: string,
 	claims: Record<string, unknown> = {},
-	options?: { exp?: number },
+	options?: { exp?: number; iat?: number },
 ) {
 	const now = Math.floor(Date.now() / 1000);
 	const exp = options?.exp ?? now + 15 * 60;
-	const iat = exp <= now ? exp - 60 : now;
+	const iat = options?.iat ?? (exp <= now ? exp - 60 : now);
 	return new SignJWT(claims as JWTPayload)
 		.setProtectedHeader({ alg: "RS256", typ: "JWT" })
 		.setIssuer(issuer())

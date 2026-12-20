@@ -1,4 +1,4 @@
-import { generateKeyPairSync, randomUUID } from "node:crypto";
+import { createHash, generateKeyPairSync, randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 import {
@@ -449,5 +449,238 @@ describe.serial("agent vault browser step-up", () => {
 		expect(httpBegin.status).toBe(403);
 		expect((await httpBegin.json<{ code: string }>()).code).toBe("STEP_UP_REQUIRED");
 		expect(await emptySessionStates()).toBe(statesBefore);
+	});
+});
+
+describe.serial("cli broker step-up completion", () => {
+	let cliSeed: SeedOrgResult;
+	let cliJkt = "";
+	let cliProofKey: CryptoKey | undefined;
+	let cliProofJwk: JWK | undefined;
+	const deviceCode = "cli-device-code-secret";
+	let startDevice: ReturnType<typeof spyOn<typeof identity, "startCliStepUpDeviceAuthorization">> | undefined;
+	let cliExchange: ReturnType<typeof spyOn<typeof identity, "exchangeAuthorizationCode">> | undefined;
+
+	function cliCaller(sessionKey = cliJkt, clientId: string | undefined = config.ATRIUM_CLI_CLIENT_ID): TokenVaultCaller {
+		return {
+			userId: cliSeed.masterUser.id,
+			orgId: cliSeed.org.id,
+			authType: "user",
+			directoryUserId: cliSeed.masterUser.authServiceId,
+			clientId,
+			deviceJkt: sessionKey,
+		};
+	}
+
+	async function cliState(state: string) {
+		const db = await DB.getInstance();
+		return db.selectFrom("step_up_oauth_state").selectAll().where("state", "=", state).executeTakeFirst();
+	}
+
+	async function cliProof() {
+		if (!cliProofKey || !cliProofJwk) throw new Error("cli device key was not created");
+		return new SignJWT({
+			htm: "POST",
+			htu: identity.publicTokenEndpoint(),
+			jti: randomUUID(),
+		})
+			.setProtectedHeader({
+				alg: "ES256",
+				typ: "dpop+jwt",
+				jwk: cliProofJwk as JWTHeaderParameters["jwk"],
+			})
+			.setIssuedAt()
+			.sign(cliProofKey);
+	}
+
+	async function cliAccessToken(
+		claims: Record<string, unknown> = {},
+		options?: { exp?: number; iat?: number },
+		sub = cliSeed.masterUser.authServiceId,
+	) {
+		return signTestJwt(
+			sub,
+			{
+				scope: "openid email profile step_up",
+				client_id: config.ATRIUM_CLI_CLIENT_ID,
+				cnf: { jkt: cliJkt },
+				...claims,
+			},
+			options,
+		);
+	}
+
+	beforeAll(async () => {
+		const { privateKey, publicKey } = await generateKeyPair("ES256", { extractable: true });
+		cliProofKey = privateKey;
+		cliProofJwk = await exportJWK(publicKey);
+		cliJkt = await calculateJwkThumbprint(cliProofJwk, "sha256");
+		cliSeed = await seedOrg();
+		setupUserOrgTuples(cliSeed.masterUser.id, cliSeed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		startDevice = spyOn(identity, "startCliStepUpDeviceAuthorization").mockImplementation(async () => ({
+			device_code: deviceCode,
+			user_code: "ABCD-EFGH",
+			verification_uri: "http://localhost:8080/device",
+			verification_uri_complete: "http://localhost:8080/device?user_code=ABCD-EFGH",
+			expires_in: 600,
+			interval: 5,
+			client_id: config.ATRIUM_CLI_CLIENT_ID,
+			token_endpoint: "https://auth.example/oauth/token",
+		}));
+		cliExchange = spyOn(identity, "exchangeAuthorizationCode").mockImplementation(async (code: string) => ({
+			access_token: await signTestJwt(cliSeed.masterUser.authServiceId, {
+				scope: code.startsWith("ok:") ? "openid email profile step_up" : "openid email profile",
+				client_id: "envsync-web",
+			}),
+			expires_in: 900,
+			token_type: "Bearer",
+		}));
+	}, 120000);
+
+	afterAll(() => {
+		startDevice?.mockRestore();
+		cliExchange?.mockRestore();
+	});
+
+	test("stores the CLI device key and device-code hash, and a browser exchange cannot consume it", async () => {
+		const started = await StepUpService.beginCli(cliCaller());
+		expect(started.authorize_url).toBe("http://localhost:8080/device?user_code=ABCD-EFGH");
+		expect(started.authorize_url).not.toContain(deviceCode);
+		expect(started.device_code).toBe(deviceCode);
+		expect(started.client_id).toBe(config.ATRIUM_CLI_CLIENT_ID);
+		expect(started.token_url).toBe(identity.publicTokenEndpoint());
+		expect(started.token_url).not.toContain("auth.example");
+		expect(started.user_code).toBe("ABCD-EFGH");
+		const row = await cliState(started.state);
+		expect(row?.user_id).toBe(cliSeed.masterUser.id);
+		expect(row?.org_id).toBe(cliSeed.org.id);
+		expect(row?.directory_user_id).toBe(cliSeed.masterUser.authServiceId);
+		expect(row?.session_key).toBe(cliJkt);
+		expect(row?.device_code_hash).toBe(createHash("sha256").update(deviceCode).digest("hex"));
+		expect(row?.return_path ?? "").not.toContain(deviceCode);
+		expect(row?.consumed_at ?? null).toBeNull();
+
+		const callsBefore = cliExchange?.mock.calls.length ?? 0;
+		await expect(
+			StepUpService.exchange(
+				{ ...cliCaller("browser-jkt", config.ATRIUM_WEB_CLIENT_ID) },
+				{ code: "ok:browser-on-cli", state: started.state, dpopProof: "unused" },
+			),
+		).rejects.toMatchObject({ statusCode: 403, code: "STEP_UP_USER_MISMATCH" });
+		await expect(
+			StepUpService.exchange(cliCaller(), {
+				code: "ok:same-key-browser-exchange",
+				state: started.state,
+				dpopProof: await cliProof(),
+			}),
+		).rejects.toMatchObject({ statusCode: 400, code: "STEP_UP_STATE_INVALID" });
+		expect(cliExchange?.mock.calls.length).toBe(callsBefore);
+		expect((await cliState(started.state))?.consumed_at ?? null).toBeNull();
+	});
+
+	test("rejects a foreign device, client, scope, subject, or stale token without consuming the challenge", async () => {
+		const started = await StepUpService.beginCli(cliCaller());
+		const present = {
+			state: started.state,
+			deviceCode,
+		};
+		const rejected: Array<{ claims?: Record<string, unknown>; options?: { iat?: number }; sub?: string; code: string }> = [
+			{ claims: { cnf: { jkt: "other-device-jkt" } }, code: "STEP_UP_USER_MISMATCH" },
+			{ claims: { client_id: config.ATRIUM_WEB_CLIENT_ID }, code: "STEP_UP_CLIENT_MISMATCH" },
+			{ claims: { scope: "openid email profile" }, code: "STEP_UP_SCOPE_MISSING" },
+			{ sub: "atrium-other-user", code: "STEP_UP_USER_MISMATCH" },
+			{ options: { iat: Math.floor(Date.now() / 1000) - 1000 }, code: "STEP_UP_EXCHANGE_FAILED" },
+		];
+		for (const attempt of rejected) {
+			const accessToken = await cliAccessToken(attempt.claims, attempt.options, attempt.sub);
+			await expect(
+				StepUpService.completeCli(cliCaller(), { ...present, accessToken }),
+			).rejects.toMatchObject({ code: attempt.code });
+			expect((await cliState(started.state))?.consumed_at ?? null).toBeNull();
+		}
+
+		await expect(
+			StepUpService.completeCli(cliCaller(), { ...present, deviceCode: "wrong-device-code", accessToken: await cliAccessToken() }),
+		).rejects.toMatchObject({ statusCode: 400, code: "STEP_UP_STATE_INVALID" });
+		expect((await cliState(started.state))?.consumed_at ?? null).toBeNull();
+
+		await expect(
+			StepUpService.completeCli(cliCaller("other-cli-jkt"), { ...present, accessToken: await cliAccessToken() }),
+		).rejects.toMatchObject({ statusCode: 403, code: "STEP_UP_USER_MISMATCH" });
+		await expect(
+			StepUpService.completeCli(cliCaller(cliJkt, config.ATRIUM_WEB_CLIENT_ID), {
+				...present,
+				accessToken: await cliAccessToken(),
+			}),
+		).rejects.toMatchObject({ statusCode: 403, code: "STEP_UP_CLIENT_MISMATCH" });
+		expect((await cliState(started.state))?.consumed_at ?? null).toBeNull();
+	});
+
+	test("records elevation only for the initiating CLI key and refuses a replay", async () => {
+		const started = await StepUpService.beginCli(cliCaller());
+		const done = await StepUpService.completeCli(cliCaller(), {
+			state: started.state,
+			deviceCode,
+			accessToken: await cliAccessToken(),
+		});
+		expect(Date.parse(done.elevated_until)).toBeGreaterThan(Date.now());
+		const lookup = {
+			userId: cliSeed.masterUser.id,
+			orgId: cliSeed.org.id,
+			directoryUserId: cliSeed.masterUser.authServiceId,
+		};
+		expect(await StepUpService.liveElevation({ ...lookup, sessionKey: cliJkt })).toBeInstanceOf(Date);
+		expect(await StepUpService.liveElevation({ ...lookup, sessionKey: "browser-jkt" })).toBeNull();
+		expect(await StepUpService.liveElevation({ ...lookup, sessionKey: "other-cli-jkt" })).toBeNull();
+
+		await expect(
+			StepUpService.completeCli(cliCaller(), {
+				state: started.state,
+				deviceCode,
+				accessToken: await cliAccessToken(),
+			}),
+		).rejects.toMatchObject({ statusCode: 400, code: "STEP_UP_STATE_INVALID" });
+		expect((await cliState(started.state))?.consumed_at).toBeInstanceOf(Date);
+	});
+
+	test("a browser challenge cannot be completed by the CLI, and the browser can still exchange it", async () => {
+		const browserCaller = cliCaller(cliJkt, "");
+		const started = await StepUpService.begin(browserCaller, "/org/agent-vault");
+		expect((await cliState(started.state))?.device_code_hash ?? null).toBeNull();
+		expect((await cliState(started.state))?.session_key).toBe(cliJkt);
+		await expect(
+			StepUpService.completeCli(cliCaller(), {
+				state: started.state,
+				deviceCode,
+				accessToken: await cliAccessToken(),
+			}),
+		).rejects.toMatchObject({ statusCode: 400, code: "STEP_UP_STATE_INVALID" });
+		expect((await cliState(started.state))?.consumed_at ?? null).toBeNull();
+
+		const otherBrowser = await StepUpService.begin(cliCaller("browser-jkt", ""), "/org/agent-vault");
+		await expect(
+			StepUpService.completeCli(cliCaller(), {
+				state: otherBrowser.state,
+				deviceCode,
+				accessToken: await cliAccessToken(),
+			}),
+		).rejects.toMatchObject({ statusCode: 403, code: "STEP_UP_USER_MISMATCH" });
+		expect((await cliState(otherBrowser.state))?.consumed_at ?? null).toBeNull();
+
+		const callsBefore = cliExchange?.mock.calls.length ?? 0;
+		const exchanged = await StepUpService.exchange(browserCaller, {
+			code: "ok:browser-still-valid",
+			state: started.state,
+			dpopProof: await cliProof(),
+		});
+		expect(Date.parse(exchanged.elevated_until)).toBeGreaterThan(Date.now());
+		expect(cliExchange?.mock.calls.length).toBe(callsBefore + 1);
+		expect((await cliState(started.state))?.consumed_at).toBeInstanceOf(Date);
+		expect((await cliState(otherBrowser.state))?.consumed_at ?? null).toBeNull();
 	});
 });

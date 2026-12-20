@@ -245,6 +245,9 @@ if (!isE2E) {
 					refresh_expires_in: 86400,
 				}),
 				revokeDirectoryToken: async () => {},
+				startCliStepUpDeviceAuthorization: async () => {
+					throw new Error("startCliStepUpDeviceAuthorization is not stubbed");
+				},
 			}));
 
 		// Mock KMS — in-memory AES-256-GCM with deterministic test keys + Vault + Session mocks

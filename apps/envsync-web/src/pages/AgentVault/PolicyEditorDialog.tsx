@@ -42,13 +42,55 @@ interface PolicyEditorDialogProps {
   onOpenChange: (open: boolean) => void;
   identityId: string | null;
   identityName: string;
+  /** `dpop` broker agents allow their named tree until a policy narrows it. */
+  credential?: string | null;
+  accessName?: string | null;
+}
+
+const DENY_BY_DEFAULT_DESCRIPTION =
+  "Deny by default. Only the project, environment, path and action combinations listed here are allowed; everything else is denied and audited.";
+
+/**
+ * Token identities stay deny-by-default. A DPoP broker with no policy rows may
+ * use its named access tree; adding a policy narrows that tree.
+ */
+export function policyDialogCopy(input: {
+  credential?: string | null;
+  accessName?: string | null;
+  hasPolicies: boolean;
+}): { description: string; empty: string } {
+  if (input.credential !== "dpop") {
+    return {
+      description: DENY_BY_DEFAULT_DESCRIPTION,
+      empty: "No policies — everything is denied.",
+    };
+  }
+  const tree = input.accessName?.trim() || "its access tree";
+  const empty = `No policies — ${tree} is allowed. A policy narrows that access.`;
+  if (input.hasPolicies) {
+    return {
+      description: `Policies narrow ${tree} to the listed project, environment, path and action combinations. Anything else is denied and audited.`,
+      empty,
+    };
+  }
+  return {
+    description: `This broker may use ${tree} when no policy is set. A policy narrows that access to the listed combinations.`,
+    empty,
+  };
 }
 
 /**
  * Deny-by-default policy editor. AC-3: pickers only — projects, environments
  * and existing secret paths; there is no free-text path form.
  */
-export function PolicyEditorDialog({ open, onOpenChange, identityId, identityName }: PolicyEditorDialogProps) {
+export function PolicyEditorDialog({
+  open,
+  onOpenChange,
+  identityId,
+  identityName,
+  credential,
+  accessName,
+}: PolicyEditorDialogProps) {
   const [projectId, setProjectId] = useState("");
   const [envId, setEnvId] = useState(ALL_ENVIRONMENTS_VALUE);
   const [path, setPath] = useState("");
@@ -97,6 +139,14 @@ export function PolicyEditorDialog({ open, onOpenChange, identityId, identityNam
     () => policiesQuery.data ?? [],
     [policiesQuery.data],
   );
+  const policiesPending = policiesQuery.isPending;
+  const copy = policiesPending
+    ? { description: "Loading access policies.", empty: "Loading policies…" }
+    : policyDialogCopy({
+        credential,
+        accessName,
+        hasPolicies: policies.length > 0,
+      });
 
   const handleMutationError = (error: unknown) => {
     const url = stepUpUrlFromError(error);
@@ -141,10 +191,7 @@ export function PolicyEditorDialog({ open, onOpenChange, identityId, identityNam
       <DialogContent className="max-w-2xl" data-testid="policy-editor-dialog">
         <DialogHeader>
           <DialogTitle>Access policies — {identityName}</DialogTitle>
-          <DialogDescription>
-            Deny by default. Only the project, environment, path and action combinations listed
-            here are allowed; everything else is denied and audited.
-          </DialogDescription>
+          <DialogDescription>{copy.description}</DialogDescription>
         </DialogHeader>
 
         {stepUpUrl ? <StepUpNotice authorizeUrl={stepUpUrl} returnPath={orgAgentVaultPath()} /> : null}
@@ -242,7 +289,7 @@ export function PolicyEditorDialog({ open, onOpenChange, identityId, identityNam
             {policies.length === 0 ? (
               <TableRow>
                 <TableCell colSpan={5} className="text-muted-foreground">
-                  No policies — everything is denied.
+                  {copy.empty}
                 </TableCell>
               </TableRow>
             ) : (

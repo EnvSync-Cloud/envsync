@@ -30,7 +30,10 @@ app.post(
 		responses: {
 			200: { description: "Agent id, name, and expiry" },
 			401: { description: "Pending or missing device" },
-			403: { description: "STEP_UP_REQUIRED with an Atrium authorize URL, or the caller is not the CLI" },
+			403: {
+				description:
+					"STEP_UP_REQUIRED with a CLI device-code challenge (authorize URL, device code, and token endpoint), or the caller is not the CLI",
+			},
 		},
 	}),
 	zValidator("json", openBrokerSessionRequestSchema),
@@ -179,6 +182,24 @@ app.post(
 		},
 	}),
 	AgentVaultController.beginStepUp,
+);
+
+app.post(
+	"/step-up/cli",
+	describeRoute({
+		operationId: "completeCliMachineVaultStepUp",
+		summary: "Complete a CLI broker step-up",
+		description:
+			"Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it.",
+		tags: ["Agent Vault"],
+		responses: {
+			200: { description: "Elevation recorded for the CLI device" },
+			400: { description: "STEP_UP_STATE_INVALID" },
+			401: { description: "Authentication required or the token was rejected" },
+			403: { description: "Different user, device, client, or missing step_up scope" },
+		},
+	}),
+	AgentVaultController.completeCliStepUp,
 );
 
 app.post(

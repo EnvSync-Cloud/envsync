@@ -1,8 +1,9 @@
-import { randomUUID } from "node:crypto";
+import { createHash, randomUUID } from "node:crypto";
 
-import { beforeAll, describe, expect, mock, test } from "bun:test";
+import { beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 import { calculateJwkThumbprint, exportJWK, generateKeyPair, SignJWT, type JWK, type JWTHeaderParameters } from "jose";
 
+import * as identity from "@/helpers/identity";
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { DB } from "@/libs/db";
 import { AccessTreeService } from "@/services/access-tree.service";
@@ -419,5 +420,152 @@ describe.serial("broker agent sessions", () => {
 		expect(ids.size).toBe(1);
 		const rows = (await identities()).filter(row => row.access_name === "race-tree");
 		expect(rows).toHaveLength(1);
+	});
+
+	test("a protected tree completes step-up only for the initiating CLI device key", async () => {
+		const registerToken = await cliToken();
+		const registerPath = "/api/access/cli/session";
+		const registerProof = await proofFor("POST", registerPath, registerToken);
+		const registered = await testRequest(registerPath, {
+			method: "POST",
+			headers: { Authorization: `DPoP ${registerToken}`, DPoP: registerProof },
+		});
+		expect(registered.status).toBe(200);
+
+		const treeName = "step-up-tree";
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" }),
+			body: { name: treeName, step_up_required: true },
+		});
+		expect(created.status).toBe(201);
+
+		const deviceCode = "http-cli-device-code";
+		const issuer = new URL(identity.publicTokenEndpoint()).origin;
+		const verification = `${issuer}/device?user_code=ABCD-EFGH`;
+		const startDevice = spyOn(identity, "startCliStepUpDeviceAuthorization").mockImplementation(async () => ({
+			device_code: deviceCode,
+			user_code: "ABCD-EFGH",
+			verification_uri: `${issuer}/device`,
+			verification_uri_complete: verification,
+			expires_in: 600,
+			interval: 5,
+			client_id: config.ATRIUM_CLI_CLIENT_ID,
+			token_endpoint: "https://auth.example/oauth/token",
+		}));
+		const exchange = spyOn(identity, "exchangeAuthorizationCode").mockImplementation(async () => {
+			throw new Error("browser exchange must not run for a CLI challenge");
+		});
+		try {
+			const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: treeName });
+			const challenge = await opened.json<{
+				code: string;
+				authorize_url: string;
+				state: string;
+				device_code: string;
+				user_code: string;
+				client_id: string;
+				token_url: string;
+				interval: number;
+			}>();
+			expect(opened.status).toBe(403);
+			expect(challenge.code).toBe("STEP_UP_REQUIRED");
+			expect(challenge.authorize_url).toBe(verification);
+			expect(challenge.authorize_url).not.toContain("response_type=code");
+			expect(challenge.device_code).toBe(deviceCode);
+			expect(challenge.user_code).toBe("ABCD-EFGH");
+			expect(challenge.client_id).toBe(config.ATRIUM_CLI_CLIENT_ID);
+			expect(challenge.token_url).toBe(identity.publicTokenEndpoint());
+			expect(challenge.token_url).not.toContain("auth.example");
+			expect(challenge.interval).toBe(5);
+
+			const db = await getDB();
+			const pending = await db
+				.selectFrom("step_up_oauth_state")
+				.selectAll()
+				.where("state", "=", challenge.state)
+				.executeTakeFirst();
+			expect(pending?.session_key).toBe(device.jkt);
+			expect(pending?.device_code_hash).toBe(createHash("sha256").update(deviceCode).digest("hex"));
+			expect(pending?.consumed_at ?? null).toBeNull();
+
+			const browserToken = await signTestJwt(seed.masterUser.authServiceId, {
+				scope: "openid email profile",
+				cnf: { jkt: "browser-jkt-not-the-cli" },
+			});
+			const browserExchange = await testRequest("/api/machine_vault/step-up/exchange", {
+				method: "POST",
+				token: browserToken,
+				body: { code: "ok:browser", state: challenge.state, dpop_proof: "unused" },
+			});
+			expect(browserExchange.status).toBe(403);
+			expect((await browserExchange.json<{ code: string }>()).code).toBe("STEP_UP_USER_MISMATCH");
+			expect(exchange).not.toHaveBeenCalled();
+
+			const browserComplete = await testRequest("/api/machine_vault/step-up/cli", {
+				method: "POST",
+				token: browserToken,
+				body: { state: challenge.state, device_code: deviceCode, access_token: "aaa.bbb.ccc" },
+			});
+			expect(browserComplete.status).toBe(403);
+			expect((await browserComplete.json<{ code: string }>()).code).toBe("STEP_UP_CLIENT_MISMATCH");
+
+			const wrongKey = await cliCall("POST", "/api/machine_vault/step-up/cli", {
+				state: challenge.state,
+				device_code: deviceCode,
+				access_token: await signTestJwt(seed.masterUser.authServiceId, {
+					scope: "openid email profile step_up",
+					client_id: config.ATRIUM_CLI_CLIENT_ID,
+					cnf: { jkt: "other-cli-jkt" },
+				}),
+			});
+			expect(wrongKey.status).toBe(403);
+			expect((await wrongKey.json<{ code: string }>()).code).toBe("STEP_UP_USER_MISMATCH");
+			const stillPending = await db
+				.selectFrom("step_up_oauth_state")
+				.select(["consumed_at", "session_key"])
+				.where("state", "=", challenge.state)
+				.executeTakeFirst();
+			expect(stillPending?.consumed_at ?? null).toBeNull();
+			expect(stillPending?.session_key).toBe(device.jkt);
+
+			const completed = await cliCall("POST", "/api/machine_vault/step-up/cli", {
+				state: challenge.state,
+				device_code: deviceCode,
+				access_token: await signTestJwt(seed.masterUser.authServiceId, {
+					scope: "openid email profile step_up",
+					client_id: config.ATRIUM_CLI_CLIENT_ID,
+					cnf: { jkt: device.jkt },
+				}),
+			});
+			expect(completed.status).toBe(200);
+			expect(Date.parse((await completed.json<{ elevated_until: string }>()).elevated_until)).toBeGreaterThan(Date.now());
+			const elevations = await db
+				.selectFrom("step_up_elevation")
+				.select(["session_key"])
+				.where("org_id", "=", seed.org.id)
+				.where("directory_user_id", "=", seed.masterUser.authServiceId)
+				.where("elevated_until", ">", new Date())
+				.execute();
+			expect(elevations.map(row => row.session_key)).toEqual([device.jkt]);
+
+			const again = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: treeName });
+			expect(again.status).toBe(200);
+
+			const replay = await cliCall("POST", "/api/machine_vault/step-up/cli", {
+				state: challenge.state,
+				device_code: deviceCode,
+				access_token: await signTestJwt(seed.masterUser.authServiceId, {
+					scope: "openid email profile step_up",
+					client_id: config.ATRIUM_CLI_CLIENT_ID,
+					cnf: { jkt: device.jkt },
+				}),
+			});
+			expect(replay.status).toBe(400);
+			expect((await replay.json<{ code: string }>()).code).toBe("STEP_UP_STATE_INVALID");
+		} finally {
+			startDevice.mockRestore();
+			exchange.mockRestore();
+		}
 	});
 });

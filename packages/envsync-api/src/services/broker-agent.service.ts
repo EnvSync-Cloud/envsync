@@ -3,7 +3,7 @@ import { randomUUID } from "node:crypto";
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
 import { SessionDeviceService } from "@/services/session-device.service";
-import { StepUpService } from "@/services/step-up.service";
+import { StepUpService, type CliStepUpChallenge } from "@/services/step-up.service";
 import {
 	canonicalizePath,
 	MachineIdentityService,
@@ -19,10 +19,12 @@ const BROKER_SESSION_MS = 15 * 60 * 1000;
 
 export class BrokerStepUpRequiredError extends ForbiddenError {
 	readonly authorizeUrl: string;
+	readonly challenge: CliStepUpChallenge;
 
-	constructor(authorizeUrl: string) {
+	constructor(challenge: CliStepUpChallenge) {
 		super("Step-up authentication is required.", "STEP_UP_REQUIRED");
-		this.authorizeUrl = authorizeUrl;
+		this.authorizeUrl = challenge.authorize_url;
+		this.challenge = challenge;
 	}
 }
 
@@ -134,8 +136,10 @@ export class BrokerAgentService {
 		if (tree.step_up_required) {
 			const elevated = caller.elevatedUntil && caller.elevatedUntil.getTime() > Date.now();
 			if (!elevated) {
-				const started = await StepUpService.begin(caller, "/");
-				throw new BrokerStepUpRequiredError(started.authorize_url);
+				// envsync-cli has no redirect URI. The device-code challenge is bound
+				// to this DPoP key; the browser callback cannot complete it.
+				const started = await StepUpService.beginCli(caller);
+				throw new BrokerStepUpRequiredError(started);
 			}
 		}
 

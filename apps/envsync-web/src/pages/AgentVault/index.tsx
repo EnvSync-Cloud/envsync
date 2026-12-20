@@ -44,6 +44,8 @@ import { consumeStepUpCompleted, stepUpUrlFromError } from "./step-up";
 
 const ALL_FILTER_VALUE = "*";
 
+export const BROKER_AGENT_COMMAND = "envsync broker --access <tree> run -- <command>";
+
 function StatusBadge({ status }: { status: string }) {
   return (
     <Badge
@@ -143,7 +145,7 @@ export const AgentVault = () => {
               <ShieldCheck className="mx-auto mb-4 size-10 text-muted-foreground" />
               <h3 className="mb-2 text-base font-medium text-foreground">No identities</h3>
               <p className="mx-auto mb-6 max-w-md text-sm text-muted-foreground" data-testid="agent-vault-empty">
-                Run envsync broker on the agent machine. The agent appears here for 15 minutes.
+                {`Run ${BROKER_AGENT_COMMAND} on the agent machine. The agent appears here for 15 minutes.`}
               </p>
             </div>
           ) : (
@@ -309,6 +311,8 @@ export const AgentVault = () => {
         }}
         identityId={policyIdentity?.id ?? null}
         identityName={policyIdentity?.name ?? ""}
+        credential={policyIdentity?.credential}
+        accessName={policyIdentity?.access_name}
       />
 
       <AlertDialog

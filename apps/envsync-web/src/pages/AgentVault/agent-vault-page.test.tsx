@@ -47,6 +47,10 @@ const brokerAgent = {
   updated_at: "2026-12-20T08:00:00.000Z",
 };
 
+const pageState: { identities: Array<typeof brokerAgent> } = {
+  identities: [brokerAgent],
+};
+
 mock.module("@/api", () => ({
   sdk: {},
   api: {
@@ -55,7 +59,7 @@ mock.module("@/api", () => ({
     },
     agentVault: {
       machineIdentities: () => ({
-        data: [brokerAgent],
+        data: pageState.identities,
         isPending: false,
         error: null,
         refetch: () => undefined,
@@ -77,7 +81,8 @@ mock.module("@/api", () => ({
   },
 }));
 
-import AgentVault from "./index";
+import AgentVault, { BROKER_AGENT_COMMAND } from "./index";
+import { policyDialogCopy } from "./PolicyEditorDialog";
 
 function renderPage() {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
@@ -90,8 +95,9 @@ function renderPage() {
   );
 }
 
-describe("agent vault page", () => {
+describe.serial("agent vault page", () => {
   test("lists the broker agent and does not offer create, a public key, or a one-time token", () => {
+    pageState.identities = [brokerAgent];
     const html = renderPage();
     expect(html).toContain("CLI");
     expect(html).toContain("research-tooling");
@@ -103,5 +109,42 @@ describe("agent vault page", () => {
     expect(html).not.toContain("Device public key");
     expect(html).not.toContain("revealed-machine-token");
     expect(html).not.toContain("Rotate");
+  });
+
+  test("empty state shows a complete broker command", () => {
+    pageState.identities = [];
+    const html = renderPage();
+    expect(html).toContain('data-testid="agent-vault-empty"');
+    expect(html).toContain(BROKER_AGENT_COMMAND.replaceAll("<", "&lt;").replaceAll(">", "&gt;"));
+    expect(html).toContain("15 minutes");
+    pageState.identities = [brokerAgent];
+  });
+
+  test("policy copy allows a broker tree until a policy narrows it", () => {
+    const openBroker = policyDialogCopy({
+      credential: "dpop",
+      accessName: " research-tooling ",
+      hasPolicies: false,
+    });
+    expect(openBroker.description).toContain("research-tooling");
+    expect(openBroker.description).toContain("when no policy is set");
+    expect(openBroker.empty).toBe("No policies — research-tooling is allowed. A policy narrows that access.");
+
+    const narrowed = policyDialogCopy({
+      credential: "dpop",
+      accessName: "research-tooling",
+      hasPolicies: true,
+    });
+    expect(narrowed.description).toContain("Policies narrow research-tooling");
+    expect(narrowed.empty).toBe(openBroker.empty);
+
+    const unnamed = policyDialogCopy({ credential: "dpop", accessName: "  ", hasPolicies: false });
+    expect(unnamed.empty).toBe("No policies — its access tree is allowed. A policy narrows that access.");
+
+    for (const credential of [undefined, "token", "other"]) {
+      const tokenCopy = policyDialogCopy({ credential, accessName: "research-tooling", hasPolicies: false });
+      expect(tokenCopy.description).toContain("Deny by default");
+      expect(tokenCopy.empty).toBe("No policies — everything is denied.");
+    }
   });
 });

@@ -184,8 +184,20 @@ export class AgentVaultController {
 			});
 		} catch (error) {
 			if (error instanceof BrokerStepUpRequiredError) {
+				const challenge = error.challenge;
 				return c.json(
-					{ error: error.message, code: error.code, authorize_url: error.authorizeUrl },
+					{
+						error: error.message,
+						code: error.code,
+						authorize_url: challenge.authorize_url,
+						state: challenge.state,
+						device_code: challenge.device_code,
+						user_code: challenge.user_code,
+						interval: challenge.interval,
+						expires_in: challenge.expires_in,
+						client_id: challenge.client_id,
+						token_url: challenge.token_url,
+					},
 					403,
 				);
 			}
@@ -317,6 +329,22 @@ export class AgentVaultController {
 		const body = await bodyOf(c);
 		const started = await StepUpService.begin(caller, body.return_path);
 		return c.json(started);
+	};
+
+	/**
+	 * Finish a CLI broker step-up. The caller must be the CLI session that
+	 * started the device-code challenge and must present the access token that
+	 * Atrium bound to that same DPoP key.
+	 */
+	public static readonly completeCliStepUp = async (c: Context) => {
+		const caller = await callerFrom(c);
+		const body = await bodyOf(c);
+		const result = await StepUpService.completeCli(caller, {
+			state: text(body.state),
+			deviceCode: text(body.device_code),
+			accessToken: text(body.access_token),
+		});
+		return c.json(result);
 	};
 
 	/**

@@ -4,12 +4,14 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
 	"net/url"
 	"os"
 	"strings"
+	"time"
 
 	sessionauth "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/auth"
 )
@@ -30,16 +32,66 @@ type InjectResult struct {
 
 type StepUpError struct {
 	AuthorizeURL string
+	State        string
+	DeviceCode   string
+	UserCode     string
+	Interval     int
+	ExpiresIn    int
+	ClientID     string
+	TokenURL     string
 }
 
 func (e *StepUpError) Error() string {
 	return "step-up authentication is required"
 }
 
+func (e *StepUpError) deviceFlow() bool {
+	return e != nil && e.DeviceCode != "" && e.State != "" && e.ClientID != "" && e.TokenURL != ""
+}
+
+// incompleteDeviceFlow is a challenge that names some device-code fields but
+// not all of them. Polling OpenBrokerSession again would mint a new grant.
+func (e *StepUpError) incompleteDeviceFlow() bool {
+	if e == nil || e.deviceFlow() {
+		return false
+	}
+	return e.DeviceCode != "" || e.State != "" || e.ClientID != "" || e.TokenURL != ""
+}
+
+// statusError is an API failure that is not a step-up challenge.
+// Code is the API's machine-auth code when the body carried one.
+type statusError struct {
+	Path   string
+	Status int
+	Code   string
+}
+
+func (e *statusError) Error() string {
+	return fmt.Sprintf("access tree %s returned %d", e.Path, e.Status)
+}
+
+func isBrokerSessionExpired(err error) bool {
+	var status *statusError
+	return errors.As(err, &status) && status.Status == http.StatusUnauthorized && status.Code == "MACHINE_TOKEN_EXPIRED"
+}
+
+type skipBrokerRefreshKey struct{}
+
+func brokerRefreshSkipped(ctx context.Context) bool {
+	skipped, _ := ctx.Value(skipBrokerRefreshKey{}).(bool)
+	return skipped
+}
+
 type Client struct {
 	BaseURL string
 	Token   string
 	HTTP    *http.Client
+	// refresh reopens the broker session after MACHINE_TOKEN_EXPIRED.
+	// The failed request is retried once. Nil disables refresh.
+	refresh func(ctx context.Context) error
+	// dpopProof signs the device-code token request. Nil uses the saved CLI key
+	// and does not create one.
+	dpopProof func(method, rawURL, accessToken string) (string, error)
 }
 
 func (c *Client) httpClient() *http.Client {
@@ -76,6 +128,18 @@ func (c *Client) authorize(req *http.Request) error {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body any, out any) error {
+	err := c.roundTrip(ctx, method, path, body, out)
+	if err == nil || c.refresh == nil || brokerRefreshSkipped(ctx) || !isBrokerSessionExpired(err) {
+		return err
+	}
+	if refreshErr := c.refresh(ctx); refreshErr != nil {
+		return refreshErr
+	}
+	// One retry. A session that is still expired is returned as-is.
+	return c.roundTrip(context.WithValue(ctx, skipBrokerRefreshKey{}, true), method, path, body, out)
+}
+
+func (c *Client) roundTrip(ctx context.Context, method, path string, body any, out any) error {
 	var reader io.Reader
 	if body != nil {
 		raw, err := json.Marshal(body)
@@ -103,18 +167,32 @@ func (c *Client) do(ctx context.Context, method, path string, body any, out any)
 	if err != nil {
 		return err
 	}
-	if res.StatusCode == http.StatusForbidden {
-		var step struct {
-			Code         string `json:"code"`
-			AuthorizeURL string `json:"authorize_url"`
-		}
-		_ = json.Unmarshal(raw, &step)
-		if step.Code == "STEP_UP_REQUIRED" {
-			return &StepUpError{AuthorizeURL: step.AuthorizeURL}
-		}
-	}
 	if res.StatusCode >= 300 {
-		return fmt.Errorf("access tree %s returned %d", path, res.StatusCode)
+		var envelope struct {
+			Code         string  `json:"code"`
+			AuthorizeURL string  `json:"authorize_url"`
+			State        string  `json:"state"`
+			DeviceCode   string  `json:"device_code"`
+			UserCode     string  `json:"user_code"`
+			Interval     float64 `json:"interval"`
+			ExpiresIn    float64 `json:"expires_in"`
+			ClientID     string  `json:"client_id"`
+			TokenURL     string  `json:"token_url"`
+		}
+		_ = json.Unmarshal(raw, &envelope)
+		if res.StatusCode == http.StatusForbidden && envelope.Code == "STEP_UP_REQUIRED" {
+			return &StepUpError{
+				AuthorizeURL: envelope.AuthorizeURL,
+				State:        envelope.State,
+				DeviceCode:   envelope.DeviceCode,
+				UserCode:     envelope.UserCode,
+				Interval:     int(envelope.Interval),
+				ExpiresIn:    int(envelope.ExpiresIn),
+				ClientID:     envelope.ClientID,
+				TokenURL:     envelope.TokenURL,
+			}
+		}
+		return &statusError{Path: path, Status: res.StatusCode, Code: envelope.Code}
 	}
 	if out == nil || len(raw) == 0 {
 		return nil
@@ -161,9 +239,153 @@ type BrokerSession struct {
 }
 
 func (c *Client) OpenBrokerSession(ctx context.Context, access string) (BrokerSession, error) {
+	// Opening a session must not refresh, or an expired open would call itself.
+	ctx = context.WithValue(ctx, skipBrokerRefreshKey{}, true)
 	var session BrokerSession
 	err := c.do(ctx, http.MethodPost, "/api/machine_vault/broker-sessions", map[string]any{"access": access}, &session)
 	return session, err
+}
+
+func (c *Client) completeCliStepUp(ctx context.Context, step *StepUpError, accessToken string) error {
+	return c.do(ctx, http.MethodPost, "/api/machine_vault/step-up/cli", map[string]any{
+		"state":        step.State,
+		"device_code":  step.DeviceCode,
+		"access_token": accessToken,
+	}, nil)
+}
+
+// allowDeviceTokenURL accepts the device-code token endpoint.
+// The CLI posts the device code here; it does not open the URL. Loopback is
+// allowed only when it is the API host this process is already calling.
+// Link-local and metadata hosts are rejected. The path is only /oauth/token.
+func (c *Client) allowDeviceTokenURL(raw string) error {
+	parsed, err := url.Parse(raw)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return fmt.Errorf("step-up token endpoint is not a safe URL")
+	}
+	if parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return fmt.Errorf("step-up token endpoint is not a safe URL")
+	}
+	if parsed.Path != "/oauth/token" {
+		return fmt.Errorf("step-up token endpoint is not a safe URL")
+	}
+	base, baseErr := url.Parse(c.BaseURL)
+	sameAPI := baseErr == nil && base.Host != "" && strings.EqualFold(base.Host, parsed.Host) && base.Scheme == parsed.Scheme
+	if sameAPI {
+		return nil
+	}
+	if isUnsafeLoginHost(parsed.Hostname()) {
+		return fmt.Errorf("step-up token endpoint is not a safe URL")
+	}
+	return nil
+}
+
+func (c *Client) deviceProof(method, rawURL, accessToken string) (string, error) {
+	if c.dpopProof != nil {
+		return c.dpopProof(method, rawURL, accessToken)
+	}
+	path, err := sessionauth.KeyPath()
+	if err != nil {
+		return "", err
+	}
+	if _, statErr := os.Stat(path); statErr != nil {
+		return "", fmt.Errorf("a device key is required to finish step-up")
+	}
+	key, err := sessionauth.LoadOrCreateKey(path)
+	if err != nil {
+		return "", err
+	}
+	return key.Proof(method, rawURL, accessToken)
+}
+
+func (c *Client) tokenHTTP() *http.Client {
+	base := c.httpClient()
+	clone := *base
+	// The device code must not follow a redirect onto another host.
+	clone.CheckRedirect = func(*http.Request, []*http.Request) error {
+		return http.ErrUseLastResponse
+	}
+	return &clone
+}
+
+// redeemDeviceCode polls the token endpoint until the user finishes step-up
+// or ctx ends. The DPoP proof is what binds the resulting access token to the
+// CLI key that started the challenge.
+func (c *Client) redeemDeviceCode(ctx context.Context, step *StepUpError, wait time.Duration) (string, error) {
+	if err := c.allowDeviceTokenURL(step.TokenURL); err != nil {
+		return "", err
+	}
+	if wait <= 0 {
+		wait = 5 * time.Second
+	}
+	for {
+		token, retry, err := c.deviceTokenOnce(ctx, step)
+		if err != nil {
+			return "", err
+		}
+		if !retry {
+			return token, nil
+		}
+		timer := time.NewTimer(wait)
+		select {
+		case <-ctx.Done():
+			timer.Stop()
+			return "", ctx.Err()
+		case <-timer.C:
+		}
+	}
+}
+
+func (c *Client) deviceTokenOnce(ctx context.Context, step *StepUpError) (string, bool, error) {
+	form := url.Values{}
+	form.Set("grant_type", "urn:ietf:params:oauth:grant-type:device_code")
+	form.Set("device_code", step.DeviceCode)
+	form.Set("client_id", step.ClientID)
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, step.TokenURL, strings.NewReader(form.Encode()))
+	if err != nil {
+		return "", false, err
+	}
+	req.Header.Set("Content-Type", "application/x-www-form-urlencoded")
+	proof, err := c.deviceProof(http.MethodPost, step.TokenURL, "")
+	if err != nil {
+		return "", false, err
+	}
+	if proof != "" {
+		req.Header.Set("DPoP", proof)
+	}
+	res, err := c.tokenHTTP().Do(req)
+	if err != nil {
+		return "", false, err
+	}
+	defer res.Body.Close()
+	raw, err := io.ReadAll(io.LimitReader(res.Body, 1<<20))
+	if err != nil {
+		return "", false, err
+	}
+	return devicePollAction(res.StatusCode, raw)
+}
+
+func devicePollAction(status int, raw []byte) (string, bool, error) {
+	var body struct {
+		Error       string `json:"error"`
+		AccessToken string `json:"access_token"`
+	}
+	_ = json.Unmarshal(raw, &body)
+	if status == http.StatusOK && body.AccessToken != "" {
+		return body.AccessToken, false, nil
+	}
+	switch body.Error {
+	case "authorization_pending", "slow_down":
+		return "", true, nil
+	case "access_denied":
+		return "", false, fmt.Errorf("step-up was denied")
+	case "expired_token", "invalid_grant", "invalid_request", "invalid_client", "unauthorized_client":
+		return "", false, fmt.Errorf("step-up was not completed")
+	}
+	if status >= 500 || status == http.StatusTooManyRequests {
+		return "", true, nil
+	}
+	return "", false, fmt.Errorf("step-up was not completed")
 }
 
 func (c *Client) OAuthStart(ctx context.Context, name, integrationID string) (string, error) {

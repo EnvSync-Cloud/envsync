@@ -639,6 +639,8 @@ export interface StepUpOAuthState {
 	directory_user_id: ColumnType<string>;
 	session_key: ColumnType<string, string | undefined, string>;
 	return_path: ColumnType<string, string | undefined, string>;
+	/** SHA-256 of the Atrium device code for a CLI challenge. Null for browser step-up. */
+	device_code_hash: ColumnType<string | null, string | null | undefined, string | null>;
 	created_at: ColumnType<Date, Date | undefined, Date>;
 	expires_at: ColumnType<Date>;
 	consumed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
