@@ -6,7 +6,8 @@ import { getWebRoutes } from "@/modules/load-modules";
 import { CookieConsentFooter } from "@/components/consent/CookieConsent";
 import { LegacyRedirect } from "@/components/LegacyRedirect";
 import { useAuthContext } from "@/contexts/auth";
-import { hasEntitledFeature } from "@/lib/entitlements";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
+import { isGatedRouteAllowed } from "@/lib/feature-flags";
 import RootLayout from "@/layout/root";
 import type { WebRouteDefinition } from "@/modules/types";
 
@@ -25,15 +26,13 @@ function RouteFallback() {
 
 function RouteElement({ route }: { route: WebRouteDefinition }) {
   const { user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const loader = route.loadComponent;
   const Component = useMemo(
     () => (loader ? lazy(loader) : () => null),
     [loader],
   );
-  const required = [route.requiredFeature, route.requiredFlag].filter(
-    (feature): feature is string => Boolean(feature),
-  );
-  if (required.some((feature) => !hasEntitledFeature(user, feature))) {
+  if (!isGatedRouteAllowed({ feature: route.requiredFeature, flag: route.requiredFlag, user, flags })) {
     return (
       <Suspense fallback={<RouteFallback />}>
         <NotFoundPage />

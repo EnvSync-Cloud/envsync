@@ -34,7 +34,7 @@ type GrantTestOverrides = {
 	grant?: (Omit<OrgFeatureGrant, "overlay_features"> & { overlay_features?: HostedOverlayFlag[] }) | null;
 };
 
-function isMissingGrantTable(error: unknown): boolean {
+export function isMissingGrantTable(error: unknown): boolean {
 	const err = error as { code?: string; message?: string };
 	if (err?.code === "42P01") {
 		return true;

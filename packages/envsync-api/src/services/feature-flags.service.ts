@@ -1,6 +1,7 @@
 import { captureProductEvent } from "@/libs/posthog";
 import { config } from "@/utils/env";
 
+import { resolveIdentityTraits } from "./flagsmith-identity-traits";
 import {
 	FlagCatalogueUnavailableError,
 	HttpFlagsmithClient,
@@ -119,9 +120,10 @@ export interface FlagDefinitionsResult {
 /**
  * Feature flags and A/B evaluation for one org.
  *
- * Flagsmith's identity identifier is the org id. No per-org override means the
- * environment default, and an override applies to every user in the org.
- * A good result is cached for 30 seconds, keyed by org id.
+ * Flagsmith's identity identifier is the org id. Evaluation also posts `plan`
+ * and org metadata traits so Developer / Pro / Enterprise segments match.
+ * No per-org override means the environment default, and an override applies
+ * to every user in the org. A good result is cached for 30 seconds, keyed by org id.
  *
  * When Flagsmith errors or times out, known keys return `enabled: false`,
  * `variant: null`, `defaulted: true`, and `degraded: true`. When no key is
@@ -226,7 +228,8 @@ export class FeatureFlagsService {
 				return { flags: cached.flags, degraded: false };
 			}
 			try {
-				const resolved = await this.withDeadline(client.evaluateIdentity(identityId));
+				const traits = await resolveIdentityTraits(identityId);
+				const resolved = await this.withDeadline(client.evaluateIdentity(identityId, traits));
 				if (resolved) {
 					this.rememberIdentity(identityId, resolved, now);
 					this.recordResolvedExposures(identity, resolved);

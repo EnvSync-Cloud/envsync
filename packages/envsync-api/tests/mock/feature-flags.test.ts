@@ -24,6 +24,8 @@ import {
 } from "@/services/feature-flags.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { EntitlementService } from "@/services/entitlement.service";
+import { IdentityTraitTestOverrides } from "@/services/flagsmith-identity-traits";
+import { OrgFeatureGrantService } from "@/services/org-feature-grant.service";
 
 import { testRequest } from "../helpers/request";
 import { seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
@@ -124,6 +126,8 @@ beforeEach(() => {
 afterEach(() => {
 	FeatureFlagsTestOverrides.client = null;
 	FeatureFlagsTestOverrides.capture = null;
+	IdentityTraitTestOverrides.resolve = null;
+	OrgFeatureGrantService.clearTestOverrides();
 	EntitlementService.clearTestOverrides();
 	EntitlementService.clearCache();
 	EditionPolicyService.clearTestOverrides();
@@ -686,7 +690,9 @@ describe("Flagsmith 2.299 identity evaluation (FLG-AC-3)", () => {
 			expect(identifiers.some(identifier => identifier.includes("user-"))).toBe(false);
 			expect(posted.map(body => body.identifier).sort()).toEqual(["org-a", "org-b"]);
 			for (const body of posted) {
-				expect(body.traits).toEqual([{ trait_key: "org_id", trait_value: body.identifier }]);
+				const traits = body.traits ?? [];
+				expect(traits.find(trait => trait.trait_key === "org_id")?.trait_value).toBe(body.identifier);
+				expect(traits.some(trait => trait.trait_key === "plan")).toBe(true);
 				expect(JSON.stringify(body).includes(SERVER_KEY)).toBe(false);
 				expect(JSON.stringify(body).includes("user-")).toBe(false);
 			}
@@ -780,7 +786,9 @@ describe("Flagsmith 2.299 identity evaluation (FLG-AC-3)", () => {
 			expect(identifiers.filter(identifier => identifier === "org-a").length).toBe(1);
 			expect(posted.every(body => {
 				const traits = body.traits as Array<{ trait_key?: string; trait_value?: string }> | undefined;
-				return traits?.length === 1 && traits[0]?.trait_key === "org_id" && traits[0]?.trait_value === body.identifier;
+				const orgId = traits?.find(trait => trait.trait_key === "org_id");
+				const plan = traits?.find(trait => trait.trait_key === "plan");
+				return orgId?.trait_value === body.identifier && typeof plan?.trait_value === "string";
 			})).toBe(true);
 
 			const serialized = JSON.stringify({ orgA, orgB, events });

@@ -26,6 +26,12 @@ export interface FlagIdentity {
 	userId: string;
 }
 
+/** Trait posted on a Flagsmith identity so plan segments can match. */
+export type FlagTrait = {
+	trait_key: string;
+	trait_value: string;
+};
+
 export interface FlagEvaluation {
 	enabled: boolean;
 	variant: string | null;
@@ -42,7 +48,10 @@ export interface FlagEvaluation {
  */
 export interface FlagsmithClient {
 	listFlags(): Promise<FlagDefinition[]>;
-	evaluateIdentity?(identityId: string): Promise<Record<string, FlagEvaluation> | null>;
+	evaluateIdentity?(
+		identityId: string,
+		traits?: FlagTrait[],
+	): Promise<Record<string, FlagEvaluation> | null>;
 }
 
 /** Resolves the Flagsmith server-side environment key. Never returns it to callers that log. */
@@ -381,39 +390,38 @@ export class HttpFlagsmithClient implements FlagsmithClient {
 	 * Server-side entitlement read. Includes remote-config values.
 	 * `GET /api/feature_flag` does not use this method.
 	 */
-	async readIdentityStates(identityId: string): Promise<Record<string, { enabled: boolean; value: string | null }> | null> {
-		if (!identityId || identityId.length > MAX_IDENTITY_LENGTH || hasControlChars(identityId)) {
-			throw new FlagCatalogueUnavailableError("Flag identity is not usable.");
-		}
-		const payload = await this.request(
-			`/api/v1/identities/?identifier=${encodeURIComponent(identityId)}`,
-			{
-				method: "POST",
-				json: {
-					identifier: identityId,
-					traits: [{ trait_key: "org_id", trait_value: identityId }],
-				},
-			},
-		);
+	async readIdentityStates(
+		identityId: string,
+		traits?: FlagTrait[],
+	): Promise<Record<string, { enabled: boolean; value: string | null }> | null> {
+		const payload = await this.postIdentity(identityId, traits);
 		return parseIdentityFlagStates(payload);
 	}
 
-	async evaluateIdentity(identityId: string): Promise<Record<string, FlagEvaluation> | null> {
+	async evaluateIdentity(
+		identityId: string,
+		traits?: FlagTrait[],
+	): Promise<Record<string, FlagEvaluation> | null> {
+		const payload = await this.postIdentity(identityId, traits);
+		return parseIdentityEvaluations(payload);
+	}
+
+	private identityTraits(identityId: string, traits?: FlagTrait[]): FlagTrait[] {
+		if (traits && traits.length > 0) return traits;
+		return [{ trait_key: "org_id", trait_value: identityId }];
+	}
+
+	private async postIdentity(identityId: string, traits?: FlagTrait[]): Promise<unknown> {
 		if (!identityId || identityId.length > MAX_IDENTITY_LENGTH || hasControlChars(identityId)) {
 			throw new FlagCatalogueUnavailableError("Flag identity is not usable.");
 		}
-		// Identifier is the org id. The only segment trait is that same org id.
-		const payload = await this.request(
-			`/api/v1/identities/?identifier=${encodeURIComponent(identityId)}`,
-			{
-				method: "POST",
-				json: {
-					identifier: identityId,
-					traits: [{ trait_key: "org_id", trait_value: identityId }],
-				},
+		return this.request(`/api/v1/identities/?identifier=${encodeURIComponent(identityId)}`, {
+			method: "POST",
+			json: {
+				identifier: identityId,
+				traits: this.identityTraits(identityId, traits),
 			},
-		);
-		return parseIdentityEvaluations(payload);
+		});
 	}
 
 	private async request(pathAndQuery: string, init?: { method?: "GET" | "POST"; json?: unknown }): Promise<unknown> {

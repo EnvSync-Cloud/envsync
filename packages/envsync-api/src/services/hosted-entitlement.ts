@@ -386,7 +386,9 @@ export class HostedEntitlementService {
 		}
 		const { HttpFlagsmithClient, MiniKmsServerKeyProvider } = await import("@/services/feature-flags.client");
 		try {
-			const states = await new HttpFlagsmithClient(new MiniKmsServerKeyProvider()).readIdentityStates(orgId);
+			const { resolveIdentityTraits } = await import("@/services/flagsmith-identity-traits");
+			const traits = await resolveIdentityTraits(orgId);
+			const states = await new HttpFlagsmithClient(new MiniKmsServerKeyProvider()).readIdentityStates(orgId, traits);
 			if (!states) return null;
 			const flags: Record<string, EntitlementFlagState> = {};
 			for (const [key, state] of Object.entries(states)) flags[key] = state;

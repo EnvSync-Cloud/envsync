@@ -57,6 +57,37 @@ OpenAPI: `GET /openapi` (unique operationIds via `libs/openapi-disambiguate.ts`)
 - `init` — initialize RustFS bucket + Atrium OIDC apps
 - `create-dev-user --seed` — create dev user + sample data
 
+## Flagsmith feature flags
+
+Plan segments (trait `plan` = `developer` | `plus` | `enterprise`):
+- `Developer Plan`
+- `Pro Plan` (internal plan id `plus`)
+- `Enterprise Plan`
+
+Identity evaluation posts `org_id`, `plan`, and when known `org_slug` / `org_name` so those segments match.
+
+**Local/dev fallback** when Flagsmith is unconfigured (`FLAGSMITH_SERVER_KEY_REF` empty, or admin key missing):
+- Product flags (`GET /api/feature_flag`, product tour) default **off** (`degraded: true`).
+- Entitlement / SKU guards (`flagGuard`, `orgFeatureGuard`) skip the Flagsmith kill-switch and keep using the plan/license grant. Non-production hosted with no identity stays on the suite enterprise ceiling.
+- Dashboard `requiredFlag` follows the same rule: live explicit off hides the page; degraded/missing flags fall back to whoami entitlements.
+
+Tenant identity backfill (idempotent, default dry-run):
+
+```
+bun run flagsmith:backfill --dry-run
+bun run flagsmith:backfill --apply
+bun run flagsmith:backfill --dry-run --org-id <uuid>
+```
+
+Plan segment + feature-state provisioner:
+
+```
+bun run flagsmith:segments --dry-run
+bun run flagsmith:segments --apply
+```
+
+Both require `FLAGSMITH_ADMIN_API_KEY` for `--apply`. Do not run `--apply` against production from CI.
+
 ## Conventions
 
 - Path alias: `@/*` maps to `src/*`

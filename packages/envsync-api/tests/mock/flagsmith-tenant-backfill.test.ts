@@ -1,0 +1,149 @@
+import { describe, expect, test } from "bun:test";
+
+import {
+	classifyIdentitySync,
+	desiredTraitsForTenant,
+	parseFlagsmithBackfillArgs,
+	runFlagsmithTenantBackfill,
+	type FlagsmithBackfillStore,
+	type TenantBackfillRow,
+} from "@/services/flagsmith-tenant-backfill";
+import { desiredDocumentForTenant, templateDocumentForPlan } from "@/services/flagsmith-plan-segments";
+import type { EntitlementDocument } from "@/services/hosted-entitlement";
+
+const plusOrg: TenantBackfillRow = {
+	id: "org-plus",
+	slug: "acme",
+	name: "Acme",
+	plan: "plus",
+	features: ["oidc", "saml", "rotation", "integrations"],
+	overlay_features: [],
+	source: "billing",
+};
+
+function memoryStore(initial: Map<string, { document: EntitlementDocument; traits: Record<string, string> }>): FlagsmithBackfillStore & {
+	writes: number;
+} {
+	const writes = { count: 0 };
+	return {
+		get writes() {
+			return writes.count;
+		},
+		snapshot: async orgId => initial.get(orgId) ?? null,
+		write: async (orgId, document, traits) => {
+			writes.count += 1;
+			initial.set(orgId, { document, traits });
+		},
+	};
+}
+
+describe("parseFlagsmithBackfillArgs", () => {
+	test("defaults to dry-run", () => {
+		const parsed = parseFlagsmithBackfillArgs([]);
+		expect(parsed.ok).toBe(true);
+		if (parsed.ok) {
+			expect(parsed.options.dryRun).toBe(true);
+			expect(parsed.options.batchSize).toBe(25);
+			expect(parsed.options.orgId).toBeNull();
+		}
+	});
+
+	test("parses --org-id, --apply, and rate limit", () => {
+		const parsed = parseFlagsmithBackfillArgs(["--apply", "--org-id", "org-1", "--rps", "5", "--batch-size", "10"]);
+		expect(parsed.ok).toBe(true);
+		if (parsed.ok) {
+			expect(parsed.options.dryRun).toBe(false);
+			expect(parsed.options.orgId).toBe("org-1");
+			expect(parsed.options.batchSize).toBe(10);
+			expect(parsed.options.delayMs).toBe(200);
+		}
+	});
+
+	test("rejects dry-run together with apply", () => {
+		const parsed = parseFlagsmithBackfillArgs(["--dry-run", "--apply"]);
+		expect(parsed.ok).toBe(false);
+	});
+});
+
+describe("runFlagsmithTenantBackfill", () => {
+	test("dry-run does not write and counts creates", async () => {
+		const store = memoryStore(new Map());
+		const result = await runFlagsmithTenantBackfill(
+			{ dryRun: true, batchSize: 25, delayMs: 0, orgId: null, afterOrgId: null },
+			{
+				store,
+				listTenants: async () => [plusOrg],
+				sleep: async () => undefined,
+			},
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.summary.created).toBe(1);
+		expect(result.summary.updated).toBe(0);
+		expect(store.writes).toBe(0);
+		expect(result.lines.some(line => line.includes("Pro Plan"))).toBe(true);
+	});
+
+	test("apply is idempotent on a second run", async () => {
+		const store = memoryStore(new Map());
+		const options = { dryRun: false, batchSize: 25, delayMs: 0, orgId: null, afterOrgId: null };
+		const hooks = {
+			store,
+			listTenants: async () => [plusOrg],
+			sleep: async () => undefined,
+		};
+		const first = await runFlagsmithTenantBackfill(options, hooks);
+		expect(first.summary.created).toBe(1);
+		expect(store.writes).toBe(1);
+		const second = await runFlagsmithTenantBackfill(options, hooks);
+		expect(second.summary.unchanged).toBe(1);
+		expect(second.summary.created).toBe(0);
+		expect(store.writes).toBe(1);
+	});
+
+	test("updates when the stored plan trait drifted", async () => {
+		const desired = desiredDocumentForTenant({ plan: "plus", features: plusOrg.features ?? [] });
+		const store = memoryStore(
+			new Map([
+				[
+					plusOrg.id,
+					{
+						document: desired,
+						traits: { org_id: plusOrg.id, plan: "developer", org_slug: plusOrg.slug, org_name: plusOrg.name },
+					},
+				],
+			]),
+		);
+		const result = await runFlagsmithTenantBackfill(
+			{ dryRun: false, batchSize: 25, delayMs: 0, orgId: "org-plus", afterOrgId: null },
+			{
+				store,
+				listTenants: async () => [plusOrg],
+				sleep: async () => undefined,
+			},
+		);
+		expect(result.summary.updated).toBe(1);
+		expect(store.writes).toBe(1);
+	});
+});
+
+describe("classifyIdentitySync", () => {
+	test("create vs unchanged vs update", () => {
+		const document = templateDocumentForPlan("developer");
+		const traits = desiredTraitsForTenant({
+			id: "o1",
+			slug: "s",
+			name: "n",
+			plan: "developer",
+			features: [],
+			overlay_features: [],
+			source: null,
+		});
+		expect(classifyIdentitySync(null, { document, traits })).toBe("created");
+		expect(classifyIdentitySync({ document, traits: { ...traits, extra: "x" } }, { document, traits })).toBe(
+			"unchanged",
+		);
+		expect(
+			classifyIdentitySync({ document: templateDocumentForPlan("plus"), traits }, { document, traits }),
+		).toBe("updated");
+	});
+});

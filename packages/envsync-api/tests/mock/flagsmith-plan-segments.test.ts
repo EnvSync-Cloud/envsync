@@ -1,0 +1,83 @@
+import { describe, expect, test } from "bun:test";
+
+import {
+	FLAGSMITH_PLAN_SEGMENTS,
+	FLAGSMITH_PLAN_TRAIT_KEY,
+	desiredDocumentForTenant,
+	entitlementDocumentsEqual,
+	featureKeysForPlanTemplate,
+	identityTraitsMatchDesired,
+	planIdForSegmentName,
+	planSegmentByPlan,
+	planSegmentRules,
+	templateDocumentForPlan,
+} from "@/services/flagsmith-plan-segments";
+import { eeFeaturesForPlan } from "@/services/plan.catalog";
+
+describe("Flagsmith plan segments", () => {
+	test("covers Developer, Pro (plus), and Enterprise", () => {
+		expect(FLAGSMITH_PLAN_SEGMENTS.map(segment => segment.name)).toEqual([
+			"Developer Plan",
+			"Pro Plan",
+			"Enterprise Plan",
+		]);
+		expect(planSegmentByPlan("plus").name).toBe("Pro Plan");
+		expect(planIdForSegmentName("Pro Plan")).toBe("plus");
+		expect(planIdForSegmentName("Plus Plan")).toBe("plus");
+		expect(planIdForSegmentName("Developer Plan")).toBe("developer");
+		expect(planIdForSegmentName("Enterprise Plan")).toBe("enterprise");
+	});
+
+	test("segment rules match the plan trait", () => {
+		const rules = planSegmentRules("plus");
+		expect(rules[0]?.rules[0]?.conditions).toEqual([
+			{ operator: "EQUAL", property: FLAGSMITH_PLAN_TRAIT_KEY, value: "plus" },
+		]);
+	});
+
+	test("templates follow the plan catalog", () => {
+		const developer = templateDocumentForPlan("developer");
+		expect(developer.flags.plan).toEqual({ enabled: true, value: "developer" });
+		expect(developer.flags.oidc?.enabled).toBe(false);
+		expect(developer.flags.change_requests?.enabled).toBe(false);
+
+		const pro = templateDocumentForPlan("plus");
+		expect(pro.flags.plan).toEqual({ enabled: true, value: "plus" });
+		for (const feature of eeFeaturesForPlan("plus")) {
+			expect(pro.flags[feature]?.enabled).toBe(true);
+		}
+		expect(pro.flags.kms?.enabled).toBe(false);
+
+		const enterprise = templateDocumentForPlan("enterprise");
+		expect(enterprise.flags.kms?.enabled).toBe(true);
+		expect(enterprise.flags.certificates?.enabled).toBe(true);
+		expect(featureKeysForPlanTemplate("enterprise")).toContain("plan");
+	});
+
+	test("tenant overlay is additive on the stored plan", () => {
+		const document = desiredDocumentForTenant({
+			plan: "developer",
+			overlay_features: ["saml"],
+		});
+		expect(document.flags.plan?.value).toBe("developer");
+		expect(document.flags.saml?.enabled).toBe(true);
+		expect(document.flags.kms?.enabled).toBe(false);
+	});
+
+	test("document and trait comparison", () => {
+		const left = templateDocumentForPlan("plus");
+		const right = templateDocumentForPlan("plus");
+		expect(entitlementDocumentsEqual(left, right)).toBe(true);
+		right.flags.oidc = { enabled: false, value: null };
+		expect(entitlementDocumentsEqual(left, right)).toBe(false);
+		expect(
+			identityTraitsMatchDesired(
+				{ org_id: "o1", plan: "plus", extra: "keep" },
+				{ org_id: "o1", plan: "plus" },
+			),
+		).toBe(true);
+		expect(identityTraitsMatchDesired({ org_id: "o1", plan: "developer" }, { org_id: "o1", plan: "plus" })).toBe(
+			false,
+		);
+	});
+});

@@ -22,15 +22,22 @@ export class FlagsmithAdminEntitlementClient {
 	private readonly baseUrl: string;
 
 	async read(orgId: string): Promise<EntitlementDocument | null> {
+		const snapshot = await this.snapshot(orgId);
+		return snapshot?.document ?? null;
+	}
+
+	/** Identity document plus stored traits. Missing identity is `null`. */
+	async snapshot(orgId: string): Promise<{ document: EntitlementDocument; traits: Record<string, string> } | null> {
 		const { apiKey } = await this.productionEnvironment();
 		const identity = await this.findIdentity(apiKey, orgId);
 		if (!identity?.id) return null;
-		const plan = parsePlanId(await this.traitValue(apiKey, identity.id, "plan") ?? undefined, "developer");
+		const traits = await this.traitsMap(apiKey, identity.id);
+		const plan = parsePlanId(traits.plan, "developer");
 		const overrides = await this.overrideDocument(apiKey, identity.id);
-		return grantFromTrait(plan, overrides);
+		return { document: grantFromTrait(plan, overrides), traits };
 	}
 
-	async write(orgId: string, document: EntitlementDocument): Promise<void> {
+	async write(orgId: string, document: EntitlementDocument, extraTraits: Record<string, string> = {}): Promise<void> {
 		const { apiKey } = await this.productionEnvironment();
 		const features = await this.featureNames();
 		let identity = await this.findIdentity(apiKey, orgId);
@@ -41,8 +48,15 @@ export class FlagsmithAdminEntitlementClient {
 			throw new AppError("Flagsmith did not store the organisation identity.", 502, "FLAGSMITH_UNAVAILABLE");
 		}
 		const plan = parsePlanId(document.flags.plan?.value ?? undefined, "developer");
-		await this.upsertTrait(apiKey, identity.id, "org_id", orgId);
-		await this.upsertTrait(apiKey, identity.id, "plan", plan);
+		const traits: Record<string, string> = {
+			...extraTraits,
+			org_id: orgId,
+			plan,
+		};
+		for (const [key, value] of Object.entries(traits)) {
+			if (!key || value == null) continue;
+			await this.upsertTrait(apiKey, identity.id, key, value);
+		}
 		const exceptions = exceptionsAgainstPlan(document);
 		const existing = await this.featureStates(apiKey, identity.id);
 		const keep = new Set(Object.keys(exceptions.flags));
@@ -143,13 +157,18 @@ export class FlagsmithAdminEntitlementClient {
 		return { flags };
 	}
 
-	private async traitValue(apiKey: string, identityId: number, key: string): Promise<string | null> {
+	private async traitsMap(apiKey: string, identityId: number): Promise<Record<string, string>> {
 		const payload = await this.request(
 			"GET",
 			`/api/v1/environments/${encodeURIComponent(apiKey)}/identities/${identityId}/traits/`,
 		);
-		const match = rowsOf(payload).find(row => row.trait_key === key);
-		return typeof match?.trait_value === "string" ? match.trait_value : null;
+		const traits: Record<string, string> = {};
+		for (const row of rowsOf(payload)) {
+			if (typeof row.trait_key === "string" && typeof row.trait_value === "string") {
+				traits[row.trait_key] = row.trait_value;
+			}
+		}
+		return traits;
 	}
 
 	private async upsertTrait(apiKey: string, identityId: number, key: string, value: string): Promise<void> {

@@ -10,7 +10,8 @@ import { useOrgSettings } from "@/hooks/useOrgSettings";
 import { AgentAccessSettingsLink } from "@/components/org-settings/agent-access-queue";
 import { PreferencesSettingsLink } from "@/components/token-vault/preferences-card";
 import { getSettingsSections } from "@/modules/load-modules";
-import { hasEntitledFeature } from "@/lib/entitlements";
+import { isFeatureFlagEnabled } from "@/lib/feature-flags";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
 import { runtimeConfig } from "@/utils/runtime-config";
 
 export const OrgSettings = () => {
@@ -49,6 +50,7 @@ export const OrgSettings = () => {
     isDeleting,
   } = useOrgSettings();
   const { allowedScopes, user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const sessionPlan = user?.plan ?? "developer";
   const enterpriseSections = getSettingsSections().filter((section) =>
     allowedScopes.includes(section.scopeId),
@@ -106,7 +108,7 @@ export const OrgSettings = () => {
             </a>
           ) : null}
           <PreferencesSettingsLink />
-          {hasEntitledFeature(user, "mcp_server") ? <AgentAccessSettingsLink /> : null}
+          {isFeatureFlagEnabled("mcp_server", flags, user) ? <AgentAccessSettingsLink /> : null}
         </div>
         {showEnterpriseCard ? (
           <nav className="space-y-1">
