@@ -7,6 +7,14 @@ import {
 	MCP_DCR_REDIRECT_ALLOWLIST_DEFAULT,
 	resolveMcpDcrRegistration,
 } from "./mcp-dcr";
+import {
+	ATRIUM_CLI_OPTIONAL_SCOPES,
+	ATRIUM_SCOPE_CATALOG,
+	ATRIUM_WEB_OPTIONAL_SCOPES,
+	atriumOptionalScopeLines,
+	atriumSupportedScopeLines,
+	renderAtriumSeedScript,
+} from "./atrium-seed";
 import { omitProtectedEnv, renderServiceSecretBlock, renderSwarmSecretsBlock, type ProtectedService } from "./protected-secrets";
 
 export { resolveMcpDcrRegistration };
@@ -789,16 +797,9 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		// Atrium publishes this list as scopes_supported. token_vault matches the MCP protected-resource metadata.
 		// The other names are Atrium's built-in defaults. Setting the key replaces that default list.
 		"  supported_scopes:",
-		"    - openid",
-		"    - profile",
-		"    - email",
-		"    - address",
-		"    - phone",
-		"    - offline_access",
-		"    - token_vault",
+		...atriumSupportedScopeLines(),
 		"  optional_scopes:",
-		"    - name: token_vault",
-		"      label: \"Provide agent access to Token Vault\"",
+		...atriumOptionalScopeLines(yamlQuote),
 		"",
 		"smtp:",
 		"  enabled: true",
@@ -895,6 +896,7 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 					post_logout_redirect_uris: [...new Set(postLogout)],
 					grant_types: ["authorization_code", "refresh_token"],
 					scopes: ["openid", "profile", "email"],
+					optional_scopes: [...ATRIUM_WEB_OPTIONAL_SCOPES],
 					token_endpoint_auth_method: "client_secret_post",
 					dpop_bound_access_tokens: true,
 					skip_consent: true,
@@ -915,7 +917,7 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 					redirect_uris: [],
 					grant_types: ["urn:ietf:params:oauth:grant-type:device_code"],
 					scopes: ["openid", "profile", "email", "token_vault"],
-					optional_scopes: ["token_vault"],
+					optional_scopes: [...ATRIUM_CLI_OPTIONAL_SCOPES],
 					token_endpoint_auth_method: "none",
 					dpop_bound_access_tokens: true,
 					skip_consent: false,
@@ -923,14 +925,12 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 			],
 			organizations: [],
 			consents: [],
-			scopes: [
-				{
-					name: "token_vault",
-					label: "Provide agent access to Token Vault",
-					optional: true,
-					is_default: false,
-				},
-			],
+			scopes: ATRIUM_SCOPE_CATALOG.map(scope => ({
+				name: scope.name,
+				label: scope.label,
+				optional: true,
+				is_default: false,
+			})),
 			resources: [],
 			webhooks: [],
 			social_identities: [],
@@ -1708,17 +1708,13 @@ ${swarmLogging}
 ${renderEnvList({
 		ATRIUM_MANAGEMENT_CLIENT_ID: runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_ID,
 		ATRIUM_MANAGEMENT_CLIENT_SECRET: runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_SECRET,
+		ATRIUM_WEB_CLIENT_ID: config.auth.web_client_id,
+		ATRIUM_CLI_CLIENT_ID: config.auth.cli_client_id,
 	})}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        set -eu
-        until curl -fsS http://atrium:8080/health >/dev/null; do sleep 1; done
-        token=$(curl -fsS -X POST http://atrium:8080/oauth/token -H "Content-Type: application/x-www-form-urlencoded" -d "grant_type=client_credentials&client_id=$ATRIUM_MANAGEMENT_CLIENT_ID&client_secret=$ATRIUM_MANAGEMENT_CLIENT_SECRET&scope=management" | sed -n 's/.*"access_token":"\\([^"]*\\)".*/\\1/p')
-        test -n "$token"
-        code=$(curl -s -o /tmp/existing -w "%{http_code}" -H "Authorization: Bearer $token" http://atrium:8080/api/clients/envsync-web || true)
-        if [ "$code" = "200" ]; then exit 0; fi
-        curl -fsS -X POST "http://atrium:8080/api/restore?force=true" -H "Authorization: Bearer $token" -H "Content-Type: application/json" --data-binary @/clients.json
+${renderAtriumSeedScript().replace(/\n$/, "").split("\n").map(line => (line.length === 0 ? "" : `        ${line}`)).join("\n")}
     configs:
       - source: atrium_clients
         target: /clients.json

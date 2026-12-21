@@ -5,6 +5,7 @@ import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
 import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
+import { BrokerAgentError, BrokerAgentService, isCliDpopCaller, type BrokerGrant } from "@/services/broker-agent.service";
 import { canonicalizePath, integrationCoversPath } from "@/services/machine-identity.service";
 import { TOKEN_VAULT_SCOPE_ID } from "@/services/token-vault.contract";
 import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
@@ -12,9 +13,20 @@ import type { AccessTreeOAuthState, TokenVaultIntegration, TokenVaultIntegration
 import type { Selectable } from "kysely";
 import { config } from "@/utils/env";
 
+/**
+ * A CLI client token that carries no device key (no cnf.jkt) is not a broker
+ * caller, but it must not fall through to the browser manager path either.
+ */
+function assertCliDeviceBound(caller: TokenVaultCaller, machine: boolean) {
+	if (!machine && caller.clientId === config.ATRIUM_CLI_CLIENT_ID && !caller.deviceJkt) {
+		throw new BrokerAgentError("This call is not a CLI broker session.", 403, "BROKER_CLIENT_REQUIRED");
+	}
+}
+
 const ENTRY_TYPE = "integration";
-const STEP_UP_URL_SCOPE = "step_up";
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+
+export { stepUpAuthorizeUrl } from "@/services/step-up-auth";
 
 type IntegrationRow = Selectable<TokenVaultIntegration>;
 type OAuthStateRow = Selectable<AccessTreeOAuthState>;
@@ -74,11 +86,6 @@ function vaultKeyFor(integrationId: string, userId?: string) {
 	return userId ? `access:${integrationId}:${userId}` : `access:${integrationId}`;
 }
 
-export function stepUpAuthorizeUrl() {
-	const issuer = (config.ATRIUM_PUBLIC_URL || config.ATRIUM_ISSUER || "").replace(/\/$/, "");
-	return `${issuer}/oauth/authorize?prompt=login&max_age=0&scope=${STEP_UP_URL_SCOPE}`;
-}
-
 function assertElevated(caller: TokenVaultCaller, required: boolean) {
 	if (!required) return;
 	if (isElevated(caller)) return;
@@ -93,6 +100,9 @@ function isElevated(caller: TokenVaultCaller) {
  * Inject and env read hand out integration secrets, so they need a
  * manager-level role. `configure_token_vault` is the manager-level grant
  * (org admins and the Manager role); viewers and developers do not have it.
+ * CLI broker calls check it again on every read: the session open checked it
+ * once, and that 15-minute row would otherwise keep serving secrets after the
+ * grant is removed.
  */
 async function assertManagerRole(caller: TokenVaultCaller) {
 	const allowed = await TokenVaultService.userHasPermission(
@@ -429,13 +439,19 @@ export class AccessTreeService {
 		input: { host: string; path?: string; query?: Record<string, string> },
 	) {
 		const machine = Boolean(caller.machineIdentityId);
-		if (!machine) {
+		assertCliDeviceBound(caller, machine);
+		const cli = !machine && isCliDpopCaller(caller);
+		let broker: BrokerGrant | null = null;
+		if (cli) {
+			await assertManagerRole(caller);
+			broker = await BrokerAgentService.authorize(caller, treeName, "inject", input.path ?? "/");
+		} else if (!machine) {
 			await assertAccessPrincipal(caller);
 			await assertManagerRole(caller);
 		}
 		await TokenVaultService.assertEnabled(caller.orgId);
 		const tree = await this.requireTree(caller.orgId, treeName);
-		if (!machine) assertElevated(caller, tree.step_up_required);
+		if (!machine && !cli) assertElevated(caller, tree.step_up_required);
 		const host = hostOf(input.host);
 		const path = input.path ?? "/";
 		const db = await DB.getInstance();
@@ -445,7 +461,10 @@ export class AccessTreeService {
 			.where("access_id", "=", tree.id)
 			.execute();
 		const onHost = rows.filter(row => row.host === host);
-		if (onHost.length === 0) return { matched: false, mitm: false, headers: {}, query: {} };
+		if (onHost.length === 0) {
+			if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
+			return { matched: false, mitm: false, headers: {}, query: {} };
+		}
 		// The same longest segment-boundary match for both kinds of caller: a
 		// `/s` prefix never selects `/service`. Machines treat a null prefix as
 		// `/` only (integrationCoversPath); a human's null prefix stays a
@@ -455,7 +474,10 @@ export class AccessTreeService {
 		const match = onHost
 			.filter(covers)
 			.sort((a, b) => machineIntegrationRank(b.path_prefix) - machineIntegrationRank(a.path_prefix))[0];
-		if (!match) return { matched: false, mitm: true, headers: {}, query: {} };
+		if (!match) {
+			if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
+			return { matched: false, mitm: true, headers: {}, query: {} };
+		}
 		if (match.kind === "oauth") {
 			// Machine identities never receive a human's OAuth user grant.
 			if (machine) return { matched: true, mitm: true, headers: {}, query: {} };
@@ -466,6 +488,7 @@ export class AccessTreeService {
 				.where("user_id", "=", caller.userId)
 				.executeTakeFirst();
 			if (!grant || grant.status !== "active") {
+				if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
 				return {
 					matched: true,
 					mitm: true,
@@ -477,21 +500,31 @@ export class AccessTreeService {
 				};
 			}
 			const stored = await readSecret(caller, grant.vault_key);
-			return this.materialResponse(match, stored?.access_token ?? "", input.query ?? {});
+			const oauthResult = this.materialResponse(match, stored?.access_token ?? "", input.query ?? {});
+			if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
+			return oauthResult;
 		}
 		const stored = match.vault_key ? await readSecret(caller, match.vault_key) : null;
-		return this.materialResponse(match, stored?.secret ?? "", input.query ?? {});
+		const result = this.materialResponse(match, stored?.secret ?? "", input.query ?? {});
+		if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
+		return result;
 	}
 
 	public static async env(caller: TokenVaultCaller, treeName: string, machinePath?: string) {
 		const machine = Boolean(caller.machineIdentityId);
-		if (!machine) {
+		assertCliDeviceBound(caller, machine);
+		const cli = !machine && isCliDpopCaller(caller);
+		let broker: BrokerGrant | null = null;
+		if (cli) {
+			await assertManagerRole(caller);
+			broker = await BrokerAgentService.authorize(caller, treeName, "read", machinePath ?? "/");
+		} else if (!machine) {
 			await assertAccessPrincipal(caller);
 			await assertManagerRole(caller);
 		}
 		await TokenVaultService.assertEnabled(caller.orgId);
 		const tree = await this.requireTree(caller.orgId, treeName);
-		if (!machine) assertElevated(caller, tree.step_up_required);
+		if (!machine && !cli) assertElevated(caller, tree.step_up_required);
 		const db = await DB.getInstance();
 		const rows = await db
 			.selectFrom("token_vault_integration")
@@ -522,6 +555,7 @@ export class AccessTreeService {
 			}
 			if (secret) values[row.env_name] = secret;
 		}
+		if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
 		return { env: values };
 	}
 

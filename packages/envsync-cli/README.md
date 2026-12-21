@@ -27,8 +27,8 @@ Go 1.26 or newer. See [AGENTS.md](./AGENTS.md) for the internal layout.
 | `envsync auth whoami` | Print the signed-in identity |
 | `envsync auth logout` | Clear the local session |
 | `envsync init` | Write `envsyncrc.toml`. `--app-id` / `-a`, `--env-type-id` / `-e` |
-| `envsync pull` | Pull the environment named in `envsyncrc.toml` |
-| `envsync push` | Push local values for that same config |
+| `envsync pull` | Pull the environment named in `envsyncrc.toml`. `--env` overrides it for one run |
+| `envsync push` | Push local values for that same config. `--env` overrides the environment |
 | `envsync export` | CI export. `--app`, `--env`, `--format dotenv\|json` |
 | `envsync run --command "..."` | Run a command with the synced environment. Alias `-c` |
 | `envsync app` | `create`, `list`, `delete` |
@@ -46,7 +46,7 @@ Go 1.26 or newer. See [AGENTS.md](./AGENTS.md) for the internal layout.
 
 Global flag: `--json` / `-j`.
 
-`envsync pull` and `envsync push` do not take `--env`. Point `envsyncrc.toml` at the environment with `envsync init` or `envsync env switch`, then pull or push. `envsync export` is the command that takes `--app` and `--env`.
+`envsync pull` and `envsync push` use the environment in `envsyncrc.toml`; set it with `envsync init` or `envsync env switch`, or pass `--env <name>` for a single run. `envsync export` names both the app (`--app`) and the environment (`--env`) on the command.
 
 ```bash
 envsync auth login

@@ -22,6 +22,7 @@ import {
 } from "@/components/ui/select";
 import { Textarea } from "@/components/ui/textarea";
 import { Input } from "@/components/ui/input";
+import { orgAgentVaultPath } from "@/lib/app-routes";
 
 import { StepUpNotice } from "./StepUpNotice";
 import { stepUpUrlFromError } from "./step-up";
@@ -85,7 +86,7 @@ export function CreateIdentityDialog({ open, onOpenChange, onCreated }: CreateId
           </DialogDescription>
         </DialogHeader>
 
-        {stepUpUrl ? <StepUpNotice authorizeUrl={stepUpUrl} /> : null}
+        {stepUpUrl ? <StepUpNotice authorizeUrl={stepUpUrl} returnPath={orgAgentVaultPath()} /> : null}
 
         <div className="space-y-4">
           <div className="space-y-2">

@@ -116,13 +116,13 @@ The Atrium image has no shell. Deploy copies a static BusyBox binary from `busyb
 Upgrade to the running deploy package version:
 
 ```bash
-bunx @envsync-cloud/deploy@0.20.0 upgrade
+bunx @envsync-cloud/deploy@<version> upgrade
 ```
 
 Upgrade to an exact target:
 
 ```bash
-bunx @envsync-cloud/deploy@0.20.0 upgrade 0.20.0
+bunx @envsync-cloud/deploy@<version> upgrade <version>
 ```
 
 Blue/green behavior:

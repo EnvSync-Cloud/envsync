@@ -7,6 +7,7 @@ import {
 	stepUpAuthorizeUrl,
 	AccessTreeService,
 } from "@/services/access-tree.service";
+import { BrokerAgentError } from "@/services/broker-agent.service";
 import type { TokenVaultCaller } from "@/services/token-vault.service";
 
 function text(value: unknown) {
@@ -113,7 +114,7 @@ export class AccessTreeController {
 			});
 			return c.json(result);
 		} catch (error) {
-			return stepUpOrThrow(c, error);
+			return brokerOrStepUp(c, error);
 		}
 	};
 
@@ -122,7 +123,7 @@ export class AccessTreeController {
 		try {
 			return c.json(await AccessTreeService.env(callerFrom(c), c.req.param("name")));
 		} catch (error) {
-			return stepUpOrThrow(c, error);
+			return brokerOrStepUp(c, error);
 		}
 	};
 
@@ -155,6 +156,20 @@ export class AccessTreeController {
 			return stepUpOrThrow(c, error);
 		}
 	};
+}
+
+function brokerOrStepUp(c: Context, error: unknown): Response {
+	if (error instanceof BrokerAgentError) {
+		return c.json(
+			{
+				error: error.message,
+				code: error.code,
+				...(error.reason ? { reason: error.reason } : {}),
+			},
+			error.statusCode as 401 | 403,
+		);
+	}
+	return stepUpOrThrow(c, error);
 }
 
 function stepUpOrThrow(c: Context, error: unknown): Response {

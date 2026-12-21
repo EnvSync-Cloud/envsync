@@ -1,5 +1,5 @@
 import { EnvSyncAPISDK } from "@envsync-cloud/envsync-ts-sdk";
-import { deleteDeviceKey, resourceProofHeaders, resourceRequestUrl } from "@/lib/dpop-session";
+import { deleteDeviceKey, readCsrfToken, resourceProofHeaders, resourceRequestUrl } from "@/lib/dpop-session";
 import { isPublicAuthPath } from "@/lib/login-auth";
 import { env, type Function } from "@/utils/env";
 import { runtimeConfig } from "@/utils/runtime-config";
@@ -7,16 +7,6 @@ import { runtimeConfig } from "@/utils/runtime-config";
 export { isPublicAuthPath };
 
 let loginRedirectInFlight = false;
-
-const CSRF_COOKIE = "envsync_csrf";
-
-function readCookie(name: string) {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie
-    .split("; ")
-    .find((entry) => entry.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.split("=").slice(1).join("=")) : null;
-}
 
 function isUnsafeMethod(method: string) {
   return ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase());
@@ -77,7 +67,7 @@ export async function logoutWebSession() {
   const headers: Record<string, string> = {
     ...(await resourceProofHeaders("POST", url)),
   };
-  const csrfToken = readCookie(CSRF_COOKIE);
+  const csrfToken = readCsrfToken();
   if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
 
   try {
@@ -113,7 +103,7 @@ export const getSDK = () => {
   }) => {
     const headers: Record<string, string> = {};
     if (isUnsafeMethod(options.method)) {
-      const csrfToken = readCookie(CSRF_COOKIE);
+      const csrfToken = readCsrfToken();
       if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
     }
     const session = await resourceProofHeaders(
@@ -157,7 +147,7 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   }
 
   if (isUnsafeMethod(method)) {
-    const csrfToken = readCookie(CSRF_COOKIE);
+    const csrfToken = readCsrfToken();
     if (csrfToken) {
       headers.set("X-CSRF-Token", csrfToken);
     }

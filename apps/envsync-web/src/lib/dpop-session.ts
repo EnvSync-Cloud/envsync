@@ -1,6 +1,11 @@
 import { p256 } from "@noble/curves/nist.js";
 import { sha256 } from "@noble/hashes/sha2.js";
 
+import {
+  markStepUpCompleted,
+  safeBrowserReturnPath,
+  STEP_UP_STATE_KEY,
+} from "@/pages/AgentVault/step-up";
 import { runtimeConfig } from "@/utils/runtime-config";
 import { createUuid } from "@/utils/uuid";
 
@@ -9,6 +14,16 @@ const STORE = "keys";
 const KEY_ID = "session";
 const LOGIN_STATE_KEY = "envsync_login_state";
 const DPOP_COOKIE = "envsync_dpop";
+const CSRF_COOKIE = "envsync_csrf";
+
+/** Same cookie `apiFetch` sends as `X-CSRF-Token` on unsafe methods. */
+export function readCsrfToken(): string | null {
+  if (typeof document === "undefined") return null;
+  const match = document.cookie
+    .split("; ")
+    .find((entry) => entry.startsWith(`${CSRF_COOKIE}=`));
+  return match ? decodeURIComponent(match.split("=").slice(1).join("=")) : null;
+}
 
 /** P-256 key kept for http://*.lvh.me, where browsers hide crypto.subtle. */
 export type SoftwarePrivateKey = {
@@ -385,4 +400,37 @@ export async function exchangeWebLogin(code: string, state: string) {
   }
   setAccessToken(body.access_token);
   sessionStorage.removeItem(LOGIN_STATE_KEY);
+}
+
+/** Exchange a step-up code without replacing the current web session. */
+export async function exchangeStepUp(code: string, state: string): Promise<string> {
+  const expected = sessionStorage.getItem(STEP_UP_STATE_KEY);
+  if (expected && expected !== state) {
+    throw new Error("Step-up state did not match this browser.");
+  }
+  const key = await ensureDeviceKey();
+  const dpopProof = await signProof({ key, method: "POST", url: atriumTokenUrl() });
+  const apiUrl = `${runtimeConfig.apiBaseUrl}/api/machine_vault/step-up/exchange`;
+  const headers: Record<string, string> = {
+    "Content-Type": "application/json",
+    ...(await resourceProofHeaders("POST", apiUrl)),
+  };
+  const csrfToken = readCsrfToken();
+  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  const response = await fetch(apiUrl, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify({ code, state, dpop_proof: dpopProof }),
+  });
+  const body = (await response.json().catch(() => null)) as {
+    return_path?: string;
+    error?: string;
+  } | null;
+  if (!response.ok || typeof body?.return_path !== "string") {
+    throw new Error(body?.error || "Step-up could not be completed.");
+  }
+  sessionStorage.removeItem(STEP_UP_STATE_KEY);
+  markStepUpCompleted();
+  return safeBrowserReturnPath(body.return_path);
 }

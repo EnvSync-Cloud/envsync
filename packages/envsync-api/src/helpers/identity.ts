@@ -1,3 +1,5 @@
+import * as openid from "openid-client";
+
 import { managementToken } from "@/helpers/atrium-management";
 import { config } from "@/utils/env";
 
@@ -304,4 +306,50 @@ export async function passwordGrantLogin(
 	});
 	if (clientSecret) body.set("client_secret", clientSecret);
 	return tokenRequest(body);
+}
+
+export type CliDeviceAuthorization = {
+	device_code: string;
+	user_code: string;
+	verification_uri: string;
+	verification_uri_complete: string;
+	expires_in: number;
+	interval: number;
+	client_id: string;
+	token_endpoint: string;
+};
+
+/**
+ * Device-code step-up for the registered `envsync-cli` client.
+ * That client has no redirect URI and only the device-code grant, so a browser
+ * authorization-code callback cannot be bound to the CLI DPoP key.
+ * Scope is step-up only; the long-lived CLI login is a separate grant.
+ */
+export async function startCliStepUpDeviceAuthorization(): Promise<CliDeviceAuthorization> {
+	const clientId = config.ATRIUM_CLI_CLIENT_ID;
+	const authConfig = await openid.discovery(
+		new URL(`${getIdentityIssuer()}/.well-known/openid-configuration`),
+		clientId,
+		{ client_id: clientId, redirect_uris: [] },
+		openid.None(),
+		{ execute: [openid.allowInsecureRequests] },
+	);
+	const started = await openid.initiateDeviceAuthorization(authConfig, {
+		scope: "openid email profile step_up",
+	});
+	const tokenEndpoint = authConfig.serverMetadata().token_endpoint;
+	const verification = started.verification_uri_complete || started.verification_uri;
+	if (!started.device_code || !verification || !tokenEndpoint) {
+		throw new Error("device authorization was incomplete");
+	}
+	return {
+		device_code: started.device_code,
+		user_code: started.user_code ?? "",
+		verification_uri: started.verification_uri ?? verification,
+		verification_uri_complete: verification,
+		expires_in: started.expires_in ?? 600,
+		interval: started.interval ?? 5,
+		client_id: clientId,
+		token_endpoint: tokenEndpoint,
+	};
 }

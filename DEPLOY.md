@@ -331,8 +331,8 @@ Images: OSS web static (`envsync-web-oss-static`), standard API image **without*
 
 ```bash
 # Upgrade (pin version of the deploy package + release)
-bunx @envsync-cloud/deploy@0.20.0 upgrade
-bunx @envsync-cloud/deploy@0.20.0 upgrade 0.20.0
+bunx @envsync-cloud/deploy@<version> upgrade
+bunx @envsync-cloud/deploy@<version> upgrade <version>
 
 envsync-deploy promote
 envsync-deploy rollback

@@ -110,7 +110,15 @@ describe.serial("mcp scope and step-up enforcement", () => {
 					403,
 					"STEP_UP_REQUIRED",
 				]);
-				expect(String(body.authorize_url)).toContain("scope=step_up");
+				const authorizeUrl = new URL(String(body.authorize_url));
+				expect(authorizeUrl.pathname).toBe("/oauth/authorize");
+				expect(authorizeUrl.searchParams.get("client_id")).toBeTruthy();
+				expect(authorizeUrl.searchParams.get("response_type")).toBe("code");
+				expect(authorizeUrl.searchParams.get("redirect_uri")).toBeTruthy();
+				expect(authorizeUrl.searchParams.get("state") ?? "").toMatch(/^su_/);
+				expect(authorizeUrl.searchParams.get("prompt")).toBe("login");
+				expect(authorizeUrl.searchParams.get("max_age")).toBe("0");
+				expect((authorizeUrl.searchParams.get("scope") ?? "").split(/\s+/)).toContain("step_up");
 			}
 		}
 

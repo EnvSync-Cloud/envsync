@@ -10,6 +10,8 @@ export type MachineIdentity = {
   kind: "agent" | "ci";
   client_id: string;
   device_key_hint: string;
+  credential?: "token" | "dpop";
+  access_name?: string;
   token_expires_at: string;
   token_lifetime_seconds: number;
   status: "active" | "revoked";
@@ -57,6 +59,12 @@ export type CreateMachineIdentityInput = {
   kind: "agent" | "ci";
   device_key: string;
   lifetime_seconds?: number;
+};
+
+export type BeginMachineVaultStepUpResult = {
+  authorize_url: string;
+  state: string;
+  return_path: string;
 };
 
 export type UpsertPolicyInput = {
@@ -108,6 +116,24 @@ const useMachineIdentityPolicies = (identityId: string | null, { enabled = true 
       ).then((body) => body.policies),
     enabled: enabled && Boolean(identityId),
     retry: 1,
+  });
+};
+
+const useBeginMachineVaultStepUp = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<BeginMachineVaultStepUpResult, { return_path?: string }> = {}) => {
+  return useMutation({
+    mutationFn: async (input: { return_path?: string }) => {
+      before?.(input);
+      return apiRequest<BeginMachineVaultStepUpResult>("/api/machine_vault/step-up", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
   });
 };
 
@@ -203,6 +229,7 @@ const useDeleteMachinePolicy = ({
 };
 
 export const agentVault = {
+  beginMachineVaultStepUp: useBeginMachineVaultStepUp,
   machineIdentities: useMachineIdentities,
   machineIdentityAudit: useMachineIdentityAudit,
   machineIdentityPolicies: useMachineIdentityPolicies,

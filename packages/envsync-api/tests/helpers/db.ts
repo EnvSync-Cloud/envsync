@@ -40,6 +40,8 @@ const TABLES_IN_ORDER = [
 	"token_vault_reference",
 	"token_vault_attachment",
 	"machine_identity_audit",
+	"step_up_oauth_state",
+	"step_up_elevation",
 	"machine_identity_policy",
 	"machine_identity",
 	"secret_rotation_versions",
