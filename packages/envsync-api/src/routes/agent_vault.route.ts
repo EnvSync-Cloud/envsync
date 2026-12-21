@@ -10,6 +10,7 @@ import {
 	createMachineIdentityRequestSchema,
 	machineAuditQuerySchema,
 	machineIdentityPolicyRequestSchema,
+	openBrokerSessionRequestSchema,
 } from "@/validators/agent_vault.validator";
 
 const app = new Hono();
@@ -17,6 +18,27 @@ const app = new Hono();
 app.use(authMiddleware());
 app.use(cliMiddleware());
 app.use(flagGuard("agentic_vault"));
+
+app.post(
+	"/broker-sessions",
+	describeRoute({
+		operationId: "openBrokerAgentSession",
+		summary: "Open a 15-minute broker agent",
+		description:
+			"Binds the CLI DPoP key to one access tree for 15 minutes. No bearer secret is returned. Auth login does not call this.",
+		tags: ["Agent Vault"],
+		responses: {
+			200: { description: "Agent id, name, and expiry" },
+			401: { description: "Pending or missing device" },
+			403: {
+				description:
+					"STEP_UP_REQUIRED with a CLI device-code challenge (authorize URL, device code, and token endpoint), or the caller is not the CLI",
+			},
+		},
+	}),
+	zValidator("json", openBrokerSessionRequestSchema),
+	AgentVaultController.openBrokerSession,
+);
 
 app.post(
 	"/identities",
@@ -160,6 +182,24 @@ app.post(
 		},
 	}),
 	AgentVaultController.beginStepUp,
+);
+
+app.post(
+	"/step-up/cli",
+	describeRoute({
+		operationId: "completeCliMachineVaultStepUp",
+		summary: "Complete a CLI broker step-up",
+		description:
+			"Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it.",
+		tags: ["Agent Vault"],
+		responses: {
+			200: { description: "Elevation recorded for the CLI device" },
+			400: { description: "STEP_UP_STATE_INVALID" },
+			401: { description: "Authentication required or the token was rejected" },
+			403: { description: "Different user, device, client, or missing step_up scope" },
+		},
+	}),
+	AgentVaultController.completeCliStepUp,
 );
 
 app.post(

@@ -204,7 +204,7 @@ type NormalizedDeviceKey = {
 	hint: string;
 };
 
-function normalizeDeviceKey(input: string): NormalizedDeviceKey {
+export function normalizeDeviceKey(input: string): NormalizedDeviceKey {
 	const trimmed = (input || "").trim();
 	if (!trimmed) throw new ValidationError("device_key is required.", "MACHINE_IDENTITY_DEVICE_KEY_MISSING");
 	if (/PRIVATE KEY/.test(trimmed)) {
@@ -313,6 +313,8 @@ export class MachineIdentityService {
 				token_hash: tokenHash,
 				token_expires_at: expiresAt,
 				token_lifetime_seconds: lifetime,
+				credential: "token",
+				access_name: "",
 				status: "active",
 				revoked_at: null,
 				revoked_by: null,

@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from "react";
-import { KeyRound, Plus, RefreshCw, ShieldCheck, Trash2 } from "lucide-react";
+import { KeyRound, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "@/api";
@@ -38,13 +38,13 @@ import { useAuthContext } from "@/contexts/auth";
 import { orgAgentVaultPath } from "@/lib/app-routes";
 import { formatDate } from "@/lib/utils";
 
-import { CreateIdentityDialog } from "./CreateIdentityDialog";
 import { PolicyEditorDialog } from "./PolicyEditorDialog";
-import { RevealMachineTokenDialog } from "./RevealMachineTokenDialog";
 import { StepUpNotice } from "./StepUpNotice";
 import { consumeStepUpCompleted, stepUpUrlFromError } from "./step-up";
 
 const ALL_FILTER_VALUE = "*";
+
+export const BROKER_AGENT_COMMAND = "envsync broker --access <tree> run -- <command>";
 
 function StatusBadge({ status }: { status: string }) {
   return (
@@ -65,12 +65,8 @@ export const AgentVault = () => {
   const { isLoading: isAuthLoading, isAuthenticated } = useAuthContext();
   const authEnabled = !isAuthLoading && isAuthenticated;
 
-  const [isCreateOpen, setIsCreateOpen] = useState(false);
   const [policyIdentity, setPolicyIdentity] = useState<MachineIdentity | null>(null);
   const [pendingRevoke, setPendingRevoke] = useState<MachineIdentity | null>(null);
-  const [revealedToken, setRevealedToken] = useState<string | null>(null);
-  const [revealMode, setRevealMode] = useState<"created" | "rotated">("created");
-  const [isRevealOpen, setIsRevealOpen] = useState(false);
   const [stepUpUrl, setStepUpUrl] = useState<string | null>(null);
   const [auditIdentity, setAuditIdentity] = useState<string>(ALL_FILTER_VALUE);
   const [auditAction, setAuditAction] = useState<string>(ALL_FILTER_VALUE);
@@ -78,7 +74,7 @@ export const AgentVault = () => {
 
   useEffect(() => {
     if (consumeStepUpCompleted()) {
-      toast.success("Step-up complete. You can create a machine identity for the next 5 minutes.");
+      toast.success("Step-up complete.");
     }
   }, []);
 
@@ -101,17 +97,6 @@ export const AgentVault = () => {
     }
     toast.error(error instanceof Error ? error.message : "Operation failed");
   };
-
-  const rotateIdentity = api.agentVault.rotateMachineIdentity({
-    onSuccess: ({ data }) => {
-      setRevealedToken(data.token);
-      setRevealMode("rotated");
-      setIsRevealOpen(true);
-      setStepUpUrl(null);
-      toast.success("Machine token rotated");
-    },
-    onError: ({ error }) => handleError(error),
-  });
 
   const revokeIdentity = api.agentVault.revokeMachineIdentity({
     onSuccess: () => {
@@ -139,16 +124,10 @@ export const AgentVault = () => {
   return (
     <PageShell
       title="Agent Vault"
-      description="Machine identities for agents and CI. Each use is audited."
+      description="Broker agents for this organization. Each use is audited."
       icon={ShieldCheck}
       isLoading={isPageLoading}
       stickyActions
-      actions={
-        <Button onClick={() => setIsCreateOpen(true)} data-testid="create-machine-identity">
-          <Plus className="mr-2 size-4" />
-          Create identity
-        </Button>
-      }
     >
       {stepUpUrl ? (
         <div className="mb-4">
@@ -165,13 +144,9 @@ export const AgentVault = () => {
             <div className="rounded-xl border border-dashed border-border bg-card/40 py-12 text-center">
               <ShieldCheck className="mx-auto mb-4 size-10 text-muted-foreground" />
               <h3 className="mb-2 text-base font-medium text-foreground">No identities</h3>
-              <p className="mx-auto mb-6 max-w-md text-sm text-muted-foreground">
-                Create an identity so an agent or CI job can call the inject API.
+              <p className="mx-auto mb-6 max-w-md text-sm text-muted-foreground" data-testid="agent-vault-empty">
+                {`Run ${BROKER_AGENT_COMMAND} on the agent machine. The agent appears here for 15 minutes.`}
               </p>
-              <Button onClick={() => setIsCreateOpen(true)}>
-                <Plus className="mr-2 size-4" />
-                Create identity
-              </Button>
             </div>
           ) : (
       <Table>
@@ -179,10 +154,10 @@ export const AgentVault = () => {
           <TableRow>
             <TableHead>Name</TableHead>
             <TableHead>Kind</TableHead>
-            <TableHead>Client ID</TableHead>
+            <TableHead>Device</TableHead>
+            <TableHead>Access tree</TableHead>
             <TableHead>Status</TableHead>
-            <TableHead>Token expires</TableHead>
-            <TableHead>Created</TableHead>
+            <TableHead>Expires</TableHead>
             <TableHead className="text-right">Actions</TableHead>
           </TableRow>
         </TableHeader>
@@ -191,12 +166,12 @@ export const AgentVault = () => {
               <TableRow key={identity.id} data-testid="machine-identity-row">
                 <TableCell className="font-medium">{identity.name}</TableCell>
                 <TableCell>{identity.kind === "ci" ? "CI job" : "Agent"}</TableCell>
-                <TableCell className="font-mono text-xs">{identity.client_id}</TableCell>
+                <TableCell className="font-mono text-xs">{identity.device_key_hint || "—"}</TableCell>
+                <TableCell data-testid="agent-access-tree">{identity.access_name || "—"}</TableCell>
                 <TableCell>
                   <StatusBadge status={identity.status} />
                 </TableCell>
                 <TableCell>{formatDate(identity.token_expires_at)}</TableCell>
-                <TableCell>{formatDate(identity.created_at)}</TableCell>
                 <TableCell className="text-right">
                   <div className="flex justify-end gap-1">
                     <Button
@@ -207,16 +182,6 @@ export const AgentVault = () => {
                     >
                       <ShieldCheck className="mr-1.5 size-3.5" />
                       Policies
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={identity.status !== "active" || rotateIdentity.isPending}
-                      onClick={() => rotateIdentity.mutate(identity.id)}
-                      data-testid="rotate-identity"
-                    >
-                      <RefreshCw className="mr-1.5 size-3.5" />
-                      Rotate
                     </Button>
                     <Button
                       size="sm"
@@ -336,28 +301,6 @@ export const AgentVault = () => {
         </CardContent>
       </Card>
 
-      <CreateIdentityDialog
-        open={isCreateOpen}
-        onOpenChange={setIsCreateOpen}
-        onCreated={(token) => {
-          setRevealedToken(token);
-          setRevealMode("created");
-          setIsRevealOpen(true);
-          identitiesQuery.refetch();
-          auditQuery.refetch();
-        }}
-      />
-
-      <RevealMachineTokenDialog
-        open={isRevealOpen}
-        onOpenChange={(open) => {
-          setIsRevealOpen(open);
-          if (!open) setRevealedToken(null);
-        }}
-        token={revealedToken}
-        mode={revealMode}
-      />
-
       <PolicyEditorDialog
         open={Boolean(policyIdentity)}
         onOpenChange={(open) => {
@@ -368,6 +311,8 @@ export const AgentVault = () => {
         }}
         identityId={policyIdentity?.id ?? null}
         identityName={policyIdentity?.name ?? ""}
+        credential={policyIdentity?.credential}
+        accessName={policyIdentity?.access_name}
       />
 
       <AlertDialog

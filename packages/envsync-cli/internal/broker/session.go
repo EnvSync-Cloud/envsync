@@ -25,6 +25,14 @@ type Session struct {
 	// openLink opens a provider login page in the browser. Tests replace it;
 	// nil means the platform launcher.
 	openLink func(string) error
+	// pollWait is how long the broker waits between step-up retries.
+	// Zero uses the two-second default. Tests set a shorter wait.
+	pollWait time.Duration
+	// setupLimit bounds broker setup, including a pending step-up request.
+	// Zero uses two minutes. Tests set a shorter limit.
+	setupLimit time.Duration
+	// dpopProof signs the CLI device-code token request. Nil uses the saved key.
+	dpopProof func(method, rawURL, accessToken string) (string, error)
 }
 
 // darwinOpenBin is the macOS launcher as an absolute path, so a poisoned PATH
@@ -34,6 +42,15 @@ const darwinOpenBin = "/usr/bin/open"
 // errUnsafeLoginLink is returned for any login link that must not be opened.
 // It never carries the link itself: the caller logs the host only.
 var errUnsafeLoginLink = errors.New("provider login link is not a safe https URL")
+
+// errBrowserLaunchUnsupported is returned when this platform cannot open a
+// browser. The step-up prompt then prints the verification URL for the user.
+var errBrowserLaunchUnsupported = errors.New("opening a browser is not supported on this platform")
+
+// loginGOOS selects the browser launcher. Production uses runtime.GOOS.
+// Tests set linux or windows so the manual-link fallback runs without
+// starting a browser.
+var loginGOOS = runtime.GOOS
 
 // unsafeLoginHosts are hostnames a provider login link must never target:
 // loopback names and the cloud instance-metadata services. Metadata addresses
@@ -303,8 +320,8 @@ func openBrowserCommand(link string) *exec.Cmd {
 }
 
 func openLoginLink(link string) error {
-	if runtime.GOOS != "darwin" {
-		return nil
+	if loginGOOS != "darwin" {
+		return errBrowserLaunchUnsupported
 	}
 	return openBrowserCommand(link).Start()
 }
@@ -340,12 +357,15 @@ func (s Session) errf(format string, args ...any) {
 
 func (s Session) Start(ctx context.Context) error {
 	if s.Token == "" {
-		return fmt.Errorf("not logged in")
+		return fmt.Errorf("not logged in; run envsync auth login")
 	}
 	if s.Access == "" {
 		return fmt.Errorf("--access is required")
 	}
-	client := &Client{BaseURL: s.BaseURL, Token: s.Token}
+	client := s.client()
+	if err := s.openBrokerAgent(ctx, client); err != nil {
+		return err
+	}
 	if err := s.waitForOAuth(ctx, client); err != nil {
 		return err
 	}
@@ -409,6 +429,170 @@ type accessInjector struct {
 
 func (a accessInjector) Inject(ctx context.Context, host, path string, query map[string]string) (InjectResult, error) {
 	return a.client.Inject(ctx, a.tree, host, path, query)
+}
+
+func (s Session) pollEvery() time.Duration {
+	if s.pollWait > 0 {
+		return s.pollWait
+	}
+	return 2 * time.Second
+}
+
+func (s Session) setupDeadline() time.Duration {
+	if s.setupLimit > 0 {
+		return s.setupLimit
+	}
+	return 2 * time.Minute
+}
+
+func (s Session) devicePollWait(interval int) time.Duration {
+	if s.pollWait > 0 {
+		return s.pollWait
+	}
+	if interval > 0 {
+		return time.Duration(interval) * time.Second
+	}
+	return 5 * time.Second
+}
+
+// client is the API client for this run. An expired broker session reopens once
+// and the failed request is retried once.
+func (s Session) client() *Client {
+	client := &Client{BaseURL: s.BaseURL, Token: s.Token, dpopProof: s.dpopProof}
+	client.refresh = func(ctx context.Context) error {
+		return s.openBrokerAgent(ctx, client)
+	}
+	return client
+}
+
+// setupResult reports why broker setup stopped.
+// Before step-up starts, a setup timeout is the request deadline.
+// After the user has been asked to approve, that same timeout means step-up
+// was not finished. A cancelled parent is returned as-is.
+func setupResult(parent, setup context.Context, stepUpStarted bool) error {
+	if parent.Err() != nil {
+		return parent.Err()
+	}
+	if setup.Err() != nil {
+		if stepUpStarted {
+			return fmt.Errorf("step-up was not completed")
+		}
+		return setup.Err()
+	}
+	return nil
+}
+
+func safeUserCode(code string) string {
+	code = strings.TrimSpace(code)
+	if code == "" || len(code) > 64 {
+		return ""
+	}
+	for _, r := range code {
+		if (r < 'A' || r > 'Z') && (r < 'a' || r > 'z') && (r < '0' || r > '9') && r != '-' {
+			return ""
+		}
+	}
+	return code
+}
+
+// isDisplayableLoginURL is an http(s) URL on a host the opener may show.
+// Loopback and metadata hosts stay hidden. http is included so a local Atrium
+// issuer can be opened by hand when the https-only launcher refuses it.
+func isDisplayableLoginURL(link string) bool {
+	parsed, err := url.Parse(link)
+	if err != nil || parsed.Host == "" || parsed.User != nil {
+		return false
+	}
+	if parsed.Scheme != "https" && parsed.Scheme != "http" {
+		return false
+	}
+	return !isUnsafeLoginHost(parsed.Hostname())
+}
+
+// openBrokerAgent opens the 15-minute agent for this access tree.
+// Step-up opens the verification page once. A CLI device-code challenge is
+// redeemed with this process's DPoP key, then the session open is retried.
+// The long-lived auth login is not refreshed here.
+func (s Session) openBrokerAgent(ctx context.Context, client *Client) error {
+	// Setup calls must not trigger another refresh, or expiry would recurse.
+	ctx = context.WithValue(ctx, skipBrokerRefreshKey{}, true)
+	setupCtx, cancel := context.WithTimeout(ctx, s.setupDeadline())
+	defer cancel()
+	open := s.openLink
+	if open == nil {
+		open = openLoginLink
+	}
+	opener := &loginOpener{
+		opened: map[string]bool{},
+		open:   open,
+	}
+	// Each poll gets a fresh authorize_url (new OAuth state), so deduping by
+	// URL would open a new tab every poll. Open the page at most once per call,
+	// whether or not the open succeeded.
+	stepUpOpened := false
+	for {
+		session, err := client.OpenBrokerSession(setupCtx, s.Access)
+		if err == nil {
+			if session.Name != "" || session.ExpiresAt != "" {
+				s.errf("agent %s until %s", session.Name, session.ExpiresAt)
+			}
+			return nil
+		}
+		if done := setupResult(ctx, setupCtx, stepUpOpened); done != nil {
+			return done
+		}
+		step, ok := err.(*StepUpError)
+		if !ok {
+			return err
+		}
+		if step.incompleteDeviceFlow() {
+			return fmt.Errorf("step-up challenge was incomplete")
+		}
+		if !stepUpOpened {
+			stepUpOpened = true
+			s.promptStepUp(opener, step)
+		}
+		if step.deviceFlow() {
+			token, redeemErr := client.redeemDeviceCode(setupCtx, step, s.devicePollWait(step.Interval))
+			if redeemErr != nil {
+				if done := setupResult(ctx, setupCtx, true); done != nil {
+					return done
+				}
+				return redeemErr
+			}
+			if completeErr := client.completeCliStepUp(setupCtx, step, token); completeErr != nil {
+				if done := setupResult(ctx, setupCtx, true); done != nil {
+					return done
+				}
+				return completeErr
+			}
+			continue
+		}
+		select {
+		case <-setupCtx.Done():
+			if ctx.Err() != nil {
+				return ctx.Err()
+			}
+			return fmt.Errorf("step-up was not completed")
+		case <-time.After(s.pollEvery()):
+		}
+	}
+}
+
+func (s Session) promptStepUp(opener *loginOpener, step *StepUpError) {
+	host := loginHost(step.AuthorizeURL)
+	s.errf("step-up required: %s", host)
+	if code := safeUserCode(step.UserCode); code != "" {
+		s.errf("step-up code: %s", code)
+	}
+	if openErr := opener.Open(step.AuthorizeURL); openErr != nil {
+		if isDisplayableLoginURL(step.AuthorizeURL) {
+			// The user has to finish step-up by hand, so give them the link once.
+			s.errf("could not open the step-up page for %s: %v; open %s", host, openErr, step.AuthorizeURL)
+		} else {
+			s.errf("could not open the step-up page for %s: %v", host, openErr)
+		}
+	}
 }
 
 func (s Session) waitForOAuth(ctx context.Context, client *Client) error {

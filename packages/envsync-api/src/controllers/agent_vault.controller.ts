@@ -1,7 +1,10 @@
 import type { Context, Next } from "hono";
 
+import { calculateJwkThumbprint, decodeProtectedHeader, exportSPKI, importJWK, type JWK } from "jose";
+
 import { confirmationThumbprint } from "@/helpers/dpop";
-import { BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import { AppError, BusinessRuleError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import { BrokerAgentService, BrokerStepUpRequiredError } from "@/services/broker-agent.service";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { AccessTreeService } from "@/services/access-tree.service";
 
@@ -10,6 +13,7 @@ import {
 	canonicalizePath,
 	MachineIdentityService,
 	MACHINE_TOKEN_PREFIX,
+	normalizeDeviceKey,
 	type DeviceProof,
 	type MachineIdentityRow,
 } from "@/services/machine-identity.service";
@@ -19,6 +23,26 @@ import type { MachineIdentityAuditAction, MachineIdentityAuditDecision, MachineI
 
 function text(value: unknown) {
 	return typeof value === "string" ? value : "";
+}
+
+async function spkiFromDpopProof(proof: string, expectedJkt: string) {
+	if (!proof || !expectedJkt) {
+		throw new AppError("DPoP proof is required", 401, "DPOP_REQUIRED");
+	}
+	const header = decodeProtectedHeader(proof);
+	const jwk = header.jwk;
+	if (!jwk || typeof jwk !== "object") {
+		throw new AppError("DPoP proof header is invalid", 401, "DPOP_INVALID");
+	}
+	const thumbprint = await calculateJwkThumbprint(jwk as JWK, "sha256");
+	if (thumbprint !== expectedJkt) {
+		throw new AppError("DPoP key does not match the token", 401, "DPOP_KEY_MISMATCH");
+	}
+	const key = await importJWK(jwk as JWK, "ES256");
+	if (!(key instanceof CryptoKey)) {
+		throw new AppError("DPoP proof header is invalid", 401, "DPOP_INVALID");
+	}
+	return normalizeDeviceKey(await exportSPKI(key)).spki;
 }
 
 function verifiedClaims(c: Context): Record<string, unknown> | null {
@@ -147,6 +171,40 @@ async function stepUpResponse(c: Context, error: unknown): Promise<Response | nu
 export class AgentVaultController {
 	// ── Admin: machine identities ──────────────────────────────────────────
 
+	public static readonly openBrokerSession = async (c: Context) => {
+		const caller = await callerFrom(c);
+		const body = await bodyOf(c);
+		try {
+			const deviceKey = await spkiFromDpopProof(c.req.header("DPoP") ?? "", caller.deviceJkt ?? "");
+			const opened = await BrokerAgentService.open(caller, text(body.access), deviceKey);
+			return c.json({
+				id: opened.id,
+				name: opened.name,
+				expires_at: opened.expires_at.toISOString(),
+			});
+		} catch (error) {
+			if (error instanceof BrokerStepUpRequiredError) {
+				const challenge = error.challenge;
+				return c.json(
+					{
+						error: error.message,
+						code: error.code,
+						authorize_url: challenge.authorize_url,
+						state: challenge.state,
+						device_code: challenge.device_code,
+						user_code: challenge.user_code,
+						interval: challenge.interval,
+						expires_in: challenge.expires_in,
+						client_id: challenge.client_id,
+						token_url: challenge.token_url,
+					},
+					403,
+				);
+			}
+			throw error;
+		}
+	};
+
 	public static readonly createIdentity = async (c: Context) => {
 		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
@@ -271,6 +329,22 @@ export class AgentVaultController {
 		const body = await bodyOf(c);
 		const started = await StepUpService.begin(caller, body.return_path);
 		return c.json(started);
+	};
+
+	/**
+	 * Finish a CLI broker step-up. The caller must be the CLI session that
+	 * started the device-code challenge and must present the access token that
+	 * Atrium bound to that same DPoP key.
+	 */
+	public static readonly completeCliStepUp = async (c: Context) => {
+		const caller = await callerFrom(c);
+		const body = await bodyOf(c);
+		const result = await StepUpService.completeCli(caller, {
+			state: text(body.state),
+			deviceCode: text(body.device_code),
+			accessToken: text(body.access_token),
+		});
+		return c.json(result);
 	};
 
 	/**

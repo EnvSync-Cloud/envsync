@@ -13,6 +13,22 @@ import (
 
 const testKeychainPassword = "test-keychain-password"
 
+func TestDefaultStoreReadsBrokerKeychainEnv(t *testing.T) {
+	t.Setenv("ENVSYNC_BROKER_KEYCHAIN", "/tmp/envsync-broker-test.keychain-db")
+	store, ok := DefaultStore().(*KeychainStore)
+	if !ok {
+		t.Fatal("default store is not a keychain store")
+	}
+	if store.keychain != "/tmp/envsync-broker-test.keychain-db" {
+		t.Fatal("ENVSYNC_BROKER_KEYCHAIN was not used")
+	}
+	t.Setenv("ENVSYNC_BROKER_KEYCHAIN", "  ")
+	cleared, ok := DefaultStore().(*KeychainStore)
+	if !ok || cleared.keychain != "" {
+		t.Fatal("a blank ENVSYNC_BROKER_KEYCHAIN must keep the login keychain")
+	}
+}
+
 func TestKeychainStoreRoundTrip(t *testing.T) {
 	path := useTempKeychain(t)
 	store := &KeychainStore{service: "envsync-broker-test", keychain: path}
