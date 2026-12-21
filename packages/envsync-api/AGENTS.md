@@ -1,65 +1,39 @@
 # EnvSync API
 
-Backend API for the EnvSync platform.
+Hono on Bun. One process serves product `/api/*`, and `/api/v1/manage/{module}/...` when EE modules register. Dev server: `bun run dev` (EE) or `bun run dev:oss` → http://localhost:4000.
 
-## Stack
+## Skills — load before working
 
-- **Framework:** Hono on Bun runtime
-- **Database:** PostgreSQL via Kysely (type-safe query builder, NOT an ORM)
-- **Secrets:** miniKMS + RustFS-backed secret storage
-- **Auth:** Atrium OIDC (`openid-client`) + JWT verification (`jose`)
-- **Authorization:** OpenFGA for fine-grained access control
-- **Validation:** Zod schemas + `@hono/zod-validator`
-- **API docs:** `zod-openapi` annotations, served at `/docs` via `@scalar/hono-api-reference`
+Load every skill matching the task; stack them when a task spans areas:
 
-## Architecture
+| Task | Skill |
+| ---- | ----- |
+| Routes, controllers, services, validators, module registration, env schema, migrations | `api-endpoints` |
+| Mock or E2E tests, e2e environment setup | `api-testing` |
+| OpenAPI export or SDK drift | `sdk-regeneration` |
+| Dependencies, EE/MIT seams, retired artifacts | `package-boundaries` |
+| Edition, license, entitlement, org-create behavior | `edition-policy` |
+| Analytics event names / audit mapping | `product-copy` (naming), `packages/envsync-analytics` (events) |
 
-**Single process.** Product routes mount at `/api/*`. When management is enabled and enterprise modules are registered, manage routes mount at `/api/v1/manage/{module}/...` on the same app. There is no `envsync-management-api` package.
+## Orientation
 
-```
-src/
-  entrypoint.ts              # OSS image / `dev:oss`
-  entrypoint.enterprise.ts   # EE image + local `dev` (registers enterprise modules first)
-  entrypoint.mcp.ts          # optional MCP root host (`/` + `/mcp`, Token Vault MCP at `/token_vault`)
-  app/factory.ts             # createApiApp — core + optional manage mount
-  modules/load-modules.ts    # ModuleRegistry bags; tryRegisterEnterpriseManageModules
-  routes/                    # core product routers
-  controllers/               # request handlers
-  services/                  # business logic (+ thin re-exports of some EE services)
-  libs/                      # DB, miniKMS, Cache, OpenFGA, S3, Mail, OpenAPI helpers
-  public/ports/              # stable imports for envsync-enterprise
-  utils/env.ts               # Zod-validated env config
-```
+- **Boot** — `entrypoint.ts` serves via `Bun.serve` behind a startup readiness gate: the listener is up immediately for orchestrators, `/health` stays unavailable until Postgres is reachable and boot finished (`libs/readiness.ts`). `entrypoint.enterprise.ts` registers EE manage modules first via a **relative** import (keeps `envsync-enterprise` out of package.json), then boots core. `entrypoint.mcp.ts` is the optional MCP host (same image, different command).
+- **Modules** — routers are `ApiModule`s (`name`, `mountPath`, `createRouter`) listed in `src/modules/core-modules.ts` + `external-modules.ts`, mounted by `mountModules` (envsync-kernel). Modules may `extendEnvSchema()`, contribute `migrationDirectories()`, and `registerBackgroundHandlers()` (run after boot).
+- **Manage surface** — `tryRegisterEnterpriseManageModules()` dynamically imports `envsync-enterprise` and registers the `management` bag under `MANAGE_API_PREFIX` (`/api/v1/manage`) when `EditionPolicyService.isManagementEnabled()`. It imports `envsync-enterprise/modules` first: the package barrel can fail under `bun --hot` circular reloads. The `mcp` module is dropped from the core bag when `MCP_API_ALIASES` is false.
+- **OpenAPI** — `generateSpecs` (hono-openapi) in `src/app/factory.ts`, served at `/openapi` (+ `/docs` via Scalar). `libs/openapi-disambiguate.ts` uniquifies operationIds and enforces documented request bodies. Export for SDKs: `bun run scripts/export-openapi.ts`.
+- **Env** — Zod schema in `src/utils/env.ts`; `ENVSYNC_EDITION` is required (`oss` | `enterprise`), no default. Cross-field rules live in `superRefine` (MCP paths/URLs, miniKMS TLS policy, `API_URL` required in production).
+- **Middleware** (`src/middlewares/`) — auth, csrf, permission, org-feature, platform-admin, service-token-scope, setup-token, license-lock, cli, analytics.
 
-OpenAPI: `GET /openapi` (unique operationIds via `libs/openapi-disambiguate.ts`). Export for SDKs: `bun run scripts/export-openapi.ts`.
+## Engineering principles
 
-## Key libs
+- **Layering** — validator → service → controller → route → module registration. Services hold Kysely queries (static methods); controllers delegate, handle errors, log audit; routes wire `describeRoute`, `zValidator`, and permission middleware. Follow this even where older neighbors don't.
+- **Trust boundaries** — validate untrusted input at the edge (Zod validators, env schema); inside, trust contracts instead of re-validating.
+- **Error shape** — throw the kernel/`libs/errors` types (`NotFoundError`, `ValidationError`, …); the registered error handler owns HTTP mapping and logging.
 
-- **miniKMS:** `src/libs/kms/` — envelope encryption + key/session management
-- **OpenFGA:** `src/libs/openfga/` — fine-grained authorization checks
-- **DB:** `src/libs/db/` — Kysely instance and query helpers
+## Non-deducible repo traps
 
-## Commands
-
-| Command | Description |
-|---------|-------------|
-| `bun run dev` | Hot-reload dev server |
-| `bun run build` | Build via esbuild (`builder.ts`) to `dist/` |
-| `bun run start` | Run production server |
-| `bun run db migrate` | Run database migrations |
-| `bun test tests/mock` | Unit tests |
-| `bun run scripts/export-openapi.ts` | Unified OpenAPI for SDK codegen |
-| `bun run builder.enterprise.ts` | Bundle EE entry for `docker/api-enterprise.Dockerfile` |
-
-## CLI scripts
-
-`scripts/cli.ts` provides setup commands (run from repo root with `bun run cli`):
-- `init` — initialize RustFS bucket + Atrium OIDC apps
-- `create-dev-user --seed` — create dev user + sample data
-
-## Conventions
-
-- Path alias: `@/*` maps to `src/*`
-- Env config: all env vars validated in `src/utils/env.ts` with Zod — add new vars there
-- Route pattern: each domain (auth, org, secret, etc.) has its own route file in `src/routes/`
-- Test files live in `tests/mock/` (unit) and `tests/e2e/` (integration)
+- Never add `envsync-enterprise` to this package's dependencies or devDependencies (Turbo cycle); cross-package imports use `src/public/ports/` or relative paths only. Hosted CMK wrap SDKs (`@aws-sdk/client-kms`, `@google-cloud/kms`, `@azure/*`) must not be imported here. CI enforces both (`bun run check:boundaries`).
+- `X-EnvSync-Org-Id` selects the org per bearer request at the API (`src/middlewares/auth.middleware.ts`); cookie sessions use the `envsync_active_membership` cookie, and API-key requests ignore the header. CLI commands authenticate as bearer tokens.
+- Retired names must stay gone: `/auth/create-workspace`, `MANAGEMENT_API_PORT`, `MANAGEMENT_DASHBOARD_URL`, `ENVSYNC_MANAGEMENT_WEB_ENABLED` (boundary check greps `env.ts`).
+- Every API change ships a mock test **and** an E2E flow; run `bun run test:mock` and `bun run test:e2e` from the repo root (the latter runs `e2e-setup init`). License E2E (`tests/e2e/flows/enterprise-license-lock.e2e.test.ts`) needs `ENVSYNC_E2E_LICENSE_KEY` and calls `https://license.envsync.cloud` in CI — no local license-server skips.
+- Load simulation: `bun run scripts/sim.ts` (`SIM_WORKERS`, `SIM_DELAY_MS`).
