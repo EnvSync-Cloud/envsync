@@ -2,11 +2,8 @@ import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
 
 import { ByokAgentController } from "@/controllers/byok_agent.controller";
-import { authMiddleware } from "@/middlewares/auth.middleware";
 
 const app = new Hono();
-
-app.use(authMiddleware());
 
 app.post(
 	"/probe",
