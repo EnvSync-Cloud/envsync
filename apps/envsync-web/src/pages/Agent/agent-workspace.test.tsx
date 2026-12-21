@@ -147,12 +147,14 @@ describe("agent workspace", () => {
     expect(routes.some((route) => route.id === "org-agent-workspace" && route.path === "org/agent-workspace")).toBe(true);
 
     const home = renderAt("/", createElement(Dashboard));
-    expectRegions(home, "loading", true);
-    expect(home).toContain("Checking the connected model.");
+    expect(home.includes('data-testid="agent-workspace"')).toBe(false);
+    expect(home.includes("Checking the connected model.")).toBe(false);
+    expect(home).toContain("Create Project");
 
     const agent = renderAt("/agent", createElement(AgentPage));
     expectRegions(agent, "loading", true);
     expect(agent).toContain("Checking the connected model.");
+    expect(agent).toContain('data-testid="agent-workspace"');
 
     const nav = renderAt(
       "/agent",

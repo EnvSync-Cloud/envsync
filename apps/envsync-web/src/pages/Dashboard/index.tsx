@@ -8,7 +8,6 @@ import { Badge } from "@/components/ui/badge";
 import { useDashboard, type DashboardStats } from "@/hooks/useDashboard";
 import { formatLastUsed } from "@/lib/utils";
 import { apiKeysPath, appDetailPath, orgAccessPath, projectCreatePath, projectsPath } from "@/lib/app-routes";
-import { AgentWorkspace } from "@/pages/Agent/AgentWorkspace";
 
 function activityDetail(text: string) {
   const cleaned = text
@@ -74,7 +73,6 @@ export default function Dashboard() {
         },
       ]}
     >
-      <AgentWorkspace />
       {/* Quick actions bar */}
       <div className="flex flex-wrap items-center gap-2">
         <Button asChild size="sm">
