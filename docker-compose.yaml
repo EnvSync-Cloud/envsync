@@ -173,7 +173,7 @@ services:
     restart: "no"
 
   minikms:
-    image: registry.envsync.cloud/envsync-cloud/minikms:0.2.0-rc.17
+    image: registry.envsync.cloud/envsync-cloud/minikms:0.2.0-rc.18
     ports:
       - "${MINIKMS_GRPC_PORT:-50051}:50051"
     restart: unless-stopped

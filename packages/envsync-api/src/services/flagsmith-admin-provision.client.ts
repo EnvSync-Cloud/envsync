@@ -1,5 +1,8 @@
 import { AppError } from "@/libs/errors";
-import { assertSafeFlagsmithBaseUrl, type ServerKeyProvider } from "@/services/feature-flags.client";
+import {
+	assertSafeFlagsmithBaseUrl,
+	type ServerKeyProvider,
+} from "@/services/feature-flags.client";
 import type { EntitlementDocument } from "@/services/hosted-entitlement";
 import {
 	segmentDefinitionMatches,
@@ -12,10 +15,17 @@ import {
 } from "@/services/flagsmith-admin-context";
 import { listFlagsmithAdminRows } from "@/services/flagsmith-admin-http";
 import { createFlagsmithAdminPacer } from "@/services/flagsmith-admin-pace";
+import { featureStateValuesEqual, toFeatureStateValue } from "@/services/flagsmith-admin-value";
 
 type FeatureRow = { id?: number; name?: string; type?: string };
 type SegmentRow = { id?: number; name?: string; description?: string; rules?: unknown };
-type FeatureSegmentRow = { id?: number; feature?: number; segment?: number; environment?: number; priority?: number };
+type FeatureSegmentRow = {
+	id?: number;
+	feature?: number;
+	segment?: number;
+	environment?: number;
+	priority?: number;
+};
 type FeatureStateRow = {
 	id?: number;
 	feature?: number;
@@ -144,20 +154,26 @@ export class FlagsmithAdminProvisionClient {
 		value: string | null;
 	}): Promise<"created" | "updated" | "unchanged"> {
 		const featureSegment = await this.ensureFeatureSegment(input);
-		const current = await this.featureStateForSegment(input.environmentId, input.featureId, featureSegment.id);
+		const current = await this.featureStateForSegment(
+			input.environmentId,
+			input.featureId,
+			featureSegment.id,
+		);
 		const result = classifyFeatureState(current, input.enabled, input.value);
 		if (result === "unchanged") return "unchanged";
+		const feature_state_value = toFeatureStateValue(input.value);
 		if (current?.id && result === "updated") {
 			await this.request("PATCH", `/api/v1/features/featurestates/${current.id}/`, {
 				enabled: input.enabled,
-				feature_state_value: input.value,
+				feature_state_value,
+				environment: input.environmentId,
 			});
 			return "updated";
 		}
 		await this.request("POST", "/api/v1/features/featurestates/", {
 			feature: input.featureId,
 			enabled: input.enabled,
-			feature_state_value: input.value,
+			feature_state_value,
 			feature_segment: featureSegment.id,
 			environment: input.environmentId,
 		});
@@ -259,7 +275,11 @@ export class FlagsmithAdminProvisionClient {
 			priority: 0,
 		})) as FeatureSegmentRow;
 		if (typeof created.id !== "number") {
-			throw new AppError("Flagsmith did not store the feature segment.", 502, "FLAGSMITH_UNAVAILABLE");
+			throw new AppError(
+				"Flagsmith did not store the feature segment.",
+				502,
+				"FLAGSMITH_UNAVAILABLE",
+			);
 		}
 		return { id: created.id };
 	}
@@ -317,7 +337,12 @@ function projectSegmentsPath(projectId: number, segmentId?: number): string {
 	return segmentId === undefined ? base : `${base}${segmentId}/`;
 }
 
-function emptyStateSummary(): { created: number; updated: number; unchanged: number; skipped: number } {
+function emptyStateSummary(): {
+	created: number;
+	updated: number;
+	unchanged: number;
+	skipped: number;
+} {
 	return { created: 0, updated: 0, unchanged: 0, skipped: 0 };
 }
 
@@ -327,17 +352,20 @@ function classifyFeatureState(
 	value: string | null,
 ): "created" | "updated" | "unchanged" {
 	if (!current?.id) return "created";
-	const currentValue = current.feature_state_value == null ? null : String(current.feature_state_value);
-	if (current.enabled === enabled && currentValue === value) return "unchanged";
+	if (current.enabled === enabled && featureStateValuesEqual(current.feature_state_value, value)) {
+		return "unchanged";
+	}
 	return "updated";
 }
 
 function featureSegmentIdOf(row: FeatureStateRow): number | null {
 	if (typeof row.feature_segment === "number") return row.feature_segment;
-	if (row.feature_segment && typeof row.feature_segment === "object" && typeof row.feature_segment.id === "number") {
+	if (
+		row.feature_segment &&
+		typeof row.feature_segment === "object" &&
+		typeof row.feature_segment.id === "number"
+	) {
 		return row.feature_segment.id;
 	}
 	return null;
 }
-
-
