@@ -110,7 +110,7 @@ export async function runFlagsmithSegmentSync(
 	}
 
 	try {
-		const { projectId, environmentId } = await client.productionContext();
+		const { projectId, environmentId } = await client.productionContext(!options.dryRun);
 		const existingFeatures = new Map((await client.listFeatures(projectId)).map(feature => [feature.name, feature.id]));
 		const featuresByName = new Map(existingFeatures);
 

@@ -15,6 +15,7 @@ import {
 	eeFeaturesForPlan,
 	limitsForPlan,
 	parsePlanId,
+	planChannel,
 	type PlanId,
 	type PlanLimits,
 } from "@/services/plan.catalog";
@@ -154,7 +155,7 @@ export function controlsFromFeatures(features: readonly string[]): Record<Contro
 /** Segment feature-state template for one plan. Identity overrides store only differences from this. */
 export function templateDocumentForPlan(plan: PlanId): EntitlementDocument {
 	const features = eeFeaturesForPlan(plan).filter(feature => feature !== "multi_org");
-	return documentForPlan(plan, features, limitsForPlan(plan, "hosted"), controlsFromFeatures(features));
+	return documentForPlan(plan, features, limitsForPlan(plan, planChannel()), controlsFromFeatures(features));
 }
 
 export function desiredDocumentForTenant(input: {
@@ -170,7 +171,7 @@ export function desiredDocumentForTenant(input: {
 		feature => feature !== "multi_org",
 	);
 	const applied = applyOverlay(
-		input.limits ?? limitsForPlan(input.plan, "hosted"),
+		input.limits ?? limitsForPlan(input.plan, planChannel()),
 		baseFeatures,
 		input.overlay_features,
 	);

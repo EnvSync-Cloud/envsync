@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { StaticServerKeyProvider } from "@/services/feature-flags.client";
 import { FlagsmithAdminProvisionClient } from "@/services/flagsmith-admin-provision.client";
 import {
 	featureKeysToProvision,
@@ -114,8 +115,11 @@ describe("runFlagsmithSegmentSync", () => {
 			if ((path === "/api/v1/projects/" || path === "/api/v1/projects") && method === "GET") {
 				return Response.json({ results: [{ id: 1, name: "EnvSync" }] });
 			}
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 1 });
+			}
 			if (path.startsWith("/api/v1/environments/") && method === "GET") {
-				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key" }] });
+				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key", project: 1 }] });
 			}
 			if (isProjectSegmentsCollection(path) && method === "GET") {
 				return Response.json({
@@ -133,7 +137,10 @@ describe("runFlagsmithSegmentSync", () => {
 		}) as typeof fetch;
 
 		try {
-			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test");
+			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+				keyProvider: new StaticServerKeyProvider("env-key"),
+			});
 			const result = await runFlagsmithSegmentSync(
 				{ dryRun: false, delayMs: 0 },
 				{ client, sleep: async () => undefined },
@@ -180,8 +187,11 @@ describe("runFlagsmithSegmentSync", () => {
 			if ((path === "/api/v1/projects/" || path === "/api/v1/projects") && method === "GET") {
 				return Response.json({ results: [{ id: 1, name: "EnvSync" }] });
 			}
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 1 });
+			}
 			if (path.startsWith("/api/v1/environments/") && method === "GET") {
-				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key" }] });
+				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key", project: 1 }] });
 			}
 			if (isProjectSegmentsCollection(path) && method === "GET") {
 				return Response.json({
@@ -201,7 +211,10 @@ describe("runFlagsmithSegmentSync", () => {
 		}) as typeof fetch;
 
 		try {
-			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test");
+			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+				keyProvider: new StaticServerKeyProvider("env-key"),
+			});
 			const result = await runFlagsmithSegmentSync(
 				{ dryRun: false, delayMs: 0 },
 				{ client, sleep: async () => undefined },
@@ -227,15 +240,18 @@ describe("runFlagsmithSegmentSync", () => {
 			if ((path === "/api/v1/projects/" || path === "/api/v1/projects")) {
 				return Response.json({ results: [{ id: 1, name: "EnvSync" }] });
 			}
+			if (path === "/api/v1/environments/env-key/") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 1 });
+			}
 			if (path.startsWith("/api/v1/environments/")) {
-				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key" }] });
+				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key", project: 1 }] });
 			}
 			if (isProjectFeatures(path)) return Response.json({ results: [] });
 			if (isProjectSegmentsCollection(path)) return Response.json({ results: [] });
 			return Response.json({ detail: path }, { status: 404 });
 		}) as typeof fetch;
 		try {
-			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test");
+			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", { environmentKey: "env-key" });
 			const result = await runFlagsmithSegmentSync(
 				{ dryRun: true, delayMs: 0 },
 				{ client, sleep: async () => undefined },
@@ -261,8 +277,11 @@ describe("runFlagsmithSegmentSync", () => {
 			if ((path === "/api/v1/projects/" || path === "/api/v1/projects") && method === "GET") {
 				return Response.json({ results: [{ id: 1, name: "EnvSync" }] });
 			}
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 1 });
+			}
 			if (path.startsWith("/api/v1/environments/") && method === "GET") {
-				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key" }] });
+				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key", project: 1 }] });
 			}
 			if (isProjectFeatures(path) && method === "GET") {
 				return Response.json({
@@ -288,7 +307,7 @@ describe("runFlagsmithSegmentSync", () => {
 			return Response.json({ detail: path }, { status: 404 });
 		}) as typeof fetch;
 		try {
-			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test");
+			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", { environmentKey: "env-key" });
 			const result = await runFlagsmithSegmentSync(
 				{ dryRun: true, delayMs: 0 },
 				{ client, sleep: async () => undefined },
@@ -319,6 +338,7 @@ describe("runFlagsmithSegmentSync", () => {
 		}) as typeof fetch;
 		try {
 			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
 				delayMs: 25,
 				sleep: async ms => {
 					waits.push(ms);
@@ -331,6 +351,7 @@ describe("runFlagsmithSegmentSync", () => {
 			now = 1_800_000_000_000;
 			const elapsedWaits: number[] = [];
 			const elapsed = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
 				delayMs: 25,
 				sleep: async ms => {
 					elapsedWaits.push(ms);
@@ -342,6 +363,70 @@ describe("runFlagsmithSegmentSync", () => {
 			expect(elapsedWaits).toEqual([15]);
 		} finally {
 			Date.now = originalNow;
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("apply refuses when the selected environment key does not match runtime", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async () => {
+			throw new Error("Flagsmith must not be called when environment keys differ");
+		}) as typeof fetch;
+		try {
+			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "selected-key",
+				keyProvider: new StaticServerKeyProvider("runtime-key"),
+			});
+			const result = await runFlagsmithSegmentSync(
+				{ dryRun: false, delayMs: 0 },
+				{ client, sleep: async () => undefined },
+			);
+			expect(result.exitCode).toBe(1);
+			expect(result.summary.failures).toBe(1);
+			expect(result.lines.some(line => line.includes("does not match the runtime environment key"))).toBe(true);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("resolves the project from the runtime environment key", async () => {
+		const featurePaths: string[] = [];
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const { method, path } = parseFlagsmith(input, init);
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 44, name: "Serving", api_key: "env-key", project: 2 });
+			}
+			if ((path === "/api/v1/projects/" || path === "/api/v1/projects") && method === "GET") {
+				return Response.json({ results: [{ id: 1, name: "Wrong" }, { id: 2, name: "Serving" }] });
+			}
+			if (isProjectFeatures(path) && method === "GET") {
+				featurePaths.push(path);
+				return Response.json({ results: [] });
+			}
+			if (isProjectSegmentsCollection(path) && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/feature-segments/") && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/featurestates/") && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			return Response.json({ detail: path }, { status: 404 });
+		}) as typeof fetch;
+		try {
+			const client = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			const result = await runFlagsmithSegmentSync(
+				{ dryRun: true, delayMs: 0 },
+				{ client, sleep: async () => undefined },
+			);
+			expect(result.exitCode).toBe(0);
+			expect(featurePaths.every(path => path.includes("/projects/2/features/"))).toBe(true);
+			expect(featurePaths.some(path => path.includes("/projects/1/features/"))).toBe(false);
+		} finally {
 			globalThis.fetch = originalFetch;
 		}
 	});

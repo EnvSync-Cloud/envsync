@@ -1,4 +1,6 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
+
+import { EditionPolicyService } from "@/services/edition-policy.service";
 
 import {
 	FLAGSMITH_PLAN_SEGMENTS,
@@ -16,9 +18,13 @@ import {
 	templateDocumentForPlan,
 } from "@/services/flagsmith-plan-segments";
 import type { EntitlementDocument } from "@/services/hosted-entitlement";
-import { eeFeaturesForPlan } from "@/services/plan.catalog";
+import { eeFeaturesForPlan, limitsForPlan } from "@/services/plan.catalog";
 
 describe("Flagsmith plan segments", () => {
+	afterEach(() => {
+		EditionPolicyService.clearTestOverrides();
+	});
+
 	test("covers Developer, Pro (plus), and Enterprise", () => {
 		expect(FLAGSMITH_PLAN_SEGMENTS.map(segment => segment.name)).toEqual([
 			"Developer Plan",
@@ -149,6 +155,20 @@ describe("Flagsmith plan segments", () => {
 		expect(identityTraitsMatchDesired({ org_id: "o1", plan: "developer" }, { org_id: "o1", plan: "plus" })).toBe(
 			false,
 		);
+	});
+
+	test("self-host templates use the OSS channel cap for max_orgs", () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "selfhosted" });
+		const document = templateDocumentForPlan("plus");
+		expect(document.flags.max_orgs?.value).toBe(String(limitsForPlan("plus", "oss_selfhost").max_orgs));
+		expect(document.flags.max_orgs?.value).toBe("1");
+		expect(desiredDocumentForTenant({ plan: "plus" }).flags.max_orgs?.value).toBe("1");
+	});
+
+	test("hosted templates keep the hosted Plus org cap", () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		expect(templateDocumentForPlan("plus").flags.max_orgs?.value).toBe("3");
+		expect(desiredDocumentForTenant({ plan: "plus" }).flags.max_orgs?.value).toBe("3");
 	});
 
 	test("preserveStoredCapOverrides copies a stored max_members cap", () => {

@@ -1,18 +1,19 @@
 import { AppError } from "@/libs/errors";
-import { assertSafeFlagsmithBaseUrl } from "@/services/feature-flags.client";
+import { assertSafeFlagsmithBaseUrl, type ServerKeyProvider } from "@/services/feature-flags.client";
 import type { EntitlementDocument } from "@/services/hosted-entitlement";
 import {
 	segmentDefinitionMatches,
 	type FlagsmithSegmentRule,
 } from "@/services/flagsmith-plan-segments";
 import {
-	createFlagsmithAdminPacer,
-	type FlagsmithAdminPaceOptions,
-} from "@/services/flagsmith-admin-pace";
+	resolveFlagsmithServingContext,
+	type FlagsmithAdminClientOptions,
+	type FlagsmithServingContext,
+} from "@/services/flagsmith-admin-context";
+import { listFlagsmithAdminRows } from "@/services/flagsmith-admin-http";
+import { createFlagsmithAdminPacer } from "@/services/flagsmith-admin-pace";
 
 type FeatureRow = { id?: number; name?: string; type?: string };
-type EnvironmentRow = { id?: number; name?: string; api_key?: string };
-type ProjectRow = { id?: number; name?: string };
 type SegmentRow = { id?: number; name?: string; description?: string; rules?: unknown };
 type FeatureSegmentRow = { id?: number; feature?: number; segment?: number; environment?: number; priority?: number };
 type FeatureStateRow = {
@@ -39,27 +40,32 @@ export type ProvisionedFeature = {
  * sync with `plan.catalog`. The environment key never appears in logs.
  */
 export class FlagsmithAdminProvisionClient {
-	constructor(adminKey: string, baseUrl: string, options: FlagsmithAdminPaceOptions = {}) {
+	constructor(adminKey: string, baseUrl: string, options: FlagsmithAdminClientOptions = {}) {
 		this.adminKey = adminKey;
 		this.baseUrl = assertSafeFlagsmithBaseUrl(baseUrl);
 		this.pace = createFlagsmithAdminPacer(options);
+		this.environmentKey = options.environmentKey;
+		this.keyProvider = options.keyProvider;
 	}
 
 	private readonly adminKey: string;
 	private readonly baseUrl: string;
 	private readonly pace: () => Promise<void>;
+	private readonly environmentKey?: string;
+	private readonly keyProvider?: ServerKeyProvider;
+	private cachedServing: FlagsmithServingContext | null = null;
 
-	async productionContext(): Promise<{ projectId: number; environmentId: number; apiKey: string }> {
-		const projects = (await this.listRows("/api/v1/projects/")) as ProjectRow[];
-		const projectId = typeof projects[0]?.id === "number" ? projects[0].id : 1;
-		const environments = (await this.listRows(`/api/v1/environments/?project=${projectId}`)) as EnvironmentRow[];
-		const production = environments.find(row => row.name === "Production") ?? environments[0];
-		const environmentId = typeof production?.id === "number" ? production.id : 0;
-		const apiKey = typeof production?.api_key === "string" ? production.api_key : "";
-		if (!environmentId || !apiKey) {
-			throw new AppError("Flagsmith Production environment is missing.", 502, "FLAGSMITH_UNAVAILABLE");
-		}
-		return { projectId, environmentId, apiKey };
+	async productionContext(requireRuntimeMatch = false): Promise<FlagsmithServingContext> {
+		if (this.cachedServing && !requireRuntimeMatch) return this.cachedServing;
+		const serving = await resolveFlagsmithServingContext({
+			request: (method, path, body) => this.request(method, path, body),
+			baseUrl: this.baseUrl,
+			environmentKey: this.environmentKey,
+			keyProvider: this.keyProvider,
+			requireRuntimeMatch,
+		});
+		this.cachedServing = serving;
+		return serving;
 	}
 
 	async listFeatures(projectId: number): Promise<ProvisionedFeature[]> {
@@ -269,24 +275,11 @@ export class FlagsmithAdminProvisionClient {
 		return states.find(row => featureSegmentIdOf(row) === featureSegmentId);
 	}
 
-	private async listRows(path: string): Promise<Array<Record<string, unknown>>> {
-		const rows: Array<Record<string, unknown>> = [];
-		let next: string | null = path;
-		while (next) {
-			const payload = await this.request("GET", next);
-			if (Array.isArray(payload)) {
-				rows.push(...payload.filter(isRecord));
-				next = null;
-				continue;
-			}
-			if (isRecord(payload) && Array.isArray(payload.results)) {
-				rows.push(...payload.results.filter(isRecord));
-				next = typeof payload.next === "string" ? pathFromUrl(payload.next, this.baseUrl) : null;
-				continue;
-			}
-			next = null;
-		}
-		return rows;
+	private listRows(path: string): Promise<Array<Record<string, unknown>>> {
+		return listFlagsmithAdminRows(path, {
+			request: (method, next) => this.request(method, next),
+			baseUrl: this.baseUrl,
+		});
 	}
 
 	private async request(method: string, path: string, body?: unknown): Promise<unknown> {
@@ -347,15 +340,4 @@ function featureSegmentIdOf(row: FeatureStateRow): number | null {
 	return null;
 }
 
-function pathFromUrl(next: string, baseUrl: string): string | null {
-	try {
-		const parsed = new URL(next, baseUrl);
-		return `${parsed.pathname}${parsed.search}`;
-	} catch {
-		return next.startsWith("/") ? next : null;
-	}
-}
 
-function isRecord(value: unknown): value is Record<string, unknown> {
-	return !!value && typeof value === "object" && !Array.isArray(value);
-}

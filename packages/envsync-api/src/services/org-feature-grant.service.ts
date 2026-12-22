@@ -33,6 +33,7 @@ type CachedGrant = { missing: true } | { missing: false; grant: OrgFeatureGrant 
 type GrantTestOverrides = {
 	grant?: (Omit<OrgFeatureGrant, "overlay_features"> & { overlay_features?: HostedOverlayFlag[] }) | null;
 	error?: Error;
+	replaceError?: Error;
 };
 
 export function isMissingGrantTable(error: unknown): boolean {
@@ -162,6 +163,9 @@ export class OrgFeatureGrantService {
 			input.overlay_features !== undefined
 				? normalizeOverlayFeatures(input.overlay_features)
 				: this.#testOverrides?.grant?.overlay_features ?? [];
+		if (this.#testOverrides?.replaceError) {
+			throw this.#testOverrides.replaceError;
+		}
 		if (this.#testOverrides) {
 			const now = new Date().toISOString();
 			const grant: OrgFeatureGrant = {

@@ -26,10 +26,13 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 				identityCalls.push(`${method} ${url}`);
 				return Response.json({ results: [] });
 			}
-			if (path.startsWith("/api/v1/environments/") && method === "GET") {
-				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key" }] });
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
 			}
-			if (path === "/api/v1/projects/1/features/" && method === "GET") {
+			if (path.startsWith("/api/v1/environments/") && method === "GET") {
+				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key", project: 2 }] });
+			}
+			if (path === "/api/v1/projects/2/features/" && method === "GET") {
 				return Response.json({ results: [{ id: 1, name: "plan" }] });
 			}
 			return Response.json({ detail: path }, { status: 404 });
@@ -38,7 +41,9 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 		const document = templateDocumentForPlan("plus");
 		document.flags.agentic_vault = { enabled: true, value: null };
 		try {
-			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test");
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
 			await expect(client.write("org-plus", document)).rejects.toThrow(
 				"Flagsmith project is missing required features: agentic_vault",
 			);
@@ -56,8 +61,11 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 		Date.now = () => now;
 		const flagsmithFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const { method, path } = parseFlagsmith(input, init);
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
+			}
 			if (path.startsWith("/api/v1/environments/") && method === "GET" && !path.includes("/identities/")) {
-				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key" }] });
+				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key", project: 2 }] });
 			}
 			if (path.includes("/identities/") && method === "GET") {
 				return Response.json({ results: [] });
@@ -72,6 +80,7 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 		try {
 			const frozenWaits: number[] = [];
 			const frozen = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
 				delayMs: 20,
 				sleep: async ms => {
 					frozenWaits.push(ms);
@@ -84,6 +93,7 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 			advanceMs = 5;
 			const elapsedWaits: number[] = [];
 			const elapsed = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
 				delayMs: 20,
 				sleep: async ms => {
 					elapsedWaits.push(ms);
@@ -93,6 +103,52 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 			expect(elapsedWaits).toEqual([15]);
 		} finally {
 			Date.now = originalNow;
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("loads required features from later feature pages", async () => {
+		const featureUrls: string[] = [];
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const { method, path, url } = parseFlagsmith(input, init);
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
+			}
+			if (path === "/api/v1/projects/2/features/" && method === "GET") {
+				featureUrls.push(url);
+				if (url.includes("page=2")) {
+					return Response.json({ results: [{ id: 2, name: "agentic_vault" }] });
+				}
+				return Response.json({
+					results: [{ id: 1, name: "plan" }],
+					next: "http://flagsmith.test/api/v1/projects/2/features/?page=2",
+				});
+			}
+			if (path.includes("/identities/") && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/identities/") && method === "POST" && !path.includes("featurestates") && !path.includes("traits")) {
+				return Response.json({ id: 7, identifier: "org-plus" });
+			}
+			if (path.includes("/traits/") && (method === "GET" || method === "POST" || method === "PUT")) {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/featurestates/") && (method === "GET" || method === "POST" || method === "PUT")) {
+				return Response.json({ results: [], id: 9 });
+			}
+			return Response.json({ detail: path }, { status: 404 });
+		}) as typeof fetch;
+
+		const document = templateDocumentForPlan("plus");
+		document.flags.agentic_vault = { enabled: true, value: null };
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			await client.write("org-plus", document);
+			expect(featureUrls.some(url => url.includes("page=2"))).toBe(true);
+		} finally {
 			globalThis.fetch = originalFetch;
 		}
 	});

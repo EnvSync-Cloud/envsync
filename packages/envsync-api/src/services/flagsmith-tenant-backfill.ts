@@ -49,6 +49,7 @@ export type FlagsmithBackfillHooks = {
 	store?: FlagsmithBackfillStore;
 	sleep?: (ms: number) => Promise<void>;
 	listTenants?: (options: FlagsmithBackfillOptions) => Promise<TenantBackfillRow[]>;
+	orgExists?: (orgId: string) => Promise<boolean>;
 };
 
 export type TenantBackfillRow = {
@@ -76,6 +77,12 @@ export function emptyBackfillSummary(dryRun: boolean): FlagsmithBackfillSummary 
 function defaultSleep(ms: number): Promise<void> {
 	if (ms <= 0) return Promise.resolve();
 	return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+async function orgExistsInDb(orgId: string): Promise<boolean> {
+	const db = await DB.getInstance();
+	const row = await db.selectFrom("orgs").select("id").where("id", "=", orgId).executeTakeFirst();
+	return Boolean(row);
 }
 
 export function fallbackPlanForInstall(): PlanId {
@@ -135,7 +142,7 @@ async function listTenantsFromDb(options: FlagsmithBackfillOptions): Promise<Ten
 		if (options.afterOrgId) {
 			query = query.where("orgs.id", ">", options.afterOrgId);
 		}
-		const rows = await query.execute();
+		const rows = await query.limit(options.batchSize).execute();
 		return rows.map(row => ({
 			id: row.id,
 			slug: row.slug,
@@ -150,7 +157,7 @@ async function listTenantsFromDb(options: FlagsmithBackfillOptions): Promise<Ten
 		let query = db.selectFrom("orgs").select(["id", "slug", "name"]).orderBy("id", "asc");
 		if (options.orgId) query = query.where("id", "=", options.orgId);
 		if (options.afterOrgId) query = query.where("id", ">", options.afterOrgId);
-		const rows = await query.execute();
+		const rows = await query.limit(options.batchSize).execute();
 		return rows.map(row => ({
 			id: row.id,
 			slug: row.slug,
@@ -190,8 +197,12 @@ export async function runFlagsmithTenantBackfill(
 	const sleep = hooks.sleep ?? defaultSleep;
 	const listTenants = hooks.listTenants ?? listTenantsFromDb;
 
-	const tenants = await listTenants(options);
+	const listed = await listTenants(options);
+	const batchSize = Math.min(Math.max(Math.floor(options.batchSize) || 1, 1), 500);
+	const tenants = listed.slice(0, batchSize);
 	summary.orgs = tenants.length;
+	const orgExists =
+		hooks.orgExists ?? (hooks.listTenants ? async () => true : orgExistsInDb);
 
 	let store = hooks.store;
 	if (!store) {
@@ -235,6 +246,11 @@ export async function runFlagsmithTenantBackfill(
 				summary[action] += 1;
 				lines.push(`would ${action === "created" ? "create" : "update"} ${tenant.slug} plan=${tenant.plan} segment=${segment}`);
 			} else {
+				if (!(await orgExists(tenant.id))) {
+					summary.skipped += 1;
+					lines.push(`skip ${tenant.slug}: organisation was deleted`);
+					continue;
+				}
 				await store.write(tenant.id, desiredDocument, desiredTraits);
 				summary[action] += 1;
 				lines.push(`${action === "created" ? "created" : "updated"} ${tenant.slug} plan=${tenant.plan} segment=${segment}`);

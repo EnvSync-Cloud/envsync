@@ -178,6 +178,67 @@ describe("HostedEntitlementService.save", () => {
 		const grant = await OrgFeatureGrantService.getGrant("org-plus");
 		expect(grant?.plan).toBe("plus");
 	});
+
+	test("hung readDocument does not rebase a save onto catalog caps", async () => {
+		const catalogMembers = String(limitsForPlan("plus", "hosted").max_members);
+		const plus = documentForPlan(
+			"plus",
+			eeFeaturesForPlan("plus"),
+			{ ...limitsForPlan("plus", "hosted"), max_members: 100 },
+			{ agentic_vault: false, mcp_server: false, project_integrations: false },
+		);
+		expect(plus.flags.max_members?.value).toBe("100");
+		expect(catalogMembers).toBe("30");
+		const written: EntitlementDocument[] = [];
+		HostedEntitlementOverrides.store = {
+			read: async () => plus,
+			write: async (_orgId, document) => {
+				written.push(document);
+			},
+		};
+		OrgFeatureGrantService.setTestOverrides({
+			grant: {
+				org_id: "org-plus",
+				plan: "plus",
+				features: eeFeaturesForPlan("plus"),
+				limits: null,
+				overlay_features: [],
+				source: "billing",
+				updated_by: null,
+				created_at: new Date().toISOString(),
+				updated_at: new Date().toISOString(),
+			},
+		});
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		const previousTimeout = config.FLAGSMITH_TIMEOUT_MS;
+		config.FLAGSMITH_TIMEOUT_MS = 250;
+		IdentityTraitTestOverrides.resolve = () => new Promise(() => {});
+		try {
+			await HostedEntitlementService.save("org-plus", { overlay_features: ["certificates"] });
+			expect(written).toHaveLength(1);
+			expect(written[0]?.flags.max_members).toEqual({ enabled: false, value: "100" });
+			expect(written[0]?.flags.max_members?.value).not.toBe(catalogMembers);
+		} finally {
+			config.FLAGSMITH_TIMEOUT_MS = previousTimeout;
+		}
+	});
+
+	test("a DB grant failure leaves Flagsmith untouched", async () => {
+		let writes = 0;
+		HostedEntitlementOverrides.store = {
+			read: async () => null,
+			write: async () => {
+				writes += 1;
+			},
+		};
+		OrgFeatureGrantService.setTestOverrides({
+			grant: null,
+			replaceError: new Error("postgres unavailable"),
+		});
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		await expect(HostedEntitlementService.save("org-plus", { plan: "plus" })).rejects.toThrow("postgres unavailable");
+		expect(writes).toBe(0);
+	});
 });
 
 describe("HostedEntitlementService.readDocument", () => {

@@ -192,6 +192,52 @@ describe("runFlagsmithTenantBackfill", () => {
 			value: "100",
 		});
 	});
+
+	test("batchSize 1 processes one of three tenants", async () => {
+		const tenants: TenantBackfillRow[] = [
+			{ ...plusOrg, id: "org-a", slug: "a", name: "A" },
+			{ ...plusOrg, id: "org-b", slug: "b", name: "B" },
+			{ ...plusOrg, id: "org-c", slug: "c", name: "C" },
+		];
+		const listed: string[] = [];
+		const store = memoryStore(new Map());
+		const result = await runFlagsmithTenantBackfill(
+			{ dryRun: false, batchSize: 1, delayMs: 0, orgId: null, afterOrgId: null },
+			{
+				store,
+				listTenants: async () => {
+					listed.push(...tenants.map(row => row.id));
+					return tenants;
+				},
+				sleep: async () => undefined,
+			},
+		);
+		expect(listed).toEqual(["org-a", "org-b", "org-c"]);
+		expect(result.summary.orgs).toBe(1);
+		expect(result.summary.created).toBe(1);
+		expect(store.writes).toBe(1);
+		expect(await store.snapshot("org-a")).not.toBeNull();
+		expect(await store.snapshot("org-b")).toBeNull();
+		expect(await store.snapshot("org-c")).toBeNull();
+	});
+
+	test("skips a tenant whose organisation row was deleted before write", async () => {
+		const store = memoryStore(new Map());
+		const result = await runFlagsmithTenantBackfill(
+			{ dryRun: false, batchSize: 25, delayMs: 0, orgId: null, afterOrgId: null },
+			{
+				store,
+				listTenants: async () => [plusOrg],
+				orgExists: async () => false,
+				sleep: async () => undefined,
+			},
+		);
+		expect(result.exitCode).toBe(0);
+		expect(result.summary.skipped).toBe(1);
+		expect(result.summary.created).toBe(0);
+		expect(store.writes).toBe(0);
+		expect(result.lines.some(line => line.includes("organisation was deleted"))).toBe(true);
+	});
 });
 
 describe("planForBackfillGrant", () => {
