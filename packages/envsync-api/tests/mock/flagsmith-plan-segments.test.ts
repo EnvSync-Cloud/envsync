@@ -185,4 +185,23 @@ describe("Flagsmith plan segments", () => {
 		expect(preserveStoredCapOverrides(catalog, null)).toBe(catalog);
 		expect(preserveStoredCapOverrides(catalog, catalog).flags.max_members?.value).toBe("30");
 	});
+
+	test("preserveStoredCapOverrides compares caps against the current plan template", () => {
+		const developer = templateDocumentForPlan("developer");
+		const plus = templateDocumentForPlan("plus");
+		expect(developer.flags.max_members?.value).toBe("3");
+		expect(plus.flags.max_members?.value).toBe("30");
+		expect(preserveStoredCapOverrides(plus, developer).flags.max_members?.value).toBe("30");
+
+		const overridden: EntitlementDocument = {
+			flags: {
+				...developer.flags,
+				max_members: { enabled: false, value: "100" },
+			},
+		};
+		expect(preserveStoredCapOverrides(plus, overridden).flags.max_members).toEqual({
+			enabled: false,
+			value: "100",
+		});
+	});
 });

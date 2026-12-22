@@ -152,4 +152,122 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 			globalThis.fetch = originalFetch;
 		}
 	});
+
+	test("follows next without duplicating a configured path prefix", async () => {
+		const featureUrls: string[] = [];
+		const originalFetch = globalThis.fetch;
+		const base = "http://flagsmith.test/flagsmith";
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const { method, path, url } = parseFlagsmith(input, init);
+			if (path.endsWith("/api/v1/environments/env-key/") && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
+			}
+			if (path.includes("/api/v1/projects/2/features/") && method === "GET") {
+				featureUrls.push(url);
+				if (url.includes("page=2")) {
+					return Response.json({ results: [{ id: 2, name: "agentic_vault" }] });
+				}
+				return Response.json({
+					results: [{ id: 1, name: "plan" }],
+					next: `${base}/api/v1/projects/2/features/?page=2`,
+				});
+			}
+			if (path.includes("/identities/") && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/identities/") && method === "POST" && !path.includes("featurestates") && !path.includes("traits")) {
+				return Response.json({ id: 7, identifier: "org-plus" });
+			}
+			if (path.includes("/traits/") && (method === "GET" || method === "POST" || method === "PUT")) {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/featurestates/") && (method === "GET" || method === "POST" || method === "PUT")) {
+				return Response.json({ results: [], id: 9 });
+			}
+			return Response.json({ detail: path }, { status: 404 });
+		}) as typeof fetch;
+
+		const document = templateDocumentForPlan("plus");
+		document.flags.agentic_vault = { enabled: true, value: null };
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", base, {
+				environmentKey: "env-key",
+			});
+			await client.write("org-plus", document);
+			expect(featureUrls).toContain(`${base}/api/v1/projects/2/features/?page=2`);
+			expect(featureUrls.some(url => url.includes("/flagsmith/flagsmith/"))).toBe(false);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+});
+
+describe("FlagsmithAdminEntitlementClient.read", () => {
+	function plusIdentityFetch(featureStates: Response): typeof fetch {
+		return (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const { method, path } = parseFlagsmith(input, init);
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
+			}
+			if (path === "/api/v1/projects/2/features/" && method === "GET") {
+				return Response.json({
+					results: [
+						{ id: 1, name: "plan" },
+						{ id: 2, name: "max_members" },
+					],
+				});
+			}
+			if (path.includes("/identities/") && path.includes("/featurestates/") && method === "GET") {
+				return featureStates;
+			}
+			if (path.includes("/identities/") && path.includes("/traits/") && method === "GET") {
+				return Response.json({ results: [{ trait_key: "plan", trait_value: "plus" }] });
+			}
+			if (path.includes("/identities/") && method === "GET") {
+				return Response.json({ results: [{ id: 7, identifier: "org-plus" }] });
+			}
+			return Response.json({ detail: path }, { status: 404 });
+		}) as typeof fetch;
+	}
+
+	test("rejects an unreadable feature-state body instead of catalog defaults", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = plusIdentityFetch(new Response("{", { status: 200, headers: { "Content-Type": "application/json" } }));
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			await expect(client.read("org-plus")).rejects.toMatchObject({ code: "FLAGSMITH_UNAVAILABLE" });
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("rejects an invalid feature-state payload instead of an empty override list", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = plusIdentityFetch(Response.json({ detail: "not a list" }));
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			await expect(client.read("org-plus")).rejects.toMatchObject({ code: "FLAGSMITH_UNAVAILABLE" });
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("treats a validated empty feature-state list as catalog defaults", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = plusIdentityFetch(Response.json({ results: [] }));
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			const document = await client.read("org-plus");
+			expect(document?.flags.plan?.value).toBe("plus");
+			expect(document?.flags.max_members?.value).toBe("30");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
 });

@@ -7,7 +7,12 @@ export function isFlagsmithRecord(value: unknown): value is Record<string, unkno
 export function pathFromFlagsmithUrl(next: string, baseUrl: string): string | null {
 	try {
 		const parsed = new URL(next, baseUrl);
-		return `${parsed.pathname}${parsed.search}`;
+		const basePath = new URL(baseUrl).pathname.replace(/\/+$/, "");
+		let path = parsed.pathname;
+		if (basePath && (path === basePath || path.startsWith(`${basePath}/`))) {
+			path = path.slice(basePath.length) || "/";
+		}
+		return `${path}${parsed.search}`;
 	} catch {
 		return next.startsWith("/") ? next : null;
 	}

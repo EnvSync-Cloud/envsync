@@ -17,15 +17,9 @@ app.get("/oauth/client", McpController.client);
 app.post("/", mcpUnauthorizedChallenge("mcp"), McpController.rpc);
 
 // Scoped so a mount at `/` does not run this middleware on `/health`.
-// Exact paths and `/*` both need the gate: Hono's `*` does not match the collection URL.
-for (const path of [
-	"/agent-access",
-	"/agent-access/*",
-	"/agent-dcr",
-	"/agent-dcr/*",
-	"/change-requests",
-	"/change-requests/*",
-]) {
+// `/*` already matches the collection URL; a second exact registration would
+// claim a DPoP jti twice and fail the request with DPOP_REPLAYED.
+for (const path of ["/agent-access/*", "/agent-dcr/*", "/change-requests/*"]) {
 	app.use(path, authMiddleware());
 	app.use(path, flagGuard("mcp_server"));
 }

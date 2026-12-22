@@ -155,6 +155,34 @@ describe("runFlagsmithTenantBackfill", () => {
 		expect(kept?.document.flags.max_members).toEqual({ enabled: false, value: "100" });
 	});
 
+	test("a developer snapshot does not pin the developer member cap onto plus", async () => {
+		const developer = desiredDocumentForTenant({ plan: "developer" });
+		const store = memoryStore(
+			new Map([
+				[
+					plusOrg.id,
+					{
+						document: developer,
+						traits: { org_id: plusOrg.id, plan: "developer", org_slug: plusOrg.slug, org_name: plusOrg.name },
+					},
+				],
+			]),
+		);
+		const result = await runFlagsmithTenantBackfill(
+			{ dryRun: false, batchSize: 25, delayMs: 0, orgId: "org-plus", afterOrgId: null },
+			{
+				store,
+				listTenants: async () => [plusOrg],
+				sleep: async () => undefined,
+			},
+		);
+		expect(result.summary.updated).toBe(1);
+		const written = await store.snapshot(plusOrg.id);
+		expect(written?.traits.plan).toBe("plus");
+		expect(written?.document.flags.max_members?.value).toBe("30");
+		expect(exceptionsAgainstPlan(written!.document).flags.max_members).toBeUndefined();
+	});
+
 	test("an update for trait drift still writes the stored max_members cap", async () => {
 		const catalog = desiredDocumentForTenant({ plan: "plus", features: plusOrg.features ?? [] });
 		const withCap: EntitlementDocument = {

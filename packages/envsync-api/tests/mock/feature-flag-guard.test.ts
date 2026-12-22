@@ -86,3 +86,36 @@ describe("flagGuard Flagsmith kill-switch", () => {
 		expect(await res.json()).toEqual({ ok: true });
 	});
 });
+
+describe("MCP collection flagGuard registration", () => {
+	test("`/*` matches the collection URL once", async () => {
+		const { Hono } = await import("hono");
+		const hits: string[] = [];
+		const app = new Hono();
+		for (const path of ["/agent-access/*", "/agent-dcr/*", "/change-requests/*"]) {
+			app.use(path, async (c, next) => {
+				hits.push(new URL(c.req.url).pathname);
+				await next();
+			});
+		}
+		app.get("/agent-dcr", c => c.json({ ok: true }));
+		app.get("/agent-access", c => c.json({ ok: true }));
+		app.post("/change-requests/:id/approve", c => c.json({ ok: true }));
+
+		expect((await app.request("http://localhost/agent-dcr")).status).toBe(200);
+		expect((await app.request("http://localhost/agent-access")).status).toBe(200);
+		expect((await app.request("http://localhost/change-requests/cr-1/approve", { method: "POST" })).status).toBe(200);
+		expect(hits).toEqual(["/agent-dcr", "/agent-access", "/change-requests/cr-1/approve"]);
+	});
+
+	test("the MCP router does not register exact collection paths beside the wildcard", async () => {
+		const mcp = (await import("@/routes/mcp.route")).default;
+		const all = mcp.routes.filter(route => route.method === "ALL").map(route => route.path);
+		expect(all.filter(path => path === "/agent-dcr" || path === "/agent-access" || path === "/change-requests")).toEqual(
+			[],
+		);
+		expect(all.filter(path => path === "/agent-dcr/*")).toHaveLength(2);
+		expect(all.filter(path => path === "/agent-access/*")).toHaveLength(2);
+		expect(all.filter(path => path === "/change-requests/*")).toHaveLength(2);
+	});
+});

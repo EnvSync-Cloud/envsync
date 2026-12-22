@@ -187,8 +187,8 @@ export function preserveStoredCapOverrides(
 	current: EntitlementDocument | null | undefined,
 ): EntitlementDocument {
 	if (!current) return desired;
-	const plan = parsePlanId(desired.flags.plan?.value ?? undefined, "developer");
-	const catalog = templateDocumentForPlan(plan);
+	const currentPlan = parsePlanId(current.flags.plan?.value ?? undefined, "developer");
+	const catalog = templateDocumentForPlan(currentPlan);
 	const flags = { ...desired.flags };
 	let changed = false;
 	for (const key of CAP_FLAG_KEYS) {

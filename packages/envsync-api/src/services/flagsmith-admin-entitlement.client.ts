@@ -255,7 +255,7 @@ export class FlagsmithAdminEntitlementClient {
 		try {
 			return await response.json();
 		} catch {
-			return null;
+			throw new AppError("Flagsmith returned an unreadable body.", 502, "FLAGSMITH_UNAVAILABLE");
 		}
 	}
 }
@@ -265,7 +265,7 @@ function rowsOf(payload: unknown): Array<Record<string, unknown>> {
 	if (isRecord(payload) && Array.isArray(payload.results)) {
 		return payload.results.filter(isRecord);
 	}
-	return [];
+	throw new AppError("Flagsmith returned an unreadable payload.", 502, "FLAGSMITH_UNAVAILABLE");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
