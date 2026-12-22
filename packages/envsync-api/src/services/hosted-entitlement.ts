@@ -14,6 +14,7 @@ import {
 	limitsForPlan,
 	normalizeOverlayFeatures,
 	parsePlanId,
+	planChannel,
 	type HostedOverlayFlag,
 	type PlanId,
 	type PlanLimits,
@@ -270,7 +271,7 @@ export function exceptionsAgainstPlan(desired: EntitlementDocument): Entitlement
 	const template = documentForPlan(
 		plan,
 		eeFeaturesForPlan(plan).filter(feature => feature !== "multi_org"),
-		limitsForPlan(plan, "hosted"),
+		limitsForPlan(plan, planChannel()),
 		{ agentic_vault: false, mcp_server: false, project_integrations: false },
 	);
 	const flags: EntitlementDocument["flags"] = {};
@@ -289,7 +290,7 @@ export function grantFromTrait(plan: PlanId, overrides: EntitlementDocument): En
 	const template = documentForPlan(
 		plan,
 		eeFeaturesForPlan(plan).filter(feature => feature !== "multi_org"),
-		limitsForPlan(plan, "hosted"),
+		limitsForPlan(plan, planChannel()),
 		{ agentic_vault: false, mcp_server: false, project_integrations: false },
 	);
 	for (const [key, flag] of Object.entries(overrides.flags)) {
@@ -379,14 +380,24 @@ async function store(): Promise<Store> {
 	return liveStore();
 }
 
+function flagsmithWriteConfigured(): boolean {
+	if (HostedEntitlementOverrides.store) return true;
+	return Boolean(config.FLAGSMITH_ADMIN_API_KEY?.trim());
+}
+
 export class HostedEntitlementService {
 	public static async readDocument(orgId: string): Promise<EntitlementDocument | null> {
-		if (HostedEntitlementOverrides.store) {
-			return HostedEntitlementOverrides.store.read(orgId);
-		}
-		const { HttpFlagsmithClient, MiniKmsServerKeyProvider } = await import("@/services/feature-flags.client");
 		try {
-			const states = await new HttpFlagsmithClient(new MiniKmsServerKeyProvider()).readIdentityStates(orgId);
+			const { resolveIdentityTraits } = await import("@/services/flagsmith-identity-traits");
+			const { HttpFlagsmithClient, MiniKmsServerKeyProvider, withFlagsmithDeadline } = await import(
+				"@/services/feature-flags.client"
+			);
+			const states = await withFlagsmithDeadline(
+				(async () => {
+					const traits = await resolveIdentityTraits(orgId);
+					return new HttpFlagsmithClient(new MiniKmsServerKeyProvider()).readIdentityStates(orgId, traits);
+				})(),
+			);
 			if (!states) return null;
 			const flags: Record<string, EntitlementFlagState> = {};
 			for (const [key, state] of Object.entries(states)) flags[key] = state;
@@ -410,11 +421,45 @@ export class HostedEntitlementService {
 	}
 
 	public static async save(orgId: string, patch: HostedGrantPatch): Promise<HostedGrantView> {
-		const current = await this.read(orgId);
-		const document = mergeHostedGrant(current, patch);
 		const writer = await store();
+		const current = await this.readForWrite(orgId, writer);
+		const document = mergeHostedGrant(current, patch);
+		const resolved = resolveHostedDocument(document);
+		const { OrgFeatureGrantService } = await import("@/services/org-feature-grant.service");
+		await OrgFeatureGrantService.replaceGrant({
+			orgId,
+			plan: resolved.plan,
+			features: resolved.features,
+			overlay_features: resolved.overlay_features,
+			source: patch.source ?? current.source,
+			updatedBy: patch.updatedBy,
+		});
 		await writer.write(orgId, document);
-		return grantView(orgId, resolveHostedDocument(document), patch.updatedBy ?? null);
+		return grantView(orgId, resolved, patch.updatedBy ?? null);
+	}
+
+	/**
+	 * Write baseline. A degraded runtime identity read is not a grant/catalog
+	 * document: that would replace stored cap overrides with plan defaults.
+	 */
+	private static async readForWrite(orgId: string, writer: Store): Promise<ResolvedHostedPlan> {
+		if (!flagsmithWriteConfigured()) {
+			return this.read(orgId);
+		}
+		let snapshot: EntitlementDocument | null;
+		try {
+			snapshot = await writer.read(orgId);
+		} catch {
+			throw new AppError(
+				"Flagsmith identity could not be read; refusing to overwrite stored entitlement caps.",
+				503,
+				"FLAGSMITH_UNAVAILABLE",
+			);
+		}
+		if (snapshot) return resolveHostedDocument(snapshot);
+		const { OrgFeatureGrantService } = await import("@/services/org-feature-grant.service");
+		const grant = await OrgFeatureGrantService.getGrant(orgId);
+		return planWithoutFlagsmithDocument(grant);
 	}
 
 	/** Deletes the Flagsmith identity for this organisation. Hosted only. A missing identity is success. */

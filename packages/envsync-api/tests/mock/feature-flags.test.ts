@@ -24,6 +24,8 @@ import {
 } from "@/services/feature-flags.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { EntitlementService } from "@/services/entitlement.service";
+import { IdentityTraitTestOverrides } from "@/services/flagsmith-identity-traits";
+import { OrgFeatureGrantService } from "@/services/org-feature-grant.service";
 
 import { testRequest } from "../helpers/request";
 import { seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
@@ -124,6 +126,8 @@ beforeEach(() => {
 afterEach(() => {
 	FeatureFlagsTestOverrides.client = null;
 	FeatureFlagsTestOverrides.capture = null;
+	IdentityTraitTestOverrides.resolve = null;
+	OrgFeatureGrantService.clearTestOverrides();
 	EntitlementService.clearTestOverrides();
 	EntitlementService.clearCache();
 	EditionPolicyService.clearTestOverrides();
@@ -298,6 +302,43 @@ describe("fail safe (FLG-AC-5)", () => {
 		expect(degraded).toBe(true);
 		expect(flags["ui.new-dashboard"]).toBeUndefined();
 		expect(elapsed).toBeLessThan(2000);
+	});
+
+	test("a hung trait lookup is included in the evaluation deadline", async () => {
+		let identityCalls = 0;
+		IdentityTraitTestOverrides.resolve = () => new Promise(() => {});
+		const client: FlagsmithClient = {
+			listFlags: async () => CATALOGUE,
+			evaluateIdentity: async () => {
+				identityCalls += 1;
+				return {};
+			},
+		};
+		const service = new FeatureFlagsService(client);
+		const started = Date.now();
+		const { degraded } = await service.evaluateFlags(identity(seed.org.id, seed.masterUser.id));
+		expect(degraded).toBe(true);
+		expect(identityCalls).toBe(0);
+		expect(Date.now() - started).toBeLessThan(2000);
+	});
+
+	test("a failed grant lookup degrades instead of posting a developer plan", async () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		OrgFeatureGrantService.setTestOverrides({ error: new Error("db unavailable") });
+		let identityCalls = 0;
+		const client: FlagsmithClient = {
+			listFlags: async () => CATALOGUE,
+			evaluateIdentity: async () => {
+				identityCalls += 1;
+				return {
+					mcp_server: { enabled: false, variant: null, defaulted: false },
+				};
+			},
+		};
+		const service = new FeatureFlagsService(client);
+		const result = await service.evaluateFlags(identity(seed.org.id, seed.masterUser.id));
+		expect(result.degraded).toBe(true);
+		expect(identityCalls).toBe(0);
 	});
 
 	test("once a catalogue is known, an outage degrades every flag to its default", async () => {
@@ -686,7 +727,9 @@ describe("Flagsmith 2.299 identity evaluation (FLG-AC-3)", () => {
 			expect(identifiers.some(identifier => identifier.includes("user-"))).toBe(false);
 			expect(posted.map(body => body.identifier).sort()).toEqual(["org-a", "org-b"]);
 			for (const body of posted) {
-				expect(body.traits).toEqual([{ trait_key: "org_id", trait_value: body.identifier }]);
+				const traits = body.traits ?? [];
+				expect(traits.find(trait => trait.trait_key === "org_id")?.trait_value).toBe(body.identifier);
+				expect(traits.some(trait => trait.trait_key === "plan")).toBe(true);
 				expect(JSON.stringify(body).includes(SERVER_KEY)).toBe(false);
 				expect(JSON.stringify(body).includes("user-")).toBe(false);
 			}
@@ -780,7 +823,9 @@ describe("Flagsmith 2.299 identity evaluation (FLG-AC-3)", () => {
 			expect(identifiers.filter(identifier => identifier === "org-a").length).toBe(1);
 			expect(posted.every(body => {
 				const traits = body.traits as Array<{ trait_key?: string; trait_value?: string }> | undefined;
-				return traits?.length === 1 && traits[0]?.trait_key === "org_id" && traits[0]?.trait_value === body.identifier;
+				const orgId = traits?.find(trait => trait.trait_key === "org_id");
+				const plan = traits?.find(trait => trait.trait_key === "plan");
+				return orgId?.trait_value === body.identifier && typeof plan?.trait_value === "string";
 			})).toBe(true);
 
 			const serialized = JSON.stringify({ orgA, orgB, events });

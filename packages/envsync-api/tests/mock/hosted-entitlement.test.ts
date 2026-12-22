@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
+import { IdentityTraitTestOverrides } from "@/services/flagsmith-identity-traits";
+import { OrgFeatureGrantService } from "@/services/org-feature-grant.service";
+
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import {
 	documentForPlan,
@@ -12,10 +15,13 @@ import {
 	type EntitlementDocument,
 } from "@/services/hosted-entitlement";
 import { eeFeaturesForPlan, limitsForPlan } from "@/services/plan.catalog";
+import { config } from "@/utils/env";
 
 afterEach(() => {
 	HostedEntitlementOverrides.store = null;
 	EditionPolicyService.clearTestOverrides();
+	OrgFeatureGrantService.clearTestOverrides();
+	IdentityTraitTestOverrides.resolve = null;
 });
 
 function flags(partial: EntitlementDocument["flags"]): EntitlementDocument {
@@ -152,6 +158,137 @@ describe("removeIdentity", () => {
 		EditionPolicyService.setTestOverrides({ edition: "enterprise", deployment_mode: "selfhosted" });
 		await HostedEntitlementService.removeIdentity("org_self");
 		expect(removed).toEqual([]);
+	});
+});
+
+describe("HostedEntitlementService.save", () => {
+	test("writes the Flagsmith identity and the DB grant", async () => {
+		const written: EntitlementDocument[] = [];
+		HostedEntitlementOverrides.store = {
+			read: async () => null,
+			write: async (_orgId, document) => {
+				written.push(document);
+			},
+		};
+		OrgFeatureGrantService.setTestOverrides({ grant: null });
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		const view = await HostedEntitlementService.save("org-plus", { plan: "plus", source: "support" });
+		expect(view.plan).toBe("plus");
+		expect(written).toHaveLength(1);
+		const grant = await OrgFeatureGrantService.getGrant("org-plus");
+		expect(grant?.plan).toBe("plus");
+	});
+
+	test("hung readDocument does not rebase a save onto catalog caps", async () => {
+		const catalogMembers = String(limitsForPlan("plus", "hosted").max_members);
+		const plus = documentForPlan(
+			"plus",
+			eeFeaturesForPlan("plus"),
+			{ ...limitsForPlan("plus", "hosted"), max_members: 100 },
+			{ agentic_vault: false, mcp_server: false, project_integrations: false },
+		);
+		expect(plus.flags.max_members?.value).toBe("100");
+		expect(catalogMembers).toBe("30");
+		const written: EntitlementDocument[] = [];
+		HostedEntitlementOverrides.store = {
+			read: async () => plus,
+			write: async (_orgId, document) => {
+				written.push(document);
+			},
+		};
+		OrgFeatureGrantService.setTestOverrides({
+			grant: {
+				org_id: "org-plus",
+				plan: "plus",
+				features: eeFeaturesForPlan("plus"),
+				limits: null,
+				overlay_features: [],
+				source: "billing",
+				updated_by: null,
+				created_at: new Date().toISOString(),
+				updated_at: new Date().toISOString(),
+			},
+		});
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		const previousTimeout = config.FLAGSMITH_TIMEOUT_MS;
+		config.FLAGSMITH_TIMEOUT_MS = 250;
+		IdentityTraitTestOverrides.resolve = () => new Promise(() => {});
+		try {
+			await HostedEntitlementService.save("org-plus", { overlay_features: ["certificates"] });
+			expect(written).toHaveLength(1);
+			expect(written[0]?.flags.max_members).toEqual({ enabled: false, value: "100" });
+			expect(written[0]?.flags.max_members?.value).not.toBe(catalogMembers);
+		} finally {
+			config.FLAGSMITH_TIMEOUT_MS = previousTimeout;
+		}
+	});
+
+	test("an unreadable administrative snapshot refuses the save", async () => {
+		let writes = 0;
+		HostedEntitlementOverrides.store = {
+			read: async () => {
+				throw Object.assign(new Error("Flagsmith returned an unreadable body."), {
+					statusCode: 502,
+					code: "FLAGSMITH_UNAVAILABLE",
+				});
+			},
+			write: async () => {
+				writes += 1;
+			},
+		};
+		OrgFeatureGrantService.setTestOverrides({
+			grant: {
+				org_id: "org-plus",
+				plan: "plus",
+				features: eeFeaturesForPlan("plus"),
+				limits: null,
+				overlay_features: [],
+				source: "billing",
+				updated_by: null,
+				created_at: new Date().toISOString(),
+				updated_at: new Date().toISOString(),
+			},
+			replaceError: new Error("grant must not be replaced"),
+		});
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		await expect(HostedEntitlementService.save("org-plus", { overlay_features: ["certificates"] })).rejects.toMatchObject({
+			code: "FLAGSMITH_UNAVAILABLE",
+		});
+		expect(writes).toBe(0);
+	});
+
+	test("a DB grant failure leaves Flagsmith untouched", async () => {
+		let writes = 0;
+		HostedEntitlementOverrides.store = {
+			read: async () => null,
+			write: async () => {
+				writes += 1;
+			},
+		};
+		OrgFeatureGrantService.setTestOverrides({
+			grant: null,
+			replaceError: new Error("postgres unavailable"),
+		});
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		await expect(HostedEntitlementService.save("org-plus", { plan: "plus" })).rejects.toThrow("postgres unavailable");
+		expect(writes).toBe(0);
+	});
+});
+
+describe("HostedEntitlementService.readDocument", () => {
+	test("a hung trait lookup returns null inside the deadline", async () => {
+		const previousTimeout = config.FLAGSMITH_TIMEOUT_MS;
+		const timeoutMs = 250;
+		config.FLAGSMITH_TIMEOUT_MS = timeoutMs;
+		IdentityTraitTestOverrides.resolve = () => new Promise(() => {});
+		try {
+			const started = Date.now();
+			const document = await HostedEntitlementService.readDocument("org-hang");
+			expect(document).toBeNull();
+			expect(Date.now() - started).toBeLessThan(timeoutMs + 750);
+		} finally {
+			config.FLAGSMITH_TIMEOUT_MS = previousTimeout;
+		}
 	});
 });
 

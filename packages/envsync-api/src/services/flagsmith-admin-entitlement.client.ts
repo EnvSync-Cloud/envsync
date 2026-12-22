@@ -1,7 +1,14 @@
 import { AppError } from "@/libs/errors";
-import { assertSafeFlagsmithBaseUrl } from "@/services/feature-flags.client";
+import { assertSafeFlagsmithBaseUrl, type ServerKeyProvider } from "@/services/feature-flags.client";
 import { exceptionsAgainstPlan, grantFromTrait, type EntitlementDocument } from "@/services/hosted-entitlement";
 import { parsePlanId } from "@/services/plan.catalog";
+import {
+	resolveFlagsmithServingContext,
+	type FlagsmithAdminClientOptions,
+	type FlagsmithServingContext,
+} from "@/services/flagsmith-admin-context";
+import { listFlagsmithAdminRows } from "@/services/flagsmith-admin-http";
+import { createFlagsmithAdminPacer } from "@/services/flagsmith-admin-pace";
 
 type FeatureRow = { id?: number; name?: string };
 type IdentityRow = { id?: number; identifier?: string };
@@ -12,27 +19,51 @@ type FeatureStateRow = { id?: number; feature?: number; enabled?: boolean; featu
  * The environment key appears in request URLs and is never logged.
  */
 export class FlagsmithAdminEntitlementClient {
-	constructor(
-		private readonly adminKey: string,
-		baseUrl: string,
-	) {
+	constructor(adminKey: string, baseUrl: string, options: FlagsmithAdminClientOptions = {}) {
+		this.adminKey = adminKey;
 		this.baseUrl = assertSafeFlagsmithBaseUrl(baseUrl);
+		this.pace = createFlagsmithAdminPacer(options);
+		this.environmentKey = options.environmentKey;
+		this.keyProvider = options.keyProvider;
 	}
 
+	private readonly adminKey: string;
 	private readonly baseUrl: string;
+	private readonly pace: () => Promise<void>;
+	private readonly environmentKey?: string;
+	private readonly keyProvider?: ServerKeyProvider;
+	private cachedServing: FlagsmithServingContext | null = null;
 
 	async read(orgId: string): Promise<EntitlementDocument | null> {
-		const { apiKey } = await this.productionEnvironment();
-		const identity = await this.findIdentity(apiKey, orgId);
-		if (!identity?.id) return null;
-		const plan = parsePlanId(await this.traitValue(apiKey, identity.id, "plan") ?? undefined, "developer");
-		const overrides = await this.overrideDocument(apiKey, identity.id);
-		return grantFromTrait(plan, overrides);
+		const snapshot = await this.snapshot(orgId);
+		return snapshot?.document ?? null;
 	}
 
-	async write(orgId: string, document: EntitlementDocument): Promise<void> {
-		const { apiKey } = await this.productionEnvironment();
+	/** Identity document plus stored traits. Missing identity is `null`. */
+	async snapshot(orgId: string): Promise<{ document: EntitlementDocument; traits: Record<string, string> } | null> {
+		const { apiKey } = await this.servingContext();
+		const identity = await this.findIdentity(apiKey, orgId);
+		if (!identity?.id) return null;
+		const traits = await this.traitsMap(apiKey, identity.id);
+		const plan = parsePlanId(traits.plan, "developer");
+		const overrides = await this.overrideDocument(apiKey, identity.id);
+		return { document: grantFromTrait(plan, overrides), traits };
+	}
+
+	async write(orgId: string, document: EntitlementDocument, extraTraits: Record<string, string> = {}): Promise<void> {
+		const { apiKey } = await this.servingContext();
 		const features = await this.featureNames();
+		const exceptions = exceptionsAgainstPlan(document);
+		const missing = Object.keys(exceptions.flags)
+			.filter(name => !features.byName.has(name))
+			.sort();
+		if (missing.length > 0) {
+			throw new AppError(
+				`Flagsmith project is missing required features: ${missing.join(", ")}.`,
+				502,
+				"FLAGSMITH_UNAVAILABLE",
+			);
+		}
 		let identity = await this.findIdentity(apiKey, orgId);
 		if (!identity?.id) {
 			identity = await this.createIdentity(apiKey, orgId);
@@ -41,9 +72,15 @@ export class FlagsmithAdminEntitlementClient {
 			throw new AppError("Flagsmith did not store the organisation identity.", 502, "FLAGSMITH_UNAVAILABLE");
 		}
 		const plan = parsePlanId(document.flags.plan?.value ?? undefined, "developer");
-		await this.upsertTrait(apiKey, identity.id, "org_id", orgId);
-		await this.upsertTrait(apiKey, identity.id, "plan", plan);
-		const exceptions = exceptionsAgainstPlan(document);
+		const traits: Record<string, string> = {
+			...extraTraits,
+			org_id: orgId,
+			plan,
+		};
+		for (const [key, value] of Object.entries(traits)) {
+			if (!key || value == null) continue;
+			await this.upsertTrait(apiKey, identity.id, key, value);
+		}
 		const existing = await this.featureStates(apiKey, identity.id);
 		const keep = new Set(Object.keys(exceptions.flags));
 		for (const state of existing) {
@@ -61,7 +98,13 @@ export class FlagsmithAdminEntitlementClient {
 		}
 		for (const [name, flag] of Object.entries(exceptions.flags)) {
 			const featureId = features.byName.get(name);
-			if (!featureId) continue;
+			if (!featureId) {
+				throw new AppError(
+					`Flagsmith project is missing required features: ${name}.`,
+					502,
+					"FLAGSMITH_UNAVAILABLE",
+				);
+			}
 			const current = byFeature.get(featureId);
 			const body = {
 				feature: featureId,
@@ -76,9 +119,9 @@ export class FlagsmithAdminEntitlementClient {
 		}
 	}
 
-	/** Removes the Production identity for this organisation. Missing is success. */
+	/** Removes the serving-environment identity for this organisation. Missing is success. */
 	async remove(orgId: string): Promise<void> {
-		const { apiKey } = await this.productionEnvironment();
+		const { apiKey } = await this.servingContext();
 		const identity = await this.findIdentity(apiKey, orgId);
 		if (!identity?.id) return;
 		await this.request(
@@ -87,28 +130,38 @@ export class FlagsmithAdminEntitlementClient {
 		);
 	}
 
-	private async productionEnvironment(): Promise<{ apiKey: string }> {
-		const payload = await this.request("GET", "/api/v1/environments/?project=1");
-		const rows = rowsOf(payload);
-		const production = rows.find(row => row.name === "Production");
-		const apiKey = typeof production?.api_key === "string" ? production.api_key : "";
-		if (!apiKey) {
-			throw new AppError("Flagsmith Production environment is missing.", 502, "FLAGSMITH_UNAVAILABLE");
-		}
-		return { apiKey };
+	async servingContext(requireRuntimeMatch = false): Promise<FlagsmithServingContext> {
+		if (this.cachedServing && !requireRuntimeMatch) return this.cachedServing;
+		const serving = await resolveFlagsmithServingContext({
+			request: (method, path, body) => this.request(method, path, body),
+			baseUrl: this.baseUrl,
+			environmentKey: this.environmentKey,
+			keyProvider: this.keyProvider,
+			requireRuntimeMatch,
+		});
+		this.cachedServing = serving;
+		return serving;
 	}
 
 	private async featureNames(): Promise<{ byName: Map<string, number>; byId: Map<number, string> }> {
-		const payload = await this.request("GET", "/api/v1/projects/1/features/");
+		const { projectId } = await this.servingContext();
+		const rows = (await this.listRows(`/api/v1/projects/${projectId}/features/`)) as FeatureRow[];
 		const byName = new Map<string, number>();
 		const byId = new Map<number, string>();
-		for (const row of rowsOf(payload) as FeatureRow[]) {
+		for (const row of rows) {
 			if (typeof row.id === "number" && typeof row.name === "string") {
 				byName.set(row.name, row.id);
 				byId.set(row.id, row.name);
 			}
 		}
 		return { byName, byId };
+	}
+
+	private listRows(path: string): Promise<Array<Record<string, unknown>>> {
+		return listFlagsmithAdminRows(path, {
+			request: (method, next) => this.request(method, next),
+			baseUrl: this.baseUrl,
+		});
 	}
 
 	private async findIdentity(apiKey: string, orgId: string): Promise<IdentityRow | null> {
@@ -143,13 +196,18 @@ export class FlagsmithAdminEntitlementClient {
 		return { flags };
 	}
 
-	private async traitValue(apiKey: string, identityId: number, key: string): Promise<string | null> {
+	private async traitsMap(apiKey: string, identityId: number): Promise<Record<string, string>> {
 		const payload = await this.request(
 			"GET",
 			`/api/v1/environments/${encodeURIComponent(apiKey)}/identities/${identityId}/traits/`,
 		);
-		const match = rowsOf(payload).find(row => row.trait_key === key);
-		return typeof match?.trait_value === "string" ? match.trait_value : null;
+		const traits: Record<string, string> = {};
+		for (const row of rowsOf(payload)) {
+			if (typeof row.trait_key === "string" && typeof row.trait_value === "string") {
+				traits[row.trait_key] = row.trait_value;
+			}
+		}
+		return traits;
 	}
 
 	private async upsertTrait(apiKey: string, identityId: number, key: string, value: string): Promise<void> {
@@ -173,6 +231,7 @@ export class FlagsmithAdminEntitlementClient {
 	}
 
 	private async request(method: string, path: string, body?: unknown): Promise<unknown> {
+		await this.pace();
 		let response: Response;
 		try {
 			response = await fetch(`${this.baseUrl}${path}`, {
@@ -196,7 +255,7 @@ export class FlagsmithAdminEntitlementClient {
 		try {
 			return await response.json();
 		} catch {
-			return null;
+			throw new AppError("Flagsmith returned an unreadable body.", 502, "FLAGSMITH_UNAVAILABLE");
 		}
 	}
 }
@@ -206,7 +265,7 @@ function rowsOf(payload: unknown): Array<Record<string, unknown>> {
 	if (isRecord(payload) && Array.isArray(payload.results)) {
 		return payload.results.filter(isRecord);
 	}
-	return [];
+	throw new AppError("Flagsmith returned an unreadable payload.", 502, "FLAGSMITH_UNAVAILABLE");
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {

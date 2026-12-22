@@ -31,7 +31,9 @@
     "e2e:init": "bun run ../../scripts/e2e-setup.ts init",
     "e2e:cleanup": "bun run ../../scripts/e2e-setup.ts cleanup",
     "sim": "bun run scripts/sim.ts",
-    "atrium:backfill": "bun run scripts/atrium-org-backfill.ts"
+    "atrium:backfill": "bun run scripts/atrium-org-backfill.ts",
+    "flagsmith:backfill": "bun run scripts/flagsmith-backfill.ts",
+    "flagsmith:segments": "bun run scripts/flagsmith-segments.ts"
   },
   "dependencies": {
     "envsync-kernel": "workspace:*",

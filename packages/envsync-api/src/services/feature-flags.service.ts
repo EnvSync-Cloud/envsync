@@ -1,10 +1,11 @@
 import { captureProductEvent } from "@/libs/posthog";
 import { config } from "@/utils/env";
 
+import { resolveIdentityTraits } from "./flagsmith-identity-traits";
 import {
-	FlagCatalogueUnavailableError,
 	HttpFlagsmithClient,
 	MiniKmsServerKeyProvider,
+	withFlagsmithDeadline,
 	type FlagDefinition,
 	type FlagEvaluation,
 	type FlagIdentity,
@@ -119,9 +120,10 @@ export interface FlagDefinitionsResult {
 /**
  * Feature flags and A/B evaluation for one org.
  *
- * Flagsmith's identity identifier is the org id. No per-org override means the
- * environment default, and an override applies to every user in the org.
- * A good result is cached for 30 seconds, keyed by org id.
+ * Flagsmith's identity identifier is the org id. Evaluation also posts `plan`
+ * and org metadata traits so Developer / Pro / Enterprise segments match.
+ * No per-org override means the environment default, and an override applies
+ * to every user in the org. A good result is cached for 30 seconds, keyed by org id.
  *
  * When Flagsmith errors or times out, known keys return `enabled: false`,
  * `variant: null`, `defaulted: true`, and `degraded: true`. When no key is
@@ -193,23 +195,8 @@ export class FeatureFlagsService {
 	 * Hard deadline on top of the client's own timeout, so a misbehaving client
 	 * can never hold a request past the fail-safe window.
 	 */
-	private async withDeadline<T>(work: Promise<T>): Promise<T> {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const deadline = new Promise<never>((_, reject) => {
-			timer = setTimeout(
-				() => reject(new FlagCatalogueUnavailableError("Flag evaluation timed out.")),
-				config.FLAGSMITH_TIMEOUT_MS,
-			);
-		});
-		try {
-			return await Promise.race([work, deadline]);
-		} finally {
-			if (timer !== undefined) {
-				clearTimeout(timer);
-			}
-			// The loser must not surface as an unhandled rejection.
-			work.catch(() => undefined);
-		}
+	private withDeadline<T>(work: Promise<T>): Promise<T> {
+		return withFlagsmithDeadline(work);
 	}
 
 	async evaluateFlags(identity: FlagIdentity): Promise<FeatureFlagsResult> {
@@ -226,7 +213,12 @@ export class FeatureFlagsService {
 				return { flags: cached.flags, degraded: false };
 			}
 			try {
-				const resolved = await this.withDeadline(client.evaluateIdentity(identityId));
+				const resolved = await this.withDeadline(
+					(async () => {
+						const traits = await resolveIdentityTraits(identityId);
+						return client.evaluateIdentity!(identityId, traits);
+					})(),
+				);
 				if (resolved) {
 					this.rememberIdentity(identityId, resolved, now);
 					this.recordResolvedExposures(identity, resolved);
