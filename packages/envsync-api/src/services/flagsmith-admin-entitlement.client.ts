@@ -2,6 +2,10 @@ import { AppError } from "@/libs/errors";
 import { assertSafeFlagsmithBaseUrl } from "@/services/feature-flags.client";
 import { exceptionsAgainstPlan, grantFromTrait, type EntitlementDocument } from "@/services/hosted-entitlement";
 import { parsePlanId } from "@/services/plan.catalog";
+import {
+	createFlagsmithAdminPacer,
+	type FlagsmithAdminPaceOptions,
+} from "@/services/flagsmith-admin-pace";
 
 type FeatureRow = { id?: number; name?: string };
 type IdentityRow = { id?: number; identifier?: string };
@@ -12,14 +16,15 @@ type FeatureStateRow = { id?: number; feature?: number; enabled?: boolean; featu
  * The environment key appears in request URLs and is never logged.
  */
 export class FlagsmithAdminEntitlementClient {
-	constructor(
-		private readonly adminKey: string,
-		baseUrl: string,
-	) {
+	constructor(adminKey: string, baseUrl: string, options: FlagsmithAdminPaceOptions = {}) {
+		this.adminKey = adminKey;
 		this.baseUrl = assertSafeFlagsmithBaseUrl(baseUrl);
+		this.pace = createFlagsmithAdminPacer(options);
 	}
 
+	private readonly adminKey: string;
 	private readonly baseUrl: string;
+	private readonly pace: () => Promise<void>;
 
 	async read(orgId: string): Promise<EntitlementDocument | null> {
 		const snapshot = await this.snapshot(orgId);
@@ -40,6 +45,17 @@ export class FlagsmithAdminEntitlementClient {
 	async write(orgId: string, document: EntitlementDocument, extraTraits: Record<string, string> = {}): Promise<void> {
 		const { apiKey } = await this.productionEnvironment();
 		const features = await this.featureNames();
+		const exceptions = exceptionsAgainstPlan(document);
+		const missing = Object.keys(exceptions.flags)
+			.filter(name => !features.byName.has(name))
+			.sort();
+		if (missing.length > 0) {
+			throw new AppError(
+				`Flagsmith project is missing required features: ${missing.join(", ")}.`,
+				502,
+				"FLAGSMITH_UNAVAILABLE",
+			);
+		}
 		let identity = await this.findIdentity(apiKey, orgId);
 		if (!identity?.id) {
 			identity = await this.createIdentity(apiKey, orgId);
@@ -57,7 +73,6 @@ export class FlagsmithAdminEntitlementClient {
 			if (!key || value == null) continue;
 			await this.upsertTrait(apiKey, identity.id, key, value);
 		}
-		const exceptions = exceptionsAgainstPlan(document);
 		const existing = await this.featureStates(apiKey, identity.id);
 		const keep = new Set(Object.keys(exceptions.flags));
 		for (const state of existing) {
@@ -75,7 +90,13 @@ export class FlagsmithAdminEntitlementClient {
 		}
 		for (const [name, flag] of Object.entries(exceptions.flags)) {
 			const featureId = features.byName.get(name);
-			if (!featureId) continue;
+			if (!featureId) {
+				throw new AppError(
+					`Flagsmith project is missing required features: ${name}.`,
+					502,
+					"FLAGSMITH_UNAVAILABLE",
+				);
+			}
 			const current = byFeature.get(featureId);
 			const body = {
 				feature: featureId,
@@ -192,6 +213,7 @@ export class FlagsmithAdminEntitlementClient {
 	}
 
 	private async request(method: string, path: string, body?: unknown): Promise<unknown> {
+		await this.pace();
 		let response: Response;
 		try {
 			response = await fetch(`${this.baseUrl}${path}`, {

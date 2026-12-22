@@ -3,9 +3,9 @@ import { config } from "@/utils/env";
 
 import { resolveIdentityTraits } from "./flagsmith-identity-traits";
 import {
-	FlagCatalogueUnavailableError,
 	HttpFlagsmithClient,
 	MiniKmsServerKeyProvider,
+	withFlagsmithDeadline,
 	type FlagDefinition,
 	type FlagEvaluation,
 	type FlagIdentity,
@@ -195,23 +195,8 @@ export class FeatureFlagsService {
 	 * Hard deadline on top of the client's own timeout, so a misbehaving client
 	 * can never hold a request past the fail-safe window.
 	 */
-	private async withDeadline<T>(work: Promise<T>): Promise<T> {
-		let timer: ReturnType<typeof setTimeout> | undefined;
-		const deadline = new Promise<never>((_, reject) => {
-			timer = setTimeout(
-				() => reject(new FlagCatalogueUnavailableError("Flag evaluation timed out.")),
-				config.FLAGSMITH_TIMEOUT_MS,
-			);
-		});
-		try {
-			return await Promise.race([work, deadline]);
-		} finally {
-			if (timer !== undefined) {
-				clearTimeout(timer);
-			}
-			// The loser must not surface as an unhandled rejection.
-			work.catch(() => undefined);
-		}
+	private withDeadline<T>(work: Promise<T>): Promise<T> {
+		return withFlagsmithDeadline(work);
 	}
 
 	async evaluateFlags(identity: FlagIdentity): Promise<FeatureFlagsResult> {
@@ -228,8 +213,12 @@ export class FeatureFlagsService {
 				return { flags: cached.flags, degraded: false };
 			}
 			try {
-				const traits = await resolveIdentityTraits(identityId);
-				const resolved = await this.withDeadline(client.evaluateIdentity(identityId, traits));
+				const resolved = await this.withDeadline(
+					(async () => {
+						const traits = await resolveIdentityTraits(identityId);
+						return client.evaluateIdentity!(identityId, traits);
+					})(),
+				);
 				if (resolved) {
 					this.rememberIdentity(identityId, resolved, now);
 					this.recordResolvedExposures(identity, resolved);

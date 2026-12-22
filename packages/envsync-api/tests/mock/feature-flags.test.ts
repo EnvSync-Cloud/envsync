@@ -304,6 +304,43 @@ describe("fail safe (FLG-AC-5)", () => {
 		expect(elapsed).toBeLessThan(2000);
 	});
 
+	test("a hung trait lookup is included in the evaluation deadline", async () => {
+		let identityCalls = 0;
+		IdentityTraitTestOverrides.resolve = () => new Promise(() => {});
+		const client: FlagsmithClient = {
+			listFlags: async () => CATALOGUE,
+			evaluateIdentity: async () => {
+				identityCalls += 1;
+				return {};
+			},
+		};
+		const service = new FeatureFlagsService(client);
+		const started = Date.now();
+		const { degraded } = await service.evaluateFlags(identity(seed.org.id, seed.masterUser.id));
+		expect(degraded).toBe(true);
+		expect(identityCalls).toBe(0);
+		expect(Date.now() - started).toBeLessThan(2000);
+	});
+
+	test("a failed grant lookup degrades instead of posting a developer plan", async () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		OrgFeatureGrantService.setTestOverrides({ error: new Error("db unavailable") });
+		let identityCalls = 0;
+		const client: FlagsmithClient = {
+			listFlags: async () => CATALOGUE,
+			evaluateIdentity: async () => {
+				identityCalls += 1;
+				return {
+					mcp_server: { enabled: false, variant: null, defaulted: false },
+				};
+			},
+		};
+		const service = new FeatureFlagsService(client);
+		const result = await service.evaluateFlags(identity(seed.org.id, seed.masterUser.id));
+		expect(result.degraded).toBe(true);
+		expect(identityCalls).toBe(0);
+	});
+
 	test("once a catalogue is known, an outage degrades every flag to its default", async () => {
 		const caller = identity(seed.org.id, seed.masterUser.id);
 		let calls = 0;

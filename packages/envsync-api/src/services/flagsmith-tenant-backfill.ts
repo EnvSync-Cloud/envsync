@@ -82,6 +82,12 @@ export function fallbackPlanForInstall(): PlanId {
 	return PlanService.installPlan();
 }
 
+/** Hosted uses the grant plan. Self-host uses the install plan, matching live evaluation. */
+export function planForBackfillGrant(rowPlan: string | null | undefined): PlanId {
+	if (EditionPolicyService.isHosted()) return parsePlanId(rowPlan, "developer");
+	return PlanService.installPlan();
+}
+
 export function desiredTraitsForTenant(row: TenantBackfillRow): Record<string, string> {
 	return {
 		[FLAGSMITH_ORG_ID_TRAIT_KEY]: row.id,
@@ -133,7 +139,7 @@ async function listTenantsFromDb(options: FlagsmithBackfillOptions): Promise<Ten
 			id: row.id,
 			slug: row.slug,
 			name: row.name,
-			plan: parsePlanId(row.plan, fallback),
+			plan: planForBackfillGrant(row.plan),
 			features: row.features ?? null,
 			overlay_features: row.overlay_features ?? null,
 			source: row.source ?? null,
@@ -156,12 +162,18 @@ async function listTenantsFromDb(options: FlagsmithBackfillOptions): Promise<Ten
 	}
 }
 
-export async function liveBackfillStore(): Promise<FlagsmithBackfillStore> {
+export async function liveBackfillStore(options: {
+	delayMs?: number;
+	sleep?: (ms: number) => Promise<void>;
+} = {}): Promise<FlagsmithBackfillStore> {
 	const adminKey = config.FLAGSMITH_ADMIN_API_KEY?.trim() ?? "";
 	if (!adminKey) {
 		throw new AppError("Flagsmith admin key is not configured.", 503, "FLAGSMITH_UNAVAILABLE");
 	}
-	const client = new FlagsmithAdminEntitlementClient(adminKey, config.FLAGSMITH_API_URL);
+	const client = new FlagsmithAdminEntitlementClient(adminKey, config.FLAGSMITH_API_URL, {
+		delayMs: options.delayMs,
+		sleep: options.sleep,
+	});
 	return {
 		snapshot: orgId => client.snapshot(orgId),
 		write: (orgId, document, traits) => client.write(orgId, document, traits),
@@ -183,7 +195,7 @@ export async function runFlagsmithTenantBackfill(
 	let store = hooks.store;
 	if (!store) {
 		try {
-			store = await liveBackfillStore();
+			store = await liveBackfillStore({ delayMs: options.delayMs, sleep });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Flagsmith admin key is not configured.";
 			if (options.dryRun) {
@@ -203,7 +215,6 @@ export async function runFlagsmithTenantBackfill(
 		}
 	}
 
-	let index = 0;
 	for (const tenant of tenants) {
 		const desiredDocument = desiredDocumentForTenant({
 			plan: tenant.plan,
@@ -225,16 +236,11 @@ export async function runFlagsmithTenantBackfill(
 				await store.write(tenant.id, desiredDocument, desiredTraits);
 				summary[action] += 1;
 				lines.push(`${action === "created" ? "created" : "updated"} ${tenant.slug} plan=${tenant.plan} segment=${segment}`);
-				await sleep(options.delayMs);
 			}
 		} catch (error) {
 			summary.failures += 1;
 			const reason = error instanceof Error ? error.message : "unknown error";
 			lines.push(`fail ${tenant.slug}: ${reason}`);
-		}
-		index += 1;
-		if (index % options.batchSize === 0) {
-			await sleep(options.delayMs);
 		}
 	}
 

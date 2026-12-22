@@ -21,7 +21,7 @@ const HELP = [
 	"Does not change the stored plan. Identities then match Developer / Pro / Enterprise segments.",
 	"Default is dry-run. --apply writes to Flagsmith. Never run --apply against production from CI.",
 	`--batch-size   default ${DEFAULT_BATCH_SIZE}, maximum ${MAX_BATCH_SIZE}`,
-	`--delay-ms     default ${DEFAULT_DELAY_MS}. Gap between Flagsmith admin writes. 0 disables it.`,
+	`--delay-ms     default ${DEFAULT_DELAY_MS}. Gap between Flagsmith admin requests. 0 disables it.`,
 	"--rps          requests per second cap. With --delay-ms, the slower rate is used.",
 	"--org-id       one EnvSync tenant id",
 	"--after-org    start after this tenant id in ascending id order",

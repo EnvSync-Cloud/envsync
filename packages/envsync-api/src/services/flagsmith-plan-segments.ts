@@ -99,6 +99,48 @@ export function planSegmentRules(plan: PlanId): FlagsmithSegmentRule[] {
 	];
 }
 
+/** Drop server-assigned fields such as `id` before comparing rule trees. */
+export function canonicalizeSegmentRules(rules: unknown): FlagsmithSegmentRule[] {
+	if (!Array.isArray(rules)) return [];
+	return rules.map(canonicalizeSegmentRule);
+}
+
+function canonicalizeSegmentRule(rule: unknown): FlagsmithSegmentRule {
+	const row = isPlainObject(rule) ? rule : {};
+	const nested = Array.isArray(row.rules) ? row.rules.map(canonicalizeSegmentRule) : [];
+	const conditions: FlagsmithSegmentCondition[] = [];
+	if (Array.isArray(row.conditions)) {
+		for (const condition of row.conditions) {
+			if (!isPlainObject(condition)) continue;
+			conditions.push({
+				operator: "EQUAL",
+				property: String(condition.property ?? ""),
+				value: String(condition.value ?? ""),
+			});
+		}
+	}
+	return {
+		type: row.type === "ANY" ? "ANY" : "ALL",
+		rules: nested,
+		conditions,
+	};
+}
+
+export function segmentRulesEqual(left: unknown, right: unknown): boolean {
+	return JSON.stringify(canonicalizeSegmentRules(left)) === JSON.stringify(canonicalizeSegmentRules(right));
+}
+
+export function segmentDefinitionMatches(
+	existing: { description?: string; rules?: unknown },
+	desired: { description: string; rules: FlagsmithSegmentRule[] },
+): boolean {
+	return (existing.description ?? "") === desired.description && segmentRulesEqual(existing.rules, desired.rules);
+}
+
+function isPlainObject(value: unknown): value is Record<string, unknown> {
+	return !!value && typeof value === "object" && !Array.isArray(value);
+}
+
 export function controlsFromFeatures(features: readonly string[]): Record<ControlFlag, boolean> {
 	return {
 		agentic_vault: features.includes("agentic_vault"),
@@ -119,10 +161,12 @@ export function desiredDocumentForTenant(input: {
 	overlay_features?: readonly string[];
 	limits?: PlanLimits | null;
 }): EntitlementDocument {
-	const baseFeatures = (
-		input.features?.filter((feature): feature is EnterpriseFeature => isEnterpriseFeature(feature)) ??
-		eeFeaturesForPlan(input.plan)
-	).filter(feature => feature !== "multi_org");
+	const supplied = (input.features ?? []).filter((feature): feature is EnterpriseFeature =>
+		isEnterpriseFeature(feature),
+	);
+	const baseFeatures = [...new Set([...eeFeaturesForPlan(input.plan), ...supplied])].filter(
+		feature => feature !== "multi_org",
+	);
 	const applied = applyOverlay(
 		input.limits ?? limitsForPlan(input.plan, "hosted"),
 		baseFeatures,

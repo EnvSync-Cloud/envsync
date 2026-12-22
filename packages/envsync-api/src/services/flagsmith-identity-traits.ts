@@ -8,7 +8,7 @@ import {
 } from "@/services/flagsmith-plan-segments";
 import { OrgFeatureGrantService } from "@/services/org-feature-grant.service";
 import { PlanService } from "@/services/plan.service";
-import { parsePlanId, type PlanId } from "@/services/plan.catalog";
+import type { PlanId } from "@/services/plan.catalog";
 
 export type FlagTrait = {
 	trait_key: string;
@@ -26,7 +26,8 @@ export const IdentityTraitTestOverrides: {
  * Self-host: `plan` is the install `ENVSYNC_PLAN`.
  * Org slug/name are omitted when the org row is missing.
  *
- * Failures stay on `{ org_id, plan: developer }` so evaluation still fail-safes.
+ * A failed grant lookup propagates so evaluation degrades instead of posting
+ * `plan: developer` as a live result.
  */
 export async function resolveIdentityTraits(orgId: string): Promise<FlagTrait[]> {
 	if (IdentityTraitTestOverrides.resolve) {
@@ -36,15 +37,11 @@ export async function resolveIdentityTraits(orgId: string): Promise<FlagTrait[]>
 	const traits: FlagTrait[] = [{ trait_key: FLAGSMITH_ORG_ID_TRAIT_KEY, trait_value: orgId }];
 	let plan: PlanId = "developer";
 
-	try {
-		if (EditionPolicyService.isHosted()) {
-			const grant = await OrgFeatureGrantService.getGrant(orgId);
-			plan = grant?.plan ?? "developer";
-		} else {
-			plan = PlanService.installPlan();
-		}
-	} catch {
-		plan = parsePlanId(undefined, "developer");
+	if (EditionPolicyService.isHosted()) {
+		const grant = await OrgFeatureGrantService.getGrant(orgId);
+		plan = grant?.plan ?? "developer";
+	} else {
+		plan = PlanService.installPlan();
 	}
 	traits.push({ trait_key: FLAGSMITH_PLAN_TRAIT_KEY, trait_value: plan });
 

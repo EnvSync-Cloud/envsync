@@ -32,6 +32,7 @@ type CachedGrant = { missing: true } | { missing: false; grant: OrgFeatureGrant 
 
 type GrantTestOverrides = {
 	grant?: (Omit<OrgFeatureGrant, "overlay_features"> & { overlay_features?: HostedOverlayFlag[] }) | null;
+	error?: Error;
 };
 
 export function isMissingGrantTable(error: unknown): boolean {
@@ -41,6 +42,13 @@ export function isMissingGrantTable(error: unknown): boolean {
 	}
 	const message = err?.message ?? "";
 	return /org_feature_grant/i.test(message) && /does not exist|undefined_table/i.test(message);
+}
+
+/** No grant row can exist for this org id (invalid uuid, etc.). */
+export function isUnusableGrantOrgId(error: unknown): boolean {
+	const err = error as { code?: string; message?: string };
+	if (err?.code === "22P02") return true;
+	return /invalid input syntax for type uuid/i.test(err?.message ?? "");
 }
 
 function toIso(value: Date | string): string {
@@ -107,6 +115,7 @@ export class OrgFeatureGrantService {
 	/** `null` means no row. On hosted that is the developer plan. */
 	public static async getGrant(orgId: string): Promise<OrgFeatureGrant | null> {
 		if (this.#testOverrides) {
+			if (this.#testOverrides.error) throw this.#testOverrides.error;
 			const grant = this.#testOverrides.grant ?? null;
 			return grant ? normalizeGrant(grant) : null;
 		}
@@ -130,7 +139,7 @@ export class OrgFeatureGrantService {
 			);
 			return cached.missing ? null : cached.grant;
 		} catch (error) {
-			if (isMissingGrantTable(error)) {
+			if (isMissingGrantTable(error) || isUnusableGrantOrgId(error)) {
 				return null;
 			}
 			throw error;

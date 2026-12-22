@@ -1,9 +1,12 @@
-import { describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test } from "bun:test";
 
+import { EditionPolicyService } from "@/services/edition-policy.service";
+import { PlanService } from "@/services/plan.service";
 import {
 	classifyIdentitySync,
 	desiredTraitsForTenant,
 	parseFlagsmithBackfillArgs,
+	planForBackfillGrant,
 	runFlagsmithTenantBackfill,
 	type FlagsmithBackfillStore,
 	type TenantBackfillRow,
@@ -123,6 +126,23 @@ describe("runFlagsmithTenantBackfill", () => {
 		);
 		expect(result.summary.updated).toBe(1);
 		expect(store.writes).toBe(1);
+	});
+});
+
+describe("planForBackfillGrant", () => {
+	afterEach(() => {
+		EditionPolicyService.clearTestOverrides();
+	});
+
+	test("hosted uses the grant plan", () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		expect(planForBackfillGrant("plus")).toBe("plus");
+		expect(planForBackfillGrant(null)).toBe("developer");
+	});
+
+	test("self-host uses the install plan even when a developer grant remains", () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "selfhosted" });
+		expect(planForBackfillGrant("developer")).toBe(PlanService.installPlan());
 	});
 });
 

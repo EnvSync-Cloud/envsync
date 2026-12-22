@@ -13,7 +13,7 @@ const HELP = [
 	"Keeps Developer Plan, Pro Plan (plan id plus), and Enterprise Plan in sync with plan.catalog.",
 	"Default is dry-run. --apply writes to the Flagsmith admin API.",
 	"Requires FLAGSMITH_ADMIN_API_KEY and FLAGSMITH_API_URL. Never prints the admin key.",
-	`--delay-ms   default ${DEFAULT_DELAY_MS}, gap between Flagsmith admin writes. 0 disables it.`,
+	`--delay-ms   default ${DEFAULT_DELAY_MS}, gap between Flagsmith admin requests. 0 disables it.`,
 ].join("\n");
 
 export function parseFlagsmithSegmentArgs(

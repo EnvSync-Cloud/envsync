@@ -33,6 +33,22 @@ describe("isFeatureFlagEnabled", () => {
       ),
     ).toBe(false);
   });
+
+  test("live on still requires the same-key entitlement for SKU flags", () => {
+    const liveOn = { flags: { mcp_server: { enabled: true, defaulted: false } }, degraded: false };
+    expect(isFeatureFlagEnabled("mcp_server", liveOn, { features: ["mcp_server"] })).toBe(true);
+    expect(isFeatureFlagEnabled("mcp_server", liveOn, { features: [] })).toBe(false);
+  });
+
+  test("live on for a non-SKU flag does not require a whoami entitlement", () => {
+    expect(
+      isFeatureFlagEnabled(
+        "product_tour",
+        { flags: { product_tour: { enabled: true, defaulted: false } }, degraded: false },
+        { features: [] },
+      ),
+    ).toBe(true);
+  });
 });
 
 describe("isGatedRouteAllowed", () => {
@@ -42,7 +58,7 @@ describe("isGatedRouteAllowed", () => {
       isGatedRouteAllowed({
         feature: "integrations",
         flag: "project_integrations",
-        user: { features: ["integrations"] },
+        user: { features: ["integrations", "project_integrations"] },
         flags,
       }),
     ).toBe(true);
@@ -59,6 +75,14 @@ describe("isGatedRouteAllowed", () => {
         feature: "integrations",
         flag: "project_integrations",
         user: { features: ["integrations"] },
+        flags,
+      }),
+    ).toBe(false);
+    expect(
+      isGatedRouteAllowed({
+        feature: "integrations",
+        flag: "project_integrations",
+        user: { features: ["integrations", "project_integrations"] },
         flags: { flags: { project_integrations: { enabled: false, defaulted: false } }, degraded: false },
       }),
     ).toBe(false);

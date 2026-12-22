@@ -384,11 +384,17 @@ export class HostedEntitlementService {
 		if (HostedEntitlementOverrides.store) {
 			return HostedEntitlementOverrides.store.read(orgId);
 		}
-		const { HttpFlagsmithClient, MiniKmsServerKeyProvider } = await import("@/services/feature-flags.client");
 		try {
 			const { resolveIdentityTraits } = await import("@/services/flagsmith-identity-traits");
-			const traits = await resolveIdentityTraits(orgId);
-			const states = await new HttpFlagsmithClient(new MiniKmsServerKeyProvider()).readIdentityStates(orgId, traits);
+			const { HttpFlagsmithClient, MiniKmsServerKeyProvider, withFlagsmithDeadline } = await import(
+				"@/services/feature-flags.client"
+			);
+			const states = await withFlagsmithDeadline(
+				(async () => {
+					const traits = await resolveIdentityTraits(orgId);
+					return new HttpFlagsmithClient(new MiniKmsServerKeyProvider()).readIdentityStates(orgId, traits);
+				})(),
+			);
 			if (!states) return null;
 			const flags: Record<string, EntitlementFlagState> = {};
 			for (const [key, state] of Object.entries(states)) flags[key] = state;
@@ -416,7 +422,17 @@ export class HostedEntitlementService {
 		const document = mergeHostedGrant(current, patch);
 		const writer = await store();
 		await writer.write(orgId, document);
-		return grantView(orgId, resolveHostedDocument(document), patch.updatedBy ?? null);
+		const resolved = resolveHostedDocument(document);
+		const { OrgFeatureGrantService } = await import("@/services/org-feature-grant.service");
+		await OrgFeatureGrantService.replaceGrant({
+			orgId,
+			plan: resolved.plan,
+			features: resolved.features,
+			overlay_features: resolved.overlay_features,
+			source: patch.source ?? current.source,
+			updatedBy: patch.updatedBy,
+		});
+		return grantView(orgId, resolved, patch.updatedBy ?? null);
 	}
 
 	/** Deletes the Flagsmith identity for this organisation. Hosted only. A missing identity is success. */

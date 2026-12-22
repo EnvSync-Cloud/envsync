@@ -5,6 +5,7 @@ import {
 	FLAGSMITH_PLAN_SEGMENTS,
 	featureKeysForPlanTemplate,
 	planSegmentRules,
+	segmentDefinitionMatches,
 	templateDocumentForPlan,
 	type FlagsmithPlanSegment,
 } from "@/services/flagsmith-plan-segments";
@@ -56,12 +57,18 @@ function defaultSleep(ms: number): Promise<void> {
 	return new Promise(resolve => setTimeout(resolve, ms));
 }
 
-export async function liveProvisionClient(): Promise<FlagsmithAdminProvisionClient> {
+export async function liveProvisionClient(options: {
+	delayMs?: number;
+	sleep?: (ms: number) => Promise<void>;
+} = {}): Promise<FlagsmithAdminProvisionClient> {
 	const adminKey = config.FLAGSMITH_ADMIN_API_KEY?.trim() ?? "";
 	if (!adminKey) {
 		throw new AppError("Flagsmith admin key is not configured.", 503, "FLAGSMITH_UNAVAILABLE");
 	}
-	return new FlagsmithAdminProvisionClient(adminKey, config.FLAGSMITH_API_URL);
+	return new FlagsmithAdminProvisionClient(adminKey, config.FLAGSMITH_API_URL, {
+		delayMs: options.delayMs,
+		sleep: options.sleep,
+	});
 }
 
 export function featureKeysToProvision(): string[] {
@@ -83,7 +90,7 @@ export async function runFlagsmithSegmentSync(
 	let client = hooks.client;
 	if (!client) {
 		try {
-			client = await liveProvisionClient();
+			client = await liveProvisionClient({ delayMs: options.delayMs, sleep });
 		} catch (error) {
 			const message = error instanceof Error ? error.message : "Flagsmith admin key is not configured.";
 			if (options.dryRun) {
@@ -120,7 +127,6 @@ export async function runFlagsmithSegmentSync(
 			const created = await client.ensureFeature(projectId, name);
 			featuresByName.set(created.name, created.id);
 			summary.features_created += 1;
-			await sleep(options.delayMs);
 		}
 
 		if (!options.dryRun) {
@@ -128,34 +134,58 @@ export async function runFlagsmithSegmentSync(
 			for (const feature of refreshed) featuresByName.set(feature.name, feature.id);
 		}
 
+		const stateFeatures = new Map(featuresByName);
+		if (options.dryRun) {
+			let placeholder = -1;
+			for (const name of featureKeysToProvision()) {
+				if (!stateFeatures.has(name)) stateFeatures.set(name, placeholder--);
+			}
+		}
+
+		const currentSegments = options.dryRun ? await client.listSegmentRows(projectId) : [];
+
 		for (const segment of FLAGSMITH_PLAN_SEGMENTS as readonly FlagsmithPlanSegment[]) {
 			const plan = segment.plan as PlanId;
 			const document = templateDocumentForPlan(plan);
-			if (options.dryRun) {
-				const existing = (await client.listSegments(projectId)).find(row => row.name === segment.name);
-				if (!existing) {
-					summary.segments_created += 1;
-					lines.push(`would create segment ${segment.name} (plan=${plan})`);
-				} else {
-					summary.segments_unchanged += 1;
-					lines.push(`would keep segment ${segment.name} (plan=${plan})`);
-				}
-				summary.states_unchanged += Object.keys(document.flags).length;
-				continue;
-			}
-
-			const result = await client.ensureSegment(projectId, {
+			const desired = {
 				name: segment.name,
 				description: segment.description,
 				rules: planSegmentRules(plan),
-			});
+			};
+			if (options.dryRun) {
+				const existing = currentSegments.find(row => row.name === segment.name);
+				if (!existing || typeof existing.id !== "number") {
+					summary.segments_created += 1;
+					lines.push(`would create segment ${segment.name} (plan=${plan})`);
+					addStateSummary(summary, client.previewMissingSegmentDocument(document, stateFeatures));
+					continue;
+				}
+				if (segmentDefinitionMatches(existing, desired)) {
+					summary.segments_unchanged += 1;
+					lines.push(`would keep segment ${segment.name} (plan=${plan})`);
+				} else {
+					summary.segments_updated += 1;
+					lines.push(`would update segment ${segment.name} (plan=${plan})`);
+				}
+				addStateSummary(
+					summary,
+					await client.previewSegmentDocument({
+						environmentId,
+						segmentId: existing.id,
+						featuresByName: stateFeatures,
+						document,
+					}),
+				);
+				continue;
+			}
+
+			const result = await client.ensureSegment(projectId, desired);
 			if (result.created) summary.segments_created += 1;
 			else if (result.updated) summary.segments_updated += 1;
 			else summary.segments_unchanged += 1;
 			lines.push(
 				`${result.created ? "created" : result.updated ? "updated" : "kept"} segment ${segment.name} (plan=${plan})`,
 			);
-			await sleep(options.delayMs);
 
 			const states = await client.applySegmentDocument({
 				environmentId,
@@ -163,11 +193,7 @@ export async function runFlagsmithSegmentSync(
 				featuresByName,
 				document,
 			});
-			summary.states_created += states.created;
-			summary.states_updated += states.updated;
-			summary.states_unchanged += states.unchanged;
-			summary.states_skipped += states.skipped;
-			await sleep(options.delayMs);
+			addStateSummary(summary, states);
 		}
 	} catch (error) {
 		summary.failures += 1;
@@ -176,6 +202,16 @@ export async function runFlagsmithSegmentSync(
 
 	lines.push(formatSegmentSummary(summary));
 	return { summary, lines, exitCode: summary.failures > 0 ? 1 : 0 };
+}
+
+function addStateSummary(
+	summary: FlagsmithSegmentSyncSummary,
+	states: { created: number; updated: number; unchanged: number; skipped: number },
+) {
+	summary.states_created += states.created;
+	summary.states_updated += states.updated;
+	summary.states_unchanged += states.unchanged;
+	summary.states_skipped += states.skipped;
 }
 
 export function formatSegmentSummary(summary: FlagsmithSegmentSyncSummary): string {

@@ -1,5 +1,8 @@
 import { afterEach, describe, expect, test } from "bun:test";
 
+import { IdentityTraitTestOverrides } from "@/services/flagsmith-identity-traits";
+import { OrgFeatureGrantService } from "@/services/org-feature-grant.service";
+
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import {
 	documentForPlan,
@@ -16,6 +19,8 @@ import { eeFeaturesForPlan, limitsForPlan } from "@/services/plan.catalog";
 afterEach(() => {
 	HostedEntitlementOverrides.store = null;
 	EditionPolicyService.clearTestOverrides();
+	OrgFeatureGrantService.clearTestOverrides();
+	IdentityTraitTestOverrides.resolve = null;
 });
 
 function flags(partial: EntitlementDocument["flags"]): EntitlementDocument {
@@ -152,6 +157,35 @@ describe("removeIdentity", () => {
 		EditionPolicyService.setTestOverrides({ edition: "enterprise", deployment_mode: "selfhosted" });
 		await HostedEntitlementService.removeIdentity("org_self");
 		expect(removed).toEqual([]);
+	});
+});
+
+describe("HostedEntitlementService.save", () => {
+	test("writes the Flagsmith identity and the DB grant", async () => {
+		const written: EntitlementDocument[] = [];
+		HostedEntitlementOverrides.store = {
+			read: async () => null,
+			write: async (_orgId, document) => {
+				written.push(document);
+			},
+		};
+		OrgFeatureGrantService.setTestOverrides({ grant: null });
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		const view = await HostedEntitlementService.save("org-plus", { plan: "plus", source: "support" });
+		expect(view.plan).toBe("plus");
+		expect(written).toHaveLength(1);
+		const grant = await OrgFeatureGrantService.getGrant("org-plus");
+		expect(grant?.plan).toBe("plus");
+	});
+});
+
+describe("HostedEntitlementService.readDocument", () => {
+	test("a hung trait lookup returns null inside the deadline", async () => {
+		IdentityTraitTestOverrides.resolve = () => new Promise(() => {});
+		const started = Date.now();
+		const document = await HostedEntitlementService.readDocument("org-hang");
+		expect(document).toBeNull();
+		expect(Date.now() - started).toBeLessThan(2000);
 	});
 });
 

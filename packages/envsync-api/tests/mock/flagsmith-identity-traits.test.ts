@@ -33,6 +33,13 @@ describe("resolveIdentityTraits", () => {
 		expect(traits.plan).toBe("developer");
 	});
 
+	test("hosted synthetic org ids still evaluate as developer", async () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		const traits = traitsToRecord(await resolveIdentityTraits("org-a"));
+		expect(traits.plan).toBe("developer");
+		expect(traits.org_id).toBe("org-a");
+	});
+
 	test("hosted grant plan is posted on the identity", async () => {
 		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
 		OrgFeatureGrantService.setTestOverrides({
@@ -51,5 +58,11 @@ describe("resolveIdentityTraits", () => {
 		const traits = traitsToRecord(await resolveIdentityTraits("org-plus"));
 		expect(traits.plan).toBe("plus");
 		expect(traits.org_id).toBe("org-plus");
+	});
+
+	test("a failed grant lookup does not fall back to developer", async () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted" });
+		OrgFeatureGrantService.setTestOverrides({ error: new Error("db unavailable") });
+		await expect(resolveIdentityTraits("org-plus")).rejects.toThrow("db unavailable");
 	});
 });

@@ -10,6 +10,8 @@ import {
 	planIdForSegmentName,
 	planSegmentByPlan,
 	planSegmentRules,
+	segmentDefinitionMatches,
+	segmentRulesEqual,
 	templateDocumentForPlan,
 } from "@/services/flagsmith-plan-segments";
 import { eeFeaturesForPlan } from "@/services/plan.catalog";
@@ -33,6 +35,37 @@ describe("Flagsmith plan segments", () => {
 		expect(rules[0]?.rules[0]?.conditions).toEqual([
 			{ operator: "EQUAL", property: FLAGSMITH_PLAN_TRAIT_KEY, value: "plus" },
 		]);
+	});
+
+	test("rule comparison ignores server-assigned ids", () => {
+		const desired = planSegmentRules("plus");
+		const stored = [
+			{
+				id: 11,
+				type: "ALL",
+				rules: [
+					{
+						id: 12,
+						type: "ANY",
+						rules: [],
+						conditions: [
+							{
+								id: 13,
+								operator: "EQUAL",
+								property: FLAGSMITH_PLAN_TRAIT_KEY,
+								value: "plus",
+							},
+						],
+					},
+				],
+				conditions: [],
+			},
+		];
+		expect(segmentRulesEqual(stored, desired)).toBe(true);
+		expect(segmentDefinitionMatches({ description: "Organisations whose plan trait is plus (Pro).", rules: stored }, {
+			description: "Organisations whose plan trait is plus (Pro).",
+			rules: desired,
+		})).toBe(true);
 	});
 
 	test("templates follow the plan catalog", () => {
@@ -62,6 +95,17 @@ describe("Flagsmith plan segments", () => {
 		expect(document.flags.plan?.value).toBe("developer");
 		expect(document.flags.saml?.enabled).toBe(true);
 		expect(document.flags.kms?.enabled).toBe(false);
+	});
+
+	test("an empty stored feature list keeps the plan catalog", () => {
+		const document = desiredDocumentForTenant({
+			plan: "plus",
+			features: [],
+		});
+		expect(document.flags.plan?.value).toBe("plus");
+		for (const feature of eeFeaturesForPlan("plus")) {
+			expect(document.flags[feature]?.enabled).toBe(true);
+		}
 	});
 
 	test("document and trait comparison", () => {

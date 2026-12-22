@@ -67,6 +67,28 @@ export class FlagCatalogueUnavailableError extends Error {
 	}
 }
 
+/** Hard deadline around Flagsmith work, including local trait lookups. */
+export async function withFlagsmithDeadline<T>(
+	work: Promise<T>,
+	timeoutMs: number = config.FLAGSMITH_TIMEOUT_MS,
+): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const deadline = new Promise<never>((_, reject) => {
+		timer = setTimeout(
+			() => reject(new FlagCatalogueUnavailableError("Flag evaluation timed out.")),
+			timeoutMs,
+		);
+	});
+	try {
+		return await Promise.race([work, deadline]);
+	} finally {
+		if (timer !== undefined) {
+			clearTimeout(timer);
+		}
+		work.catch(() => undefined);
+	}
+}
+
 /**
  * Test and setup helper: a key that is already in memory.
  * The production path is {@link MiniKmsServerKeyProvider} — the key is sealed

@@ -1,4 +1,4 @@
-import { hasEntitledFeature } from "./entitlements";
+import { hasEntitledFeature, isEntitlementFlag } from "./entitlements";
 
 export type FeatureFlagEvaluation = {
   enabled: boolean;
@@ -14,7 +14,8 @@ export type FeatureFlagSnapshot = {
 /**
  * Dashboard Flagsmith gating, aligned with API `flagGuard`.
  *
- * Live explicit off hides the surface. When Flagsmith is unconfigured, the
+ * Live explicit off hides the surface. Live on for SKU flags still requires
+ * the same-key whoami entitlement. When Flagsmith is unconfigured, the
  * catalogue is degraded, or the key is missing/defaulted, SKU flags fall back
  * to whoami entitlements so local/dev without Flagsmith keeps working.
  */
@@ -28,7 +29,9 @@ export function isFeatureFlagEnabled(
   if (!snapshot || snapshot.degraded || !evaluation || evaluation.defaulted) {
     return hasEntitledFeature(user, flag);
   }
-  return evaluation.enabled === true;
+  if (evaluation.enabled !== true) return false;
+  if (!isEntitlementFlag(flag)) return true;
+  return hasEntitledFeature(user, flag);
 }
 
 export function isGatedRouteAllowed(input: {
