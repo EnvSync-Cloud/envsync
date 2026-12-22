@@ -355,7 +355,7 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 }
 
 export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.25";
-export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.17";
+export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.18";
 
 /** Pinned Postgres patch tag. Shared by every Postgres service and CLI helper. */
 export const POSTGRES_IMAGE = "postgres:17.12";

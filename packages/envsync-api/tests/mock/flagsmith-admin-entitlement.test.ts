@@ -4,7 +4,9 @@ import { FlagsmithAdminEntitlementClient } from "@/services/flagsmith-admin-enti
 import { templateDocumentForPlan } from "@/services/flagsmith-plan-segments";
 
 function parseFlagsmith(input: RequestInfo | URL, init?: RequestInit) {
-	const url = String(typeof input === "string" ? input : input instanceof URL ? input.href : input.url);
+	const url = String(
+		typeof input === "string" ? input : input instanceof URL ? input.href : input.url,
+	);
 	const method = (init?.method ?? "GET").toUpperCase();
 	let path = url;
 	try {
@@ -30,7 +32,9 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
 			}
 			if (path.startsWith("/api/v1/environments/") && method === "GET") {
-				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key", project: 2 }] });
+				return Response.json({
+					results: [{ id: 10, name: "Production", api_key: "env-key", project: 2 }],
+				});
 			}
 			if (path === "/api/v1/projects/2/features/" && method === "GET") {
 				return Response.json({ results: [{ id: 1, name: "plan" }] });
@@ -64,8 +68,14 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 			if (path === "/api/v1/environments/env-key/" && method === "GET") {
 				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
 			}
-			if (path.startsWith("/api/v1/environments/") && method === "GET" && !path.includes("/identities/")) {
-				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key", project: 2 }] });
+			if (
+				path.startsWith("/api/v1/environments/") &&
+				method === "GET" &&
+				!path.includes("/identities/")
+			) {
+				return Response.json({
+					results: [{ id: 10, name: "Production", api_key: "env-key", project: 2 }],
+				});
 			}
 			if (path.includes("/identities/") && method === "GET") {
 				return Response.json({ results: [] });
@@ -128,13 +138,24 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 			if (path.includes("/identities/") && method === "GET") {
 				return Response.json({ results: [] });
 			}
-			if (path.includes("/identities/") && method === "POST" && !path.includes("featurestates") && !path.includes("traits")) {
+			if (
+				path.includes("/identities/") &&
+				method === "POST" &&
+				!path.includes("featurestates") &&
+				!path.includes("traits")
+			) {
 				return Response.json({ id: 7, identifier: "org-plus" });
 			}
-			if (path.includes("/traits/") && (method === "GET" || method === "POST" || method === "PUT")) {
+			if (
+				path.includes("/traits/") &&
+				(method === "GET" || method === "POST" || method === "PUT")
+			) {
 				return Response.json({ results: [] });
 			}
-			if (path.includes("/featurestates/") && (method === "GET" || method === "POST" || method === "PUT")) {
+			if (
+				path.includes("/featurestates/") &&
+				(method === "GET" || method === "POST" || method === "PUT" || method === "PATCH")
+			) {
 				return Response.json({ results: [], id: 9 });
 			}
 			return Response.json({ detail: path }, { status: 404 });
@@ -175,13 +196,24 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 			if (path.includes("/identities/") && method === "GET") {
 				return Response.json({ results: [] });
 			}
-			if (path.includes("/identities/") && method === "POST" && !path.includes("featurestates") && !path.includes("traits")) {
+			if (
+				path.includes("/identities/") &&
+				method === "POST" &&
+				!path.includes("featurestates") &&
+				!path.includes("traits")
+			) {
 				return Response.json({ id: 7, identifier: "org-plus" });
 			}
-			if (path.includes("/traits/") && (method === "GET" || method === "POST" || method === "PUT")) {
+			if (
+				path.includes("/traits/") &&
+				(method === "GET" || method === "POST" || method === "PUT")
+			) {
 				return Response.json({ results: [] });
 			}
-			if (path.includes("/featurestates/") && (method === "GET" || method === "POST" || method === "PUT")) {
+			if (
+				path.includes("/featurestates/") &&
+				(method === "GET" || method === "POST" || method === "PUT" || method === "PATCH")
+			) {
 				return Response.json({ results: [], id: 9 });
 			}
 			return Response.json({ detail: path }, { status: 404 });
@@ -232,12 +264,16 @@ describe("FlagsmithAdminEntitlementClient.read", () => {
 
 	test("rejects an unreadable feature-state body instead of catalog defaults", async () => {
 		const originalFetch = globalThis.fetch;
-		globalThis.fetch = plusIdentityFetch(new Response("{", { status: 200, headers: { "Content-Type": "application/json" } }));
+		globalThis.fetch = plusIdentityFetch(
+			new Response("{", { status: 200, headers: { "Content-Type": "application/json" } }),
+		);
 		try {
 			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
 				environmentKey: "env-key",
 			});
-			await expect(client.read("org-plus")).rejects.toMatchObject({ code: "FLAGSMITH_UNAVAILABLE" });
+			await expect(client.read("org-plus")).rejects.toMatchObject({
+				code: "FLAGSMITH_UNAVAILABLE",
+			});
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
@@ -250,7 +286,9 @@ describe("FlagsmithAdminEntitlementClient.read", () => {
 			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
 				environmentKey: "env-key",
 			});
-			await expect(client.read("org-plus")).rejects.toMatchObject({ code: "FLAGSMITH_UNAVAILABLE" });
+			await expect(client.read("org-plus")).rejects.toMatchObject({
+				code: "FLAGSMITH_UNAVAILABLE",
+			});
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
@@ -266,6 +304,194 @@ describe("FlagsmithAdminEntitlementClient.read", () => {
 			const document = await client.read("org-plus");
 			expect(document?.flags.plan?.value).toBe("plus");
 			expect(document?.flags.max_members?.value).toBe("30");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("reads a nested 2.299 feature_state_value as the stored cap", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = plusIdentityFetch(
+			Response.json({
+				results: [
+					{
+						id: 21,
+						feature: 2,
+						enabled: false,
+						feature_state_value: {
+							type: "unicode",
+							string_value: "100",
+							integer_value: null,
+							boolean_value: null,
+						},
+					},
+				],
+			}),
+		);
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			const document = await client.read("org-plus");
+			expect(document?.flags.max_members).toEqual({ enabled: false, value: "100" });
+			expect(document?.flags.plan?.value).toBe("plus");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+
+	test("reads typed 2.299 trait rows without scalar trait_value", async () => {
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const { method, path } = parseFlagsmith(input, init);
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
+			}
+			if (path === "/api/v1/projects/2/features/" && method === "GET") {
+				return Response.json({ results: [{ id: 1, name: "plan" }] });
+			}
+			if (path.includes("/identities/") && path.includes("/featurestates/") && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/identities/") && path.includes("/traits/") && method === "GET") {
+				return Response.json({
+					results: [
+						{
+							id: 3,
+							trait_key: "plan",
+							value_type: "unicode",
+							string_value: "plus",
+							integer_value: null,
+							boolean_value: null,
+							float_value: null,
+						},
+						{
+							id: 4,
+							trait_key: "org_slug",
+							value_type: "unicode",
+							string_value: "acme",
+							integer_value: null,
+							boolean_value: null,
+							float_value: null,
+						},
+					],
+				});
+			}
+			if (path.includes("/identities/") && method === "GET") {
+				return Response.json({ results: [{ id: 7, identifier: "org-plus" }] });
+			}
+			return Response.json({ detail: path }, { status: 404 });
+		}) as typeof fetch;
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			const snapshot = await client.snapshot("org-plus");
+			expect(snapshot?.traits).toEqual({ plan: "plus", org_slug: "acme" });
+			expect(snapshot?.document.flags.plan?.value).toBe("plus");
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
+});
+
+describe("FlagsmithAdminEntitlementClient.write payloads", () => {
+	test("posts typed traits and nested feature_state_value for Flagsmith 2.299", async () => {
+		const traitBodies: unknown[] = [];
+		const stateBodies: Array<{ method: string; path: string; body: unknown }> = [];
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const { method, path } = parseFlagsmith(input, init);
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
+			}
+			if (path === "/api/v1/projects/2/features/" && method === "GET") {
+				return Response.json({
+					results: [
+						{ id: 1, name: "plan" },
+						{ id: 2, name: "max_members" },
+					],
+				});
+			}
+			if (path.includes("/identities/") && path.includes("/traits/") && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/identities/") && path.includes("/traits/") && method === "POST") {
+				traitBodies.push(JSON.parse(String(init?.body ?? "{}")));
+				return Response.json({ id: 3 });
+			}
+			if (path.includes("/identities/") && path.includes("/featurestates/") && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/identities/") && method === "GET") {
+				return Response.json({ results: [{ id: 7, identifier: "org-plus" }] });
+			}
+			if (path === "/api/v1/features/featurestates/" && method === "POST") {
+				stateBodies.push({ method, path, body: JSON.parse(String(init?.body ?? "{}")) });
+				return Response.json({ id: 9 });
+			}
+			if (path.startsWith("/api/v1/features/featurestates/") && method === "PATCH") {
+				stateBodies.push({ method, path, body: JSON.parse(String(init?.body ?? "{}")) });
+				return Response.json({ id: 9 });
+			}
+			return Response.json({ detail: path }, { status: 404 });
+		}) as typeof fetch;
+
+		const document = templateDocumentForPlan("plus");
+		document.flags.max_members = { enabled: false, value: "100" };
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			await client.write("org-plus", document, { org_slug: "acme" });
+			expect(traitBodies).toEqual(
+				expect.arrayContaining([
+					{
+						trait_key: "plan",
+						value_type: "unicode",
+						string_value: "plus",
+						integer_value: null,
+						boolean_value: null,
+						float_value: null,
+					},
+					{
+						trait_key: "org_id",
+						value_type: "unicode",
+						string_value: "org-plus",
+						integer_value: null,
+						boolean_value: null,
+						float_value: null,
+					},
+					{
+						trait_key: "org_slug",
+						value_type: "unicode",
+						string_value: "acme",
+						integer_value: null,
+						boolean_value: null,
+						float_value: null,
+					},
+				]),
+			);
+			for (const body of traitBodies) {
+				expect(body).not.toHaveProperty("trait_value");
+			}
+			expect(stateBodies).toHaveLength(1);
+			expect(stateBodies[0]?.method).toBe("POST");
+			expect(stateBodies[0]?.body).toEqual({
+				feature: 2,
+				enabled: false,
+				feature_state_value: {
+					type: "unicode",
+					string_value: "100",
+					integer_value: null,
+					boolean_value: null,
+				},
+				environment: 10,
+				identity: 7,
+			});
+			expect(
+				typeof (stateBodies[0]?.body as { feature_state_value: unknown }).feature_state_value,
+			).toBe("object");
 		} finally {
 			globalThis.fetch = originalFetch;
 		}
