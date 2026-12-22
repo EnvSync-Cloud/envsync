@@ -307,6 +307,9 @@ describe("runFlagsmithSegmentSync", () => {
 		const waits: number[] = [];
 		let calls = 0;
 		const originalFetch = globalThis.fetch;
+		const originalNow = Date.now;
+		let now = 1_700_000_000_000;
+		Date.now = () => now;
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const { method, path } = parseFlagsmith(input, init);
 			calls += 1;
@@ -324,7 +327,21 @@ describe("runFlagsmithSegmentSync", () => {
 			await expect(client.listFeatures(1)).rejects.toThrow();
 			await client.listFeatures(1);
 			expect(waits).toEqual([25]);
+
+			now = 1_800_000_000_000;
+			const elapsedWaits: number[] = [];
+			const elapsed = new FlagsmithAdminProvisionClient("admin-key", "http://flagsmith.test", {
+				delayMs: 25,
+				sleep: async ms => {
+					elapsedWaits.push(ms);
+				},
+			});
+			await elapsed.listFeatures(1);
+			now += 10;
+			await elapsed.listFeatures(1);
+			expect(elapsedWaits).toEqual([15]);
 		} finally {
+			Date.now = originalNow;
 			globalThis.fetch = originalFetch;
 		}
 	});

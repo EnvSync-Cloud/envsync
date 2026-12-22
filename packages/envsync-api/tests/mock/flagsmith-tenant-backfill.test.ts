@@ -12,7 +12,7 @@ import {
 	type TenantBackfillRow,
 } from "@/services/flagsmith-tenant-backfill";
 import { desiredDocumentForTenant, templateDocumentForPlan } from "@/services/flagsmith-plan-segments";
-import type { EntitlementDocument } from "@/services/hosted-entitlement";
+import { exceptionsAgainstPlan, type EntitlementDocument } from "@/services/hosted-entitlement";
 
 const plusOrg: TenantBackfillRow = {
 	id: "org-plus",
@@ -126,6 +126,71 @@ describe("runFlagsmithTenantBackfill", () => {
 		);
 		expect(result.summary.updated).toBe(1);
 		expect(store.writes).toBe(1);
+	});
+
+	test("keeps a stored max_members cap and stays unchanged on a second run", async () => {
+		const catalog = desiredDocumentForTenant({ plan: "plus", features: plusOrg.features ?? [] });
+		const withCap: EntitlementDocument = {
+			flags: {
+				...catalog.flags,
+				max_members: { enabled: false, value: "100" },
+			},
+		};
+		const traits = desiredTraitsForTenant(plusOrg);
+		const store = memoryStore(new Map([[plusOrg.id, { document: withCap, traits }]]));
+		const options = { dryRun: false, batchSize: 25, delayMs: 0, orgId: null, afterOrgId: null };
+		const hooks = {
+			store,
+			listTenants: async () => [plusOrg],
+			sleep: async () => undefined,
+		};
+		const first = await runFlagsmithTenantBackfill(options, hooks);
+		expect(first.summary.unchanged).toBe(1);
+		expect(first.summary.updated).toBe(0);
+		expect(store.writes).toBe(0);
+		const second = await runFlagsmithTenantBackfill(options, hooks);
+		expect(second.summary.unchanged).toBe(1);
+		expect(store.writes).toBe(0);
+		const kept = await store.snapshot(plusOrg.id);
+		expect(kept?.document.flags.max_members).toEqual({ enabled: false, value: "100" });
+	});
+
+	test("an update for trait drift still writes the stored max_members cap", async () => {
+		const catalog = desiredDocumentForTenant({ plan: "plus", features: plusOrg.features ?? [] });
+		const withCap: EntitlementDocument = {
+			flags: {
+				...catalog.flags,
+				max_members: { enabled: false, value: "100" },
+			},
+		};
+		const store = memoryStore(
+			new Map([
+				[
+					plusOrg.id,
+					{
+						document: withCap,
+						traits: { org_id: plusOrg.id, plan: "developer", org_slug: plusOrg.slug, org_name: plusOrg.name },
+					},
+				],
+			]),
+		);
+		const result = await runFlagsmithTenantBackfill(
+			{ dryRun: false, batchSize: 25, delayMs: 0, orgId: "org-plus", afterOrgId: null },
+			{
+				store,
+				listTenants: async () => [plusOrg],
+				sleep: async () => undefined,
+			},
+		);
+		expect(result.summary.updated).toBe(1);
+		expect(store.writes).toBe(1);
+		const written = await store.snapshot(plusOrg.id);
+		expect(written?.document.flags.max_members).toEqual({ enabled: false, value: "100" });
+		expect(written?.traits.plan).toBe("plus");
+		expect(exceptionsAgainstPlan(written!.document).flags.max_members).toEqual({
+			enabled: false,
+			value: "100",
+		});
 	});
 });
 

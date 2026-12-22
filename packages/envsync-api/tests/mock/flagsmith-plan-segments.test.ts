@@ -10,10 +10,12 @@ import {
 	planIdForSegmentName,
 	planSegmentByPlan,
 	planSegmentRules,
+	preserveStoredCapOverrides,
 	segmentDefinitionMatches,
 	segmentRulesEqual,
 	templateDocumentForPlan,
 } from "@/services/flagsmith-plan-segments";
+import type { EntitlementDocument } from "@/services/hosted-entitlement";
 import { eeFeaturesForPlan } from "@/services/plan.catalog";
 
 describe("Flagsmith plan segments", () => {
@@ -66,6 +68,30 @@ describe("Flagsmith plan segments", () => {
 			description: "Organisations whose plan trait is plus (Pro).",
 			rules: desired,
 		})).toBe(true);
+	});
+
+	test("rule comparison treats a NOT_EQUAL operator as different", () => {
+		const desired = planSegmentRules("plus");
+		const stored = [
+			{
+				type: "ALL",
+				rules: [
+					{
+						type: "ANY",
+						rules: [],
+						conditions: [
+							{
+								operator: "NOT_EQUAL",
+								property: FLAGSMITH_PLAN_TRAIT_KEY,
+								value: "plus",
+							},
+						],
+					},
+				],
+				conditions: [],
+			},
+		];
+		expect(segmentRulesEqual(stored, desired)).toBe(false);
 	});
 
 	test("templates follow the plan catalog", () => {
@@ -123,5 +149,20 @@ describe("Flagsmith plan segments", () => {
 		expect(identityTraitsMatchDesired({ org_id: "o1", plan: "developer" }, { org_id: "o1", plan: "plus" })).toBe(
 			false,
 		);
+	});
+
+	test("preserveStoredCapOverrides copies a stored max_members cap", () => {
+		const catalog = templateDocumentForPlan("plus");
+		expect(catalog.flags.max_members?.value).toBe("30");
+		const stored: EntitlementDocument = {
+			flags: {
+				...catalog.flags,
+				max_members: { enabled: false, value: "100" },
+			},
+		};
+		const preserved = preserveStoredCapOverrides(catalog, stored);
+		expect(preserved.flags.max_members).toEqual({ enabled: false, value: "100" });
+		expect(preserveStoredCapOverrides(catalog, null)).toBe(catalog);
+		expect(preserveStoredCapOverrides(catalog, catalog).flags.max_members?.value).toBe("30");
 	});
 });

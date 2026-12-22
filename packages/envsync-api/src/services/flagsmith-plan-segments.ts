@@ -5,6 +5,7 @@ import {
 	type EnterpriseFeature,
 } from "@/services/entitlement.types";
 import {
+	CAP_FLAG_KEYS,
 	documentForPlan,
 	type EntitlementDocument,
 	type EntitlementFlagState,
@@ -13,6 +14,7 @@ import {
 	applyOverlay,
 	eeFeaturesForPlan,
 	limitsForPlan,
+	parsePlanId,
 	type PlanId,
 	type PlanLimits,
 } from "@/services/plan.catalog";
@@ -49,7 +51,7 @@ export const FLAGSMITH_PLAN_SEGMENTS = [
 export type FlagsmithPlanSegment = (typeof FLAGSMITH_PLAN_SEGMENTS)[number];
 
 export type FlagsmithSegmentCondition = {
-	operator: "EQUAL";
+	operator: string;
 	property: string;
 	value: string;
 };
@@ -113,7 +115,7 @@ function canonicalizeSegmentRule(rule: unknown): FlagsmithSegmentRule {
 		for (const condition of row.conditions) {
 			if (!isPlainObject(condition)) continue;
 			conditions.push({
-				operator: "EQUAL",
+				operator: String(condition.operator ?? ""),
 				property: String(condition.property ?? ""),
 				value: String(condition.value ?? ""),
 			});
@@ -173,6 +175,29 @@ export function desiredDocumentForTenant(input: {
 		input.overlay_features,
 	);
 	return documentForPlan(input.plan, applied.features, applied.limits, controlsFromFeatures(applied.features));
+}
+
+/**
+ * Identity cap overrides live on Flagsmith, not on `org_feature_grant`.
+ * Rebuilding the desired document from the grant would reset those caps.
+ */
+export function preserveStoredCapOverrides(
+	desired: EntitlementDocument,
+	current: EntitlementDocument | null | undefined,
+): EntitlementDocument {
+	if (!current) return desired;
+	const plan = parsePlanId(desired.flags.plan?.value ?? undefined, "developer");
+	const catalog = templateDocumentForPlan(plan);
+	const flags = { ...desired.flags };
+	let changed = false;
+	for (const key of CAP_FLAG_KEYS) {
+		const stored = current.flags[key];
+		if (!stored) continue;
+		if (flagEqual(stored, catalog.flags[key])) continue;
+		flags[key] = { enabled: stored.enabled === true, value: stored.value ?? null };
+		changed = true;
+	}
+	return changed ? { flags } : desired;
 }
 
 function flagEqual(left: EntitlementFlagState | undefined, right: EntitlementFlagState | undefined): boolean {

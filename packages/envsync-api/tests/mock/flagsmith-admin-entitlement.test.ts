@@ -49,9 +49,12 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 	});
 
 	test("paces snapshot reads", async () => {
-		const waits: number[] = [];
 		const originalFetch = globalThis.fetch;
-		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+		const originalNow = Date.now;
+		let now = 1_700_000_000_000;
+		let advanceMs = 0;
+		Date.now = () => now;
+		const flagsmithFetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const { method, path } = parseFlagsmith(input, init);
 			if (path.startsWith("/api/v1/environments/") && method === "GET" && !path.includes("/identities/")) {
 				return Response.json({ results: [{ id: 10, name: "Production", api_key: "env-key" }] });
@@ -61,17 +64,35 @@ describe("FlagsmithAdminEntitlementClient.write", () => {
 			}
 			return Response.json({ detail: path }, { status: 404 });
 		}) as typeof fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const response = await flagsmithFetch(input, init);
+			now += advanceMs;
+			return response;
+		}) as typeof fetch;
 		try {
-			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+			const frozenWaits: number[] = [];
+			const frozen = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
 				delayMs: 20,
 				sleep: async ms => {
-					waits.push(ms);
+					frozenWaits.push(ms);
 				},
 			});
-			await client.snapshot("org-plus");
-			expect(waits.length).toBeGreaterThanOrEqual(1);
-			expect(waits.every(wait => wait >= 20)).toBe(true);
+			await frozen.snapshot("org-plus");
+			expect(frozenWaits).toEqual([20]);
+
+			now = 1_800_000_000_000;
+			advanceMs = 5;
+			const elapsedWaits: number[] = [];
+			const elapsed = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				delayMs: 20,
+				sleep: async ms => {
+					elapsedWaits.push(ms);
+				},
+			});
+			await elapsed.snapshot("org-plus");
+			expect(elapsedWaits).toEqual([15]);
 		} finally {
+			Date.now = originalNow;
 			globalThis.fetch = originalFetch;
 		}
 	});

@@ -15,6 +15,7 @@ import {
 	type EntitlementDocument,
 } from "@/services/hosted-entitlement";
 import { eeFeaturesForPlan, limitsForPlan } from "@/services/plan.catalog";
+import { config } from "@/utils/env";
 
 afterEach(() => {
 	HostedEntitlementOverrides.store = null;
@@ -181,11 +182,18 @@ describe("HostedEntitlementService.save", () => {
 
 describe("HostedEntitlementService.readDocument", () => {
 	test("a hung trait lookup returns null inside the deadline", async () => {
+		const previousTimeout = config.FLAGSMITH_TIMEOUT_MS;
+		const timeoutMs = 250;
+		config.FLAGSMITH_TIMEOUT_MS = timeoutMs;
 		IdentityTraitTestOverrides.resolve = () => new Promise(() => {});
-		const started = Date.now();
-		const document = await HostedEntitlementService.readDocument("org-hang");
-		expect(document).toBeNull();
-		expect(Date.now() - started).toBeLessThan(2000);
+		try {
+			const started = Date.now();
+			const document = await HostedEntitlementService.readDocument("org-hang");
+			expect(document).toBeNull();
+			expect(Date.now() - started).toBeLessThan(timeoutMs + 750);
+		} finally {
+			config.FLAGSMITH_TIMEOUT_MS = previousTimeout;
+		}
 	});
 });
 

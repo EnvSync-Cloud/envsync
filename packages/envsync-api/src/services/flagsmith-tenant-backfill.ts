@@ -11,6 +11,7 @@ import {
 	entitlementDocumentsEqual,
 	identityTraitsMatchDesired,
 	planSegmentByPlan,
+	preserveStoredCapOverrides,
 } from "@/services/flagsmith-plan-segments";
 import type { EntitlementDocument } from "@/services/hosted-entitlement";
 import { isMissingGrantTable } from "@/services/org-feature-grant.service";
@@ -216,7 +217,7 @@ export async function runFlagsmithTenantBackfill(
 	}
 
 	for (const tenant of tenants) {
-		const desiredDocument = desiredDocumentForTenant({
+		const catalogDocument = desiredDocumentForTenant({
 			plan: tenant.plan,
 			features: tenant.features ?? undefined,
 			overlay_features: tenant.overlay_features ?? undefined,
@@ -225,6 +226,7 @@ export async function runFlagsmithTenantBackfill(
 		const segment = planSegmentByPlan(tenant.plan).name;
 		try {
 			const current = await store.snapshot(tenant.id);
+			const desiredDocument = preserveStoredCapOverrides(catalogDocument, current?.document);
 			const action = classifyIdentitySync(current, { document: desiredDocument, traits: desiredTraits });
 			if (action === "unchanged") {
 				summary.unchanged += 1;
