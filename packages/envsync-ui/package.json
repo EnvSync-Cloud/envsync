@@ -1,6 +1,6 @@
 {
   "name": "envsync-ui",
-  "version": "0.27.0-rc.93",
+  "version": "0.27.0-rc.94",
   "description": "EnvSync design tokens, Tailwind preset, and shared UI primitives (MIT)",
   "type": "module",
   "license": "MIT",
