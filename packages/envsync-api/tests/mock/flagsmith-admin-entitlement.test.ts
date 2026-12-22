@@ -496,4 +496,85 @@ describe("FlagsmithAdminEntitlementClient.write payloads", () => {
 			globalThis.fetch = originalFetch;
 		}
 	});
+
+	test("PATCHes an existing identity feature state with environment context", async () => {
+		const stateBodies: Array<{ method: string; path: string; body: unknown }> = [];
+		const originalFetch = globalThis.fetch;
+		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+			const { method, path } = parseFlagsmith(input, init);
+			if (path === "/api/v1/environments/env-key/" && method === "GET") {
+				return Response.json({ id: 10, name: "Production", api_key: "env-key", project: 2 });
+			}
+			if (path === "/api/v1/projects/2/features/" && method === "GET") {
+				return Response.json({
+					results: [
+						{ id: 1, name: "plan" },
+						{ id: 2, name: "max_members" },
+					],
+				});
+			}
+			if (path.includes("/identities/") && path.includes("/traits/") && method === "GET") {
+				return Response.json({ results: [] });
+			}
+			if (path.includes("/identities/") && path.includes("/traits/") && method === "POST") {
+				return Response.json({ id: 3 });
+			}
+			if (path.includes("/identities/") && path.includes("/featurestates/") && method === "GET") {
+				return Response.json({
+					results: [
+						{
+							id: 21,
+							feature: 2,
+							enabled: false,
+							feature_state_value: {
+								type: "unicode",
+								string_value: "30",
+								integer_value: null,
+								boolean_value: null,
+							},
+						},
+					],
+				});
+			}
+			if (path.includes("/identities/") && method === "GET") {
+				return Response.json({ results: [{ id: 7, identifier: "org-plus" }] });
+			}
+			if (path === "/api/v1/features/featurestates/" && method === "POST") {
+				stateBodies.push({ method, path, body: JSON.parse(String(init?.body ?? "{}")) });
+				return Response.json({ id: 21 });
+			}
+			if (path.startsWith("/api/v1/features/featurestates/") && method === "PATCH") {
+				stateBodies.push({ method, path, body: JSON.parse(String(init?.body ?? "{}")) });
+				return Response.json({ id: 21 });
+			}
+			return Response.json({ detail: path }, { status: 404 });
+		}) as typeof fetch;
+
+		const document = templateDocumentForPlan("plus");
+		document.flags.max_members = { enabled: false, value: "100" };
+		try {
+			const client = new FlagsmithAdminEntitlementClient("admin-key", "http://flagsmith.test", {
+				environmentKey: "env-key",
+			});
+			await client.write("org-plus", document);
+			expect(stateBodies).toEqual([
+				{
+					method: "PATCH",
+					path: "/api/v1/features/featurestates/21/",
+					body: {
+						enabled: false,
+						feature_state_value: {
+							type: "unicode",
+							string_value: "100",
+							integer_value: null,
+							boolean_value: null,
+						},
+						environment: 10,
+					},
+				},
+			]);
+		} finally {
+			globalThis.fetch = originalFetch;
+		}
+	});
 });

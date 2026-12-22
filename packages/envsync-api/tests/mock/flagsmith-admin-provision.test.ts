@@ -199,6 +199,7 @@ describe("FlagsmithAdminProvisionClient.ensureSegmentFeatureState", () => {
 						integer_value: null,
 						boolean_value: null,
 					},
+					environment: 10,
 				},
 			]);
 		} finally {

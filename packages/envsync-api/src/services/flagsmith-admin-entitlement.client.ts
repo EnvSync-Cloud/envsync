@@ -140,6 +140,7 @@ export class FlagsmithAdminEntitlementClient {
 				await this.request("PATCH", `/api/v1/features/featurestates/${current.id}/`, {
 					enabled: flag.enabled,
 					feature_state_value,
+					environment: environmentId,
 				});
 			} else {
 				await this.request("POST", "/api/v1/features/featurestates/", {

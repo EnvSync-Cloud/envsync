@@ -166,6 +166,7 @@ export class FlagsmithAdminProvisionClient {
 			await this.request("PATCH", `/api/v1/features/featurestates/${current.id}/`, {
 				enabled: input.enabled,
 				feature_state_value,
+				environment: input.environmentId,
 			});
 			return "updated";
 		}
