@@ -4,11 +4,11 @@
 #
 # Optional environment:
 #   ENVSYNC_VERSION     Tag or version (v0.27.0-rc.94 or 0.27.0-rc.94)
-#   ENVSYNC_PRERELEASE  Set to 1 to install the newest GitHub release, including
-#                       prereleases. GitHub /releases/latest only returns the
-#                       latest non-prerelease (currently v0.27.0-rc.6).
 #   INSTALL_DIR         Default /usr/local/bin (uses sudo when not writable)
 #   GITHUB_TOKEN        Optional; raises GitHub API rate limits
+#
+# With no ENVSYNC_VERSION, installs the newest published GitHub release,
+# including prerelease/rc tags. Drafts are skipped.
 set -eu
 
 REPO="EnvSync-Cloud/envsync"
@@ -70,9 +70,46 @@ github_get() {
   return 1
 }
 
-extract_tag_name() {
-  # First "tag_name" in a GitHub release JSON object or array.
-  sed -n 's/.*"tag_name"[[:space:]]*:[[:space:]]*"\([^"]*\)".*/\1/p' | head -n 1
+pick_newest_nondraft_tag() {
+  # GitHub lists newest first. Skip drafts; include prereleases.
+  # Walks tag_name/draft pairs in document order (pretty or minified JSON).
+  awk '
+    {
+      line = $0
+      while (length(line) > 0) {
+        t_start = 0
+        t_len = 0
+        d_start = 0
+        d_len = 0
+        if (match(line, /"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"/)) {
+          t_start = RSTART
+          t_len = RLENGTH
+        }
+        if (match(line, /"draft"[[:space:]]*:[[:space:]]*(true|false)/)) {
+          d_start = RSTART
+          d_len = RLENGTH
+        }
+        if (t_start == 0 && d_start == 0) {
+          break
+        }
+        if (t_start != 0 && (d_start == 0 || t_start < d_start)) {
+          token = substr(line, t_start, t_len)
+          sub(/^"tag_name"[[:space:]]*:[[:space:]]*"/, "", token)
+          sub(/"$/, "", token)
+          tag = token
+          line = substr(line, t_start + t_len)
+          continue
+        }
+        token = substr(line, d_start, d_len)
+        if (tag != "" && token ~ /false$/) {
+          print tag
+          exit 0
+        }
+        tag = ""
+        line = substr(line, d_start + d_len)
+      }
+    }
+  '
 }
 
 normalize_tag() {
@@ -97,20 +134,9 @@ resolve_tag() {
     return 0
   fi
 
-  tag=""
-  if [ "${ENVSYNC_PRERELEASE:-}" != "1" ]; then
-    body=$(github_get "${GITHUB_API}/releases/latest" || true)
-    if [ -n "${body:-}" ]; then
-      tag=$(printf '%s\n' "$body" | extract_tag_name || true)
-    fi
-  fi
-
-  if [ -z "${tag:-}" ]; then
-    body=$(github_get "${GITHUB_API}/releases?per_page=1") || die "Error: failed to list GitHub releases"
-    tag=$(printf '%s\n' "$body" | extract_tag_name || true)
-  fi
-
-  [ -n "${tag:-}" ] || die "Error: could not resolve a release tag from GitHub"
+  body=$(github_get "${GITHUB_API}/releases?per_page=20") || die "Error: failed to list GitHub releases"
+  tag=$(printf '%s\n' "$body" | pick_newest_nondraft_tag || true)
+  [ -n "${tag:-}" ] || die "Error: could not resolve a published release tag from GitHub"
   printf '%s\n' "$tag"
 }
 

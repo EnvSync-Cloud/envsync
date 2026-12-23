@@ -10,7 +10,7 @@ Sign-in is Atrium, through `envsync auth login`.
 curl -fsSL https://cli.envsync.cloud/install.sh | sh
 ```
 
-Pin a tag with `ENVSYNC_VERSION=v0.27.0-rc.94`. GitHub `/releases/latest` is the latest non-prerelease; set `ENVSYNC_PRERELEASE=1` for the newest GitHub release (including rc tags). Windows: `scripts/install.ps1`. After install, `envsync upgrade` replaces this binary in place (rc tags included; `--check` to preview).
+Pin a tag with `ENVSYNC_VERSION=v0.27.0-rc.94`. With no pin, the installer uses the newest published GitHub release, including rc tags (drafts skipped). Windows: `scripts/install.ps1`. After install, `envsync upgrade` replaces this binary in place (rc tags included; `--check` to preview).
 
 Release binaries are also published from this monorepo. From a clone:
 

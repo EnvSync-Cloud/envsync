@@ -5,11 +5,11 @@
 #
 # Optional environment:
 #   ENVSYNC_VERSION     Tag or version (v0.27.0-rc.94 or 0.27.0-rc.94)
-#   ENVSYNC_PRERELEASE  Set to 1 to install the newest GitHub release, including
-#                       prereleases. GitHub /releases/latest only returns the
-#                       latest non-prerelease (currently v0.27.0-rc.6).
 #   INSTALL_DIR         Default $env:LOCALAPPDATA\envsync\bin
 #   GITHUB_TOKEN        Optional; raises GitHub API rate limits
+#
+# With no ENVSYNC_VERSION, installs the newest published GitHub release,
+# including prerelease/rc tags. Drafts are skipped.
 $ErrorActionPreference = "Stop"
 
 $Repo = "EnvSync-Cloud/envsync"
@@ -86,27 +86,14 @@ function Resolve-ReleaseTag {
     }
 
     $headers = Get-GithubHeaders
-    $tag = $null
-    if ($env:ENVSYNC_PRERELEASE -ne "1") {
-        try {
-            $latest = Invoke-RestMethod -Headers $headers -Uri "$GithubApi/releases/latest"
-            if ($latest -and $latest.tag_name) {
-                $tag = [string]$latest.tag_name
-            }
-        } catch {
-            $tag = $null
+    $releases = @(Invoke-RestMethod -Headers $headers -Uri "$GithubApi/releases?per_page=20")
+    foreach ($release in $releases) {
+        if ($release -and $release.tag_name -and -not $release.draft) {
+            return [string]$release.tag_name
         }
     }
 
-    if (-not $tag) {
-        $releases = @(Invoke-RestMethod -Headers $headers -Uri "$GithubApi/releases?per_page=1")
-        if ($releases.Count -lt 1 -or -not $releases[0].tag_name) {
-            throw "Could not resolve a release tag from GitHub"
-        }
-        $tag = [string]$releases[0].tag_name
-    }
-
-    return $tag
+    throw "Could not resolve a published release tag from GitHub"
 }
 
 function Get-ExpectedSha256 {
