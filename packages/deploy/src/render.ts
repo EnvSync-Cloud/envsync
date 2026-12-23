@@ -894,7 +894,7 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 					name: "EnvSync Web",
 					redirect_uris: [...new Set(webRedirectUris)],
 					post_logout_redirect_uris: [...new Set(postLogout)],
-					grant_types: ["authorization_code", "refresh_token"],
+					grant_types: ["authorization_code", "refresh_token", "password"],
 					scopes: ["openid", "profile", "email"],
 					optional_scopes: [...ATRIUM_WEB_OPTIONAL_SCOPES],
 					token_endpoint_auth_method: "client_secret_post",

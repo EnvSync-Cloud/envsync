@@ -56,6 +56,35 @@ export const onOrgOnboardingInvite = async (
 	}
 };
 
+export const onSignupOtp = async (
+	email: string,
+	body: {
+		code: string;
+	},
+) => {
+	const contentTemplate = await readTemplate("signup-otp.html");
+	const html = await renderMailContent(contentTemplate, body);
+	const subject = "Your EnvSync code";
+	const mail = {
+		from: FROM_EMAIL,
+		to: email,
+		subject,
+		text: `Your EnvSync code is ${body.code}. It expires in 10 minutes.`,
+		html,
+	};
+	try {
+		await sendMail(mail);
+		infoLogs("Signup OTP email sent", LogTypes.LOGS, "MAIL:OTP");
+	} catch (err) {
+		infoLogs(
+			`Error sending signup OTP: ${(err as Error)?.message || err}`,
+			LogTypes.ERROR,
+			"MAIL:OTP",
+		);
+		throw new Error("Failed to send signup OTP email");
+	}
+};
+
 export const onUserOnboardingInvite = async (
 	email: string,
 	body: {

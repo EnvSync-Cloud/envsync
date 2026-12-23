@@ -14,6 +14,7 @@ import { RouteChangeTracker } from "@/telemetry";
 import Index from "./pages/Index";
 import About from "./pages/About";
 import Onboarding from "./pages/Onboarding";
+import Onboard from "./pages/Onboard";
 import Integrations from "./pages/Integrations";
 import NotFound from "./pages/NotFound";
 import AcceptOrgInvite from "./pages/AcceptOrgInvite";
@@ -48,6 +49,7 @@ const router = createBrowserRouter(
       <Route path="/about" element={<About />} />
       <Route path="/trust" element={<Trust />} />
       <Route path="/onboarding" element={<Onboarding />} />
+      <Route path="/onboard" element={<Onboard />} />
       <Route path="/onboarding/accept-org-invite/:invite_code" element={<AcceptOrgInvite />} />
       <Route path="/onboarding/accept-user-invite/:invite_code" element={<AcceptUserInvite />} />
       <Route path="/integrations" element={<Integrations />} />

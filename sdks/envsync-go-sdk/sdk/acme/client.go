@@ -38,7 +38,7 @@ func (c *Client) ListAcmeEab(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/acme/eab"
 	headers := internal.MergeHeaders(
@@ -71,7 +71,7 @@ func (c *Client) CreateAcmeEab(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/acme/eab"
 	headers := internal.MergeHeaders(

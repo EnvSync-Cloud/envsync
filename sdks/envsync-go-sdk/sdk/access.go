@@ -16,6 +16,12 @@ type CallbackWebLoginRequest struct {
 	Code string `json:"-" url:"code"`
 }
 
+type ExchangeWebLoginRequest struct {
+	Code        string  `json:"code" url:"-"`
+	State       string  `json:"state" url:"-"`
+	DeviceLabel *string `json:"device_label,omitempty" url:"-"`
+}
+
 type CallbackResponse struct {
 	Message   string                     `json:"message" url:"message"`
 	TokenData *CallbackResponseTokenData `json:"tokenData,omitempty" url:"tokenData,omitempty"`
@@ -148,6 +154,60 @@ func (c *CallbackResponseTokenData) String() string {
 	return fmt.Sprintf("%#v", c)
 }
 
+type CliSessionResponse struct {
+	Registered bool  `json:"registered" url:"registered"`
+	Pending    *bool `json:"pending,omitempty" url:"pending,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *CliSessionResponse) GetRegistered() bool {
+	if c == nil {
+		return false
+	}
+	return c.Registered
+}
+
+func (c *CliSessionResponse) GetPending() *bool {
+	if c == nil {
+		return nil
+	}
+	return c.Pending
+}
+
+func (c *CliSessionResponse) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *CliSessionResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler CliSessionResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = CliSessionResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *CliSessionResponse) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
 type LoginUrlResponse struct {
 	Message  string `json:"message" url:"message"`
 	LoginUrl string `json:"loginUrl" url:"loginUrl"`
@@ -254,4 +314,74 @@ func (l *LogoutUrlResponse) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", l)
+}
+
+type WebSessionResponse struct {
+	Message     *string  `json:"message,omitempty" url:"message,omitempty"`
+	AccessToken string   `json:"access_token" url:"access_token"`
+	ExpiresIn   *float64 `json:"expires_in,omitempty" url:"expires_in,omitempty"`
+	TokenType   *string  `json:"token_type,omitempty" url:"token_type,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (w *WebSessionResponse) GetMessage() *string {
+	if w == nil {
+		return nil
+	}
+	return w.Message
+}
+
+func (w *WebSessionResponse) GetAccessToken() string {
+	if w == nil {
+		return ""
+	}
+	return w.AccessToken
+}
+
+func (w *WebSessionResponse) GetExpiresIn() *float64 {
+	if w == nil {
+		return nil
+	}
+	return w.ExpiresIn
+}
+
+func (w *WebSessionResponse) GetTokenType() *string {
+	if w == nil {
+		return nil
+	}
+	return w.TokenType
+}
+
+func (w *WebSessionResponse) GetExtraProperties() map[string]interface{} {
+	return w.extraProperties
+}
+
+func (w *WebSessionResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler WebSessionResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*w = WebSessionResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *w)
+	if err != nil {
+		return err
+	}
+	w.extraProperties = extraProperties
+	w.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (w *WebSessionResponse) String() string {
+	if len(w.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(w.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(w); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", w)
 }

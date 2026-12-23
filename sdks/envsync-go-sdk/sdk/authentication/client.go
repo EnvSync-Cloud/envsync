@@ -40,7 +40,7 @@ func (c *Client) Whoami(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/auth/me"
 	headers := internal.MergeHeaders(
@@ -85,7 +85,7 @@ func (c *Client) CreateOrganization(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/auth/create-organization"
 	headers := internal.MergeHeaders(
@@ -137,6 +137,138 @@ func (c *Client) CreateOrganization(
 	return response, nil
 }
 
+// List browser and CLI sessions bound to the current user. The access token's device key is marked current.
+func (c *Client) ListSessionDevices(
+	ctx context.Context,
+	opts ...option.RequestOption,
+) (*sdk.SessionDeviceList, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/auth/sessions"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	var response *sdk.SessionDeviceList
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodGet,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Mark a pending CLI device active for the current user. Available when device approval is on for the organization.
+func (c *Client) ApproveSessionDevice(
+	ctx context.Context,
+	deviceId string,
+	opts ...option.RequestOption,
+) (*sdk.ApproveSessionDeviceResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/auth/sessions/%v/approve",
+		deviceId,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.ApproveSessionDeviceResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Reject further API calls from a device key. Signing out this browser also clears its refresh cookie.
+func (c *Client) RevokeSessionDevice(
+	ctx context.Context,
+	deviceId string,
+	opts ...option.RequestOption,
+) (*sdk.RevokeSessionDeviceResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/auth/sessions/%v",
+		deviceId,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.RevokeSessionDeviceResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodDelete,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 // Switch the active organization membership for the current web session
 func (c *Client) SwitchOrg(
 	ctx context.Context,
@@ -147,7 +279,7 @@ func (c *Client) SwitchOrg(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/auth/switch-org"
 	headers := internal.MergeHeaders(

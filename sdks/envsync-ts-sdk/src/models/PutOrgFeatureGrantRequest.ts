@@ -6,6 +6,19 @@ export type PutOrgFeatureGrantRequest = {
     plan?: PutOrgFeatureGrantRequest.plan;
     features?: Array<string>;
     overlay_features?: Array<string>;
+    limits?: {
+        max_projects?: number | null;
+        max_members?: number | null;
+        max_api_keys?: number | null;
+        max_webhooks?: number | null;
+        audit_retention_days?: number | null;
+        max_orgs?: number | null;
+    };
+    controls?: {
+        agentic_vault?: boolean;
+        mcp_server?: boolean;
+        project_integrations?: boolean;
+    };
     source?: PutOrgFeatureGrantRequest.source;
     updated_by?: string;
 };

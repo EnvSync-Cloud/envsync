@@ -8,6 +8,473 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type ConfirmMfaRequest struct {
+	Code string `json:"code" url:"-"`
+}
+
+type DisableMfaRequest struct {
+	Password string `json:"password" url:"-"`
+}
+
+type ProductTourEventRequest struct {
+	Event ProductTourEventRequestEvent `json:"event" url:"-"`
+}
+
+type SetOwnPasswordRequest struct {
+	Password string `json:"password" url:"-"`
+}
+
+type AccountMessageResponse struct {
+	Message string `json:"message" url:"message"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AccountMessageResponse) GetMessage() string {
+	if a == nil {
+		return ""
+	}
+	return a.Message
+}
+
+func (a *AccountMessageResponse) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AccountMessageResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler AccountMessageResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*a = AccountMessageResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *a)
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AccountMessageResponse) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type AccountSecurityResponse struct {
+	FirstName     string                                      `json:"first_name" url:"first_name"`
+	LastName      string                                      `json:"last_name" url:"last_name"`
+	Email         string                                      `json:"email" url:"email"`
+	HasPassword   bool                                        `json:"has_password" url:"has_password"`
+	MfaEnabled    bool                                        `json:"mfa_enabled" url:"mfa_enabled"`
+	SignInMethods []*AccountSecurityResponseSignInMethodsItem `json:"sign_in_methods" url:"sign_in_methods"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AccountSecurityResponse) GetFirstName() string {
+	if a == nil {
+		return ""
+	}
+	return a.FirstName
+}
+
+func (a *AccountSecurityResponse) GetLastName() string {
+	if a == nil {
+		return ""
+	}
+	return a.LastName
+}
+
+func (a *AccountSecurityResponse) GetEmail() string {
+	if a == nil {
+		return ""
+	}
+	return a.Email
+}
+
+func (a *AccountSecurityResponse) GetHasPassword() bool {
+	if a == nil {
+		return false
+	}
+	return a.HasPassword
+}
+
+func (a *AccountSecurityResponse) GetMfaEnabled() bool {
+	if a == nil {
+		return false
+	}
+	return a.MfaEnabled
+}
+
+func (a *AccountSecurityResponse) GetSignInMethods() []*AccountSecurityResponseSignInMethodsItem {
+	if a == nil {
+		return nil
+	}
+	return a.SignInMethods
+}
+
+func (a *AccountSecurityResponse) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AccountSecurityResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler AccountSecurityResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*a = AccountSecurityResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *a)
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AccountSecurityResponse) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type AccountSecurityResponseSignInMethodsItem struct {
+	Id     string `json:"id" url:"id"`
+	Name   string `json:"name" url:"name"`
+	Linked bool   `json:"linked" url:"linked"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AccountSecurityResponseSignInMethodsItem) GetId() string {
+	if a == nil {
+		return ""
+	}
+	return a.Id
+}
+
+func (a *AccountSecurityResponseSignInMethodsItem) GetName() string {
+	if a == nil {
+		return ""
+	}
+	return a.Name
+}
+
+func (a *AccountSecurityResponseSignInMethodsItem) GetLinked() bool {
+	if a == nil {
+		return false
+	}
+	return a.Linked
+}
+
+func (a *AccountSecurityResponseSignInMethodsItem) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AccountSecurityResponseSignInMethodsItem) UnmarshalJSON(data []byte) error {
+	type unmarshaler AccountSecurityResponseSignInMethodsItem
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*a = AccountSecurityResponseSignInMethodsItem(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *a)
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AccountSecurityResponseSignInMethodsItem) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type MfaSetupResponse struct {
+	OtpauthUrl string `json:"otpauth_url" url:"otpauth_url"`
+	QrImage    string `json:"qr_image" url:"qr_image"`
+	Secret     string `json:"secret" url:"secret"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (m *MfaSetupResponse) GetOtpauthUrl() string {
+	if m == nil {
+		return ""
+	}
+	return m.OtpauthUrl
+}
+
+func (m *MfaSetupResponse) GetQrImage() string {
+	if m == nil {
+		return ""
+	}
+	return m.QrImage
+}
+
+func (m *MfaSetupResponse) GetSecret() string {
+	if m == nil {
+		return ""
+	}
+	return m.Secret
+}
+
+func (m *MfaSetupResponse) GetExtraProperties() map[string]interface{} {
+	return m.extraProperties
+}
+
+func (m *MfaSetupResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler MfaSetupResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*m = MfaSetupResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *m)
+	if err != nil {
+		return err
+	}
+	m.extraProperties = extraProperties
+	m.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (m *MfaSetupResponse) String() string {
+	if len(m.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(m.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(m); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", m)
+}
+
+type ProductTourState struct {
+	Enabled     bool               `json:"enabled" url:"enabled"`
+	Status      ProductTourStatus  `json:"status" url:"status"`
+	StartedAt   *string            `json:"started_at,omitempty" url:"started_at,omitempty"`
+	CompletedAt *string            `json:"completed_at,omitempty" url:"completed_at,omitempty"`
+	SkippedAt   *string            `json:"skipped_at,omitempty" url:"skipped_at,omitempty"`
+	DismissedAt *string            `json:"dismissed_at,omitempty" url:"dismissed_at,omitempty"`
+	UpdatedAt   *string            `json:"updated_at,omitempty" url:"updated_at,omitempty"`
+	AutoStart   bool               `json:"auto_start" url:"auto_start"`
+	Steps       []*ProductTourStep `json:"steps" url:"steps"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *ProductTourState) GetEnabled() bool {
+	if p == nil {
+		return false
+	}
+	return p.Enabled
+}
+
+func (p *ProductTourState) GetStatus() ProductTourStatus {
+	if p == nil {
+		return ""
+	}
+	return p.Status
+}
+
+func (p *ProductTourState) GetStartedAt() *string {
+	if p == nil {
+		return nil
+	}
+	return p.StartedAt
+}
+
+func (p *ProductTourState) GetCompletedAt() *string {
+	if p == nil {
+		return nil
+	}
+	return p.CompletedAt
+}
+
+func (p *ProductTourState) GetSkippedAt() *string {
+	if p == nil {
+		return nil
+	}
+	return p.SkippedAt
+}
+
+func (p *ProductTourState) GetDismissedAt() *string {
+	if p == nil {
+		return nil
+	}
+	return p.DismissedAt
+}
+
+func (p *ProductTourState) GetUpdatedAt() *string {
+	if p == nil {
+		return nil
+	}
+	return p.UpdatedAt
+}
+
+func (p *ProductTourState) GetAutoStart() bool {
+	if p == nil {
+		return false
+	}
+	return p.AutoStart
+}
+
+func (p *ProductTourState) GetSteps() []*ProductTourStep {
+	if p == nil {
+		return nil
+	}
+	return p.Steps
+}
+
+func (p *ProductTourState) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *ProductTourState) UnmarshalJSON(data []byte) error {
+	type unmarshaler ProductTourState
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = ProductTourState(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *ProductTourState) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type ProductTourStatus string
+
+const (
+	ProductTourStatusNone      ProductTourStatus = "none"
+	ProductTourStatusStarted   ProductTourStatus = "started"
+	ProductTourStatusCompleted ProductTourStatus = "completed"
+	ProductTourStatusSkipped   ProductTourStatus = "skipped"
+	ProductTourStatusDismissed ProductTourStatus = "dismissed"
+)
+
+func NewProductTourStatusFromString(s string) (ProductTourStatus, error) {
+	switch s {
+	case "none":
+		return ProductTourStatusNone, nil
+	case "started":
+		return ProductTourStatusStarted, nil
+	case "completed":
+		return ProductTourStatusCompleted, nil
+	case "skipped":
+		return ProductTourStatusSkipped, nil
+	case "dismissed":
+		return ProductTourStatusDismissed, nil
+	}
+	var t ProductTourStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (p ProductTourStatus) Ptr() *ProductTourStatus {
+	return &p
+}
+
+type ProductTourStep struct {
+	Id        string `json:"id" url:"id"`
+	Available bool   `json:"available" url:"available"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *ProductTourStep) GetId() string {
+	if p == nil {
+		return ""
+	}
+	return p.Id
+}
+
+func (p *ProductTourStep) GetAvailable() bool {
+	if p == nil {
+		return false
+	}
+	return p.Available
+}
+
+func (p *ProductTourStep) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *ProductTourStep) UnmarshalJSON(data []byte) error {
+	type unmarshaler ProductTourStep
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = ProductTourStep(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *ProductTourStep) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
 type UserResponse struct {
 	Id                string  `json:"id" url:"id"`
 	Email             string  `json:"email" url:"email"`
@@ -128,8 +595,38 @@ func (u *UserResponse) String() string {
 
 type UsersResponse = []*UserResponse
 
+type ProductTourEventRequestEvent string
+
+const (
+	ProductTourEventRequestEventStarted   ProductTourEventRequestEvent = "started"
+	ProductTourEventRequestEventCompleted ProductTourEventRequestEvent = "completed"
+	ProductTourEventRequestEventSkipped   ProductTourEventRequestEvent = "skipped"
+	ProductTourEventRequestEventDismissed ProductTourEventRequestEvent = "dismissed"
+)
+
+func NewProductTourEventRequestEventFromString(s string) (ProductTourEventRequestEvent, error) {
+	switch s {
+	case "started":
+		return ProductTourEventRequestEventStarted, nil
+	case "completed":
+		return ProductTourEventRequestEventCompleted, nil
+	case "skipped":
+		return ProductTourEventRequestEventSkipped, nil
+	case "dismissed":
+		return ProductTourEventRequestEventDismissed, nil
+	}
+	var t ProductTourEventRequestEvent
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (p ProductTourEventRequestEvent) Ptr() *ProductTourEventRequestEvent {
+	return &p
+}
+
 type UpdateUserRequest struct {
 	FullName          *string `json:"full_name,omitempty" url:"-"`
+	FirstName         *string `json:"first_name,omitempty" url:"-"`
+	LastName          *string `json:"last_name,omitempty" url:"-"`
 	ProfilePictureUrl *string `json:"profile_picture_url,omitempty" url:"-"`
 	Email             *string `json:"email,omitempty" url:"-"`
 }

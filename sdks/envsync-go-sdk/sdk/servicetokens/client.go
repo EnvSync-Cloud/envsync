@@ -41,7 +41,7 @@ func (c *Client) GetAllServiceTokens(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/service_token"
 	queryParams, err := internal.QueryValues(request)
@@ -93,7 +93,7 @@ func (c *Client) CreateServiceToken(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/service_token"
 	headers := internal.MergeHeaders(
@@ -141,7 +141,7 @@ func (c *Client) RotateServiceToken(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/service_token/%v/rotate",
@@ -191,7 +191,7 @@ func (c *Client) GetServiceToken(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/service_token/%v",
@@ -239,7 +239,7 @@ func (c *Client) DeleteServiceToken(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/service_token/%v",

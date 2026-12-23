@@ -25,6 +25,15 @@ export async function applyMcpChange(input: { id: string; orgId: string }): Prom
 		}
 
 		const now = new Date();
+		if (row.proposed_value.length === 0) {
+			await trx
+				.updateTable("mcp_change_request")
+				.set({ status: "approved", applied_at: now, updated_at: now })
+				.where("id", "=", row.id)
+				.execute();
+			return { ok: true, id: row.id, status: "approved" };
+		}
+
 		const existing = await trx
 			.selectFrom("mcp_secret")
 			.select(["id"])

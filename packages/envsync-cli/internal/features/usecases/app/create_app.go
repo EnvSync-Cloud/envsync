@@ -43,12 +43,18 @@ func (uc *createAppUseCase) Execute(ctx context.Context, app domain.Application)
 	// A missing name means the TUI supplies it, so duplicate detection has to
 	// wait until the name is final — otherwise apps created interactively were
 	// never checked at all.
-	if app.Name == "" {
+	if strings.TrimSpace(app.Name) == "" {
+		if !spinner.IsTerminal(os.Stdin) {
+			return nil, NewValidationError("application name is required; provide --name", ErrAppNameRequired)
+		}
 		a, err := uc.tui.CreateAppTUI(ctx, &app)
 		if err != nil {
 			return nil, NewServiceError("failed to create application via TUI", err)
 		}
 		app = *a
+	}
+	if strings.TrimSpace(app.Description) == "" {
+		app.Description = app.Name
 	}
 
 	// The form is complete at this point. Keep a visible status while the

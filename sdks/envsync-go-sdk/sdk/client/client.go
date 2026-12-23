@@ -5,10 +5,13 @@ package client
 import (
 	access "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/access"
 	acme "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/acme"
+	agentvault "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/agentvault"
+	aigateway "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/aigateway"
 	apikeys "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/apikeys"
 	applications "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/applications"
 	auditlogs "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/auditlogs"
 	authentication "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/authentication"
+	byokagent "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/byokagent"
 	certificates "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/certificates"
 	changerequests "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/changerequests"
 	core "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/core"
@@ -19,12 +22,14 @@ import (
 	environmentvariables "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/environmentvariables"
 	environmentvariablespointintime "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/environmentvariablespointintime"
 	environmentvariablesrollback "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/environmentvariablesrollback"
+	featureflags "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/featureflags"
 	fileupload "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/fileupload"
 	gpgkeys "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/gpgkeys"
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 	license "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/license"
 	logforwarding "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/logforwarding"
 	oidcproviders "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/oidcproviders"
+	onboard "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/onboard"
 	onboarding "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/onboarding"
 	option "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/option"
 	organizations "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/organizations"
@@ -42,6 +47,7 @@ import (
 	setup "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/setup"
 	system "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/system"
 	teams "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/teams"
+	tokenvault "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/tokenvault"
 	users "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/users"
 	webhooks "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/webhooks"
 	http "net/http"
@@ -61,9 +67,11 @@ type Client struct {
 	EnvironmentVariables            *environmentvariables.Client
 	EnvironmentVariablesPointInTime *environmentvariablespointintime.Client
 	EnvironmentVariablesRollback    *environmentvariablesrollback.Client
+	FeatureFlags                    *featureflags.Client
 	Roles                           *roles.Client
 	Organizations                   *organizations.Client
 	Onboarding                      *onboarding.Client
+	Onboard                         *onboard.Client
 	Secrets                         *secrets.Client
 	SecretsPointInTime              *secretspointintime.Client
 	SecretsRollback                 *secretsrollback.Client
@@ -76,6 +84,10 @@ type Client struct {
 	Certificates                    *certificates.Client
 	ChangeRequests                  *changerequests.Client
 	ServiceTokens                   *servicetokens.Client
+	AgentVault                      *agentvault.Client
+	TokenVault                      *tokenvault.Client
+	AiGateway                       *aigateway.Client
+	ByokAgent                       *byokagent.Client
 	System                          *system.Client
 	Setup                           *setup.Client
 	Platform                        *platform.Client
@@ -112,9 +124,11 @@ func NewClient(opts ...option.RequestOption) *Client {
 		EnvironmentVariables:            environmentvariables.NewClient(opts...),
 		EnvironmentVariablesPointInTime: environmentvariablespointintime.NewClient(opts...),
 		EnvironmentVariablesRollback:    environmentvariablesrollback.NewClient(opts...),
+		FeatureFlags:                    featureflags.NewClient(opts...),
 		Roles:                           roles.NewClient(opts...),
 		Organizations:                   organizations.NewClient(opts...),
 		Onboarding:                      onboarding.NewClient(opts...),
+		Onboard:                         onboard.NewClient(opts...),
 		Secrets:                         secrets.NewClient(opts...),
 		SecretsPointInTime:              secretspointintime.NewClient(opts...),
 		SecretsRollback:                 secretsrollback.NewClient(opts...),
@@ -127,6 +141,10 @@ func NewClient(opts ...option.RequestOption) *Client {
 		Certificates:                    certificates.NewClient(opts...),
 		ChangeRequests:                  changerequests.NewClient(opts...),
 		ServiceTokens:                   servicetokens.NewClient(opts...),
+		AgentVault:                      agentvault.NewClient(opts...),
+		TokenVault:                      tokenvault.NewClient(opts...),
+		AiGateway:                       aigateway.NewClient(opts...),
+		ByokAgent:                       byokagent.NewClient(opts...),
 		System:                          system.NewClient(opts...),
 		Setup:                           setup.NewClient(opts...),
 		Platform:                        platform.NewClient(opts...),

@@ -10,6 +10,7 @@ import (
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/handlers"
 	appUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/app"
 	authUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/auth"
+	onboardUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/onboard"
 	certUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/certificate"
 	configUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/config"
 	envUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/environment"
@@ -48,6 +49,7 @@ func main() {
 		container.ServiceTokenHandler,
 		container.RotationHandler,
 		container.DynamicSecretHandler,
+		container.OnboardHandler,
 	)
 
 	// Build CLI app
@@ -57,9 +59,7 @@ func main() {
 	if err := app.Run(context.Background(), os.Args); err != nil {
 		var rendered formatters.RenderedError
 		if errors.As(err, &rendered) {
-			// The formatter already displayed the failure; exit non-zero
-			// without printing the message a second time.
-			os.Exit(1)
+			os.Exit(rendered.ProcessExit())
 		}
 		log.Fatal(err)
 	}
@@ -84,6 +84,7 @@ type Container struct {
 	ServiceTokenHandler  *handlers.ServiceTokenHandler
 	RotationHandler      *handlers.RotationHandler
 	DynamicSecretHandler *handlers.DynamicSecretHandler
+	OnboardHandler       *handlers.OnboardHandler
 }
 
 // buildDependencyContainer creates and wires all handler dependencies
@@ -108,6 +109,7 @@ func buildDependencyContainer() *Container {
 	loginUseCase := authUseCases.NewLoginUseCase()
 	logoutUseCase := authUseCases.NewLogoutUseCase()
 	whoamiUseCase := authUseCases.NewWhoamiUseCase()
+	onboardUseCase := onboardUseCases.NewUseCase()
 
 	setConfigUseCase := configUseCases.NewSetConfigUseCase()
 	getConfigUseCase := configUseCases.NewGetConfigUseCase()
@@ -167,6 +169,11 @@ func buildDependencyContainer() *Container {
 		logoutUseCase,
 		whoamiUseCase,
 		authFormatter,
+	)
+
+	c.OnboardHandler = handlers.NewOnboardHandler(
+		onboardUseCase,
+		formatters.NewOnboardFormatter(),
 	)
 
 	c.ConfigHandler = handlers.NewConfigHandler(

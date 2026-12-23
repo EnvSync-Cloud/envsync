@@ -70,6 +70,30 @@ async function flagAudits(orgId: string) {
 	return rows.filter(row => String(row.details ?? "").includes("agent_dcr_registration"));
 }
 
+async function insertMcpSecret(
+	orgId: string,
+	appId: string,
+	envTypeId: string,
+	key: string,
+	value: string,
+) {
+	const db = await getDB();
+	const now = new Date();
+	await db
+		.insertInto("mcp_secret")
+		.values({
+			id: randomUUID(),
+			org_id: orgId,
+			app_id: appId,
+			env_type_id: envTypeId,
+			key,
+			value,
+			created_at: now,
+			updated_at: now,
+		})
+		.execute();
+}
+
 async function storedDigest(orgId: string, appId: string, envTypeId: string, key: string) {
 	const db = await getDB();
 	const row = await db
@@ -481,19 +505,15 @@ describe("mcp exposure", () => {
 			method: "POST",
 			token: seed.masterUser.token,
 		});
-		const staged = await callTool(agent.accessToken, "create_secret", {
+		const forbidden = await callTool(agent.accessToken, "create_secret", {
 			app_id: app.id,
 			env_type_id: envType.id,
 			key: "DB_PASSWORD",
 			value: raw,
 		});
-		expect(staged.status).toBe(200);
-		const changeId = toolPayload(await staged.json()).change_request_id as string;
-		const applied = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
-			method: "POST",
-			token: seed.masterUser.token,
-		});
-		expect(applied.status).toBe(200);
+		expect(forbidden.status).toBe(422);
+		expect((await forbidden.json()).code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
+		await insertMcpSecret(seed.org.id, app.id, envType.id, "DB_PASSWORD", raw);
 
 		const read = await callTool(agent.accessToken, "get_secret", {
 			app_id: app.id,
@@ -541,16 +561,28 @@ describe("mcp exposure", () => {
 		});
 
 		expect(await secretCount(seed.org.id)).toBe(0);
-		const staged = await callTool(agent.accessToken, "create_secret", {
+		const forbidden = await callTool(agent.accessToken, "create_secret", {
 			app_id: app.id,
 			env_type_id: envType.id,
 			key: "API_TOKEN",
 			value: raw,
 		});
+		expect(forbidden.status).toBe(422);
+		const forbiddenBody = await forbidden.json();
+		expect(forbiddenBody.code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
+		expect(forbiddenBody.error).toBe("Secret values cannot be sent through MCP. Run: envsync push");
+		expect(JSON.stringify(forbiddenBody).includes(raw)).toBe(false);
+
+		const staged = await callTool(agent.accessToken, "create_secret", {
+			app_id: app.id,
+			env_type_id: envType.id,
+			key: "API_TOKEN",
+		});
 		expect(staged.status).toBe(200);
 		const stagedBody = await staged.json();
 		const stagedPayload = toolPayload(stagedBody);
 		expect(stagedPayload.status).toBe("pending");
+		expect(stagedPayload.needs_cli_push).toBe(true);
 		expect(JSON.stringify(stagedBody).includes(raw)).toBe(false);
 		expect(await secretCount(seed.org.id)).toBe(0);
 
@@ -558,12 +590,13 @@ describe("mcp exposure", () => {
 		const db = await getDB();
 		const pending = await db
 			.selectFrom("mcp_change_request")
-			.select(["status", "operation", "agent_client_id"])
+			.select(["status", "operation", "agent_client_id", "proposed_value"])
 			.where("id", "=", changeId)
 			.executeTakeFirst();
 		expect(pending?.status).toBe("pending");
 		expect(pending?.operation).toBe("CREATE");
 		expect(pending?.agent_client_id).toBe(agent.id);
+		expect(pending?.proposed_value).toBe("");
 		const author = await db
 			.selectFrom("mcp_agent_client")
 			.select(["atrium_client_id", "approval_status"])
@@ -588,16 +621,14 @@ describe("mcp exposure", () => {
 		expect(appliedBody.status).toBe("approved");
 		expect(Object.prototype.hasOwnProperty.call(appliedBody, "proposed_value")).toBe(false);
 		expect(JSON.stringify(appliedBody).includes(raw)).toBe(false);
-		expect(await secretCount(seed.org.id)).toBe(1);
-		expect((await storedDigest(seed.org.id, app.id, envType.id, "API_TOKEN")) === digestOf(raw)).toBe(true);
+		expect(await secretCount(seed.org.id)).toBe(0);
 
 		const again = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
 			method: "POST",
 			token: seed.masterUser.token,
 		});
 		expect(again.status).toBe(200);
-		expect(await secretCount(seed.org.id)).toBe(1);
-		expect((await storedDigest(seed.org.id, app.id, envType.id, "API_TOKEN")) === digestOf(raw)).toBe(true);
+		expect(await secretCount(seed.org.id)).toBe(0);
 	});
 
 	test("AC-10 returns a stub and keeps the raw value out of the result and logs", async () => {
@@ -619,17 +650,7 @@ describe("mcp exposure", () => {
 			method: "POST",
 			token: seed.masterUser.token,
 		});
-		const staged = await callTool(agent.accessToken, "create_secret", {
-			app_id: app.id,
-			env_type_id: envType.id,
-			key: "CACHE_SECRET",
-			value: raw,
-		});
-		const changeId = toolPayload(await staged.json()).change_request_id as string;
-		await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
-			method: "POST",
-			token: seed.masterUser.token,
-		});
+		await insertMcpSecret(seed.org.id, app.id, envType.id, "CACHE_SECRET", raw);
 
 		clearMcpCallLogs();
 		const read = await callTool(agent.accessToken, "get_secret", {
@@ -723,7 +744,6 @@ describe("mcp exposure", () => {
 			app_id: app.id,
 			env_type_id: envType.id,
 			key: "READ_CATALOG",
-			value: raw,
 		});
 		expect(staged.status).toBe(200);
 		const agentChanges = toolPayload(await (await callTool(agent.accessToken, "list_agent_changes")).json()) as {

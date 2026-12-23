@@ -15,4 +15,9 @@ test("routes both homepage signup links to hosted onboarding", () => {
   expect(html).toContain("Zero trust access layer for secrets");
   expect(html).toContain('href="/product/security"');
   expect(html).toContain('href="/product/certificates"');
+  expect(html).toContain('href="#agent-prompt"');
+  expect(html).toContain("Copy agent prompt");
+  expect(html).toContain('href="/llms.txt"');
+  expect(html).toContain("Default: skip");
+  expect(html).not.toContain("envsync sync");
 });

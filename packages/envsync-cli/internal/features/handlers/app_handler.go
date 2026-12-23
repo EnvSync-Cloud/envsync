@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
@@ -41,11 +42,23 @@ func NewAppHandler(
 
 func (h *AppHandler) Create(ctx context.Context, cmd *cli.Command) error {
 	var application domain.Application
-	if cmd.IsSet("name") {
-		application.Name = cmd.String("name")
+	name := strings.TrimSpace(cmd.String("name"))
+	jsonOut := cmd.Bool("json")
+	if name == "" && (jsonOut || !spinner.IsTerminal(os.Stdin)) {
+		err := errors.New("name is required; provide --name")
+		if jsonOut {
+			return h.formatter.FormatJSONError(cmd.Writer, err)
+		}
+		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
+	}
+	if name != "" {
+		application.Name = name
 	}
 	if cmd.IsSet("description") {
 		application.Description = cmd.String("description")
+	}
+	if application.Name != "" && strings.TrimSpace(application.Description) == "" {
+		application.Description = application.Name
 	}
 
 	metadata, err := domain.ParseMetadata(cmd.StringSlice("metadata"))

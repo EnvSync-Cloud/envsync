@@ -101,6 +101,15 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/onboarding.route")).default,
 	},
 	{
+		name: "onboard",
+		mountPath: "/onboard",
+		createRouter: async () => (await import("@/routes/onboard.route")).default,
+		registerBackgroundHandlers: async () => {
+			const { startOnboardJanitor } = await import("@/services/onboard.worker");
+			startOnboardJanitor();
+		},
+	},
+	{
 		name: "secret",
 		mountPath: "/secret",
 		createRouter: async () => (await import("@/routes/secret.route")).default,

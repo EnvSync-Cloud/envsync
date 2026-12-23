@@ -23,10 +23,12 @@ Go 1.26 or newer. See [AGENTS.md](./AGENTS.md) for the internal layout.
 
 | Command | What it does |
 |---------|----------------|
+| `envsync onboard` | Hosted signup or sign-in. `--email`, `--json`, `--no-wait`, `--no-browser` |
 | `envsync auth login` | Device-flow sign-in. `--no-browser`, `--no-wait` |
 | `envsync auth whoami` | Print the signed-in identity |
 | `envsync auth logout` | Clear the local session |
 | `envsync init` | Write `envsyncrc.toml`. `--app-id` / `-a`, `--env-type-id` / `-e` |
+| `envsync app create` | Create a project. `--name` is required unless a TTY can prompt |
 | `envsync pull` | Pull the environment named in `envsyncrc.toml`. `--env` overrides it for one run |
 | `envsync push` | Push local values for that same config. `--env` overrides the environment |
 | `envsync export` | CI export. `--app`, `--env`, `--format dotenv\|json` |
@@ -49,10 +51,11 @@ Global flag: `--json` / `-j`.
 `envsync pull` and `envsync push` use the environment in `envsyncrc.toml`; set it with `envsync init` or `envsync env switch`, or pass `--env <name>` for a single run. `envsync export` names both the app (`--app`) and the environment (`--env`) on the command.
 
 ```bash
-envsync auth login
-envsync init --app-id "<app-id>" --env-type-id "<env-type-id>"
-envsync pull
+envsync onboard --json
+envsync app create --name my-app --json
+envsync init --app-id "<app-id>" --env-type-id "<env-type-id>" --json
 envsync push
+envsync pull
 envsync export --app my-app --env production --format dotenv
 envsync run --command "bun run start"
 ```
@@ -62,11 +65,11 @@ envsync run --command "bun run start"
 Project file, written by `envsync init`:
 
 ```toml
-app_id = "<app-id>"
-env_type_id = "<env-type-id>"
+app_name = "<app-name>"
+env_type_name = "<env-type-name>"
 ```
 
-User config is `~/.envsyncrc.toml` (tokens and preferences).
+User tokens live in `{os.UserConfigDir}/envsync/config.json` (mode 0600) and `dpop-key.pem`. MCP config is the server URL only; do not copy CLI tokens into it.
 
 For CI, set `API_KEY`. That skips interactive login. `ENVSYNC_API_URL` overrides the API origin baked in at build time.
 

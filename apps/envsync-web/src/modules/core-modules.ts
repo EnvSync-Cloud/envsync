@@ -75,6 +75,12 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/Callback"),
       },
       {
+        id: "onboard-complete",
+        layout: "standalone",
+        path: "/onboard/complete",
+        loadComponent: () => import("@/pages/OnboardComplete"),
+      },
+      {
         // Public user-invite accept (self-host emails point here; Hosted landing may share path)
         id: "accept-user-invite",
         layout: "standalone",

@@ -25,9 +25,17 @@ type initCaseUse struct {
 }
 
 func NewInitUseCase(tui *factory.InitFactory) InitUseCase {
+	return NewInitUseCaseWith(services.NewAppService(), services.NewEnvTypeService(), tui)
+}
+
+func NewInitUseCaseWith(
+	appService services.ApplicationService,
+	envService services.EnvTypeService,
+	tui *factory.InitFactory,
+) InitUseCase {
 	return &initCaseUse{
-		appService: services.NewAppService(),
-		envService: services.NewEnvTypeService(),
+		appService: appService,
+		envService: envService,
 		tui:        tui,
 	}
 }

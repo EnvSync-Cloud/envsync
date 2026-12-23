@@ -8,6 +8,10 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type AddEgressHostRequest struct {
+	Host string `json:"host" url:"-"`
+}
+
 type CreateDynamicSecretEngineRequest struct {
 	EngineType CreateDynamicSecretEngineRequestEngineType `json:"engine_type" url:"-"`
 	Name       string                                     `json:"name" url:"-"`
@@ -20,6 +24,13 @@ type CreateDynamicSecretLeaseRequest struct {
 	EnvTypeId   string `json:"env_type_id" url:"-"`
 	VariableKey string `json:"variable_key" url:"-"`
 	TtlSeconds  *int   `json:"ttl_seconds,omitempty" url:"-"`
+}
+
+type CreateVaultPolicyRequest struct {
+	Subject  string                          `json:"subject" url:"-"`
+	Action   CreateVaultPolicyRequestAction  `json:"action" url:"-"`
+	Resource string                          `json:"resource" url:"-"`
+	Effect   *CreateVaultPolicyRequestEffect `json:"effect,omitempty" url:"-"`
 }
 
 type CleanupResponse struct {
@@ -66,6 +77,114 @@ func (c *CleanupResponse) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", c)
+}
+
+type DeleteEgressHostResponse struct {
+	Id      string `json:"id" url:"id"`
+	Removed bool   `json:"removed" url:"removed"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (d *DeleteEgressHostResponse) GetId() string {
+	if d == nil {
+		return ""
+	}
+	return d.Id
+}
+
+func (d *DeleteEgressHostResponse) GetRemoved() bool {
+	if d == nil {
+		return false
+	}
+	return d.Removed
+}
+
+func (d *DeleteEgressHostResponse) GetExtraProperties() map[string]interface{} {
+	return d.extraProperties
+}
+
+func (d *DeleteEgressHostResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler DeleteEgressHostResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*d = DeleteEgressHostResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *d)
+	if err != nil {
+		return err
+	}
+	d.extraProperties = extraProperties
+	d.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (d *DeleteEgressHostResponse) String() string {
+	if len(d.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(d.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(d); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", d)
+}
+
+type DeleteVaultPolicyResponse struct {
+	Id      string `json:"id" url:"id"`
+	Message string `json:"message" url:"message"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (d *DeleteVaultPolicyResponse) GetId() string {
+	if d == nil {
+		return ""
+	}
+	return d.Id
+}
+
+func (d *DeleteVaultPolicyResponse) GetMessage() string {
+	if d == nil {
+		return ""
+	}
+	return d.Message
+}
+
+func (d *DeleteVaultPolicyResponse) GetExtraProperties() map[string]interface{} {
+	return d.extraProperties
+}
+
+func (d *DeleteVaultPolicyResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler DeleteVaultPolicyResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*d = DeleteVaultPolicyResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *d)
+	if err != nil {
+		return err
+	}
+	d.extraProperties = extraProperties
+	d.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (d *DeleteVaultPolicyResponse) String() string {
+	if len(d.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(d.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(d); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", d)
 }
 
 type DynamicSecretEngineResponse struct {
@@ -314,6 +433,78 @@ func (d *DynamicSecretLeaseResponse) String() string {
 
 type DynamicSecretLeasesResponse = []*DynamicSecretLeaseResponse
 
+type EgressHostResponse struct {
+	Id        string  `json:"id" url:"id"`
+	Host      string  `json:"host" url:"host"`
+	CreatedBy *string `json:"created_by,omitempty" url:"created_by,omitempty"`
+	CreatedAt *string `json:"created_at,omitempty" url:"created_at,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (e *EgressHostResponse) GetId() string {
+	if e == nil {
+		return ""
+	}
+	return e.Id
+}
+
+func (e *EgressHostResponse) GetHost() string {
+	if e == nil {
+		return ""
+	}
+	return e.Host
+}
+
+func (e *EgressHostResponse) GetCreatedBy() *string {
+	if e == nil {
+		return nil
+	}
+	return e.CreatedBy
+}
+
+func (e *EgressHostResponse) GetCreatedAt() *string {
+	if e == nil {
+		return nil
+	}
+	return e.CreatedAt
+}
+
+func (e *EgressHostResponse) GetExtraProperties() map[string]interface{} {
+	return e.extraProperties
+}
+
+func (e *EgressHostResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler EgressHostResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*e = EgressHostResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *e)
+	if err != nil {
+		return err
+	}
+	e.extraProperties = extraProperties
+	e.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (e *EgressHostResponse) String() string {
+	if len(e.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(e.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(e); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", e)
+}
+
+type EgressHostsResponse = []*EgressHostResponse
+
 type RevokeLeaseResponse struct {
 	Message string `json:"message" url:"message"`
 	Id      string `json:"id" url:"id"`
@@ -366,6 +557,155 @@ func (r *RevokeLeaseResponse) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", r)
+}
+
+type VaultPoliciesResponse = []*VaultPolicyResponse
+
+type VaultPolicyResponse struct {
+	Id        string                    `json:"id" url:"id"`
+	OrgId     string                    `json:"org_id" url:"org_id"`
+	Subject   string                    `json:"subject" url:"subject"`
+	Action    VaultPolicyResponseAction `json:"action" url:"action"`
+	Resource  string                    `json:"resource" url:"resource"`
+	Effect    VaultPolicyResponseEffect `json:"effect" url:"effect"`
+	CreatedAt string                    `json:"created_at" url:"created_at"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (v *VaultPolicyResponse) GetId() string {
+	if v == nil {
+		return ""
+	}
+	return v.Id
+}
+
+func (v *VaultPolicyResponse) GetOrgId() string {
+	if v == nil {
+		return ""
+	}
+	return v.OrgId
+}
+
+func (v *VaultPolicyResponse) GetSubject() string {
+	if v == nil {
+		return ""
+	}
+	return v.Subject
+}
+
+func (v *VaultPolicyResponse) GetAction() VaultPolicyResponseAction {
+	if v == nil {
+		return ""
+	}
+	return v.Action
+}
+
+func (v *VaultPolicyResponse) GetResource() string {
+	if v == nil {
+		return ""
+	}
+	return v.Resource
+}
+
+func (v *VaultPolicyResponse) GetEffect() VaultPolicyResponseEffect {
+	if v == nil {
+		return ""
+	}
+	return v.Effect
+}
+
+func (v *VaultPolicyResponse) GetCreatedAt() string {
+	if v == nil {
+		return ""
+	}
+	return v.CreatedAt
+}
+
+func (v *VaultPolicyResponse) GetExtraProperties() map[string]interface{} {
+	return v.extraProperties
+}
+
+func (v *VaultPolicyResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler VaultPolicyResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*v = VaultPolicyResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *v)
+	if err != nil {
+		return err
+	}
+	v.extraProperties = extraProperties
+	v.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (v *VaultPolicyResponse) String() string {
+	if len(v.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(v.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(v); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", v)
+}
+
+type VaultPolicyResponseAction string
+
+const (
+	VaultPolicyResponseActionIssue  VaultPolicyResponseAction = "issue"
+	VaultPolicyResponseActionUse    VaultPolicyResponseAction = "use"
+	VaultPolicyResponseActionRevoke VaultPolicyResponseAction = "revoke"
+	VaultPolicyResponseActionRotate VaultPolicyResponseAction = "rotate"
+	VaultPolicyResponseActionInject VaultPolicyResponseAction = "inject"
+)
+
+func NewVaultPolicyResponseActionFromString(s string) (VaultPolicyResponseAction, error) {
+	switch s {
+	case "issue":
+		return VaultPolicyResponseActionIssue, nil
+	case "use":
+		return VaultPolicyResponseActionUse, nil
+	case "revoke":
+		return VaultPolicyResponseActionRevoke, nil
+	case "rotate":
+		return VaultPolicyResponseActionRotate, nil
+	case "inject":
+		return VaultPolicyResponseActionInject, nil
+	}
+	var t VaultPolicyResponseAction
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (v VaultPolicyResponseAction) Ptr() *VaultPolicyResponseAction {
+	return &v
+}
+
+type VaultPolicyResponseEffect string
+
+const (
+	VaultPolicyResponseEffectAllow VaultPolicyResponseEffect = "allow"
+	VaultPolicyResponseEffectDeny  VaultPolicyResponseEffect = "deny"
+)
+
+func NewVaultPolicyResponseEffectFromString(s string) (VaultPolicyResponseEffect, error) {
+	switch s {
+	case "allow":
+		return VaultPolicyResponseEffectAllow, nil
+	case "deny":
+		return VaultPolicyResponseEffectDeny, nil
+	}
+	var t VaultPolicyResponseEffect
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (v VaultPolicyResponseEffect) Ptr() *VaultPolicyResponseEffect {
+	return &v
 }
 
 type CreateDynamicSecretEngineRequestConfig struct {
@@ -438,6 +778,9 @@ type CreateDynamicSecretEngineRequestConfigOne struct {
 	CreationStatements []string                                            `json:"creation_statements,omitempty" url:"creation_statements,omitempty"`
 	DefaultTtlSeconds  *int                                                `json:"default_ttl_seconds,omitempty" url:"default_ttl_seconds,omitempty"`
 	MaxTtlSeconds      *int                                                `json:"max_ttl_seconds,omitempty" url:"max_ttl_seconds,omitempty"`
+	// Plaintext only when this is explicitly false.
+	Ssl   *bool   `json:"ssl,omitempty" url:"ssl,omitempty"`
+	CaPem *string `json:"ca_pem,omitempty" url:"ca_pem,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -490,6 +833,20 @@ func (c *CreateDynamicSecretEngineRequestConfigOne) GetMaxTtlSeconds() *int {
 		return nil
 	}
 	return c.MaxTtlSeconds
+}
+
+func (c *CreateDynamicSecretEngineRequestConfigOne) GetSsl() *bool {
+	if c == nil {
+		return nil
+	}
+	return c.Ssl
+}
+
+func (c *CreateDynamicSecretEngineRequestConfigOne) GetCaPem() *string {
+	if c == nil {
+		return nil
+	}
+	return c.CaPem
 }
 
 func (c *CreateDynamicSecretEngineRequestConfigOne) GetExtraProperties() map[string]interface{} {
@@ -586,6 +943,9 @@ type CreateDynamicSecretEngineRequestConfigZero struct {
 	CreationStatements []string                                             `json:"creation_statements,omitempty" url:"creation_statements,omitempty"`
 	DefaultTtlSeconds  *int                                                 `json:"default_ttl_seconds,omitempty" url:"default_ttl_seconds,omitempty"`
 	MaxTtlSeconds      *int                                                 `json:"max_ttl_seconds,omitempty" url:"max_ttl_seconds,omitempty"`
+	// Plaintext only when this is explicitly false.
+	Ssl   *bool   `json:"ssl,omitempty" url:"ssl,omitempty"`
+	CaPem *string `json:"ca_pem,omitempty" url:"ca_pem,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -638,6 +998,20 @@ func (c *CreateDynamicSecretEngineRequestConfigZero) GetMaxTtlSeconds() *int {
 		return nil
 	}
 	return c.MaxTtlSeconds
+}
+
+func (c *CreateDynamicSecretEngineRequestConfigZero) GetSsl() *bool {
+	if c == nil {
+		return nil
+	}
+	return c.Ssl
+}
+
+func (c *CreateDynamicSecretEngineRequestConfigZero) GetCaPem() *string {
+	if c == nil {
+		return nil
+	}
+	return c.CaPem
 }
 
 func (c *CreateDynamicSecretEngineRequestConfigZero) GetExtraProperties() map[string]interface{} {
@@ -748,6 +1122,59 @@ func (c CreateDynamicSecretEngineRequestEngineType) Ptr() *CreateDynamicSecretEn
 	return &c
 }
 
+type CreateVaultPolicyRequestAction string
+
+const (
+	CreateVaultPolicyRequestActionIssue  CreateVaultPolicyRequestAction = "issue"
+	CreateVaultPolicyRequestActionUse    CreateVaultPolicyRequestAction = "use"
+	CreateVaultPolicyRequestActionRevoke CreateVaultPolicyRequestAction = "revoke"
+	CreateVaultPolicyRequestActionRotate CreateVaultPolicyRequestAction = "rotate"
+	CreateVaultPolicyRequestActionInject CreateVaultPolicyRequestAction = "inject"
+)
+
+func NewCreateVaultPolicyRequestActionFromString(s string) (CreateVaultPolicyRequestAction, error) {
+	switch s {
+	case "issue":
+		return CreateVaultPolicyRequestActionIssue, nil
+	case "use":
+		return CreateVaultPolicyRequestActionUse, nil
+	case "revoke":
+		return CreateVaultPolicyRequestActionRevoke, nil
+	case "rotate":
+		return CreateVaultPolicyRequestActionRotate, nil
+	case "inject":
+		return CreateVaultPolicyRequestActionInject, nil
+	}
+	var t CreateVaultPolicyRequestAction
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c CreateVaultPolicyRequestAction) Ptr() *CreateVaultPolicyRequestAction {
+	return &c
+}
+
+type CreateVaultPolicyRequestEffect string
+
+const (
+	CreateVaultPolicyRequestEffectAllow CreateVaultPolicyRequestEffect = "allow"
+	CreateVaultPolicyRequestEffectDeny  CreateVaultPolicyRequestEffect = "deny"
+)
+
+func NewCreateVaultPolicyRequestEffectFromString(s string) (CreateVaultPolicyRequestEffect, error) {
+	switch s {
+	case "allow":
+		return CreateVaultPolicyRequestEffectAllow, nil
+	case "deny":
+		return CreateVaultPolicyRequestEffectDeny, nil
+	}
+	var t CreateVaultPolicyRequestEffect
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c CreateVaultPolicyRequestEffect) Ptr() *CreateVaultPolicyRequestEffect {
+	return &c
+}
+
 type UpdateDynamicSecretEngineRequestConfig struct {
 	UpdateDynamicSecretEngineRequestConfigZero *UpdateDynamicSecretEngineRequestConfigZero
 	UpdateDynamicSecretEngineRequestConfigOne  *UpdateDynamicSecretEngineRequestConfigOne
@@ -818,6 +1245,9 @@ type UpdateDynamicSecretEngineRequestConfigOne struct {
 	CreationStatements []string                                            `json:"creation_statements,omitempty" url:"creation_statements,omitempty"`
 	DefaultTtlSeconds  *int                                                `json:"default_ttl_seconds,omitempty" url:"default_ttl_seconds,omitempty"`
 	MaxTtlSeconds      *int                                                `json:"max_ttl_seconds,omitempty" url:"max_ttl_seconds,omitempty"`
+	// Plaintext only when this is explicitly false.
+	Ssl   *bool   `json:"ssl,omitempty" url:"ssl,omitempty"`
+	CaPem *string `json:"ca_pem,omitempty" url:"ca_pem,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -870,6 +1300,20 @@ func (u *UpdateDynamicSecretEngineRequestConfigOne) GetMaxTtlSeconds() *int {
 		return nil
 	}
 	return u.MaxTtlSeconds
+}
+
+func (u *UpdateDynamicSecretEngineRequestConfigOne) GetSsl() *bool {
+	if u == nil {
+		return nil
+	}
+	return u.Ssl
+}
+
+func (u *UpdateDynamicSecretEngineRequestConfigOne) GetCaPem() *string {
+	if u == nil {
+		return nil
+	}
+	return u.CaPem
 }
 
 func (u *UpdateDynamicSecretEngineRequestConfigOne) GetExtraProperties() map[string]interface{} {
@@ -966,6 +1410,9 @@ type UpdateDynamicSecretEngineRequestConfigZero struct {
 	CreationStatements []string                                             `json:"creation_statements,omitempty" url:"creation_statements,omitempty"`
 	DefaultTtlSeconds  *int                                                 `json:"default_ttl_seconds,omitempty" url:"default_ttl_seconds,omitempty"`
 	MaxTtlSeconds      *int                                                 `json:"max_ttl_seconds,omitempty" url:"max_ttl_seconds,omitempty"`
+	// Plaintext only when this is explicitly false.
+	Ssl   *bool   `json:"ssl,omitempty" url:"ssl,omitempty"`
+	CaPem *string `json:"ca_pem,omitempty" url:"ca_pem,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -1018,6 +1465,20 @@ func (u *UpdateDynamicSecretEngineRequestConfigZero) GetMaxTtlSeconds() *int {
 		return nil
 	}
 	return u.MaxTtlSeconds
+}
+
+func (u *UpdateDynamicSecretEngineRequestConfigZero) GetSsl() *bool {
+	if u == nil {
+		return nil
+	}
+	return u.Ssl
+}
+
+func (u *UpdateDynamicSecretEngineRequestConfigZero) GetCaPem() *string {
+	if u == nil {
+		return nil
+	}
+	return u.CaPem
 }
 
 func (u *UpdateDynamicSecretEngineRequestConfigZero) GetExtraProperties() map[string]interface{} {

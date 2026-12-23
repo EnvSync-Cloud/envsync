@@ -1,4 +1,5 @@
 export const AGENT_GUIDE_URI_PREFIX = "envsync://agent-guide/tools/";
+export const AGENT_GUIDE_ONBOARDING_URI = "envsync://agent-guide/onboarding";
 
 export type GuideTool = {
 	name: string;
@@ -10,16 +11,68 @@ export type GuideTool = {
 	example?: unknown;
 };
 
+export const ONBOARDING_GUIDE = {
+	name: "onboarding",
+	description:
+		"URL-only MCP. First tool call is OAuth 2.1 + DCR + PKCE. Do not copy CLI tokens. Do not set skip_consent. Secret values move only through envsync push / envsync pull. Connecting a sync provider is optional; default skip.",
+	scope: null,
+	step_up: false,
+	input_schema: { type: "object" },
+	result_schema: { type: "object" },
+	example: {
+		mcp: { url: "https://mcp.envsync.cloud" },
+		onboard: "envsync onboard",
+		project_file: "envsyncrc.toml",
+		push: "envsync push",
+	},
+	mcp: {
+		url: "https://mcp.envsync.cloud",
+		transport: "streamable-http",
+		auth: "oauth_2.1_dcr_pkce",
+		config: "URL only. First tool call runs OAuth in the browser.",
+		skip_consent: false,
+		token_planes: ["dashboard DPoP", "CLI DPoP", "MCP Bearer at+jwt"],
+	},
+	secrets: {
+		rule: "Plaintext secret and variable values are forbidden on MCP write tools.",
+		code: "MCP_SECRET_VALUE_FORBIDDEN",
+		cli: ["envsync push", "envsync pull"],
+	},
+	providers: {
+		skip_default: true,
+		tool: "list_providers",
+		credentials: "never",
+	},
+	workflow: [
+		"envsync onboard",
+		"create_project",
+		"write envsyncrc.toml with app_name and env_type_name",
+		"envsync push",
+		"optional: ask to connect a sync provider; default skip; if yes, list_providers then open setup_url",
+	],
+};
+
 export function agentGuideResources(tools: readonly GuideTool[]) {
-	return tools.map(tool => ({
-		uri: `${AGENT_GUIDE_URI_PREFIX}${tool.name}`,
-		name: tool.name,
-		description: tool.description,
-		mimeType: "application/json",
-	}));
+	return [
+		{
+			uri: AGENT_GUIDE_ONBOARDING_URI,
+			name: "onboarding",
+			description: ONBOARDING_GUIDE.description,
+			mimeType: "application/json",
+		},
+		...tools.map(tool => ({
+			uri: `${AGENT_GUIDE_URI_PREFIX}${tool.name}`,
+			name: tool.name,
+			description: tool.description,
+			mimeType: "application/json",
+		})),
+	];
 }
 
 export function readAgentGuide(tools: readonly GuideTool[], uri: string) {
+	if (uri === AGENT_GUIDE_ONBOARDING_URI || uri === `${AGENT_GUIDE_URI_PREFIX}onboarding`) {
+		return ONBOARDING_GUIDE;
+	}
 	if (!uri.startsWith(AGENT_GUIDE_URI_PREFIX)) return null;
 	const name = decodeURIComponent(uri.slice(AGENT_GUIDE_URI_PREFIX.length));
 	const tool = tools.find(item => item.name === name);

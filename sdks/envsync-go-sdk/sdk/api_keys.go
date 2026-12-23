@@ -14,15 +14,16 @@ type CreateApiKeyRequest struct {
 }
 
 type ApiKeyResponse struct {
-	Id          string  `json:"id" url:"id"`
-	UserId      string  `json:"user_id" url:"user_id"`
-	OrgId       string  `json:"org_id" url:"org_id"`
-	Description string  `json:"description" url:"description"`
-	IsActive    bool    `json:"is_active" url:"is_active"`
-	Key         string  `json:"key" url:"key"`
-	CreatedAt   string  `json:"created_at" url:"created_at"`
-	UpdatedAt   string  `json:"updated_at" url:"updated_at"`
-	LastUsedAt  *string `json:"last_used_at,omitempty" url:"last_used_at,omitempty"`
+	Id          string `json:"id" url:"id"`
+	UserId      string `json:"user_id" url:"user_id"`
+	OrgId       string `json:"org_id" url:"org_id"`
+	Description string `json:"description" url:"description"`
+	IsActive    bool   `json:"is_active" url:"is_active"`
+	// Non-secret prefix used to recognize the key. Not the secret and not the hash.
+	KeyHint    *string `json:"key_hint,omitempty" url:"key_hint,omitempty"`
+	CreatedAt  string  `json:"created_at" url:"created_at"`
+	UpdatedAt  string  `json:"updated_at" url:"updated_at"`
+	LastUsedAt *string `json:"last_used_at,omitempty" url:"last_used_at,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -63,11 +64,11 @@ func (a *ApiKeyResponse) GetIsActive() bool {
 	return a.IsActive
 }
 
-func (a *ApiKeyResponse) GetKey() string {
+func (a *ApiKeyResponse) GetKeyHint() *string {
 	if a == nil {
-		return ""
+		return nil
 	}
-	return a.Key
+	return a.KeyHint
 }
 
 func (a *ApiKeyResponse) GetCreatedAt() string {
@@ -124,6 +125,126 @@ func (a *ApiKeyResponse) String() string {
 }
 
 type ApiKeysResponse = []*ApiKeyResponse
+
+type CreateApiKeyResponse struct {
+	Id          string `json:"id" url:"id"`
+	UserId      string `json:"user_id" url:"user_id"`
+	OrgId       string `json:"org_id" url:"org_id"`
+	Description string `json:"description" url:"description"`
+	IsActive    bool   `json:"is_active" url:"is_active"`
+	// Non-secret prefix used to recognize the key. Not the secret and not the hash.
+	KeyHint    *string `json:"key_hint,omitempty" url:"key_hint,omitempty"`
+	CreatedAt  string  `json:"created_at" url:"created_at"`
+	UpdatedAt  string  `json:"updated_at" url:"updated_at"`
+	LastUsedAt *string `json:"last_used_at,omitempty" url:"last_used_at,omitempty"`
+	// Full API key. Returned only once, when the key is created.
+	Key string `json:"key" url:"key"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *CreateApiKeyResponse) GetId() string {
+	if c == nil {
+		return ""
+	}
+	return c.Id
+}
+
+func (c *CreateApiKeyResponse) GetUserId() string {
+	if c == nil {
+		return ""
+	}
+	return c.UserId
+}
+
+func (c *CreateApiKeyResponse) GetOrgId() string {
+	if c == nil {
+		return ""
+	}
+	return c.OrgId
+}
+
+func (c *CreateApiKeyResponse) GetDescription() string {
+	if c == nil {
+		return ""
+	}
+	return c.Description
+}
+
+func (c *CreateApiKeyResponse) GetIsActive() bool {
+	if c == nil {
+		return false
+	}
+	return c.IsActive
+}
+
+func (c *CreateApiKeyResponse) GetKeyHint() *string {
+	if c == nil {
+		return nil
+	}
+	return c.KeyHint
+}
+
+func (c *CreateApiKeyResponse) GetCreatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.CreatedAt
+}
+
+func (c *CreateApiKeyResponse) GetUpdatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.UpdatedAt
+}
+
+func (c *CreateApiKeyResponse) GetLastUsedAt() *string {
+	if c == nil {
+		return nil
+	}
+	return c.LastUsedAt
+}
+
+func (c *CreateApiKeyResponse) GetKey() string {
+	if c == nil {
+		return ""
+	}
+	return c.Key
+}
+
+func (c *CreateApiKeyResponse) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *CreateApiKeyResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler CreateApiKeyResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = CreateApiKeyResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *CreateApiKeyResponse) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
 
 type RegenerateApiKeyResponse struct {
 	NewKey string `json:"newKey" url:"newKey"`

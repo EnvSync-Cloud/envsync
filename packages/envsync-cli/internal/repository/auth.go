@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
 
 	sdkclient "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/client"
@@ -89,7 +90,6 @@ func (s *authRepo) LoginToken(ctx context.Context, deviceCode, clientID, TokenUr
 		}
 	}
 	res, err := request.
-		SetResult(&resBody).
 		SetFormData(map[string]string{
 			"grant_type":  "urn:ietf:params:oauth:grant-type:device_code",
 			"device_code": deviceCode,
@@ -101,8 +101,15 @@ func (s *authRepo) LoginToken(ctx context.Context, deviceCode, clientID, TokenUr
 		return responses.LoginTokenResponse{}, fmt.Errorf("failed to get login token: %w", err)
 	}
 
-	if res.StatusCode() != 200 {
-		return responses.LoginTokenResponse{}, fmt.Errorf("unexpected status code while fetching login token: %d", res.StatusCode())
+	body := res.Bytes()
+	if parseErr := ParseDeviceTokenStatus(res.StatusCode(), body); parseErr != nil {
+		return responses.LoginTokenResponse{}, parseErr
+	}
+	if err := json.Unmarshal(body, &resBody); err != nil {
+		return responses.LoginTokenResponse{}, fmt.Errorf("failed to parse login token: %w", err)
+	}
+	if resBody.AccessToken == "" {
+		return responses.LoginTokenResponse{}, fmt.Errorf("login token response was empty")
 	}
 
 	return resBody, nil

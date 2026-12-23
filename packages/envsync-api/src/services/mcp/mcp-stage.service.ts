@@ -1,6 +1,10 @@
 import { randomUUID } from "node:crypto";
 
 import { DB } from "@/libs/db";
+import {
+	MCP_SECRET_VALUE_FORBIDDEN_CODE,
+	MCP_SECRET_VALUE_FORBIDDEN_MESSAGE,
+} from "@/services/mcp/mcp-secret-guardrail";
 
 export type StageAuthor =
 	| { ok: true; agentClientId: string; metadata?: Record<string, unknown> }
@@ -20,7 +24,7 @@ export type StageInput = {
 
 export type StageResult =
 	| { ok: true; id: string }
-	| { ok: false; status: 400 | 403 | 404; error: string; code: string };
+	| { ok: false; status: 400 | 403 | 404 | 422; error: string; code: string };
 
 function cleanKey(value: string) {
 	const key = value.trim();
@@ -30,9 +34,17 @@ function cleanKey(value: string) {
 
 /** Inserts a pending change request only. The secret store is untouched here. */
 export async function stageMcpChange(input: StageInput): Promise<StageResult> {
+	if (input.value.length > 0) {
+		return {
+			ok: false,
+			status: 422,
+			error: MCP_SECRET_VALUE_FORBIDDEN_MESSAGE,
+			code: MCP_SECRET_VALUE_FORBIDDEN_CODE,
+		};
+	}
 	const key = cleanKey(input.key);
-	if (!key || input.value.length === 0 || input.value.length > 16_384) {
-		return { ok: false, status: 400, error: "A key and value are required", code: "MCP_CHANGE_INVALID" };
+	if (!key) {
+		return { ok: false, status: 400, error: "A key is required", code: "MCP_CHANGE_INVALID" };
 	}
 
 	const db = await DB.getInstance();

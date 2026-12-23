@@ -13,7 +13,7 @@ Go CLI (`cmd/cli/main.go`, `urfave/cli`) for the platform. Build: `make build` �
 
 ## Orientation
 
-- **Layers** — `features/commands` (urfave definitions) → `features/handlers` → `features/usecases` → `services` → `repository` (HTTP via `sdks/envsync-go-sdk` only). Presentation lives in `presentation/{formatters,spinner,style,tui}`; config in `config` (`~/.envsyncrc.toml`). There is no `actions/` layer.
+- **Layers** — `features/commands` (urfave definitions) → `features/handlers` → `features/usecases` → `services` → `repository` (HTTP via `sdks/envsync-go-sdk` only). Presentation lives in `presentation/{formatters,spinner,style,tui}`; user tokens in `config` (`{os.UserConfigDir}/envsync/config.json`); project file is `envsyncrc.toml` (`app_name` / `env_type_name`). There is no `actions/` layer.
 - **Manage surface** — `repository/management_client.go` + `management_repository.go` call `/api/v1/manage/...` on the same `BackendURL` as product routes. No second host, no separate management SDK.
 - **Build injection** — `make build` ldflags set `internal/config.backendURL` (default `http://localhost:8600`; origin only, no `/api`), `internal/config.telemetryURL`, `internal/telemetry.version`, and `internal/features/commands.version`. CI builds with the same symbol paths — keep them stable. `ENVSYNC_API_URL` overrides the baked origin at runtime.
 - **Telemetry** — every action runs under a `cli/<command path>` span (`features/commands/root.go` `observe`); use cases span `app.<op>`, services span `svc.<domain>.<method>`; HTTP is auto-instrumented (`telemetry.NewInstrumentedTransport`). Logs (`logger.FromContext(ctx)`) carry `trace_id`/`span_id` and export via otelzap when `ENVSYNC_TELEMETRY_URL` is set (graceful no-op otherwise).

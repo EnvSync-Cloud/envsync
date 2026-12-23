@@ -212,6 +212,786 @@ func (e *ErrorResponse) String() string {
 	return fmt.Sprintf("%#v", e)
 }
 
+type KmsCredentialEditConflictResponse struct {
+	Error   string                    `json:"error" url:"error"`
+	Current *OrgKmsCredentialResponse `json:"current" url:"current"`
+	code    string
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsCredentialEditConflictResponse) GetError() string {
+	if k == nil {
+		return ""
+	}
+	return k.Error
+}
+
+func (k *KmsCredentialEditConflictResponse) GetCurrent() *OrgKmsCredentialResponse {
+	if k == nil {
+		return nil
+	}
+	return k.Current
+}
+
+func (k *KmsCredentialEditConflictResponse) Code() string {
+	return k.code
+}
+
+func (k *KmsCredentialEditConflictResponse) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsCredentialEditConflictResponse) UnmarshalJSON(data []byte) error {
+	type embed KmsCredentialEditConflictResponse
+	var unmarshaler = struct {
+		embed
+		Code string `json:"code"`
+	}{
+		embed: embed(*k),
+	}
+	if err := json.Unmarshal(data, &unmarshaler); err != nil {
+		return err
+	}
+	*k = KmsCredentialEditConflictResponse(unmarshaler.embed)
+	if unmarshaler.Code != "KMS_EDIT_CONFLICT" {
+		return fmt.Errorf("unexpected value for literal on type %T; expected %v got %v", k, "KMS_EDIT_CONFLICT", unmarshaler.Code)
+	}
+	k.code = unmarshaler.Code
+	extraProperties, err := internal.ExtractExtraProperties(data, *k, "code")
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsCredentialEditConflictResponse) MarshalJSON() ([]byte, error) {
+	type embed KmsCredentialEditConflictResponse
+	var marshaler = struct {
+		embed
+		Code string `json:"code"`
+	}{
+		embed: embed(*k),
+		Code:  "KMS_EDIT_CONFLICT",
+	}
+	return json.Marshal(marshaler)
+}
+
+func (k *KmsCredentialEditConflictResponse) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsEditConflictResponse struct {
+	Error   string                `json:"error" url:"error"`
+	Current *OrgKmsConfigResponse `json:"current" url:"current"`
+	code    string
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsEditConflictResponse) GetError() string {
+	if k == nil {
+		return ""
+	}
+	return k.Error
+}
+
+func (k *KmsEditConflictResponse) GetCurrent() *OrgKmsConfigResponse {
+	if k == nil {
+		return nil
+	}
+	return k.Current
+}
+
+func (k *KmsEditConflictResponse) Code() string {
+	return k.code
+}
+
+func (k *KmsEditConflictResponse) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsEditConflictResponse) UnmarshalJSON(data []byte) error {
+	type embed KmsEditConflictResponse
+	var unmarshaler = struct {
+		embed
+		Code string `json:"code"`
+	}{
+		embed: embed(*k),
+	}
+	if err := json.Unmarshal(data, &unmarshaler); err != nil {
+		return err
+	}
+	*k = KmsEditConflictResponse(unmarshaler.embed)
+	if unmarshaler.Code != "KMS_EDIT_CONFLICT" {
+		return fmt.Errorf("unexpected value for literal on type %T; expected %v got %v", k, "KMS_EDIT_CONFLICT", unmarshaler.Code)
+	}
+	k.code = unmarshaler.Code
+	extraProperties, err := internal.ExtractExtraProperties(data, *k, "code")
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsEditConflictResponse) MarshalJSON() ([]byte, error) {
+	type embed KmsEditConflictResponse
+	var marshaler = struct {
+		embed
+		Code string `json:"code"`
+	}{
+		embed: embed(*k),
+		Code:  "KMS_EDIT_CONFLICT",
+	}
+	return json.Marshal(marshaler)
+}
+
+func (k *KmsEditConflictResponse) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsHistoryConflictCurrent struct {
+	Revision           int                              `json:"revision" url:"revision"`
+	Id                 *string                          `json:"id,omitempty" url:"id,omitempty"`
+	OrgId              *string                          `json:"org_id,omitempty" url:"org_id,omitempty"`
+	Key                *string                          `json:"key,omitempty" url:"key,omitempty"`
+	Description        *string                          `json:"description,omitempty" url:"description,omitempty"`
+	Source             *KmsHistoryConflictCurrentSource `json:"source,omitempty" url:"source,omitempty"`
+	Status             *KmsHistoryConflictCurrentStatus `json:"status,omitempty" url:"status,omitempty"`
+	KeyRef             *string                          `json:"key_ref,omitempty" url:"key_ref,omitempty"`
+	Region             *string                          `json:"region,omitempty" url:"region,omitempty"`
+	CredentialSecretId *string                          `json:"credential_secret_id,omitempty" url:"credential_secret_id,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsHistoryConflictCurrent) GetRevision() int {
+	if k == nil {
+		return 0
+	}
+	return k.Revision
+}
+
+func (k *KmsHistoryConflictCurrent) GetId() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Id
+}
+
+func (k *KmsHistoryConflictCurrent) GetOrgId() *string {
+	if k == nil {
+		return nil
+	}
+	return k.OrgId
+}
+
+func (k *KmsHistoryConflictCurrent) GetKey() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Key
+}
+
+func (k *KmsHistoryConflictCurrent) GetDescription() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Description
+}
+
+func (k *KmsHistoryConflictCurrent) GetSource() *KmsHistoryConflictCurrentSource {
+	if k == nil {
+		return nil
+	}
+	return k.Source
+}
+
+func (k *KmsHistoryConflictCurrent) GetStatus() *KmsHistoryConflictCurrentStatus {
+	if k == nil {
+		return nil
+	}
+	return k.Status
+}
+
+func (k *KmsHistoryConflictCurrent) GetKeyRef() *string {
+	if k == nil {
+		return nil
+	}
+	return k.KeyRef
+}
+
+func (k *KmsHistoryConflictCurrent) GetRegion() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Region
+}
+
+func (k *KmsHistoryConflictCurrent) GetCredentialSecretId() *string {
+	if k == nil {
+		return nil
+	}
+	return k.CredentialSecretId
+}
+
+func (k *KmsHistoryConflictCurrent) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsHistoryConflictCurrent) UnmarshalJSON(data []byte) error {
+	type unmarshaler KmsHistoryConflictCurrent
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*k = KmsHistoryConflictCurrent(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *k)
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsHistoryConflictCurrent) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsHistoryConflictCurrentSource string
+
+const (
+	KmsHistoryConflictCurrentSourceManaged KmsHistoryConflictCurrentSource = "managed"
+	KmsHistoryConflictCurrentSourceAwsKms  KmsHistoryConflictCurrentSource = "aws-kms"
+	KmsHistoryConflictCurrentSourceGcpKms  KmsHistoryConflictCurrentSource = "gcp-kms"
+	KmsHistoryConflictCurrentSourceAzureKv KmsHistoryConflictCurrentSource = "azure-kv"
+)
+
+func NewKmsHistoryConflictCurrentSourceFromString(s string) (KmsHistoryConflictCurrentSource, error) {
+	switch s {
+	case "managed":
+		return KmsHistoryConflictCurrentSourceManaged, nil
+	case "aws-kms":
+		return KmsHistoryConflictCurrentSourceAwsKms, nil
+	case "gcp-kms":
+		return KmsHistoryConflictCurrentSourceGcpKms, nil
+	case "azure-kv":
+		return KmsHistoryConflictCurrentSourceAzureKv, nil
+	}
+	var t KmsHistoryConflictCurrentSource
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (k KmsHistoryConflictCurrentSource) Ptr() *KmsHistoryConflictCurrentSource {
+	return &k
+}
+
+type KmsHistoryConflictCurrentStatus string
+
+const (
+	KmsHistoryConflictCurrentStatusActive      KmsHistoryConflictCurrentStatus = "active"
+	KmsHistoryConflictCurrentStatusPending     KmsHistoryConflictCurrentStatus = "pending"
+	KmsHistoryConflictCurrentStatusRotating    KmsHistoryConflictCurrentStatus = "rotating"
+	KmsHistoryConflictCurrentStatusUnavailable KmsHistoryConflictCurrentStatus = "unavailable"
+	KmsHistoryConflictCurrentStatusDisabled    KmsHistoryConflictCurrentStatus = "disabled"
+)
+
+func NewKmsHistoryConflictCurrentStatusFromString(s string) (KmsHistoryConflictCurrentStatus, error) {
+	switch s {
+	case "active":
+		return KmsHistoryConflictCurrentStatusActive, nil
+	case "pending":
+		return KmsHistoryConflictCurrentStatusPending, nil
+	case "rotating":
+		return KmsHistoryConflictCurrentStatusRotating, nil
+	case "unavailable":
+		return KmsHistoryConflictCurrentStatusUnavailable, nil
+	case "disabled":
+		return KmsHistoryConflictCurrentStatusDisabled, nil
+	}
+	var t KmsHistoryConflictCurrentStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (k KmsHistoryConflictCurrentStatus) Ptr() *KmsHistoryConflictCurrentStatus {
+	return &k
+}
+
+type KmsHistoryConflictResponse struct {
+	Code                 string
+	KmsEditConflict      *KmsHistoryConflictResponseKmsEditConflict
+	KmsJobInProgress     *KmsHistoryConflictResponseKmsJobInProgress
+	OrgSecretKeyConflict *KmsHistoryConflictResponseOrgSecretKeyConflict
+}
+
+func (k *KmsHistoryConflictResponse) GetCode() string {
+	if k == nil {
+		return ""
+	}
+	return k.Code
+}
+
+func (k *KmsHistoryConflictResponse) GetKmsEditConflict() *KmsHistoryConflictResponseKmsEditConflict {
+	if k == nil {
+		return nil
+	}
+	return k.KmsEditConflict
+}
+
+func (k *KmsHistoryConflictResponse) GetKmsJobInProgress() *KmsHistoryConflictResponseKmsJobInProgress {
+	if k == nil {
+		return nil
+	}
+	return k.KmsJobInProgress
+}
+
+func (k *KmsHistoryConflictResponse) GetOrgSecretKeyConflict() *KmsHistoryConflictResponseOrgSecretKeyConflict {
+	if k == nil {
+		return nil
+	}
+	return k.OrgSecretKeyConflict
+}
+
+func (k *KmsHistoryConflictResponse) UnmarshalJSON(data []byte) error {
+	var unmarshaler struct {
+		Code string `json:"code"`
+	}
+	if err := json.Unmarshal(data, &unmarshaler); err != nil {
+		return err
+	}
+	k.Code = unmarshaler.Code
+	if unmarshaler.Code == "" {
+		return fmt.Errorf("%T did not include discriminant code", k)
+	}
+	switch unmarshaler.Code {
+	case "KMS_EDIT_CONFLICT":
+		value := new(KmsHistoryConflictResponseKmsEditConflict)
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		k.KmsEditConflict = value
+	case "KMS_JOB_IN_PROGRESS":
+		value := new(KmsHistoryConflictResponseKmsJobInProgress)
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		k.KmsJobInProgress = value
+	case "ORG_SECRET_KEY_CONFLICT":
+		value := new(KmsHistoryConflictResponseOrgSecretKeyConflict)
+		if err := json.Unmarshal(data, &value); err != nil {
+			return err
+		}
+		k.OrgSecretKeyConflict = value
+	}
+	return nil
+}
+
+func (k KmsHistoryConflictResponse) MarshalJSON() ([]byte, error) {
+	if err := k.validate(); err != nil {
+		return nil, err
+	}
+	if k.KmsEditConflict != nil {
+		return internal.MarshalJSONWithExtraProperty(k.KmsEditConflict, "code", "KMS_EDIT_CONFLICT")
+	}
+	if k.KmsJobInProgress != nil {
+		return internal.MarshalJSONWithExtraProperty(k.KmsJobInProgress, "code", "KMS_JOB_IN_PROGRESS")
+	}
+	if k.OrgSecretKeyConflict != nil {
+		return internal.MarshalJSONWithExtraProperty(k.OrgSecretKeyConflict, "code", "ORG_SECRET_KEY_CONFLICT")
+	}
+	return nil, fmt.Errorf("type %T does not define a non-empty union type", k)
+}
+
+type KmsHistoryConflictResponseVisitor interface {
+	VisitKmsEditConflict(*KmsHistoryConflictResponseKmsEditConflict) error
+	VisitKmsJobInProgress(*KmsHistoryConflictResponseKmsJobInProgress) error
+	VisitOrgSecretKeyConflict(*KmsHistoryConflictResponseOrgSecretKeyConflict) error
+}
+
+func (k *KmsHistoryConflictResponse) Accept(visitor KmsHistoryConflictResponseVisitor) error {
+	if k.KmsEditConflict != nil {
+		return visitor.VisitKmsEditConflict(k.KmsEditConflict)
+	}
+	if k.KmsJobInProgress != nil {
+		return visitor.VisitKmsJobInProgress(k.KmsJobInProgress)
+	}
+	if k.OrgSecretKeyConflict != nil {
+		return visitor.VisitOrgSecretKeyConflict(k.OrgSecretKeyConflict)
+	}
+	return fmt.Errorf("type %T does not define a non-empty union type", k)
+}
+
+func (k *KmsHistoryConflictResponse) validate() error {
+	if k == nil {
+		return fmt.Errorf("type %T is nil", k)
+	}
+	var fields []string
+	if k.KmsEditConflict != nil {
+		fields = append(fields, "KMS_EDIT_CONFLICT")
+	}
+	if k.KmsJobInProgress != nil {
+		fields = append(fields, "KMS_JOB_IN_PROGRESS")
+	}
+	if k.OrgSecretKeyConflict != nil {
+		fields = append(fields, "ORG_SECRET_KEY_CONFLICT")
+	}
+	if len(fields) == 0 {
+		if k.Code != "" {
+			return fmt.Errorf("type %T defines a discriminant set to %q but the field is not set", k, k.Code)
+		}
+		return fmt.Errorf("type %T is empty", k)
+	}
+	if len(fields) > 1 {
+		return fmt.Errorf("type %T defines values for %s, but only one value is allowed", k, fields)
+	}
+	if k.Code != "" {
+		field := fields[0]
+		if k.Code != field {
+			return fmt.Errorf(
+				"type %T defines a discriminant set to %q, but it does not match the %T field; either remove or update the discriminant to match",
+				k,
+				k.Code,
+				k,
+			)
+		}
+	}
+	return nil
+}
+
+type KmsHistoryConflictResponseKmsEditConflict struct {
+	Error   string                     `json:"error" url:"error"`
+	Current *KmsHistoryConflictCurrent `json:"current" url:"current"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsHistoryConflictResponseKmsEditConflict) GetError() string {
+	if k == nil {
+		return ""
+	}
+	return k.Error
+}
+
+func (k *KmsHistoryConflictResponseKmsEditConflict) GetCurrent() *KmsHistoryConflictCurrent {
+	if k == nil {
+		return nil
+	}
+	return k.Current
+}
+
+func (k *KmsHistoryConflictResponseKmsEditConflict) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsHistoryConflictResponseKmsEditConflict) UnmarshalJSON(data []byte) error {
+	type unmarshaler KmsHistoryConflictResponseKmsEditConflict
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*k = KmsHistoryConflictResponseKmsEditConflict(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *k)
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsHistoryConflictResponseKmsEditConflict) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsHistoryConflictResponseKmsJobInProgress struct {
+	Error string `json:"error" url:"error"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsHistoryConflictResponseKmsJobInProgress) GetError() string {
+	if k == nil {
+		return ""
+	}
+	return k.Error
+}
+
+func (k *KmsHistoryConflictResponseKmsJobInProgress) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsHistoryConflictResponseKmsJobInProgress) UnmarshalJSON(data []byte) error {
+	type unmarshaler KmsHistoryConflictResponseKmsJobInProgress
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*k = KmsHistoryConflictResponseKmsJobInProgress(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *k)
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsHistoryConflictResponseKmsJobInProgress) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsHistoryConflictResponseOrgSecretKeyConflict struct {
+	Error string `json:"error" url:"error"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsHistoryConflictResponseOrgSecretKeyConflict) GetError() string {
+	if k == nil {
+		return ""
+	}
+	return k.Error
+}
+
+func (k *KmsHistoryConflictResponseOrgSecretKeyConflict) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsHistoryConflictResponseOrgSecretKeyConflict) UnmarshalJSON(data []byte) error {
+	type unmarshaler KmsHistoryConflictResponseOrgSecretKeyConflict
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*k = KmsHistoryConflictResponseOrgSecretKeyConflict(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *k)
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsHistoryConflictResponseOrgSecretKeyConflict) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsHistoryEntry struct {
+	Id            string                   `json:"id" url:"id"`
+	Revision      int                      `json:"revision" url:"revision"`
+	Actor         *string                  `json:"actor,omitempty" url:"actor,omitempty"`
+	Time          string                   `json:"time" url:"time"`
+	FieldChanges  []*KmsHistoryFieldChange `json:"field_changes" url:"field_changes"`
+	RestoresValue bool                     `json:"restores_value" url:"restores_value"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsHistoryEntry) GetId() string {
+	if k == nil {
+		return ""
+	}
+	return k.Id
+}
+
+func (k *KmsHistoryEntry) GetRevision() int {
+	if k == nil {
+		return 0
+	}
+	return k.Revision
+}
+
+func (k *KmsHistoryEntry) GetActor() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Actor
+}
+
+func (k *KmsHistoryEntry) GetTime() string {
+	if k == nil {
+		return ""
+	}
+	return k.Time
+}
+
+func (k *KmsHistoryEntry) GetFieldChanges() []*KmsHistoryFieldChange {
+	if k == nil {
+		return nil
+	}
+	return k.FieldChanges
+}
+
+func (k *KmsHistoryEntry) GetRestoresValue() bool {
+	if k == nil {
+		return false
+	}
+	return k.RestoresValue
+}
+
+func (k *KmsHistoryEntry) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsHistoryEntry) UnmarshalJSON(data []byte) error {
+	type unmarshaler KmsHistoryEntry
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*k = KmsHistoryEntry(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *k)
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsHistoryEntry) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsHistoryFieldChange struct {
+	Field    *string `json:"field,omitempty" url:"field,omitempty"`
+	Before   *string `json:"before,omitempty" url:"before,omitempty"`
+	After    *string `json:"after,omitempty" url:"after,omitempty"`
+	Rollback *bool   `json:"rollback,omitempty" url:"rollback,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsHistoryFieldChange) GetField() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Field
+}
+
+func (k *KmsHistoryFieldChange) GetBefore() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Before
+}
+
+func (k *KmsHistoryFieldChange) GetAfter() *string {
+	if k == nil {
+		return nil
+	}
+	return k.After
+}
+
+func (k *KmsHistoryFieldChange) GetRollback() *bool {
+	if k == nil {
+		return nil
+	}
+	return k.Rollback
+}
+
+func (k *KmsHistoryFieldChange) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsHistoryFieldChange) UnmarshalJSON(data []byte) error {
+	type unmarshaler KmsHistoryFieldChange
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*k = KmsHistoryFieldChange(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *k)
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsHistoryFieldChange) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
 type LicenseState struct {
 	Status                       LicenseStateStatus `json:"status" url:"status"`
 	LeaseExpiresAt               *string            `json:"lease_expires_at,omitempty" url:"lease_expires_at,omitempty"`
@@ -458,6 +1238,52 @@ func (l *LicenseStatusResponse) String() string {
 	return fmt.Sprintf("%#v", l)
 }
 
+type ListKmsEditsResponse struct {
+	Edits []*KmsHistoryEntry `json:"edits" url:"edits"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (l *ListKmsEditsResponse) GetEdits() []*KmsHistoryEntry {
+	if l == nil {
+		return nil
+	}
+	return l.Edits
+}
+
+func (l *ListKmsEditsResponse) GetExtraProperties() map[string]interface{} {
+	return l.extraProperties
+}
+
+func (l *ListKmsEditsResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler ListKmsEditsResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*l = ListKmsEditsResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *l)
+	if err != nil {
+		return err
+	}
+	l.extraProperties = extraProperties
+	l.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (l *ListKmsEditsResponse) String() string {
+	if len(l.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(l.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(l); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", l)
+}
+
 type OrgFeatureGrantParam struct {
 	OrgId string `json:"orgId" url:"orgId"`
 
@@ -550,6 +1376,52 @@ func (o *OrgKmsBreakGlassParam) String() string {
 	return fmt.Sprintf("%#v", o)
 }
 
+type OrgKmsCredentialParam struct {
+	Id string `json:"id" url:"id"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OrgKmsCredentialParam) GetId() string {
+	if o == nil {
+		return ""
+	}
+	return o.Id
+}
+
+func (o *OrgKmsCredentialParam) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OrgKmsCredentialParam) UnmarshalJSON(data []byte) error {
+	type unmarshaler OrgKmsCredentialParam
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*o = OrgKmsCredentialParam(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *o)
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OrgKmsCredentialParam) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
 type OrgKmsJobParam struct {
 	Id string `json:"id" url:"id"`
 
@@ -585,6 +1457,186 @@ func (o *OrgKmsJobParam) UnmarshalJSON(data []byte) error {
 }
 
 func (o *OrgKmsJobParam) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
+type OrgSecretEditConflictResponse struct {
+	Error   string             `json:"error" url:"error"`
+	Current *OrgSecretEditView `json:"current" url:"current"`
+	code    string
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OrgSecretEditConflictResponse) GetError() string {
+	if o == nil {
+		return ""
+	}
+	return o.Error
+}
+
+func (o *OrgSecretEditConflictResponse) GetCurrent() *OrgSecretEditView {
+	if o == nil {
+		return nil
+	}
+	return o.Current
+}
+
+func (o *OrgSecretEditConflictResponse) Code() string {
+	return o.code
+}
+
+func (o *OrgSecretEditConflictResponse) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OrgSecretEditConflictResponse) UnmarshalJSON(data []byte) error {
+	type embed OrgSecretEditConflictResponse
+	var unmarshaler = struct {
+		embed
+		Code string `json:"code"`
+	}{
+		embed: embed(*o),
+	}
+	if err := json.Unmarshal(data, &unmarshaler); err != nil {
+		return err
+	}
+	*o = OrgSecretEditConflictResponse(unmarshaler.embed)
+	if unmarshaler.Code != "KMS_EDIT_CONFLICT" {
+		return fmt.Errorf("unexpected value for literal on type %T; expected %v got %v", o, "KMS_EDIT_CONFLICT", unmarshaler.Code)
+	}
+	o.code = unmarshaler.Code
+	extraProperties, err := internal.ExtractExtraProperties(data, *o, "code")
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OrgSecretEditConflictResponse) MarshalJSON() ([]byte, error) {
+	type embed OrgSecretEditConflictResponse
+	var marshaler = struct {
+		embed
+		Code string `json:"code"`
+	}{
+		embed: embed(*o),
+		Code:  "KMS_EDIT_CONFLICT",
+	}
+	return json.Marshal(marshaler)
+}
+
+func (o *OrgSecretEditConflictResponse) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
+type OrgSecretHistoryRollbackParam struct {
+	Id     string `json:"id" url:"id"`
+	EditId string `json:"editId" url:"editId"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OrgSecretHistoryRollbackParam) GetId() string {
+	if o == nil {
+		return ""
+	}
+	return o.Id
+}
+
+func (o *OrgSecretHistoryRollbackParam) GetEditId() string {
+	if o == nil {
+		return ""
+	}
+	return o.EditId
+}
+
+func (o *OrgSecretHistoryRollbackParam) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OrgSecretHistoryRollbackParam) UnmarshalJSON(data []byte) error {
+	type unmarshaler OrgSecretHistoryRollbackParam
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*o = OrgSecretHistoryRollbackParam(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *o)
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OrgSecretHistoryRollbackParam) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
+type OrgSecretParam struct {
+	Id string `json:"id" url:"id"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OrgSecretParam) GetId() string {
+	if o == nil {
+		return ""
+	}
+	return o.Id
+}
+
+func (o *OrgSecretParam) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OrgSecretParam) UnmarshalJSON(data []byte) error {
+	type unmarshaler OrgSecretParam
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*o = OrgSecretParam(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *o)
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OrgSecretParam) String() string {
 	if len(o.rawJSON) > 0 {
 		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
 			return value
@@ -760,6 +1812,308 @@ func (r *RoleResponse) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", r)
+}
+
+type RollbackKmsEditParam struct {
+	Id string `json:"id" url:"id"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (r *RollbackKmsEditParam) GetId() string {
+	if r == nil {
+		return ""
+	}
+	return r.Id
+}
+
+func (r *RollbackKmsEditParam) GetExtraProperties() map[string]interface{} {
+	return r.extraProperties
+}
+
+func (r *RollbackKmsEditParam) UnmarshalJSON(data []byte) error {
+	type unmarshaler RollbackKmsEditParam
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*r = RollbackKmsEditParam(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *r)
+	if err != nil {
+		return err
+	}
+	r.extraProperties = extraProperties
+	r.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (r *RollbackKmsEditParam) String() string {
+	if len(r.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(r.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(r); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", r)
+}
+
+type RollbackKmsEditRequest struct {
+	Revision int `json:"revision" url:"revision"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (r *RollbackKmsEditRequest) GetRevision() int {
+	if r == nil {
+		return 0
+	}
+	return r.Revision
+}
+
+func (r *RollbackKmsEditRequest) GetExtraProperties() map[string]interface{} {
+	return r.extraProperties
+}
+
+func (r *RollbackKmsEditRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler RollbackKmsEditRequest
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*r = RollbackKmsEditRequest(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *r)
+	if err != nil {
+		return err
+	}
+	r.extraProperties = extraProperties
+	r.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (r *RollbackKmsEditRequest) String() string {
+	if len(r.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(r.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(r); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", r)
+}
+
+type RollbackKmsEditResponse struct {
+	Resource           RollbackKmsEditResponseResource `json:"resource" url:"resource"`
+	Id                 string                          `json:"id" url:"id"`
+	Revision           int                             `json:"revision" url:"revision"`
+	FieldChanges       []*KmsHistoryFieldChange        `json:"field_changes" url:"field_changes"`
+	Key                *string                         `json:"key,omitempty" url:"key,omitempty"`
+	Description        *string                         `json:"description,omitempty" url:"description,omitempty"`
+	Source             *RollbackKmsEditResponseSource  `json:"source,omitempty" url:"source,omitempty"`
+	Status             *RollbackKmsEditResponseStatus  `json:"status,omitempty" url:"status,omitempty"`
+	KeyRef             *string                         `json:"key_ref,omitempty" url:"key_ref,omitempty"`
+	Region             *string                         `json:"region,omitempty" url:"region,omitempty"`
+	CredentialSecretId *string                         `json:"credential_secret_id,omitempty" url:"credential_secret_id,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (r *RollbackKmsEditResponse) GetResource() RollbackKmsEditResponseResource {
+	if r == nil {
+		return ""
+	}
+	return r.Resource
+}
+
+func (r *RollbackKmsEditResponse) GetId() string {
+	if r == nil {
+		return ""
+	}
+	return r.Id
+}
+
+func (r *RollbackKmsEditResponse) GetRevision() int {
+	if r == nil {
+		return 0
+	}
+	return r.Revision
+}
+
+func (r *RollbackKmsEditResponse) GetFieldChanges() []*KmsHistoryFieldChange {
+	if r == nil {
+		return nil
+	}
+	return r.FieldChanges
+}
+
+func (r *RollbackKmsEditResponse) GetKey() *string {
+	if r == nil {
+		return nil
+	}
+	return r.Key
+}
+
+func (r *RollbackKmsEditResponse) GetDescription() *string {
+	if r == nil {
+		return nil
+	}
+	return r.Description
+}
+
+func (r *RollbackKmsEditResponse) GetSource() *RollbackKmsEditResponseSource {
+	if r == nil {
+		return nil
+	}
+	return r.Source
+}
+
+func (r *RollbackKmsEditResponse) GetStatus() *RollbackKmsEditResponseStatus {
+	if r == nil {
+		return nil
+	}
+	return r.Status
+}
+
+func (r *RollbackKmsEditResponse) GetKeyRef() *string {
+	if r == nil {
+		return nil
+	}
+	return r.KeyRef
+}
+
+func (r *RollbackKmsEditResponse) GetRegion() *string {
+	if r == nil {
+		return nil
+	}
+	return r.Region
+}
+
+func (r *RollbackKmsEditResponse) GetCredentialSecretId() *string {
+	if r == nil {
+		return nil
+	}
+	return r.CredentialSecretId
+}
+
+func (r *RollbackKmsEditResponse) GetExtraProperties() map[string]interface{} {
+	return r.extraProperties
+}
+
+func (r *RollbackKmsEditResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler RollbackKmsEditResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*r = RollbackKmsEditResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *r)
+	if err != nil {
+		return err
+	}
+	r.extraProperties = extraProperties
+	r.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (r *RollbackKmsEditResponse) String() string {
+	if len(r.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(r.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(r); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", r)
+}
+
+type RollbackKmsEditResponseResource string
+
+const (
+	RollbackKmsEditResponseResourceConfig RollbackKmsEditResponseResource = "config"
+	RollbackKmsEditResponseResourceKey    RollbackKmsEditResponseResource = "key"
+	RollbackKmsEditResponseResourceSecret RollbackKmsEditResponseResource = "secret"
+)
+
+func NewRollbackKmsEditResponseResourceFromString(s string) (RollbackKmsEditResponseResource, error) {
+	switch s {
+	case "config":
+		return RollbackKmsEditResponseResourceConfig, nil
+	case "key":
+		return RollbackKmsEditResponseResourceKey, nil
+	case "secret":
+		return RollbackKmsEditResponseResourceSecret, nil
+	}
+	var t RollbackKmsEditResponseResource
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (r RollbackKmsEditResponseResource) Ptr() *RollbackKmsEditResponseResource {
+	return &r
+}
+
+type RollbackKmsEditResponseSource string
+
+const (
+	RollbackKmsEditResponseSourceManaged RollbackKmsEditResponseSource = "managed"
+	RollbackKmsEditResponseSourceAwsKms  RollbackKmsEditResponseSource = "aws-kms"
+	RollbackKmsEditResponseSourceGcpKms  RollbackKmsEditResponseSource = "gcp-kms"
+	RollbackKmsEditResponseSourceAzureKv RollbackKmsEditResponseSource = "azure-kv"
+)
+
+func NewRollbackKmsEditResponseSourceFromString(s string) (RollbackKmsEditResponseSource, error) {
+	switch s {
+	case "managed":
+		return RollbackKmsEditResponseSourceManaged, nil
+	case "aws-kms":
+		return RollbackKmsEditResponseSourceAwsKms, nil
+	case "gcp-kms":
+		return RollbackKmsEditResponseSourceGcpKms, nil
+	case "azure-kv":
+		return RollbackKmsEditResponseSourceAzureKv, nil
+	}
+	var t RollbackKmsEditResponseSource
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (r RollbackKmsEditResponseSource) Ptr() *RollbackKmsEditResponseSource {
+	return &r
+}
+
+type RollbackKmsEditResponseStatus string
+
+const (
+	RollbackKmsEditResponseStatusActive      RollbackKmsEditResponseStatus = "active"
+	RollbackKmsEditResponseStatusPending     RollbackKmsEditResponseStatus = "pending"
+	RollbackKmsEditResponseStatusRotating    RollbackKmsEditResponseStatus = "rotating"
+	RollbackKmsEditResponseStatusUnavailable RollbackKmsEditResponseStatus = "unavailable"
+	RollbackKmsEditResponseStatusDisabled    RollbackKmsEditResponseStatus = "disabled"
+)
+
+func NewRollbackKmsEditResponseStatusFromString(s string) (RollbackKmsEditResponseStatus, error) {
+	switch s {
+	case "active":
+		return RollbackKmsEditResponseStatusActive, nil
+	case "pending":
+		return RollbackKmsEditResponseStatusPending, nil
+	case "rotating":
+		return RollbackKmsEditResponseStatusRotating, nil
+	case "unavailable":
+		return RollbackKmsEditResponseStatusUnavailable, nil
+	case "disabled":
+		return RollbackKmsEditResponseStatusDisabled, nil
+	}
+	var t RollbackKmsEditResponseStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (r RollbackKmsEditResponseStatus) Ptr() *RollbackKmsEditResponseStatus {
+	return &r
 }
 
 type UpdateRoleRequest struct {
