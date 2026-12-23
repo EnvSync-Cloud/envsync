@@ -8,6 +8,12 @@ export type OrgFeatureGrantResponse = {
     plan?: string;
     features: Array<string>;
     overlay_features: Array<string>;
+    controls: {
+        agentic_vault: boolean;
+        mcp_server: boolean;
+        project_integrations: boolean;
+    };
+    limits: Record<string, (number | boolean | null)>;
     source: string | null;
     updated_by: string | null;
     created_at: string | null;

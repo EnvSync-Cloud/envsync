@@ -34,7 +34,7 @@ func do() () {
             "<token>",
         ),
     )
-    client.Access.LogoutWebLogin(
+    client.Access.RegisterCliSession(
         context.TODO(),
     )
 }
@@ -57,7 +57,7 @@ Structured error types are returned from API calls that return non-success statu
 with the `errors.Is` and `errors.As` APIs, so you can access the error like so:
 
 ```go
-response, err := client.Access.LogoutWebLogin(...)
+response, err := client.Access.RegisterCliSession(...)
 if err != nil {
     var apiError *core.APIError
     if errors.As(err, apiError) {
@@ -91,7 +91,7 @@ client := client.NewClient(
 )
 
 // Specify options for an individual request.
-response, err := client.Access.LogoutWebLogin(
+response, err := client.Access.RegisterCliSession(
     ...,
     option.WithToken("<YOUR_API_KEY>"),
 )
@@ -118,7 +118,7 @@ client := client.NewClient(
     option.WithMaxAttempts(1),
 )
 
-response, err := client.Access.LogoutWebLogin(
+response, err := client.Access.RegisterCliSession(
     ...,
     option.WithMaxAttempts(1),
 )
@@ -132,7 +132,7 @@ Setting a timeout for each individual request is as simple as using the standard
 ctx, cancel := context.WithTimeout(ctx, time.Second)
 defer cancel()
 
-response, err := client.Access.LogoutWebLogin(ctx, ...)
+response, err := client.Access.RegisterCliSession(ctx, ...)
 ```
 
 ## Contributing

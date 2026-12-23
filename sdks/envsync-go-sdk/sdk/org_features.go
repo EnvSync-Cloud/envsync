@@ -17,24 +17,28 @@ type GetOrgFeatureGrantRequest struct {
 }
 
 type PutOrgFeatureGrantRequest struct {
-	EnvSyncPlatformToken string                           `json:"-" url:"-"`
-	Plan                 *PutOrgFeatureGrantRequestPlan   `json:"plan,omitempty" url:"-"`
-	Features             []string                         `json:"features,omitempty" url:"-"`
-	OverlayFeatures      []string                         `json:"overlay_features,omitempty" url:"-"`
-	Source               *PutOrgFeatureGrantRequestSource `json:"source,omitempty" url:"-"`
-	UpdatedBy            *string                          `json:"updated_by,omitempty" url:"-"`
+	EnvSyncPlatformToken string                             `json:"-" url:"-"`
+	Plan                 *PutOrgFeatureGrantRequestPlan     `json:"plan,omitempty" url:"-"`
+	Features             []string                           `json:"features,omitempty" url:"-"`
+	OverlayFeatures      []string                           `json:"overlay_features,omitempty" url:"-"`
+	Limits               *PutOrgFeatureGrantRequestLimits   `json:"limits,omitempty" url:"-"`
+	Controls             *PutOrgFeatureGrantRequestControls `json:"controls,omitempty" url:"-"`
+	Source               *PutOrgFeatureGrantRequestSource   `json:"source,omitempty" url:"-"`
+	UpdatedBy            *string                            `json:"updated_by,omitempty" url:"-"`
 }
 
 type OrgFeatureGrantResponse struct {
-	OrgId           string   `json:"org_id" url:"org_id"`
-	Unrestricted    bool     `json:"unrestricted" url:"unrestricted"`
-	Plan            *string  `json:"plan,omitempty" url:"plan,omitempty"`
-	Features        []string `json:"features" url:"features"`
-	OverlayFeatures []string `json:"overlay_features" url:"overlay_features"`
-	Source          *string  `json:"source,omitempty" url:"source,omitempty"`
-	UpdatedBy       *string  `json:"updated_by,omitempty" url:"updated_by,omitempty"`
-	CreatedAt       *string  `json:"created_at,omitempty" url:"created_at,omitempty"`
-	UpdatedAt       *string  `json:"updated_at,omitempty" url:"updated_at,omitempty"`
+	OrgId           string                                         `json:"org_id" url:"org_id"`
+	Unrestricted    bool                                           `json:"unrestricted" url:"unrestricted"`
+	Plan            *string                                        `json:"plan,omitempty" url:"plan,omitempty"`
+	Features        []string                                       `json:"features" url:"features"`
+	OverlayFeatures []string                                       `json:"overlay_features" url:"overlay_features"`
+	Controls        *OrgFeatureGrantResponseControls               `json:"controls" url:"controls"`
+	Limits          map[string]*OrgFeatureGrantResponseLimitsValue `json:"limits" url:"limits"`
+	Source          *string                                        `json:"source,omitempty" url:"source,omitempty"`
+	UpdatedBy       *string                                        `json:"updated_by,omitempty" url:"updated_by,omitempty"`
+	CreatedAt       *string                                        `json:"created_at,omitempty" url:"created_at,omitempty"`
+	UpdatedAt       *string                                        `json:"updated_at,omitempty" url:"updated_at,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -73,6 +77,20 @@ func (o *OrgFeatureGrantResponse) GetOverlayFeatures() []string {
 		return nil
 	}
 	return o.OverlayFeatures
+}
+
+func (o *OrgFeatureGrantResponse) GetControls() *OrgFeatureGrantResponseControls {
+	if o == nil {
+		return nil
+	}
+	return o.Controls
+}
+
+func (o *OrgFeatureGrantResponse) GetLimits() map[string]*OrgFeatureGrantResponseLimitsValue {
+	if o == nil {
+		return nil
+	}
+	return o.Limits
 }
 
 func (o *OrgFeatureGrantResponse) GetSource() *string {
@@ -133,6 +151,278 @@ func (o *OrgFeatureGrantResponse) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", o)
+}
+
+type OrgFeatureGrantResponseControls struct {
+	AgenticVault        bool `json:"agentic_vault" url:"agentic_vault"`
+	McpServer           bool `json:"mcp_server" url:"mcp_server"`
+	ProjectIntegrations bool `json:"project_integrations" url:"project_integrations"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OrgFeatureGrantResponseControls) GetAgenticVault() bool {
+	if o == nil {
+		return false
+	}
+	return o.AgenticVault
+}
+
+func (o *OrgFeatureGrantResponseControls) GetMcpServer() bool {
+	if o == nil {
+		return false
+	}
+	return o.McpServer
+}
+
+func (o *OrgFeatureGrantResponseControls) GetProjectIntegrations() bool {
+	if o == nil {
+		return false
+	}
+	return o.ProjectIntegrations
+}
+
+func (o *OrgFeatureGrantResponseControls) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OrgFeatureGrantResponseControls) UnmarshalJSON(data []byte) error {
+	type unmarshaler OrgFeatureGrantResponseControls
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*o = OrgFeatureGrantResponseControls(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *o)
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OrgFeatureGrantResponseControls) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
+type OrgFeatureGrantResponseLimitsValue struct {
+	Double  float64
+	Boolean bool
+
+	typ string
+}
+
+func (o *OrgFeatureGrantResponseLimitsValue) GetDouble() float64 {
+	if o == nil {
+		return 0
+	}
+	return o.Double
+}
+
+func (o *OrgFeatureGrantResponseLimitsValue) GetBoolean() bool {
+	if o == nil {
+		return false
+	}
+	return o.Boolean
+}
+
+func (o *OrgFeatureGrantResponseLimitsValue) UnmarshalJSON(data []byte) error {
+	var valueDouble float64
+	if err := json.Unmarshal(data, &valueDouble); err == nil {
+		o.typ = "Double"
+		o.Double = valueDouble
+		return nil
+	}
+	var valueBoolean bool
+	if err := json.Unmarshal(data, &valueBoolean); err == nil {
+		o.typ = "Boolean"
+		o.Boolean = valueBoolean
+		return nil
+	}
+	return fmt.Errorf("%s cannot be deserialized as a %T", data, o)
+}
+
+func (o OrgFeatureGrantResponseLimitsValue) MarshalJSON() ([]byte, error) {
+	if o.typ == "Double" || o.Double != 0 {
+		return json.Marshal(o.Double)
+	}
+	if o.typ == "Boolean" || o.Boolean != false {
+		return json.Marshal(o.Boolean)
+	}
+	return nil, fmt.Errorf("type %T does not include a non-empty union type", o)
+}
+
+type OrgFeatureGrantResponseLimitsValueVisitor interface {
+	VisitDouble(float64) error
+	VisitBoolean(bool) error
+}
+
+func (o *OrgFeatureGrantResponseLimitsValue) Accept(visitor OrgFeatureGrantResponseLimitsValueVisitor) error {
+	if o.typ == "Double" || o.Double != 0 {
+		return visitor.VisitDouble(o.Double)
+	}
+	if o.typ == "Boolean" || o.Boolean != false {
+		return visitor.VisitBoolean(o.Boolean)
+	}
+	return fmt.Errorf("type %T does not include a non-empty union type", o)
+}
+
+type PutOrgFeatureGrantRequestControls struct {
+	AgenticVault        *bool `json:"agentic_vault,omitempty" url:"agentic_vault,omitempty"`
+	McpServer           *bool `json:"mcp_server,omitempty" url:"mcp_server,omitempty"`
+	ProjectIntegrations *bool `json:"project_integrations,omitempty" url:"project_integrations,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PutOrgFeatureGrantRequestControls) GetAgenticVault() *bool {
+	if p == nil {
+		return nil
+	}
+	return p.AgenticVault
+}
+
+func (p *PutOrgFeatureGrantRequestControls) GetMcpServer() *bool {
+	if p == nil {
+		return nil
+	}
+	return p.McpServer
+}
+
+func (p *PutOrgFeatureGrantRequestControls) GetProjectIntegrations() *bool {
+	if p == nil {
+		return nil
+	}
+	return p.ProjectIntegrations
+}
+
+func (p *PutOrgFeatureGrantRequestControls) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PutOrgFeatureGrantRequestControls) UnmarshalJSON(data []byte) error {
+	type unmarshaler PutOrgFeatureGrantRequestControls
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PutOrgFeatureGrantRequestControls(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PutOrgFeatureGrantRequestControls) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PutOrgFeatureGrantRequestLimits struct {
+	MaxProjects        *int `json:"max_projects,omitempty" url:"max_projects,omitempty"`
+	MaxMembers         *int `json:"max_members,omitempty" url:"max_members,omitempty"`
+	MaxApiKeys         *int `json:"max_api_keys,omitempty" url:"max_api_keys,omitempty"`
+	MaxWebhooks        *int `json:"max_webhooks,omitempty" url:"max_webhooks,omitempty"`
+	AuditRetentionDays *int `json:"audit_retention_days,omitempty" url:"audit_retention_days,omitempty"`
+	MaxOrgs            *int `json:"max_orgs,omitempty" url:"max_orgs,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) GetMaxProjects() *int {
+	if p == nil {
+		return nil
+	}
+	return p.MaxProjects
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) GetMaxMembers() *int {
+	if p == nil {
+		return nil
+	}
+	return p.MaxMembers
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) GetMaxApiKeys() *int {
+	if p == nil {
+		return nil
+	}
+	return p.MaxApiKeys
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) GetMaxWebhooks() *int {
+	if p == nil {
+		return nil
+	}
+	return p.MaxWebhooks
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) GetAuditRetentionDays() *int {
+	if p == nil {
+		return nil
+	}
+	return p.AuditRetentionDays
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) GetMaxOrgs() *int {
+	if p == nil {
+		return nil
+	}
+	return p.MaxOrgs
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) UnmarshalJSON(data []byte) error {
+	type unmarshaler PutOrgFeatureGrantRequestLimits
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PutOrgFeatureGrantRequestLimits(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PutOrgFeatureGrantRequestLimits) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
 }
 
 type PutOrgFeatureGrantRequestPlan string

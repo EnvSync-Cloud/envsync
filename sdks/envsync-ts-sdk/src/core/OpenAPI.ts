@@ -20,8 +20,8 @@ export type OpenAPIConfig = {
 };
 
 export const OpenAPI: OpenAPIConfig = {
-    BASE: 'http://localhost:4000',
-    VERSION: '0.27.0-rc.19',
+    BASE: 'http://api.lvh.me:4000',
+    VERSION: '0.27.0-rc.94',
     WITH_CREDENTIALS: false,
     CREDENTIALS: 'include',
     TOKEN: undefined,

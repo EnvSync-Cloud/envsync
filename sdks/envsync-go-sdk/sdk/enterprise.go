@@ -8,6 +8,13 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type CommitOrgSecretRequest struct {
+	Name        string  `json:"name" url:"-"`
+	Description *string `json:"description,omitempty" url:"-"`
+	Value       *string `json:"value,omitempty" url:"-"`
+	Revision    int     `json:"revision" url:"-"`
+}
+
 type CreateEnvTypeMappingRequest struct {
 	EnvTypeId            string                 `json:"env_type_id" url:"-"`
 	IntegrationBindingId string                 `json:"integration_binding_id" url:"-"`
@@ -43,6 +50,144 @@ type CreateProviderConnectionRequest struct {
 	Status       *CreateProviderConnectionRequestStatus      `json:"status,omitempty" url:"-"`
 	AuthConfig   map[string]interface{}                      `json:"auth_config,omitempty" url:"-"`
 	Metadata     map[string]interface{}                      `json:"metadata,omitempty" url:"-"`
+}
+
+type PreviewOrgSecretRequest struct {
+	Name        string  `json:"name" url:"-"`
+	Description *string `json:"description,omitempty" url:"-"`
+	Value       *string `json:"value,omitempty" url:"-"`
+}
+
+type CommitOrgSecretResponse struct {
+	Id          string                             `json:"id" url:"id"`
+	OrgId       string                             `json:"org_id" url:"org_id"`
+	Key         string                             `json:"key" url:"key"`
+	Description *string                            `json:"description,omitempty" url:"description,omitempty"`
+	Metadata    map[string]interface{}             `json:"metadata" url:"metadata"`
+	Revision    int                                `json:"revision" url:"revision"`
+	CreatedAt   string                             `json:"created_at" url:"created_at"`
+	UpdatedAt   string                             `json:"updated_at" url:"updated_at"`
+	ValueChange CommitOrgSecretResponseValueChange `json:"value_change" url:"value_change"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *CommitOrgSecretResponse) GetId() string {
+	if c == nil {
+		return ""
+	}
+	return c.Id
+}
+
+func (c *CommitOrgSecretResponse) GetOrgId() string {
+	if c == nil {
+		return ""
+	}
+	return c.OrgId
+}
+
+func (c *CommitOrgSecretResponse) GetKey() string {
+	if c == nil {
+		return ""
+	}
+	return c.Key
+}
+
+func (c *CommitOrgSecretResponse) GetDescription() *string {
+	if c == nil {
+		return nil
+	}
+	return c.Description
+}
+
+func (c *CommitOrgSecretResponse) GetMetadata() map[string]interface{} {
+	if c == nil {
+		return nil
+	}
+	return c.Metadata
+}
+
+func (c *CommitOrgSecretResponse) GetRevision() int {
+	if c == nil {
+		return 0
+	}
+	return c.Revision
+}
+
+func (c *CommitOrgSecretResponse) GetCreatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.CreatedAt
+}
+
+func (c *CommitOrgSecretResponse) GetUpdatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.UpdatedAt
+}
+
+func (c *CommitOrgSecretResponse) GetValueChange() CommitOrgSecretResponseValueChange {
+	if c == nil {
+		return ""
+	}
+	return c.ValueChange
+}
+
+func (c *CommitOrgSecretResponse) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *CommitOrgSecretResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler CommitOrgSecretResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = CommitOrgSecretResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *CommitOrgSecretResponse) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
+type CommitOrgSecretResponseValueChange string
+
+const (
+	CommitOrgSecretResponseValueChangeValueUnchanged CommitOrgSecretResponseValueChange = "value unchanged"
+	CommitOrgSecretResponseValueChangeValueChanged   CommitOrgSecretResponseValueChange = "value changed"
+)
+
+func NewCommitOrgSecretResponseValueChangeFromString(s string) (CommitOrgSecretResponseValueChange, error) {
+	switch s {
+	case "value unchanged":
+		return CommitOrgSecretResponseValueChangeValueUnchanged, nil
+	case "value changed":
+		return CommitOrgSecretResponseValueChangeValueChanged, nil
+	}
+	var t CommitOrgSecretResponseValueChange
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c CommitOrgSecretResponseValueChange) Ptr() *CommitOrgSecretResponseValueChange {
+	return &c
 }
 
 type EnterpriseProviderProfile struct {
@@ -491,9 +636,10 @@ type OrgSecret struct {
 	Id          string                 `json:"id" url:"id"`
 	OrgId       string                 `json:"org_id" url:"org_id"`
 	Key         string                 `json:"key" url:"key"`
-	Value       string                 `json:"value" url:"value"`
+	Value       *string                `json:"value,omitempty" url:"value,omitempty"`
 	Description *string                `json:"description,omitempty" url:"description,omitempty"`
 	Metadata    map[string]interface{} `json:"metadata" url:"metadata"`
+	Revision    *int                   `json:"revision,omitempty" url:"revision,omitempty"`
 	CreatedAt   string                 `json:"created_at" url:"created_at"`
 	UpdatedAt   string                 `json:"updated_at" url:"updated_at"`
 
@@ -522,9 +668,9 @@ func (o *OrgSecret) GetKey() string {
 	return o.Key
 }
 
-func (o *OrgSecret) GetValue() string {
+func (o *OrgSecret) GetValue() *string {
 	if o == nil {
-		return ""
+		return nil
 	}
 	return o.Value
 }
@@ -541,6 +687,13 @@ func (o *OrgSecret) GetMetadata() map[string]interface{} {
 		return nil
 	}
 	return o.Metadata
+}
+
+func (o *OrgSecret) GetRevision() *int {
+	if o == nil {
+		return nil
+	}
+	return o.Revision
 }
 
 func (o *OrgSecret) GetCreatedAt() string {
@@ -587,6 +740,192 @@ func (o *OrgSecret) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", o)
+}
+
+type OrgSecretEditView struct {
+	Id          string                 `json:"id" url:"id"`
+	OrgId       string                 `json:"org_id" url:"org_id"`
+	Key         string                 `json:"key" url:"key"`
+	Description *string                `json:"description,omitempty" url:"description,omitempty"`
+	Metadata    map[string]interface{} `json:"metadata" url:"metadata"`
+	Revision    int                    `json:"revision" url:"revision"`
+	CreatedAt   string                 `json:"created_at" url:"created_at"`
+	UpdatedAt   string                 `json:"updated_at" url:"updated_at"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OrgSecretEditView) GetId() string {
+	if o == nil {
+		return ""
+	}
+	return o.Id
+}
+
+func (o *OrgSecretEditView) GetOrgId() string {
+	if o == nil {
+		return ""
+	}
+	return o.OrgId
+}
+
+func (o *OrgSecretEditView) GetKey() string {
+	if o == nil {
+		return ""
+	}
+	return o.Key
+}
+
+func (o *OrgSecretEditView) GetDescription() *string {
+	if o == nil {
+		return nil
+	}
+	return o.Description
+}
+
+func (o *OrgSecretEditView) GetMetadata() map[string]interface{} {
+	if o == nil {
+		return nil
+	}
+	return o.Metadata
+}
+
+func (o *OrgSecretEditView) GetRevision() int {
+	if o == nil {
+		return 0
+	}
+	return o.Revision
+}
+
+func (o *OrgSecretEditView) GetCreatedAt() string {
+	if o == nil {
+		return ""
+	}
+	return o.CreatedAt
+}
+
+func (o *OrgSecretEditView) GetUpdatedAt() string {
+	if o == nil {
+		return ""
+	}
+	return o.UpdatedAt
+}
+
+func (o *OrgSecretEditView) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OrgSecretEditView) UnmarshalJSON(data []byte) error {
+	type unmarshaler OrgSecretEditView
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*o = OrgSecretEditView(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *o)
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OrgSecretEditView) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
+type OrgSecretFieldChange struct {
+	Field  OrgSecretFieldChangeField `json:"field" url:"field"`
+	Before *string                   `json:"before,omitempty" url:"before,omitempty"`
+	After  *string                   `json:"after,omitempty" url:"after,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OrgSecretFieldChange) GetField() OrgSecretFieldChangeField {
+	if o == nil {
+		return ""
+	}
+	return o.Field
+}
+
+func (o *OrgSecretFieldChange) GetBefore() *string {
+	if o == nil {
+		return nil
+	}
+	return o.Before
+}
+
+func (o *OrgSecretFieldChange) GetAfter() *string {
+	if o == nil {
+		return nil
+	}
+	return o.After
+}
+
+func (o *OrgSecretFieldChange) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OrgSecretFieldChange) UnmarshalJSON(data []byte) error {
+	type unmarshaler OrgSecretFieldChange
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*o = OrgSecretFieldChange(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *o)
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OrgSecretFieldChange) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
+type OrgSecretFieldChangeField string
+
+const (
+	OrgSecretFieldChangeFieldName        OrgSecretFieldChangeField = "name"
+	OrgSecretFieldChangeFieldDescription OrgSecretFieldChangeField = "description"
+)
+
+func NewOrgSecretFieldChangeFieldFromString(s string) (OrgSecretFieldChangeField, error) {
+	switch s {
+	case "name":
+		return OrgSecretFieldChangeFieldName, nil
+	case "description":
+		return OrgSecretFieldChangeFieldDescription, nil
+	}
+	var t OrgSecretFieldChangeField
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (o OrgSecretFieldChangeField) Ptr() *OrgSecretFieldChangeField {
+	return &o
 }
 
 type OrgSecretModelResponse struct {
@@ -670,6 +1009,122 @@ func (o *OrgSecretModelResponse) String() string {
 }
 
 type OrgSecretsResponse = []*OrgSecret
+
+type PreviewOrgSecretResponse struct {
+	Revision          int                                 `json:"revision" url:"revision"`
+	Before            *OrgSecretEditView                  `json:"before" url:"before"`
+	After             *OrgSecretEditView                  `json:"after" url:"after"`
+	Diff              []*OrgSecretFieldChange             `json:"diff" url:"diff"`
+	ValueChange       PreviewOrgSecretResponseValueChange `json:"value_change" url:"value_change"`
+	ValidationCode    *string                             `json:"validation_code,omitempty" url:"validation_code,omitempty"`
+	ValidationMessage *string                             `json:"validation_message,omitempty" url:"validation_message,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PreviewOrgSecretResponse) GetRevision() int {
+	if p == nil {
+		return 0
+	}
+	return p.Revision
+}
+
+func (p *PreviewOrgSecretResponse) GetBefore() *OrgSecretEditView {
+	if p == nil {
+		return nil
+	}
+	return p.Before
+}
+
+func (p *PreviewOrgSecretResponse) GetAfter() *OrgSecretEditView {
+	if p == nil {
+		return nil
+	}
+	return p.After
+}
+
+func (p *PreviewOrgSecretResponse) GetDiff() []*OrgSecretFieldChange {
+	if p == nil {
+		return nil
+	}
+	return p.Diff
+}
+
+func (p *PreviewOrgSecretResponse) GetValueChange() PreviewOrgSecretResponseValueChange {
+	if p == nil {
+		return ""
+	}
+	return p.ValueChange
+}
+
+func (p *PreviewOrgSecretResponse) GetValidationCode() *string {
+	if p == nil {
+		return nil
+	}
+	return p.ValidationCode
+}
+
+func (p *PreviewOrgSecretResponse) GetValidationMessage() *string {
+	if p == nil {
+		return nil
+	}
+	return p.ValidationMessage
+}
+
+func (p *PreviewOrgSecretResponse) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PreviewOrgSecretResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler PreviewOrgSecretResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PreviewOrgSecretResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PreviewOrgSecretResponse) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PreviewOrgSecretResponseValueChange string
+
+const (
+	PreviewOrgSecretResponseValueChangeValueUnchanged PreviewOrgSecretResponseValueChange = "value unchanged"
+	PreviewOrgSecretResponseValueChangeValueChanged   PreviewOrgSecretResponseValueChange = "value changed"
+)
+
+func NewPreviewOrgSecretResponseValueChangeFromString(s string) (PreviewOrgSecretResponseValueChange, error) {
+	switch s {
+	case "value unchanged":
+		return PreviewOrgSecretResponseValueChangeValueUnchanged, nil
+	case "value changed":
+		return PreviewOrgSecretResponseValueChangeValueChanged, nil
+	}
+	var t PreviewOrgSecretResponseValueChange
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (p PreviewOrgSecretResponseValueChange) Ptr() *PreviewOrgSecretResponseValueChange {
+	return &p
+}
 
 type ProviderConnection struct {
 	Id           string                         `json:"id" url:"id"`

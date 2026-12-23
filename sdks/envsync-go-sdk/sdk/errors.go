@@ -7,14 +7,14 @@ import (
 	core "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/core"
 )
 
-// Invalid request
+// Invalid login state
 type BadRequestError struct {
 	*core.APIError
-	Body *ErrorResponse
+	Body interface{}
 }
 
 func (b *BadRequestError) UnmarshalJSON(data []byte) error {
-	var body *ErrorResponse
+	var body interface{}
 	if err := json.Unmarshal(data, &body); err != nil {
 		return err
 	}
@@ -34,11 +34,11 @@ func (b *BadRequestError) Unwrap() error {
 // Organization slug conflict or org limit reached
 type ConflictError struct {
 	*core.APIError
-	Body *ErrorResponse
+	Body interface{}
 }
 
 func (c *ConflictError) UnmarshalJSON(data []byte) error {
-	var body *ErrorResponse
+	var body interface{}
 	if err := json.Unmarshal(data, &body); err != nil {
 		return err
 	}
@@ -58,11 +58,11 @@ func (c *ConflictError) Unwrap() error {
 // Not allowed on this deployment (e.g. self-host)
 type ForbiddenError struct {
 	*core.APIError
-	Body *ErrorResponse
+	Body interface{}
 }
 
 func (f *ForbiddenError) UnmarshalJSON(data []byte) error {
-	var body *ErrorResponse
+	var body interface{}
 	if err := json.Unmarshal(data, &body); err != nil {
 		return err
 	}
@@ -103,7 +103,7 @@ func (i *InternalServerError) Unwrap() error {
 	return i.APIError
 }
 
-// Organization CA not initialized
+// Device not found
 type NotFoundError struct {
 	*core.APIError
 	Body *ErrorResponse
@@ -151,14 +151,14 @@ func (s *ServiceUnavailableError) Unwrap() error {
 	return s.APIError
 }
 
-// Cookie session required
+// DPoP proof or session token was not accepted
 type UnauthorizedError struct {
 	*core.APIError
-	Body *ErrorResponse
+	Body interface{}
 }
 
 func (u *UnauthorizedError) UnmarshalJSON(data []byte) error {
-	var body *ErrorResponse
+	var body interface{}
 	if err := json.Unmarshal(data, &body); err != nil {
 		return err
 	}

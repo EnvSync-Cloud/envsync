@@ -39,7 +39,7 @@ func (c *Client) ListEnterpriseProviders(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/enterprise/providers"
 	headers := internal.MergeHeaders(
@@ -82,7 +82,7 @@ func (c *Client) GetEnterpriseOrgSecretModel(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/enterprise/org-secrets/model"
 	headers := internal.MergeHeaders(
@@ -125,7 +125,7 @@ func (c *Client) ListEnterpriseProviderConnections(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/enterprise/provider-connections"
 	headers := internal.MergeHeaders(
@@ -169,7 +169,7 @@ func (c *Client) CreateEnterpriseProviderConnection(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/enterprise/provider-connections"
 	headers := internal.MergeHeaders(
@@ -216,7 +216,7 @@ func (c *Client) UpdateEnterpriseProviderConnection(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/provider-connections/%v",
@@ -264,7 +264,7 @@ func (c *Client) ListEnterpriseOrgSecrets(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/enterprise/org-secrets"
 	headers := internal.MergeHeaders(
@@ -308,7 +308,7 @@ func (c *Client) CreateEnterpriseOrgSecret(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/enterprise/org-secrets"
 	headers := internal.MergeHeaders(
@@ -345,6 +345,7 @@ func (c *Client) CreateEnterpriseOrgSecret(
 	return response, nil
 }
 
+// Success increments revision and appends kms_edit_revision, same as commit. A new value is sealed, and the previous value is sealed before it is stored in sealed_envelope. A legacy plaintext row is sealed even when the value is omitted. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is rejected. A later commit that still holds the previous revision is 409 KMS_EDIT_CONFLICT.
 func (c *Client) UpdateEnterpriseOrgSecret(
 	ctx context.Context,
 	id string,
@@ -355,7 +356,7 @@ func (c *Client) UpdateEnterpriseOrgSecret(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/org-secrets/%v",
@@ -395,6 +396,264 @@ func (c *Client) UpdateEnterpriseOrgSecret(
 	return response, nil
 }
 
+// Returns the name and description diff. A new value is reported as the words value changed or value unchanged. Whitespace-only values are value unchanged. A rename onto another non-kms secret name in the same org sets validation_code ORG_SECRET_KEY_CONFLICT and writes nothing. The plaintext and sealed envelope are never returned. A purpose=kms row is not found on this route.
+func (c *Client) PreviewEnterpriseOrgSecret(
+	ctx context.Context,
+	id string,
+	request *sdk.PreviewOrgSecretRequest,
+	opts ...option.RequestOption,
+) (*sdk.PreviewOrgSecretResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/v1/manage/enterprise/org-secrets/%v/preview",
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		400: func(apiError *core.APIError) error {
+			return &sdk.BadRequestError{
+				APIError: apiError,
+			}
+		},
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+		500: func(apiError *core.APIError) error {
+			return &sdk.InternalServerError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.PreviewOrgSecretResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. A rename onto another non-kms secret name in the same org is 409 ORG_SECRET_KEY_CONFLICT and leaves the row unchanged. Success increments revision. A new value is sealed, and the previous value is sealed before it is stored in kms_edit_revision.sealed_envelope. A name-only edit seals a legacy plaintext live value and stores no envelope. Whitespace-only values do not rotate the secret. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is not found on this route.
+func (c *Client) CommitEnterpriseOrgSecret(
+	ctx context.Context,
+	id string,
+	request *sdk.CommitOrgSecretRequest,
+	opts ...option.RequestOption,
+) (*sdk.CommitOrgSecretResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/v1/manage/enterprise/org-secrets/%v/commit",
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		400: func(apiError *core.APIError) error {
+			return &sdk.BadRequestError{
+				APIError: apiError,
+			}
+		},
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+		409: func(apiError *core.APIError) error {
+			return &sdk.ConflictError{
+				APIError: apiError,
+			}
+		},
+		500: func(apiError *core.APIError) error {
+			return &sdk.InternalServerError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.CommitOrgSecretResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Returns at most 100 revisions, newest first, for one non-kms org secret. Requires can_manage_org_settings and stays inside the caller's organization. The select list omits sealed_envelope. restores_value is true when a previous envelope is stored. The response never includes sealed_envelope or secret bytes. Config and credential history stay on the KMS routes.
+func (c *Client) ListEnterpriseOrgSecretEdits(
+	ctx context.Context,
+	id string,
+	opts ...option.RequestOption,
+) (*sdk.ListKmsEditsResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/v1/manage/enterprise/org-secrets/%v/edits",
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+		500: func(apiError *core.APIError) error {
+			return &sdk.InternalServerError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.ListKmsEditsResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodGet,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Requires the current secret revision and can_manage_org_settings. The secret must belong to the caller's organization. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. A config or credential edit id is not found on this route. Success writes the stored name and description back. A value change writes the stored sealed envelope back only when that envelope is sealed, then appends a revision whose field_changes include rollback: true. The response never includes sealed_envelope or secret bytes.
+func (c *Client) RollbackEnterpriseOrgSecretEdit(
+	ctx context.Context,
+	id string,
+	editId string,
+	request *sdk.RollbackKmsEditRequest,
+	opts ...option.RequestOption,
+) (*sdk.RollbackKmsEditResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/v1/manage/enterprise/org-secrets/%v/edits/%v/rollback",
+		id,
+		editId,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+		409: func(apiError *core.APIError) error {
+			return &sdk.ConflictError{
+				APIError: apiError,
+			}
+		},
+		422: func(apiError *core.APIError) error {
+			return &sdk.UnprocessableEntityError{
+				APIError: apiError,
+			}
+		},
+		500: func(apiError *core.APIError) error {
+			return &sdk.InternalServerError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.RollbackKmsEditResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 func (c *Client) ListEnterpriseIntegrationBindings(
 	ctx context.Context,
 	appId string,
@@ -404,7 +663,7 @@ func (c *Client) ListEnterpriseIntegrationBindings(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/apps/%v/bindings",
@@ -452,7 +711,7 @@ func (c *Client) CreateEnterpriseIntegrationBinding(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/apps/%v/bindings",
@@ -503,7 +762,7 @@ func (c *Client) UpdateEnterpriseIntegrationBinding(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/apps/%v/bindings/%v",
@@ -553,7 +812,7 @@ func (c *Client) ListEnterpriseEnvTypeMappings(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/apps/%v/env-type-mappings",
@@ -601,7 +860,7 @@ func (c *Client) CreateEnterpriseEnvTypeMapping(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/apps/%v/env-type-mappings",
@@ -652,7 +911,7 @@ func (c *Client) UpdateEnterpriseEnvTypeMapping(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/apps/%v/env-type-mappings/%v",
@@ -701,7 +960,7 @@ func (c *Client) ListEnterpriseSyncRuns(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/enterprise/sync-runs"
 	headers := internal.MergeHeaders(
@@ -745,7 +1004,7 @@ func (c *Client) CreateEnterpriseManualSyncRun(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/enterprise/sync-runs/manual"
 	headers := internal.MergeHeaders(
@@ -791,7 +1050,7 @@ func (c *Client) ListEnterpriseSyncAuditEvents(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/enterprise/sync-runs/%v/events",

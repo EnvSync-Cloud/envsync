@@ -2,16 +2,24 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AddEgressHostRequest } from '../models/AddEgressHostRequest';
 import type { CleanupResponse } from '../models/CleanupResponse';
 import type { CreateDynamicSecretEngineRequest } from '../models/CreateDynamicSecretEngineRequest';
 import type { CreateDynamicSecretLeaseRequest } from '../models/CreateDynamicSecretLeaseRequest';
+import type { CreateVaultPolicyRequest } from '../models/CreateVaultPolicyRequest';
+import type { DeleteEgressHostResponse } from '../models/DeleteEgressHostResponse';
+import type { DeleteVaultPolicyResponse } from '../models/DeleteVaultPolicyResponse';
 import type { DynamicSecretEngineResponse } from '../models/DynamicSecretEngineResponse';
 import type { DynamicSecretEnginesResponse } from '../models/DynamicSecretEnginesResponse';
 import type { DynamicSecretLeaseResponse } from '../models/DynamicSecretLeaseResponse';
 import type { DynamicSecretLeasesResponse } from '../models/DynamicSecretLeasesResponse';
+import type { EgressHostResponse } from '../models/EgressHostResponse';
+import type { EgressHostsResponse } from '../models/EgressHostsResponse';
 import type { ErrorResponse } from '../models/ErrorResponse';
 import type { RevokeLeaseResponse } from '../models/RevokeLeaseResponse';
 import type { UpdateDynamicSecretEngineRequest } from '../models/UpdateDynamicSecretEngineRequest';
+import type { VaultPoliciesResponse } from '../models/VaultPoliciesResponse';
+import type { VaultPolicyResponse } from '../models/VaultPolicyResponse';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
 export class DynamicSecretsService {
@@ -228,6 +236,121 @@ export class DynamicSecretsService {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/v1/manage/dynamic_secret/leases/cleanup',
+            errors: {
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * List Vault Access Policies
+     * List the deny-by-default access policies for Agent Vault actions
+     * @returns VaultPoliciesResponse Policies retrieved successfully
+     * @throws ApiError
+     */
+    public listVaultAccessPolicies(): CancelablePromise<VaultPoliciesResponse> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/v1/manage/dynamic_secret/policies',
+            errors: {
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Create Vault Access Policy
+     * Allow an identity to issue, use, revoke, rotate or inject a dynamic credential
+     * @param requestBody
+     * @returns VaultPolicyResponse Policy created successfully
+     * @throws ApiError
+     */
+    public createVaultAccessPolicy(
+        requestBody?: CreateVaultPolicyRequest,
+    ): CancelablePromise<VaultPolicyResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/v1/manage/dynamic_secret/policies',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation error`,
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Delete Vault Access Policy
+     * Remove an access policy (the subject is denied again)
+     * @param policyId
+     * @returns DeleteVaultPolicyResponse Policy deleted successfully
+     * @throws ApiError
+     */
+    public deleteVaultAccessPolicy(
+        policyId: string,
+    ): CancelablePromise<DeleteVaultPolicyResponse> {
+        return this.httpRequest.request({
+            method: 'DELETE',
+            url: '/api/v1/manage/dynamic_secret/policies/{policyId}',
+            path: {
+                'policyId': policyId,
+            },
+            errors: {
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * List Egress Allowlist Hosts
+     * List the hosts this organization's dynamic and rotation engines may dial
+     * @returns EgressHostsResponse Hosts retrieved successfully
+     * @throws ApiError
+     */
+    public listEgressAllowlistHosts(): CancelablePromise<EgressHostsResponse> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/v1/manage/dynamic_secret/egress_allowlist',
+            errors: {
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Add Egress Allowlist Host
+     * Allowlist a host for dynamic and rotation dials. Requires Atrium step-up; metadata and loopback hosts are refused.
+     * @param requestBody
+     * @returns EgressHostResponse Host added successfully
+     * @throws ApiError
+     */
+    public addEgressAllowlistHost(
+        requestBody?: AddEgressHostRequest,
+    ): CancelablePromise<EgressHostResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/v1/manage/dynamic_secret/egress_allowlist',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                403: `STEP_UP_REQUIRED with the Atrium authorize_url, or the host is blocked`,
+                422: `Validation error`,
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Delete Egress Allowlist Host
+     * Remove a host from the organization egress allowlist
+     * @param hostId
+     * @returns DeleteEgressHostResponse Host removed successfully
+     * @throws ApiError
+     */
+    public deleteEgressAllowlistHost(
+        hostId: string,
+    ): CancelablePromise<DeleteEgressHostResponse> {
+        return this.httpRequest.request({
+            method: 'DELETE',
+            url: '/api/v1/manage/dynamic_secret/egress_allowlist/{hostId}',
+            path: {
+                'hostId': hostId,
+            },
             errors: {
                 500: `Internal server error`,
             },

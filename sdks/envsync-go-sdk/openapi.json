@@ -102,6 +102,46 @@
           "error"
         ]
       },
+      "CliSessionResponse": {
+        "type": "object",
+        "properties": {
+          "registered": {
+            "type": "boolean",
+            "const": true
+          },
+          "pending": {
+            "type": "boolean",
+            "example": false
+          }
+        },
+        "required": [
+          "registered"
+        ]
+      },
+      "WebSessionResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "example": "Web login completed."
+          },
+          "access_token": {
+            "type": "string",
+            "example": "eyJhbGciOiJFUzI1NiIsInR5cCI6IkpXVCJ9..."
+          },
+          "expires_in": {
+            "type": "number",
+            "example": 3600
+          },
+          "token_type": {
+            "type": "string",
+            "example": "DPoP"
+          }
+        },
+        "required": [
+          "access_token"
+        ]
+      },
       "LogoutUrlResponse": {
         "type": "object",
         "properties": {
@@ -513,9 +553,13 @@
             "type": "boolean",
             "example": true
           },
-          "key": {
-            "type": "string",
-            "example": "eVs_xxxxx"
+          "key_hint": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "eVs_ab12…",
+            "description": "Non-secret prefix used to recognize the key. Not the secret and not the hash."
           },
           "created_at": {
             "type": "string",
@@ -539,10 +583,27 @@
           "org_id",
           "description",
           "is_active",
-          "key",
+          "key_hint",
           "created_at",
           "updated_at",
           "last_used_at"
+        ]
+      },
+      "CreateApiKeyResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/ApiKeyResponse"
+          }
+        ],
+        "properties": {
+          "key": {
+            "type": "string",
+            "example": "eVs_xxxxx",
+            "description": "Full API key. Returned only once, when the key is created."
+          }
+        },
+        "required": [
+          "key"
         ]
       },
       "CreateApiKeyRequest": {
@@ -1032,6 +1093,104 @@
           "is_master",
           "created_at",
           "updated_at"
+        ]
+      },
+      "SessionDeviceList": {
+        "type": "object",
+        "properties": {
+          "devices": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SessionDevice"
+            }
+          },
+          "device_approval": {
+            "type": "boolean",
+            "example": false
+          }
+        },
+        "required": [
+          "devices"
+        ]
+      },
+      "SessionDevice": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "6d9f0b1e-1c2a-4d3e-9f00-a1b2c3d4e5f6"
+          },
+          "label": {
+            "type": "string",
+            "example": "Chrome on macOS"
+          },
+          "client_id": {
+            "type": "string",
+            "example": "envsync-web"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-01-01T00:00:00.000Z"
+          },
+          "last_used_at": {
+            "type": "string",
+            "example": "2026-01-01T00:00:00.000Z"
+          },
+          "current": {
+            "type": "boolean",
+            "example": true
+          },
+          "approval_status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending"
+            ],
+            "example": "active"
+          }
+        },
+        "required": [
+          "id",
+          "label",
+          "client_id",
+          "created_at",
+          "last_used_at",
+          "current"
+        ]
+      },
+      "ApproveSessionDeviceResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "6d9f0b1e-1c2a-4d3e-9f00-a1b2c3d4e5f6"
+          },
+          "approval_status": {
+            "type": "string",
+            "const": "active",
+            "example": "active"
+          }
+        },
+        "required": [
+          "id",
+          "approval_status"
+        ]
+      },
+      "RevokeSessionDeviceResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "6d9f0b1e-1c2a-4d3e-9f00-a1b2c3d4e5f6"
+          },
+          "current": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "id",
+          "current"
         ]
       },
       "EnvTypesResponse": {
@@ -2131,6 +2290,62 @@
           "timestamp"
         ]
       },
+      "FeatureFlagsResponse": {
+        "type": "object",
+        "properties": {
+          "flags": {
+            "type": "object",
+            "additionalProperties": {
+              "$ref": "#/components/schemas/FeatureFlagEvaluation"
+            }
+          },
+          "degraded": {
+            "type": "boolean"
+          },
+          "evaluated_for": {
+            "type": "object",
+            "properties": {
+              "org_id": {
+                "type": "string"
+              },
+              "user_id": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "org_id",
+              "user_id"
+            ]
+          }
+        },
+        "required": [
+          "flags",
+          "degraded",
+          "evaluated_for"
+        ]
+      },
+      "FeatureFlagEvaluation": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean"
+          },
+          "variant": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "defaulted": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "enabled",
+          "variant",
+          "defaulted"
+        ]
+      },
       "RolesResponse": {
         "type": "array",
         "items": {
@@ -2768,6 +2983,376 @@
         },
         "required": [
           "message"
+        ]
+      },
+      "CreateOnboardSessionResponse": {
+        "type": "object",
+        "properties": {
+          "session_id": {
+            "type": "string",
+            "example": "ob_…"
+          },
+          "poll_secret": {
+            "type": "string"
+          },
+          "user_code": {
+            "type": "string",
+            "example": "WDJB-MJHT"
+          },
+          "browser_url": {
+            "type": "string"
+          },
+          "poll_url": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "number",
+            "example": 900
+          },
+          "interval": {
+            "type": "number",
+            "example": 2
+          },
+          "cli_login": {
+            "type": "object",
+            "properties": {
+              "device_code": {
+                "type": "string"
+              },
+              "user_code": {
+                "type": "string"
+              },
+              "verification_uri_complete": {
+                "type": "string"
+              },
+              "expires_in": {
+                "type": "number"
+              },
+              "interval": {
+                "type": "number"
+              },
+              "client_id": {
+                "type": "string"
+              },
+              "token_url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "device_code",
+              "user_code",
+              "verification_uri_complete",
+              "expires_in",
+              "interval",
+              "client_id",
+              "token_url"
+            ]
+          }
+        },
+        "required": [
+          "session_id",
+          "poll_secret",
+          "user_code",
+          "browser_url",
+          "poll_url",
+          "expires_in",
+          "interval",
+          "cli_login"
+        ]
+      },
+      "CreateOnboardSessionRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "dev@example.com"
+          },
+          "client": {
+            "type": "string",
+            "enum": [
+              "cli"
+            ],
+            "example": "cli"
+          },
+          "device_label": {
+            "type": "string",
+            "maxLength": 80,
+            "example": "envsync-cli on macos"
+          }
+        }
+      },
+      "GetOnboardSessionResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "user_code": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "number"
+          },
+          "interval": {
+            "type": "number"
+          },
+          "org_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mcp": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string",
+                "example": "https://mcp.envsync.cloud"
+              },
+              "transport": {
+                "type": "string",
+                "const": "streamable-http"
+              },
+              "auth": {
+                "type": "string",
+                "enum": [
+                  "pending_oauth",
+                  "oauth_browser"
+                ]
+              }
+            },
+            "required": [
+              "url",
+              "transport",
+              "auth"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "user_code",
+          "expires_in",
+          "interval",
+          "org_name",
+          "mcp"
+        ]
+      },
+      "BindOnboardBrowserResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "browser_nonce": {
+            "type": "string"
+          },
+          "user_code": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status",
+          "user_code"
+        ]
+      },
+      "SubmitOnboardEmailResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "SubmitOnboardEmailRequest": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "dev@example.com"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "VerifyOnboardOtpResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "account": {
+            "type": "string",
+            "enum": [
+              "new",
+              "existing"
+            ]
+          },
+          "user_code": {
+            "type": "string"
+          },
+          "complete_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "account",
+          "user_code",
+          "complete_url"
+        ]
+      },
+      "VerifyOnboardOtpRequest": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^\\d{6}$",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "CreateOnboardOrgResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          },
+          "org_name": {
+            "type": "string"
+          },
+          "complete_url": {
+            "type": "string"
+          },
+          "generated_certificate_bundle": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "properties": {
+              "root_ca_pem": {
+                "type": "string",
+                "example": "-----BEGIN CERTIFICATE-----..."
+              },
+              "member_cert_pem": {
+                "type": "string",
+                "example": "-----BEGIN CERTIFICATE-----..."
+              },
+              "member_key_pem": {
+                "type": "string",
+                "example": "-----BEGIN PRIVATE KEY-----..."
+              },
+              "member_certificate_id": {
+                "type": "string",
+                "example": "CERT_ID"
+              },
+              "member_serial_hex": {
+                "type": "string",
+                "example": "01AB"
+              },
+              "is_system_generated": {
+                "type": "boolean",
+                "example": true
+              }
+            },
+            "required": [
+              "root_ca_pem",
+              "member_cert_pem",
+              "member_key_pem",
+              "member_certificate_id",
+              "member_serial_hex",
+              "is_system_generated"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "org_name",
+          "complete_url",
+          "generated_certificate_bundle"
+        ]
+      },
+      "CreateOnboardOrgRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 120,
+            "example": "Acme"
+          },
+          "full_name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "Ada Lovelace"
+          },
+          "size": {
+            "type": "string",
+            "maxLength": 80,
+            "example": "1-10 employees"
+          },
+          "website": {
+            "type": "string",
+            "maxLength": 200
+          }
+        },
+        "required": [
+          "name",
+          "full_name"
+        ]
+      },
+      "CreateOnboardWebSessionResponse": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "number"
+          },
+          "token_type": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type",
+          "status"
+        ]
+      },
+      "CreateOnboardWebSessionRequest": {
+        "type": "object",
+        "properties": {
+          "device_label": {
+            "type": "string",
+            "maxLength": 80
+          }
+        }
+      },
+      "OnboardStatusResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "status"
         ]
       },
       "SecretsResponse": {
@@ -3760,6 +4345,147 @@
           "error"
         ]
       },
+      "AccountSecurityResponse": {
+        "type": "object",
+        "properties": {
+          "first_name": {
+            "type": "string",
+            "example": "Ada"
+          },
+          "last_name": {
+            "type": "string",
+            "example": "Lovelace"
+          },
+          "email": {
+            "type": "string",
+            "format": "email",
+            "example": "ada@example.com"
+          },
+          "has_password": {
+            "type": "boolean",
+            "example": true
+          },
+          "mfa_enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "sign_in_methods": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "example": "password"
+                },
+                "name": {
+                  "type": "string",
+                  "example": "Password"
+                },
+                "linked": {
+                  "type": "boolean",
+                  "example": true
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "linked"
+              ]
+            },
+            "example": [
+              {
+                "id": "password",
+                "name": "Password",
+                "linked": true
+              }
+            ]
+          }
+        },
+        "required": [
+          "first_name",
+          "last_name",
+          "email",
+          "has_password",
+          "mfa_enabled",
+          "sign_in_methods"
+        ]
+      },
+      "AccountMessageResponse": {
+        "type": "object",
+        "properties": {
+          "message": {
+            "type": "string",
+            "example": "Password set."
+          }
+        },
+        "required": [
+          "message"
+        ]
+      },
+      "SetOwnPasswordRequest": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 8,
+            "maxLength": 128,
+            "example": "a-new-password"
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
+      "MfaSetupResponse": {
+        "type": "object",
+        "properties": {
+          "otpauth_url": {
+            "type": "string",
+            "example": "otpauth://totp/EnvSync:ada?secret=ABC&issuer=EnvSync"
+          },
+          "qr_image": {
+            "type": "string",
+            "example": "data:image/png;base64,..."
+          },
+          "secret": {
+            "type": "string",
+            "example": "ABC"
+          }
+        },
+        "required": [
+          "otpauth_url",
+          "qr_image",
+          "secret"
+        ]
+      },
+      "ConfirmMfaRequest": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "pattern": "^[0-9]{6,8}$",
+            "example": "123456"
+          }
+        },
+        "required": [
+          "code"
+        ]
+      },
+      "DisableMfaRequest": {
+        "type": "object",
+        "properties": {
+          "password": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 128,
+            "example": "current-password"
+          }
+        },
+        "required": [
+          "password"
+        ]
+      },
       "UsersResponse": {
         "type": "array",
         "items": {
@@ -3837,6 +4563,14 @@
             "type": "string",
             "example": "John Smith"
           },
+          "first_name": {
+            "type": "string",
+            "example": "John"
+          },
+          "last_name": {
+            "type": "string",
+            "example": "Smith"
+          },
           "profile_picture_url": {
             "type": "string",
             "format": "uri",
@@ -3848,6 +4582,119 @@
             "example": "john.smith@example.com"
           }
         }
+      },
+      "ProductTourState": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "status": {
+            "$ref": "#/components/schemas/ProductTourStatus"
+          },
+          "started_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2026-12-14T10:00:00.000Z"
+          },
+          "completed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "skipped_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "dismissed_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "updated_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2026-12-14T10:05:00.000Z"
+          },
+          "auto_start": {
+            "type": "boolean",
+            "example": true
+          },
+          "steps": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ProductTourStep"
+            }
+          }
+        },
+        "required": [
+          "enabled",
+          "status",
+          "started_at",
+          "completed_at",
+          "skipped_at",
+          "dismissed_at",
+          "updated_at",
+          "auto_start",
+          "steps"
+        ]
+      },
+      "ProductTourStatus": {
+        "type": "string",
+        "enum": [
+          "none",
+          "started",
+          "completed",
+          "skipped",
+          "dismissed"
+        ]
+      },
+      "ProductTourStep": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "projects"
+          },
+          "available": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "id",
+          "available"
+        ]
+      },
+      "ProductTourEventRequest": {
+        "type": "object",
+        "properties": {
+          "event": {
+            "type": "string",
+            "enum": [
+              "started",
+              "completed",
+              "skipped",
+              "dismissed"
+            ],
+            "example": "started"
+          }
+        },
+        "required": [
+          "event"
+        ]
       },
       "GetTeamsResponse": {
         "type": "array",
@@ -6522,6 +7369,117 @@
           }
         }
       },
+      "OpenBrokerSessionRequest": {
+        "type": "object",
+        "properties": {
+          "access": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "example": "research-tooling"
+          }
+        },
+        "required": [
+          "access"
+        ]
+      },
+      "CreateMachineIdentityRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "ci-deploy"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "agent",
+              "ci"
+            ],
+            "example": "ci"
+          },
+          "device_key": {
+            "type": "string",
+            "minLength": 1,
+            "example": "MCowBQYDK2VwAyEAGheF0z9DGhGF0z9DGhGF0z9DGhGF0z9DGhGF0z9DGhE=",
+            "description": "Device public key (SPKI base64 or PEM). Private keys are rejected."
+          },
+          "lifetime_seconds": {
+            "type": "integer",
+            "minimum": 60,
+            "maximum": 3600,
+            "example": 900,
+            "description": "Default 900s. Values above 3600 are clamped to 3600."
+          }
+        },
+        "required": [
+          "name",
+          "kind",
+          "device_key"
+        ]
+      },
+      "MachineIdentityPolicyRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "env_id": {
+            "type": "string",
+            "minLength": 1,
+            "default": "*",
+            "example": "*",
+            "description": "Environment id or '*' for any."
+          },
+          "path_prefix": {
+            "type": "string",
+            "minLength": 1,
+            "default": "/",
+            "example": "/db",
+            "description": "Path prefix; matched on segment boundaries only."
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "read",
+              "inject"
+            ],
+            "example": "inject"
+          }
+        },
+        "required": [
+          "project_id",
+          "action"
+        ]
+      },
+      "MachineAuditQuery": {
+        "type": "object",
+        "properties": {
+          "identity_id": {
+            "type": "string"
+          },
+          "action": {
+            "type": "string"
+          },
+          "decision": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "deny"
+            ]
+          },
+          "from": {
+            "type": "string"
+          },
+          "to": {
+            "type": "string"
+          }
+        }
+      },
       "SystemStatusResponse": {
         "type": "object",
         "properties": {
@@ -6765,6 +7723,62 @@
         "required": [
           "status"
         ]
+      },
+      "FirstVisitStatusResponse": {
+        "type": "object",
+        "properties": {
+          "first_visit": {
+            "type": "boolean"
+          },
+          "deployment_mode": {
+            "type": "string",
+            "enum": [
+              "hosted",
+              "selfhosted"
+            ]
+          },
+          "edition": {
+            "type": "string",
+            "enum": [
+              "oss",
+              "enterprise"
+            ]
+          },
+          "setup_token_required": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "first_visit",
+          "deployment_mode",
+          "edition",
+          "setup_token_required"
+        ]
+      },
+      "CreateFirstVisitRequest": {
+        "type": "object",
+        "properties": {
+          "org_name": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "org_slug": {
+            "type": "string",
+            "maxLength": 120
+          },
+          "admin_email": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "admin_full_name": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "admin_password": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
       },
       "SetupStatusResponse": {
         "type": "object",
@@ -7210,6 +8224,9 @@
           "metadata": {
             "type": "object"
           },
+          "revision": {
+            "type": "integer"
+          },
           "created_at": {
             "type": "string"
           },
@@ -7221,7 +8238,6 @@
           "id",
           "org_id",
           "key",
-          "value",
           "metadata",
           "created_at",
           "updated_at"
@@ -7270,6 +8286,553 @@
             "type": "object"
           }
         }
+      },
+      "PreviewOrgSecretResponse": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer"
+          },
+          "before": {
+            "$ref": "#/components/schemas/OrgSecretEditView"
+          },
+          "after": {
+            "$ref": "#/components/schemas/OrgSecretEditView"
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/OrgSecretFieldChange"
+            }
+          },
+          "value_change": {
+            "type": "string",
+            "enum": [
+              "value unchanged",
+              "value changed"
+            ],
+            "example": "value changed"
+          },
+          "validation_code": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "validation_message": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "revision",
+          "before",
+          "after",
+          "diff",
+          "value_change",
+          "validation_code",
+          "validation_message"
+        ]
+      },
+      "OrgSecretEditView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "metadata": {
+            "type": "object"
+          },
+          "revision": {
+            "type": "integer"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "key",
+          "description",
+          "metadata",
+          "revision",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "OrgSecretFieldChange": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "name",
+              "description"
+            ],
+            "example": "name"
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "field",
+          "before",
+          "after"
+        ]
+      },
+      "OrgSecretParam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "PreviewOrgSecretRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "github-app-private-key"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Used by enterprise sync"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "CommitOrgSecretResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/OrgSecretEditView"
+          }
+        ],
+        "properties": {
+          "value_change": {
+            "type": "string",
+            "enum": [
+              "value unchanged",
+              "value changed"
+            ],
+            "example": "value changed"
+          }
+        },
+        "required": [
+          "value_change"
+        ]
+      },
+      "OrgSecretEditConflictResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "example": "Organization secret changed since it was loaded."
+          },
+          "code": {
+            "type": "string",
+            "const": "KMS_EDIT_CONFLICT",
+            "example": "KMS_EDIT_CONFLICT"
+          },
+          "current": {
+            "$ref": "#/components/schemas/OrgSecretEditView"
+          }
+        },
+        "required": [
+          "error",
+          "code",
+          "current"
+        ]
+      },
+      "CommitOrgSecretRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "github-app-private-key"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Used by enterprise sync"
+          },
+          "value": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 1
+          }
+        },
+        "required": [
+          "name",
+          "revision"
+        ]
+      },
+      "ListKmsEditsResponse": {
+        "type": "object",
+        "properties": {
+          "edits": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KmsHistoryEntry"
+            }
+          }
+        },
+        "required": [
+          "edits"
+        ]
+      },
+      "KmsHistoryEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "revision": {
+            "type": "integer",
+            "example": 2
+          },
+          "actor": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "user_123"
+          },
+          "time": {
+            "type": "string",
+            "example": "2026-12-15T00:00:00.000Z"
+          },
+          "field_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KmsHistoryFieldChange"
+            }
+          },
+          "restores_value": {
+            "type": "boolean",
+            "example": false
+          }
+        },
+        "required": [
+          "id",
+          "revision",
+          "actor",
+          "time",
+          "field_changes",
+          "restores_value"
+        ]
+      },
+      "KmsHistoryFieldChange": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "example": "source"
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "managed"
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "aws-kms"
+          },
+          "rollback": {
+            "type": "boolean",
+            "const": true
+          }
+        }
+      },
+      "RollbackKmsEditResponse": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "type": "string",
+            "enum": [
+              "config",
+              "key",
+              "secret"
+            ],
+            "example": "key"
+          },
+          "id": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "revision": {
+            "type": "integer",
+            "example": 3
+          },
+          "field_changes": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KmsHistoryFieldChange"
+            }
+          },
+          "key": {
+            "type": "string",
+            "example": "aws-kms-prod"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "aws-kms",
+              "gcp-kms",
+              "azure-kv"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending",
+              "rotating",
+              "unavailable",
+              "disabled"
+            ]
+          },
+          "key_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credential_secret_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "resource",
+          "id",
+          "revision",
+          "field_changes"
+        ]
+      },
+      "KmsHistoryConflictResponse": {
+        "anyOf": [
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string",
+                "example": "KMS credential changed since it was loaded."
+              },
+              "code": {
+                "type": "string",
+                "const": "KMS_EDIT_CONFLICT",
+                "example": "KMS_EDIT_CONFLICT"
+              },
+              "current": {
+                "$ref": "#/components/schemas/KmsHistoryConflictCurrent"
+              }
+            },
+            "required": [
+              "error",
+              "code",
+              "current"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string",
+                "example": "A KMS rewrap job is already in progress for this organization."
+              },
+              "code": {
+                "type": "string",
+                "const": "KMS_JOB_IN_PROGRESS",
+                "example": "KMS_JOB_IN_PROGRESS"
+              }
+            },
+            "required": [
+              "error",
+              "code"
+            ]
+          },
+          {
+            "type": "object",
+            "properties": {
+              "error": {
+                "type": "string",
+                "example": "Another organization secret already uses this name."
+              },
+              "code": {
+                "type": "string",
+                "const": "ORG_SECRET_KEY_CONFLICT",
+                "example": "ORG_SECRET_KEY_CONFLICT"
+              }
+            },
+            "required": [
+              "error",
+              "code"
+            ]
+          }
+        ]
+      },
+      "KmsHistoryConflictCurrent": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "example": 2
+          },
+          "id": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "aws-kms",
+              "gcp-kms",
+              "azure-kv"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending",
+              "rotating",
+              "unavailable",
+              "disabled"
+            ]
+          },
+          "key_ref": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "credential_secret_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "revision"
+        ]
+      },
+      "OrgSecretHistoryRollbackParam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid"
+          },
+          "editId": {
+            "type": "string",
+            "format": "uuid"
+          }
+        },
+        "required": [
+          "id",
+          "editId"
+        ]
+      },
+      "RollbackKmsEditRequest": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 2
+          }
+        },
+        "required": [
+          "revision"
+        ]
       },
       "IntegrationBindingsResponse": {
         "type": "array",
@@ -7801,7 +9364,7 @@
             "example": [
               "repo:myorg/myrepo:*"
             ],
-            "description": "Subject patterns to allow (glob matching). Empty = allow all subjects from this issuer."
+            "description": "Subject patterns to allow. Only * is a wildcard; every other character is literal. An empty list rejects every token from this issuer."
           }
         },
         "required": [
@@ -8196,6 +9759,9 @@
             "type": "string",
             "format": "uuid"
           },
+          "version": {
+            "type": "number"
+          },
           "new_credential_stored": {
             "type": "boolean"
           },
@@ -8206,6 +9772,7 @@
         "required": [
           "message",
           "rotation_state_id",
+          "version",
           "new_credential_stored",
           "old_credential_expires_at"
         ]
@@ -8254,6 +9821,40 @@
           "old_credential_revoked",
           "revoked_at",
           "created_at"
+        ]
+      },
+      "RotationVersionsResponse": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/RotationVersionResponse"
+        }
+      },
+      "RotationVersionResponse": {
+        "type": "object",
+        "properties": {
+          "version": {
+            "type": "number"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "actor": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "revoked",
+              "expired"
+            ]
+          }
+        },
+        "required": [
+          "version",
+          "created_at",
+          "actor",
+          "status"
         ]
       },
       "RevokeOldCredentialResponse": {
@@ -8404,6 +10005,15 @@
                     "maximum": 604800,
                     "default": 86400,
                     "example": 86400
+                  },
+                  "ssl": {
+                    "type": "boolean",
+                    "example": true,
+                    "description": "Plaintext only when this is explicitly false."
+                  },
+                  "ca_pem": {
+                    "type": "string",
+                    "example": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                   }
                 },
                 "required": [
@@ -8471,6 +10081,15 @@
                     "maximum": 604800,
                     "default": 86400,
                     "example": 86400
+                  },
+                  "ssl": {
+                    "type": "boolean",
+                    "example": true,
+                    "description": "Plaintext only when this is explicitly false."
+                  },
+                  "ca_pem": {
+                    "type": "string",
+                    "example": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                   }
                 },
                 "required": [
@@ -8569,6 +10188,15 @@
                     "maximum": 604800,
                     "default": 86400,
                     "example": 86400
+                  },
+                  "ssl": {
+                    "type": "boolean",
+                    "example": true,
+                    "description": "Plaintext only when this is explicitly false."
+                  },
+                  "ca_pem": {
+                    "type": "string",
+                    "example": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                   }
                 },
                 "required": [
@@ -8636,6 +10264,15 @@
                     "maximum": 604800,
                     "default": 86400,
                     "example": 86400
+                  },
+                  "ssl": {
+                    "type": "boolean",
+                    "example": true,
+                    "description": "Plaintext only when this is explicitly false."
+                  },
+                  "ca_pem": {
+                    "type": "string",
+                    "example": "-----BEGIN CERTIFICATE-----\n...\n-----END CERTIFICATE-----\n"
                   }
                 },
                 "required": [
@@ -8781,6 +10418,184 @@
           "cleaned"
         ]
       },
+      "VaultPoliciesResponse": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/VaultPolicyResponse"
+        }
+      },
+      "VaultPolicyResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "policy-uuid"
+          },
+          "org_id": {
+            "type": "string",
+            "example": "org-uuid"
+          },
+          "subject": {
+            "type": "string",
+            "example": "user_abc"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "issue",
+              "use",
+              "revoke",
+              "rotate",
+              "inject"
+            ],
+            "example": "issue"
+          },
+          "resource": {
+            "type": "string",
+            "example": "engine-uuid"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "example": "allow"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2024-01-01T00:00:00Z"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "subject",
+          "action",
+          "resource",
+          "effect",
+          "created_at"
+        ]
+      },
+      "CreateVaultPolicyRequest": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "example": "user_abc"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "issue",
+              "use",
+              "revoke",
+              "rotate",
+              "inject"
+            ],
+            "example": "issue"
+          },
+          "resource": {
+            "type": "string",
+            "example": "engine-uuid"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "example": "allow"
+          }
+        },
+        "required": [
+          "subject",
+          "action",
+          "resource"
+        ]
+      },
+      "DeleteVaultPolicyResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "policy-uuid"
+          },
+          "message": {
+            "type": "string",
+            "example": "Policy deleted successfully"
+          }
+        },
+        "required": [
+          "id",
+          "message"
+        ]
+      },
+      "EgressHostsResponse": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/EgressHostResponse"
+        }
+      },
+      "EgressHostResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "egress-host-uuid"
+          },
+          "host": {
+            "type": "string",
+            "example": "db.internal"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "user_abc"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2024-01-01T00:00:00Z"
+          }
+        },
+        "required": [
+          "id",
+          "host"
+        ]
+      },
+      "AddEgressHostRequest": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "example": "db.internal"
+          }
+        },
+        "required": [
+          "host"
+        ]
+      },
+      "DeleteEgressHostResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "egress-host-uuid"
+          },
+          "removed": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "id",
+          "removed"
+        ]
+      },
       "LogForwardingResponse": {
         "type": "object",
         "properties": {
@@ -8920,6 +10735,41 @@
               "change_requests"
             ]
           },
+          "controls": {
+            "type": "object",
+            "properties": {
+              "agentic_vault": {
+                "type": "boolean"
+              },
+              "mcp_server": {
+                "type": "boolean"
+              },
+              "project_integrations": {
+                "type": "boolean"
+              }
+            },
+            "required": [
+              "agentic_vault",
+              "mcp_server",
+              "project_integrations"
+            ]
+          },
+          "limits": {
+            "type": "object",
+            "additionalProperties": {
+              "anyOf": [
+                {
+                  "type": "number"
+                },
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
           "source": {
             "type": [
               "string",
@@ -8954,6 +10804,8 @@
           "unrestricted",
           "features",
           "overlay_features",
+          "controls",
+          "limits",
           "source",
           "updated_by",
           "created_at",
@@ -9006,6 +10858,61 @@
               "saml"
             ],
             "minItems": 0
+          },
+          "limits": {
+            "type": "object",
+            "properties": {
+              "max_projects": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_members": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_api_keys": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_webhooks": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "audit_retention_days": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              },
+              "max_orgs": {
+                "type": [
+                  "integer",
+                  "null"
+                ]
+              }
+            }
+          },
+          "controls": {
+            "type": "object",
+            "properties": {
+              "agentic_vault": {
+                "type": "boolean"
+              },
+              "mcp_server": {
+                "type": "boolean"
+              },
+              "project_integrations": {
+                "type": "boolean"
+              }
+            }
           },
           "source": {
             "type": "string",
@@ -9185,6 +11092,10 @@
             "type": "boolean",
             "example": true
           },
+          "revision": {
+            "type": "integer",
+            "example": 1
+          },
           "credentials": {
             "type": "array",
             "items": {
@@ -9202,7 +11113,8 @@
           "kek_version",
           "last_verified_at",
           "last_error",
-          "implicit"
+          "implicit",
+          "revision"
         ]
       },
       "OrgKmsCredentialResponse": {
@@ -9232,6 +11144,10 @@
             "const": true,
             "example": true
           },
+          "revision": {
+            "type": "integer",
+            "example": 1
+          },
           "created_at": {
             "type": "string",
             "example": "2026-09-13T00:00:00.000Z"
@@ -9247,6 +11163,7 @@
           "key",
           "description",
           "configured",
+          "revision",
           "created_at",
           "updated_at"
         ]
@@ -9293,6 +11210,154 @@
           "source"
         ]
       },
+      "PreviewOrgKmsConfigResponse": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "example": 1
+          },
+          "before": {
+            "$ref": "#/components/schemas/OrgKmsConfigResponse"
+          },
+          "after": {
+            "$ref": "#/components/schemas/OrgKmsConfigResponse"
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KmsConfigFieldChange"
+            }
+          },
+          "validation_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "validation_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          }
+        },
+        "required": [
+          "revision",
+          "before",
+          "after",
+          "diff",
+          "validation_code",
+          "validation_message"
+        ]
+      },
+      "KmsConfigFieldChange": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "source",
+              "status",
+              "key_ref",
+              "region",
+              "credential_secret_id"
+            ],
+            "example": "source"
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "managed"
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "aws-kms"
+          }
+        },
+        "required": [
+          "field",
+          "before",
+          "after"
+        ]
+      },
+      "KmsEditConflictResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "example": "Organization KMS config changed since it was loaded."
+          },
+          "code": {
+            "type": "string",
+            "const": "KMS_EDIT_CONFLICT",
+            "example": "KMS_EDIT_CONFLICT"
+          },
+          "current": {
+            "$ref": "#/components/schemas/OrgKmsConfigResponse"
+          }
+        },
+        "required": [
+          "error",
+          "code",
+          "current"
+        ]
+      },
+      "CommitOrgKmsConfigRequest": {
+        "type": "object",
+        "properties": {
+          "source": {
+            "type": "string",
+            "enum": [
+              "managed",
+              "aws-kms",
+              "gcp-kms",
+              "azure-kv"
+            ],
+            "example": "aws-kms"
+          },
+          "key_ref": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "arn:aws:kms:us-east-1:123:key/abc"
+          },
+          "region": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "us-east-1"
+          },
+          "credential_secret_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "minLength": 1,
+            "example": "secret_123"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 1
+          }
+        },
+        "required": [
+          "source",
+          "revision"
+        ]
+      },
       "CreateOrgKmsCredentialRequest": {
         "type": "object",
         "properties": {
@@ -9317,6 +11382,236 @@
         "required": [
           "key",
           "value"
+        ]
+      },
+      "PreviewOrgKmsCredentialResponse": {
+        "type": "object",
+        "properties": {
+          "revision": {
+            "type": "integer",
+            "example": 1
+          },
+          "before": {
+            "$ref": "#/components/schemas/OrgKmsCredentialResponse"
+          },
+          "after": {
+            "$ref": "#/components/schemas/OrgKmsCredentialResponse"
+          },
+          "diff": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/KmsCredentialFieldChange"
+            }
+          },
+          "value_change": {
+            "type": "string",
+            "enum": [
+              "value unchanged",
+              "value changed"
+            ],
+            "example": "value unchanged"
+          },
+          "validation_code": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          },
+          "validation_message": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": null
+          }
+        },
+        "required": [
+          "revision",
+          "before",
+          "after",
+          "diff",
+          "value_change",
+          "validation_code",
+          "validation_message"
+        ]
+      },
+      "KmsCredentialFieldChange": {
+        "type": "object",
+        "properties": {
+          "field": {
+            "type": "string",
+            "enum": [
+              "name",
+              "description"
+            ],
+            "example": "name"
+          },
+          "before": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "aws-kms-prod"
+          },
+          "after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "aws-kms-prod-renamed"
+          }
+        },
+        "required": [
+          "field",
+          "before",
+          "after"
+        ]
+      },
+      "OrgKmsCredentialParam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "PreviewOrgKmsCredentialRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "aws-kms-prod"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Cloud credential for organization wrapping"
+          },
+          "value": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "CommitOrgKmsCredentialResponse": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/OrgKmsCredentialResponse"
+          }
+        ],
+        "properties": {
+          "value_change": {
+            "type": "string",
+            "enum": [
+              "value unchanged",
+              "value changed"
+            ],
+            "example": "value changed"
+          }
+        },
+        "required": [
+          "value_change"
+        ]
+      },
+      "KmsCredentialEditConflictResponse": {
+        "type": "object",
+        "properties": {
+          "error": {
+            "type": "string",
+            "example": "KMS credential changed since it was loaded."
+          },
+          "code": {
+            "type": "string",
+            "const": "KMS_EDIT_CONFLICT",
+            "example": "KMS_EDIT_CONFLICT"
+          },
+          "current": {
+            "$ref": "#/components/schemas/OrgKmsCredentialResponse"
+          }
+        },
+        "required": [
+          "error",
+          "code",
+          "current"
+        ]
+      },
+      "CommitOrgKmsCredentialRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "aws-kms-prod"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "Cloud credential for organization wrapping"
+          },
+          "value": {
+            "type": "string"
+          },
+          "revision": {
+            "type": "integer",
+            "minimum": 0,
+            "example": 1
+          }
+        },
+        "required": [
+          "name",
+          "revision"
+        ]
+      },
+      "ListKmsEditsQuery": {
+        "type": "object",
+        "properties": {
+          "resource": {
+            "type": "string",
+            "enum": [
+              "config",
+              "key",
+              "secret",
+              "org_kms_config",
+              "kms_credential",
+              "org_secret"
+            ],
+            "example": "config"
+          },
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "org_123"
+          }
+        },
+        "required": [
+          "resource",
+          "id"
+        ]
+      },
+      "RollbackKmsEditParam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "format": "uuid",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          }
+        },
+        "required": [
+          "id"
         ]
       },
       "OrgKmsVerifyResponse": {
@@ -9483,7 +11778,7 @@
   ],
   "servers": [
     {
-      "url": "http://localhost:4000",
+      "url": "http://api.lvh.me:4000",
       "description": "EnvSync API (core + Enterprise manage at /api/v1/manage)"
     }
   ],
@@ -9519,6 +11814,39 @@
         "parameters": [],
         "summary": "Initiate CLI Login",
         "description": "Generate authentication URL for CLI login"
+      }
+    },
+    "/api/access/cli/session": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "CLI device registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CliSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "DPoP proof or session token was not accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "registerCliSession",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [],
+        "summary": "Register CLI Session Device",
+        "description": "Record the CLI device for a DPoP-bound access token before later session requests. The proof is signed for this request and must match the token."
       }
     },
     "/api/access/web": {
@@ -9587,6 +11915,107 @@
         ],
         "summary": "Web Login Callback",
         "description": "Handle web login callback from Atrium"
+      }
+    },
+    "/api/access/web/exchange": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Browser session created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid login state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "DPoP proof or code exchange failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "exchangeWebLogin",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [],
+        "summary": "Exchange Web Login Code",
+        "description": "Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "code",
+                  "state"
+                ],
+                "properties": {
+                  "code": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "device_label": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/access/web/refresh": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Access token refreshed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/WebSessionResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Session expired",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "refreshWebSession",
+        "tags": [
+          "Access"
+        ],
+        "parameters": [],
+        "summary": "Refresh Web Session",
+        "description": "Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint."
       }
     },
     "/api/access/web/logout": {
@@ -9909,7 +12338,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/ApiKeyResponse"
+                  "$ref": "#/components/schemas/CreateApiKeyResponse"
                 }
               }
             }
@@ -9931,7 +12360,7 @@
         ],
         "parameters": [],
         "summary": "Create API Key",
-        "description": "Create a new API key for the organization",
+        "description": "Create a new API key for the organization. The full key is returned only in this response.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -9971,7 +12400,7 @@
         ],
         "parameters": [],
         "summary": "Get All API Keys",
-        "description": "Retrieve all API keys for the organization"
+        "description": "Retrieve API key metadata for the organization. Secrets and hashes are not included."
       }
     },
     "/api/api_key/{id}": {
@@ -10013,7 +12442,7 @@
           }
         ],
         "summary": "Get API Key",
-        "description": "Retrieve a specific API key"
+        "description": "Retrieve API key metadata. The secret and its hash are not included."
       },
       "put": {
         "responses": {
@@ -10106,7 +12535,7 @@
       }
     },
     "/api/api_key/{id}/regenerate": {
-      "get": {
+      "post": {
         "responses": {
           "200": {
             "description": "API key regenerated successfully",
@@ -10144,7 +12573,7 @@
           }
         ],
         "summary": "Regenerate API Key",
-        "description": "Generate a new value for an existing API key"
+        "description": "Rotate an existing API key. The previous secret stops working immediately. The new secret is returned once."
       }
     },
     "/api/audit_log": {
@@ -10378,6 +12807,113 @@
             }
           }
         }
+      }
+    },
+    "/api/auth/sessions": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Signed-in devices",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SessionDeviceList"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listSessionDevices",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [],
+        "summary": "List Signed-in Devices",
+        "description": "List browser and CLI sessions bound to the current user. The access token's device key is marked current."
+      }
+    },
+    "/api/auth/sessions/{deviceId}/approve": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Device approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveSessionDeviceResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "approveSessionDevice",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "deviceId",
+            "required": true
+          }
+        ],
+        "summary": "Approve a Device",
+        "description": "Mark a pending CLI device active for the current user. Available when device approval is on for the organization."
+      }
+    },
+    "/api/auth/sessions/{deviceId}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Device signed out",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeSessionDeviceResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Device not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "revokeSessionDevice",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "deviceId",
+            "required": true
+          }
+        ],
+        "summary": "Sign Out a Device",
+        "description": "Reject further API calls from a device key. Signing out this browser also clears its refresh cookie."
       }
     },
     "/api/auth/switch-org": {
@@ -11490,6 +14026,49 @@
         }
       }
     },
+    "/api/feature_flag": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Flags evaluated for the session organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FeatureFlagsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getFeatureFlags",
+        "tags": [
+          "Feature Flags"
+        ],
+        "parameters": [],
+        "summary": "Get Feature Flags",
+        "description": "Feature flags resolved for the signed-in organization. The session org is the only evaluation key; a query or body org id is ignored. Values come from the self-hosted Flagsmith service and default to off when it is unreachable. Flags never change plan or entitlement gating. The response carries no key material, no override rules, and no other tenant's values."
+      }
+    },
     "/api/role": {
       "get": {
         "responses": {
@@ -12273,6 +14852,593 @@
         ],
         "summary": "Delete User Invite",
         "description": "Delete user invite"
+      }
+    },
+    "/api/onboard/sessions": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Session created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateOnboardSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createOnboardSession",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [],
+        "summary": "Create onboarding session",
+        "description": "Start a hosted onboarding session for the CLI",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOnboardSessionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/onboard/sessions/{id}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Session status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetOnboardSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getOnboardSession",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Poll onboarding session",
+        "description": "CLI poll. Never returns tokens or OTP."
+      }
+    },
+    "/api/onboard/sessions/{id}/bind-browser": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Browser bound",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BindOnboardBrowserResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "bindOnboardBrowser",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Bind the browser to an onboarding session"
+      }
+    },
+    "/api/onboard/sessions/{id}/email": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OTP send acknowledged",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SubmitOnboardEmailResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "submitOnboardEmail",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Send a signup or login OTP",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SubmitOnboardEmailRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/onboard/sessions/{id}/otp/verify": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "OTP accepted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VerifyOnboardOtpResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "verifyOnboardOtp",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Verify the onboarding OTP",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifyOnboardOtpRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/onboard/sessions/{id}/org": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Organization created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateOnboardOrgResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createOnboardOrg",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Create the organization for a new user",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOnboardOrgRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/onboard/sessions/{id}/web-session": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Dashboard session issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateOnboardWebSessionResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createOnboardWebSession",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Mint a DPoP-bound dashboard session",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateOnboardWebSessionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/onboard/sessions/{id}/cli-ready": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Session completed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "markOnboardCliReady",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Mark CLI device login complete"
+      }
+    },
+    "/api/onboard/sessions/{id}/deny": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Session denied",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OnboardStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "denyOnboardSession",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Cancel an onboarding session"
       }
     },
     "/api/secret": {
@@ -13158,6 +16324,148 @@
         }
       }
     },
+    "/api/user/me/security": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Account security",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountSecurityResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getAccountSecurity",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Get the current account's sign-in settings",
+        "description": "Name parts, whether a password is set, authenticator status, and linked sign-in methods."
+      }
+    },
+    "/api/user/me/password": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Password set",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "setOwnPassword",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Set a password when the account does not have one",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetOwnPasswordRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/user/me/mfa/setup": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Enrollment started",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MfaSetupResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "setupMfa",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Start authenticator enrollment",
+        "description": "Returns a one-time otpauth URL, QR image, and secret. The secret is not stored in the audit log."
+      }
+    },
+    "/api/user/me/mfa/confirm": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Authenticator enabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "confirmMfa",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Confirm authenticator enrollment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmMfaRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/user/me/mfa/disable": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Authenticator disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "disableMfa",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Turn off the authenticator",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/DisableMfaRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
     "/api/user": {
       "get": {
         "responses": {
@@ -13411,8 +16719,93 @@
             "required": true
           }
         ],
-        "summary": "Update User Password",
-        "description": "Update a user's password (Admin only)"
+        "summary": "Email a password reset",
+        "description": "Emails a reset link. The account owner can reset their own password. Managing another user requires can_manage_users."
+      }
+    },
+    "/api/product_tour": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Product tour state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductTourState"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getProductTourState",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Get the current user's product tour state",
+        "description": "Whether the product tour is enabled by its feature flag, the per-user tour state stored server-side, and the tour steps the organization can see."
+      }
+    },
+    "/api/product_tour/event": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Product tour state after the event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ProductTourState"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Unauthorized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "recordProductTourEvent",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Record a product tour event for the current user",
+        "description": "Persists skip, finish and dismiss per user on the server. Terminal states are kept, so replaying the tour never auto-starts it again.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProductTourEventRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/team": {
@@ -16116,6 +19509,796 @@
         "description": "Delete an existing service token"
       }
     },
+    "/api/machine_vault/broker-sessions": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Agent id, name, and expiry"
+          },
+          "401": {
+            "description": "Pending or missing device"
+          },
+          "403": {
+            "description": "STEP_UP_REQUIRED with a CLI device-code challenge (authorize URL, device code, and token endpoint), or the caller is not the CLI"
+          }
+        },
+        "operationId": "openBrokerAgentSession",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [],
+        "summary": "Open a 15-minute broker agent",
+        "description": "Binds the CLI DPoP key to one access tree for 15 minutes. No bearer secret is returned. Auth login does not call this.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OpenBrokerSessionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/machine_vault/identities": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Identity created; token returned exactly once"
+          },
+          "403": {
+            "description": "STEP_UP_REQUIRED with the Atrium authorize_url, or role denied"
+          }
+        },
+        "operationId": "createMachineIdentity",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [],
+        "summary": "Create a machine identity",
+        "description": "Create a short-lived, device-bound machine identity for an agent or CI job. Requires Atrium step-up. The token is returned once and never again.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateMachineIdentityRequest"
+              }
+            }
+          }
+        }
+      },
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Machine identities"
+          }
+        },
+        "operationId": "listMachineIdentities",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [],
+        "summary": "List machine identities",
+        "description": "Never returns token fields."
+      }
+    },
+    "/api/machine_vault/identities/{id}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Machine identity"
+          }
+        },
+        "operationId": "getMachineIdentity",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Get a machine identity",
+        "description": "Never returns token fields."
+      }
+    },
+    "/api/machine_vault/identities/{id}/rotate": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "New token issued"
+          },
+          "403": {
+            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+          }
+        },
+        "operationId": "rotateMachineIdentityToken",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Rotate a machine identity token",
+        "description": "Requires Atrium step-up. The new token is returned once."
+      }
+    },
+    "/api/machine_vault/identities/{id}/revoke": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Identity revoked"
+          },
+          "403": {
+            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+          }
+        },
+        "operationId": "revokeMachineIdentity",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Revoke a machine identity",
+        "description": "Requires Atrium step-up. The token fails on its next use."
+      }
+    },
+    "/api/machine_vault/identities/{id}/policies": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Policies"
+          }
+        },
+        "operationId": "listMachineIdentityPolicies",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "List access policies for a machine identity"
+      },
+      "put": {
+        "responses": {
+          "201": {
+            "description": "Policy stored"
+          },
+          "403": {
+            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+          }
+        },
+        "operationId": "upsertMachineIdentityPolicy",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Create or update an access policy",
+        "description": "Deny by default: only listed project/environment/path/action tuples are allowed. Requires Atrium step-up.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/MachineIdentityPolicyRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/machine_vault/identities/{id}/policies/{policyId}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Policy removed"
+          },
+          "403": {
+            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+          }
+        },
+        "operationId": "deleteMachineIdentityPolicy",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "policyId",
+            "required": true
+          }
+        ],
+        "summary": "Remove an access policy",
+        "description": "Requires Atrium step-up."
+      }
+    },
+    "/api/machine_vault/audit": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Audit entries"
+          }
+        },
+        "operationId": "listMachineIdentityAudit",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/MachineAuditQuery",
+            "schema": {
+              "$ref": "#/components/schemas/MachineAuditQuery"
+            }
+          }
+        ],
+        "summary": "Agent Vault audit log",
+        "description": "Every inject, read, denial, identity and policy change, with decision and reason. No secret values."
+      }
+    },
+    "/api/machine_vault/step-up": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Authorize URL, state, and return path"
+          },
+          "401": {
+            "description": "Authentication required"
+          },
+          "403": {
+            "description": "Manager role required"
+          }
+        },
+        "operationId": "beginMachineVaultStepUp",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [],
+        "summary": "Start an Agent Vault step-up",
+        "description": "Stores a single-use state for the current user and returns an Atrium authorize URL. The browser returns to the web callback, then exchanges the code."
+      }
+    },
+    "/api/machine_vault/step-up/cli": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Elevation recorded for the CLI device"
+          },
+          "400": {
+            "description": "STEP_UP_STATE_INVALID"
+          },
+          "401": {
+            "description": "Authentication required or the token was rejected"
+          },
+          "403": {
+            "description": "Different user, device, client, or missing step_up scope"
+          }
+        },
+        "operationId": "completeCliMachineVaultStepUp",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [],
+        "summary": "Complete a CLI broker step-up",
+        "description": "Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it."
+      }
+    },
+    "/api/machine_vault/step-up/exchange": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Elevation recorded"
+          },
+          "400": {
+            "description": "STEP_UP_STATE_INVALID"
+          },
+          "401": {
+            "description": "Authentication required or the code exchange failed"
+          },
+          "403": {
+            "description": "The login was for a different user, client, or scope"
+          }
+        },
+        "operationId": "exchangeMachineVaultStepUp",
+        "tags": [
+          "Agent Vault"
+        ],
+        "parameters": [],
+        "summary": "Complete an Agent Vault step-up",
+        "description": "Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes."
+      }
+    },
+    "/api/token_vault/settings": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Token vault flag and approval policy state"
+          }
+        },
+        "operationId": "getTokenVaultSettings",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "Get Token Vault settings"
+      },
+      "put": {
+        "responses": {
+          "200": {
+            "description": "Updated token vault flag and approval policy state"
+          }
+        },
+        "operationId": "setTokenVaultEnabled",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "Update Token Vault settings"
+      }
+    },
+    "/api/token_vault/requests": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Request metadata"
+          }
+        },
+        "operationId": "listTokenVaultRequests",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "List Token Vault requests"
+      }
+    },
+    "/api/token_vault/requests/{reference}/authorize": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Reference metadata"
+          }
+        },
+        "operationId": "authorizeTokenVaultRequest",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "reference",
+            "required": true
+          }
+        ],
+        "summary": "Authorize a Token Vault request"
+      }
+    },
+    "/api/token_vault/attachments": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Attachment created"
+          }
+        },
+        "operationId": "createTokenVaultAttachment",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "Attach a project scope to Token Vault"
+      }
+    },
+    "/api/token_vault/references": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "References"
+          }
+        },
+        "operationId": "listTokenVaultReferences",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "List Token Vault names and references"
+      }
+    },
+    "/api/token_vault/references/{reference}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Reference"
+          }
+        },
+        "operationId": "getTokenVaultReference",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "reference",
+            "required": true
+          }
+        ],
+        "summary": "Read a Token Vault reference"
+      }
+    },
+    "/api/token_vault/collections/{reference}": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Reference stored"
+          }
+        },
+        "operationId": "storeTokenVaultCollection",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "reference",
+            "required": true
+          }
+        ],
+        "summary": "Store a collected token vault item"
+      }
+    },
+    "/api/token_vault/sessions": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Session reference stored"
+          }
+        },
+        "operationId": "storeTokenVaultSession",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "Store a session token vault item"
+      }
+    },
+    "/api/token_vault/mcp": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "MCP result"
+          }
+        },
+        "operationId": "callTokenVaultMcp",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "Token Vault MCP endpoint"
+      }
+    },
+    "/api/ai/gateways": {
+      "post": {
+        "responses": {},
+        "operationId": "createAiGateway",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Create AI Gateway",
+        "description": "Create an org-defined AI gateway. The provider key is sealed in miniKMS and never returned."
+      },
+      "get": {
+        "responses": {},
+        "operationId": "listAiGateways",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "List AI Gateways",
+        "description": "List the organization's AI gateways (no key material in any response)."
+      }
+    },
+    "/api/ai/gateways/providers": {
+      "get": {
+        "responses": {},
+        "operationId": "listAiProviders",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "List AI Providers",
+        "description": "Provider catalog with default base URLs for the gateway create flow."
+      }
+    },
+    "/api/ai/gateways/allowlist": {
+      "get": {
+        "responses": {},
+        "operationId": "listAiGatewayAllowlist",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "List allowlisted gateway hosts",
+        "description": "Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs."
+      },
+      "post": {
+        "responses": {},
+        "operationId": "allowlistAiGatewayHost",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Allowlist a gateway host",
+        "description": "Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant."
+      }
+    },
+    "/api/ai/gateways/{id}": {
+      "get": {
+        "responses": {},
+        "operationId": "getAiGateway",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Get AI Gateway",
+        "description": "Retrieve one AI gateway (no key material in the response)."
+      },
+      "patch": {
+        "responses": {},
+        "operationId": "updateAiGateway",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Update AI Gateway",
+        "description": "Update an AI gateway. A provider_key rotates the sealed key."
+      },
+      "delete": {
+        "responses": {},
+        "operationId": "deleteAiGateway",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Delete AI Gateway",
+        "description": "Delete an AI gateway and its price table."
+      }
+    },
+    "/api/ai/usage": {
+      "get": {
+        "responses": {},
+        "operationId": "getAiUsage",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "AI usage report",
+        "description": "Usage totals and grouped report per model, identity, project or day. Metadata only."
+      }
+    },
+    "/api/ai/usage/records": {
+      "get": {
+        "responses": {},
+        "operationId": "listAiUsageRecords",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "AI usage records",
+        "description": "Raw usage rows (metadata only; no prompt or response content exists)."
+      }
+    },
+    "/api/ai/v1/chat/completions": {
+      "post": {
+        "responses": {},
+        "operationId": "aiChatCompletions",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Chat completions through an AI gateway",
+        "description": "EnvSync attaches the sealed provider key and forwards the call. The caller never receives the key. Non-streaming only."
+      }
+    },
+    "/api/ai/chat/completions": {
+      "post": {
+        "responses": {},
+        "operationId": "aiChatCompletionsAlias",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Chat completions alias",
+        "description": "Alias of /v1/chat/completions."
+      }
+    },
+    "/api/ai/agent/probe": {
+      "post": {
+        "responses": {},
+        "operationId": "probeByokAgent",
+        "tags": [
+          "BYOK Agent"
+        ],
+        "parameters": [],
+        "summary": "Probe the member agent workspace",
+        "description": "Check the selected BYOK gateway. Responses carry key_hint only. The provider key is never returned."
+      }
+    },
+    "/api/ai/agent/context": {
+      "get": {
+        "responses": {},
+        "operationId": "getByokAgentContext",
+        "tags": [
+          "BYOK Agent"
+        ],
+        "parameters": [],
+        "summary": "Agent workspace context",
+        "description": "List gateway hints and projects for the member workspace. No key material."
+      }
+    },
+    "/api/ai/agent/conversations": {
+      "get": {
+        "responses": {},
+        "operationId": "listByokConversations",
+        "tags": [
+          "BYOK Agent"
+        ],
+        "parameters": [],
+        "summary": "List agent conversations",
+        "description": "Conversations for the signed-in member. Each row stores a gateway id, never a provider key."
+      },
+      "post": {
+        "responses": {},
+        "operationId": "createByokConversation",
+        "tags": [
+          "BYOK Agent"
+        ],
+        "parameters": [],
+        "summary": "Create an agent conversation",
+        "description": "Store a conversation against one gateway. One gateway is selected automatically."
+      }
+    },
+    "/api/ai/agent/conversations/{id}": {
+      "get": {
+        "responses": {},
+        "operationId": "getByokConversation",
+        "tags": [
+          "BYOK Agent"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Get an agent conversation",
+        "description": "Messages for the signed-in member. Another member receives 404. No key material."
+      },
+      "patch": {
+        "responses": {},
+        "operationId": "pinByokConversationProject",
+        "tags": [
+          "BYOK Agent"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Pin a project on an agent conversation",
+        "description": "Stores project_id for the signed-in member. Another member receives 404. The body is the project id only."
+      }
+    },
+    "/api/ai/agent/conversations/{id}/messages": {
+      "post": {
+        "responses": {},
+        "operationId": "streamByokMessage",
+        "tags": [
+          "BYOK Agent"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Stream an agent reply",
+        "description": "The member must own the conversation. The response is an SSE stream of token events, read-only project tool events, and a final done event. The provider key is attached server-side and is never written to a frame."
+      }
+    },
     "/api/system/status": {
       "get": {
         "responses": {
@@ -16146,6 +20329,143 @@
         ],
         "parameters": [],
         "summary": "Get Management System Status"
+      }
+    },
+    "/api/setup/first-visit": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "First-visit status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/FirstVisitStatusResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid setup token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Install already has an organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getFirstVisitStatus",
+        "tags": [
+          "Setup"
+        ],
+        "parameters": [],
+        "summary": "First-visit setup status (self-host)",
+        "description": "Reports whether this install still needs its first organization. Once any organization exists, returns 409 without a setup token. While the install is empty, requires the setup token only when ENVSYNC_SETUP_TOKEN is configured."
+      },
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Organization created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "org_id": {
+                      "type": "string"
+                    },
+                    "admin_user_id": {
+                      "type": "string"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "first_org": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "message",
+                    "org_id",
+                    "admin_user_id",
+                    "source",
+                    "first_org"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Invalid request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Invalid setup token",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Channel forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Setup already complete or in progress",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createFirstVisitOrganization",
+        "tags": [
+          "Setup"
+        ],
+        "parameters": [],
+        "summary": "Create the first organization on an empty self-host install",
+        "description": "Guided /setup path. Closes forever with 409 once any organization exists; concurrent claims resolve to exactly one winner.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateFirstVisitRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/setup/status": {
@@ -16324,7 +20644,7 @@
           }
         ],
         "summary": "Provision a Hosted organization (SuperAdmin)",
-        "description": "Hosted platform API. existing_identity attaches a new org to a membership. fresh_tenant creates Atrium user + org. Source is hosted_ops; per-user org caps are skipped.",
+        "description": "Hosted platform API. existing_identity attaches a new org to a membership. fresh_tenant creates an Atrium user and org. Source is hosted_ops; per-user org caps are skipped.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -17119,11 +21439,353 @@
           }
         ],
         "summary": "Update Enterprise Org Secret",
+        "description": "Success increments revision and appends kms_edit_revision, same as commit. A new value is sealed, and the previous value is sealed before it is stored in sealed_envelope. A legacy plaintext row is sealed even when the value is omitted. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is rejected. A later commit that still holds the previous revision is 409 KMS_EDIT_CONFLICT.",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UpdateOrgSecretRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/enterprise/org-secrets/{id}/preview": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Preview diff. The stored secret is unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOrgSecretResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Secret name is empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Org secret not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "previewEnterpriseOrgSecret",
+        "tags": [
+          "Enterprise"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/OrgSecretParam",
+            "schema": {
+              "$ref": "#/components/schemas/OrgSecretParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Preview an organization secret edit",
+        "description": "Returns the name and description diff. A new value is reported as the words value changed or value unchanged. Whitespace-only values are value unchanged. A rename onto another non-kms secret name in the same org sets validation_code ORG_SECRET_KEY_CONFLICT and writes nothing. The plaintext and sealed envelope are never returned. A purpose=kms row is not found on this route.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewOrgSecretRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/enterprise/org-secrets/{id}/commit": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Secret updated. value_change is value changed or value unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitOrgSecretResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Secret name is empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Org secret not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KMS_EDIT_CONFLICT returns current, the non-secret view. ORG_SECRET_KEY_CONFLICT means the new name is already used by another non-kms secret in this org. Neither response includes the value or sealed_envelope, and neither writes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgSecretEditConflictResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "commitEnterpriseOrgSecret",
+        "tags": [
+          "Enterprise"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/OrgSecretParam",
+            "schema": {
+              "$ref": "#/components/schemas/OrgSecretParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Commit an organization secret edit",
+        "description": "Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. A rename onto another non-kms secret name in the same org is 409 ORG_SECRET_KEY_CONFLICT and leaves the row unchanged. Success increments revision. A new value is sealed, and the previous value is sealed before it is stored in kms_edit_revision.sealed_envelope. A name-only edit seals a legacy plaintext live value and stores no envelope. Whitespace-only values do not rotate the secret. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is not found on this route.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitOrgSecretRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/enterprise/org-secrets/{id}/edits": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Edit history. An empty edits array means the secret has no stored revisions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListKmsEditsResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot manage org settings, or integrations are not entitled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Org secret not found in this organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listEnterpriseOrgSecretEdits",
+        "tags": [
+          "Enterprise"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/OrgSecretParam",
+            "schema": {
+              "$ref": "#/components/schemas/OrgSecretParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "List organization secret edit history",
+        "description": "Returns at most 100 revisions, newest first, for one non-kms org secret. Requires can_manage_org_settings and stays inside the caller's organization. The select list omits sealed_envelope. restores_value is true when a previous envelope is stored. The response never includes sealed_envelope or secret bytes. Config and credential history stay on the KMS routes."
+      }
+    },
+    "/api/v1/manage/enterprise/org-secrets/{id}/edits/{editId}/rollback": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Secret restored. field_changes include rollback: true and no secret bytes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollbackKmsEditResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot manage org settings, or integrations are not entitled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Edit or org secret not found in this organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KMS_EDIT_CONFLICT: revision drift. current is the non-secret view and the live row is unchanged. ORG_SECRET_KEY_CONFLICT: the restored name is already used by another non-kms secret. That response has no current and writes nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsHistoryConflictResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Stored history cannot be restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "rollbackEnterpriseOrgSecretEdit",
+        "tags": [
+          "Enterprise"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/OrgSecretHistoryRollbackParam",
+            "schema": {
+              "$ref": "#/components/schemas/OrgSecretHistoryRollbackParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "editId",
+            "required": true
+          }
+        ],
+        "summary": "Roll back an organization secret edit",
+        "description": "Requires the current secret revision and can_manage_org_settings. The secret must belong to the caller's organization. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. A config or credential edit id is not found on this route. Success writes the stored name and description back. A value change writes the stored sealed envelope back only when that envelope is sealed, then appends a revision whose field_changes include rollback: true. The response never includes sealed_envelope or secret bytes.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackKmsEditRequest"
               }
             }
           }
@@ -18444,6 +23106,59 @@
         "description": "Get the rotation state history for a policy"
       }
     },
+    "/api/v1/manage/rotation/{id}/versions": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Rotation versions retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RotationVersionsResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getRotationVersions",
+        "tags": [
+          "Rotation"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "id",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true
+          }
+        ],
+        "summary": "Get Rotation Versions",
+        "description": "List the credential versions created by rotations for a policy (metadata only, no values)"
+      }
+    },
     "/api/v1/manage/rotation/revoke-expired": {
       "post": {
         "responses": {
@@ -19007,6 +23722,268 @@
         "parameters": [],
         "summary": "Cleanup Expired Leases",
         "description": "Mark all expired leases as revoked (admin operation)"
+      }
+    },
+    "/api/v1/manage/dynamic_secret/policies": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Policies retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPoliciesResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listVaultAccessPolicies",
+        "tags": [
+          "Dynamic Secrets"
+        ],
+        "parameters": [],
+        "summary": "List Vault Access Policies",
+        "description": "List the deny-by-default access policies for Agent Vault actions"
+      },
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Policy created successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPolicyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createVaultAccessPolicy",
+        "tags": [
+          "Dynamic Secrets"
+        ],
+        "parameters": [],
+        "summary": "Create Vault Access Policy",
+        "description": "Allow an identity to issue, use, revoke, rotate or inject a dynamic credential",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateVaultPolicyRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/dynamic_secret/policies/{policyId}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Policy deleted successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteVaultPolicyResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "deleteVaultAccessPolicy",
+        "tags": [
+          "Dynamic Secrets"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "policyId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true
+          }
+        ],
+        "summary": "Delete Vault Access Policy",
+        "description": "Remove an access policy (the subject is denied again)"
+      }
+    },
+    "/api/v1/manage/dynamic_secret/egress_allowlist": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Hosts retrieved successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressHostsResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listEgressAllowlistHosts",
+        "tags": [
+          "Dynamic Secrets"
+        ],
+        "parameters": [],
+        "summary": "List Egress Allowlist Hosts",
+        "description": "List the hosts this organization's dynamic and rotation engines may dial"
+      },
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Host added successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/EgressHostResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "STEP_UP_REQUIRED with the Atrium authorize_url, or the host is blocked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "addEgressAllowlistHost",
+        "tags": [
+          "Dynamic Secrets"
+        ],
+        "parameters": [],
+        "summary": "Add Egress Allowlist Host",
+        "description": "Allowlist a host for dynamic and rotation dials. Requires Atrium step-up; metadata and loopback hosts are refused.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddEgressHostRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/dynamic_secret/egress_allowlist/{hostId}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Host removed successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteEgressHostResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "deleteEgressAllowlistHost",
+        "tags": [
+          "Dynamic Secrets"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "hostId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true
+          }
+        ],
+        "summary": "Delete Egress Allowlist Host",
+        "description": "Remove a host from the organization egress allowlist"
       }
     },
     "/api/v1/manage/log_forwarding": {
@@ -19590,6 +24567,130 @@
         }
       }
     },
+    "/api/v1/manage/kms/config/preview": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Preview diff. validation_code is set when the edit would be rejected.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOrgKmsConfigResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot manage org settings, or cloud CMK is Hosted-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "previewOrgKmsConfig",
+        "tags": [
+          "Enterprise CMK"
+        ],
+        "parameters": [],
+        "summary": "Preview an organization KMS config edit",
+        "description": "Returns the non-secret field diff and any validation code. Writes nothing. wrapped_kek is never returned.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateOrgKmsConfigRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/kms/config/commit": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Organization KMS config updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgKmsConfigResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot manage org settings, or cloud CMK is Hosted-only",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict. current is the non-secret view.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsEditConflictResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Detach or KEK rotation is required before this edit",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "commitOrgKmsConfig",
+        "tags": [
+          "Enterprise CMK"
+        ],
+        "parameters": [],
+        "summary": "Commit an organization KMS config edit",
+        "description": "Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. Success increments revision and appends kms_edit_revision.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitOrgKmsConfigRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/v1/manage/kms/credentials": {
       "post": {
         "responses": {
@@ -19626,6 +24727,361 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/CreateOrgKmsCredentialRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/kms/credentials/{id}/preview": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Preview diff. The stored credential is unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PreviewOrgKmsCredentialResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Credential name is empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot manage org settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Credential not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "previewOrgKmsCredential",
+        "tags": [
+          "Enterprise CMK"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/OrgKmsCredentialParam",
+            "schema": {
+              "$ref": "#/components/schemas/OrgKmsCredentialParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Preview a KMS credential edit",
+        "description": "Returns the name and description diff. A new value is reported as the words value changed or value unchanged. Writes nothing. The plaintext and envelope are never returned.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreviewOrgKmsCredentialRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/kms/credentials/{id}/commit": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Credential updated. value_change is value changed or value unchanged.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CommitOrgKmsCredentialResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Credential name is empty",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot manage org settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Credential not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Revision conflict. current is the non-secret credential.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsCredentialEditConflictResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "commitOrgKmsCredential",
+        "tags": [
+          "Enterprise CMK"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/OrgKmsCredentialParam",
+            "schema": {
+              "$ref": "#/components/schemas/OrgKmsCredentialParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Commit a KMS credential edit",
+        "description": "Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. Success increments revision. A new value is encrypted with the existing credential AAD and the previous envelope is stored in kms_edit_revision.sealed_envelope. The HTTP body never includes plaintext, the envelope, or sealed_envelope.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CommitOrgKmsCredentialRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/manage/kms/edits": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Edit history. An empty edits array means the resource has no stored revisions.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListKmsEditsResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Unknown resource",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot manage org settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Resource not found in this organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listOrgKmsEdits",
+        "tags": [
+          "Enterprise CMK"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/ListKmsEditsQuery",
+            "schema": {
+              "$ref": "#/components/schemas/ListKmsEditsQuery"
+            }
+          }
+        ],
+        "summary": "List KMS edit history",
+        "description": "Returns at most 100 revisions, newest first: revision, actor, time, and field_changes for a config, key, or secret. The select list omits sealed_envelope and the stored wrapping snapshot. restores_value is true when a previous envelope is stored. The response never includes sealed_envelope, wrapped_kek, or secret bytes."
+      }
+    },
+    "/api/v1/manage/kms/edits/{id}/rollback": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Resource restored. field_changes include rollback: true and no secret bytes.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RollbackKmsEditResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Caller cannot manage org settings",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Edit or resource not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "KMS_EDIT_CONFLICT: revision or wrapping drift. current is the non-secret view and the live row is unchanged. KMS_JOB_IN_PROGRESS: a rewrap or attach job is active. That response has no current and writes nothing.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/KmsHistoryConflictResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Stored history cannot be restored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "rollbackOrgKmsEdit",
+        "tags": [
+          "Enterprise CMK"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/RollbackKmsEditParam",
+            "schema": {
+              "$ref": "#/components/schemas/RollbackKmsEditParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Roll back a KMS edit",
+        "description": "Requires the current resource revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the live row unchanged. A config rollback also refuses when the live source, status, wrapped KEK, or an active rewrap or attach job differs from the wrapping state stored with that revision. Wrapping drift is 409 KMS_EDIT_CONFLICT. An active job is 409 KMS_JOB_IN_PROGRESS. Neither writes. Success writes the stored non-secret fields back. Restoring managed clears wrapped_kek. A value change writes the stored sealed envelope back only when that envelope is sealed, then appends a revision whose field_changes include rollback: true. The response never includes sealed_envelope, wrapped_kek, or secret bytes.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RollbackKmsEditRequest"
               }
             }
           }

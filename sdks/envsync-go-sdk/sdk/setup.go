@@ -8,12 +8,134 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type CreateFirstVisitRequest struct {
+	OrgName       *string `json:"org_name,omitempty" url:"-"`
+	OrgSlug       *string `json:"org_slug,omitempty" url:"-"`
+	AdminEmail    *string `json:"admin_email,omitempty" url:"-"`
+	AdminFullName *string `json:"admin_full_name,omitempty" url:"-"`
+	AdminPassword *string `json:"admin_password,omitempty" url:"-"`
+}
+
 type CreateSetupOrgRequest struct {
 	OrgName       string  `json:"org_name" url:"-"`
 	OrgSlug       *string `json:"org_slug,omitempty" url:"-"`
 	AdminEmail    string  `json:"admin_email" url:"-"`
 	AdminFullName *string `json:"admin_full_name,omitempty" url:"-"`
 	AdminPassword string  `json:"admin_password" url:"-"`
+}
+
+type FirstVisitStatusResponse struct {
+	FirstVisit         bool                                   `json:"first_visit" url:"first_visit"`
+	DeploymentMode     FirstVisitStatusResponseDeploymentMode `json:"deployment_mode" url:"deployment_mode"`
+	Edition            FirstVisitStatusResponseEdition        `json:"edition" url:"edition"`
+	SetupTokenRequired bool                                   `json:"setup_token_required" url:"setup_token_required"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (f *FirstVisitStatusResponse) GetFirstVisit() bool {
+	if f == nil {
+		return false
+	}
+	return f.FirstVisit
+}
+
+func (f *FirstVisitStatusResponse) GetDeploymentMode() FirstVisitStatusResponseDeploymentMode {
+	if f == nil {
+		return ""
+	}
+	return f.DeploymentMode
+}
+
+func (f *FirstVisitStatusResponse) GetEdition() FirstVisitStatusResponseEdition {
+	if f == nil {
+		return ""
+	}
+	return f.Edition
+}
+
+func (f *FirstVisitStatusResponse) GetSetupTokenRequired() bool {
+	if f == nil {
+		return false
+	}
+	return f.SetupTokenRequired
+}
+
+func (f *FirstVisitStatusResponse) GetExtraProperties() map[string]interface{} {
+	return f.extraProperties
+}
+
+func (f *FirstVisitStatusResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler FirstVisitStatusResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*f = FirstVisitStatusResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *f)
+	if err != nil {
+		return err
+	}
+	f.extraProperties = extraProperties
+	f.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (f *FirstVisitStatusResponse) String() string {
+	if len(f.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(f.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(f); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", f)
+}
+
+type FirstVisitStatusResponseDeploymentMode string
+
+const (
+	FirstVisitStatusResponseDeploymentModeHosted     FirstVisitStatusResponseDeploymentMode = "hosted"
+	FirstVisitStatusResponseDeploymentModeSelfhosted FirstVisitStatusResponseDeploymentMode = "selfhosted"
+)
+
+func NewFirstVisitStatusResponseDeploymentModeFromString(s string) (FirstVisitStatusResponseDeploymentMode, error) {
+	switch s {
+	case "hosted":
+		return FirstVisitStatusResponseDeploymentModeHosted, nil
+	case "selfhosted":
+		return FirstVisitStatusResponseDeploymentModeSelfhosted, nil
+	}
+	var t FirstVisitStatusResponseDeploymentMode
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (f FirstVisitStatusResponseDeploymentMode) Ptr() *FirstVisitStatusResponseDeploymentMode {
+	return &f
+}
+
+type FirstVisitStatusResponseEdition string
+
+const (
+	FirstVisitStatusResponseEditionOss        FirstVisitStatusResponseEdition = "oss"
+	FirstVisitStatusResponseEditionEnterprise FirstVisitStatusResponseEdition = "enterprise"
+)
+
+func NewFirstVisitStatusResponseEditionFromString(s string) (FirstVisitStatusResponseEdition, error) {
+	switch s {
+	case "oss":
+		return FirstVisitStatusResponseEditionOss, nil
+	case "enterprise":
+		return FirstVisitStatusResponseEditionEnterprise, nil
+	}
+	var t FirstVisitStatusResponseEdition
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (f FirstVisitStatusResponseEdition) Ptr() *FirstVisitStatusResponseEdition {
+	return &f
 }
 
 type SetupStatusResponse struct {
@@ -152,6 +274,84 @@ func NewSetupStatusResponseEditionFromString(s string) (SetupStatusResponseEditi
 
 func (s SetupStatusResponseEdition) Ptr() *SetupStatusResponseEdition {
 	return &s
+}
+
+type CreateFirstVisitOrganizationResponse struct {
+	Message     string `json:"message" url:"message"`
+	OrgId       string `json:"org_id" url:"org_id"`
+	AdminUserId string `json:"admin_user_id" url:"admin_user_id"`
+	Source      string `json:"source" url:"source"`
+	FirstOrg    bool   `json:"first_org" url:"first_org"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *CreateFirstVisitOrganizationResponse) GetMessage() string {
+	if c == nil {
+		return ""
+	}
+	return c.Message
+}
+
+func (c *CreateFirstVisitOrganizationResponse) GetOrgId() string {
+	if c == nil {
+		return ""
+	}
+	return c.OrgId
+}
+
+func (c *CreateFirstVisitOrganizationResponse) GetAdminUserId() string {
+	if c == nil {
+		return ""
+	}
+	return c.AdminUserId
+}
+
+func (c *CreateFirstVisitOrganizationResponse) GetSource() string {
+	if c == nil {
+		return ""
+	}
+	return c.Source
+}
+
+func (c *CreateFirstVisitOrganizationResponse) GetFirstOrg() bool {
+	if c == nil {
+		return false
+	}
+	return c.FirstOrg
+}
+
+func (c *CreateFirstVisitOrganizationResponse) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *CreateFirstVisitOrganizationResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler CreateFirstVisitOrganizationResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = CreateFirstVisitOrganizationResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *CreateFirstVisitOrganizationResponse) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
 }
 
 type CreateSetupOrganizationResponse struct {

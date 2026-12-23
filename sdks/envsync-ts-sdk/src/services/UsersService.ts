@@ -7,6 +7,8 @@ import type { AccountSecurityResponse } from '../models/AccountSecurityResponse'
 import type { ConfirmMfaRequest } from '../models/ConfirmMfaRequest';
 import type { DisableMfaRequest } from '../models/DisableMfaRequest';
 import type { MfaSetupResponse } from '../models/MfaSetupResponse';
+import type { ProductTourEventRequest } from '../models/ProductTourEventRequest';
+import type { ProductTourState } from '../models/ProductTourState';
 import type { SetOwnPasswordRequest } from '../models/SetOwnPasswordRequest';
 import type { UpdateRoleRequest } from '../models/UpdateRoleRequest';
 import type { UpdateUserRequest } from '../models/UpdateUserRequest';
@@ -213,6 +215,42 @@ export class UsersService {
             },
             errors: {
                 500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Get the current user's product tour state
+     * Whether the product tour is enabled by its feature flag, the per-user tour state stored server-side, and the tour steps the organization can see.
+     * @returns ProductTourState Product tour state
+     * @throws ApiError
+     */
+    public getProductTourState(): CancelablePromise<ProductTourState> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/product_tour',
+            errors: {
+                401: `Unauthorized`,
+            },
+        });
+    }
+    /**
+     * Record a product tour event for the current user
+     * Persists skip, finish and dismiss per user on the server. Terminal states are kept, so replaying the tour never auto-starts it again.
+     * @param requestBody
+     * @returns ProductTourState Product tour state after the event
+     * @throws ApiError
+     */
+    public recordProductTourEvent(
+        requestBody?: ProductTourEventRequest,
+    ): CancelablePromise<ProductTourState> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/product_tour/event',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `Invalid event`,
+                401: `Unauthorized`,
             },
         });
     }
