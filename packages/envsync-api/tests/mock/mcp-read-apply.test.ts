@@ -3,6 +3,10 @@ import { describe, expect, test } from "bun:test";
 
 import { applyMcpChange, type ApplyResult } from "@/services/mcp/mcp-apply.service";
 import { getSecretRef, listSecretRefs } from "@/services/mcp/mcp-read.service";
+import {
+	MCP_SECRET_VALUE_FORBIDDEN_CODE,
+	MCP_SECRET_VALUE_FORBIDDEN_MESSAGE,
+} from "@/services/mcp/mcp-secret-guardrail";
 import { stageMcpChange, type StageInput, type StageResult } from "@/services/mcp/mcp-stage.service";
 import { MCP_SECRET_STUB, maskedSecret } from "@/services/mcp/redaction";
 
@@ -27,6 +31,37 @@ function expectFailure(result: StageResult | ApplyResult, status: number, code: 
 	if (result.ok) return;
 	expect(result.status).toBe(status);
 	expect(result.code).toBe(code);
+}
+
+async function insertPendingChange(input: {
+	orgId: string;
+	agentClientId: string;
+	appId: string;
+	envTypeId: string;
+	key: string;
+	value: string;
+}) {
+	const db = await getDB();
+	const id = randomUUID();
+	const now = new Date();
+	await db
+		.insertInto("mcp_change_request")
+		.values({
+			id,
+			org_id: input.orgId,
+			agent_client_id: input.agentClientId,
+			app_id: input.appId,
+			env_type_id: input.envTypeId,
+			key: input.key,
+			proposed_value: input.value,
+			operation: "CREATE",
+			status: "pending",
+			applied_at: null,
+			created_at: now,
+			updated_at: now,
+		})
+		.execute();
+	return id;
 }
 
 async function seedAgentClient(orgId: string) {
@@ -93,33 +128,34 @@ describe("mcp read/apply", () => {
 		const agentClientId = await seedAgentClient(seed.org.id);
 
 		for (const key of ["", "   ", "K".repeat(129), "BAD\u0000KEY"]) {
-			const rejected = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, "value"));
+			const rejected = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, ""));
 			expectFailure(rejected, 400, "MCP_CHANGE_INVALID");
 		}
-		for (const value of ["", "x".repeat(16_385)]) {
+		for (const value of ["secret", "x".repeat(16_385)]) {
 			const rejected = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, "API_TOKEN", value));
-			expectFailure(rejected, 400, "MCP_CHANGE_INVALID");
+			expectFailure(rejected, 422, MCP_SECRET_VALUE_FORBIDDEN_CODE);
+			if (!rejected.ok) expect(rejected.error).toBe(MCP_SECRET_VALUE_FORBIDDEN_MESSAGE);
 		}
 
 		const wrongOrg = await stageMcpChange(
-			stageInput(seed.org.id, agentClientId, foreignApp.id, envType.id, "API_TOKEN", "value"),
+			stageInput(seed.org.id, agentClientId, foreignApp.id, envType.id, "API_TOKEN", ""),
 		);
 		expectFailure(wrongOrg, 404, "MCP_PROJECT_NOT_FOUND");
 
 		const missingProject = await stageMcpChange(
-			stageInput(seed.org.id, agentClientId, randomUUID(), envType.id, "API_TOKEN", "value"),
+			stageInput(seed.org.id, agentClientId, randomUUID(), envType.id, "API_TOKEN", ""),
 		);
 		expectFailure(missingProject, 404, "MCP_PROJECT_NOT_FOUND");
 
 		const wrongEnv = await stageMcpChange(
-			stageInput(seed.org.id, agentClientId, app.id, otherEnv.id, "API_TOKEN", "value"),
+			stageInput(seed.org.id, agentClientId, app.id, otherEnv.id, "API_TOKEN", ""),
 		);
 		expectFailure(wrongEnv, 404, "MCP_ENV_NOT_FOUND");
 
-		const missingEnv = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, randomUUID(), "API_TOKEN", "value"));
+		const missingEnv = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, randomUUID(), "API_TOKEN", ""));
 		expectFailure(missingEnv, 404, "MCP_ENV_NOT_FOUND");
 
-		const staged = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, "API_TOKEN", "value"));
+		const staged = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, "API_TOKEN", ""));
 		expect(staged.ok).toBe(true);
 
 		const db = await getDB();
@@ -139,30 +175,47 @@ describe("mcp read/apply", () => {
 		const missing = await applyMcpChange({ id: randomUUID(), orgId: seed.org.id });
 		expectFailure(missing, 404, "MCP_CHANGE_NOT_FOUND");
 
-		const first = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, "first-value"));
-		expect(first.ok).toBe(true);
-		if (!first.ok) return;
-
-		const foreign = await applyMcpChange({ id: first.id, orgId: other.org.id });
-		expectFailure(foreign, 404, "MCP_CHANGE_NOT_FOUND");
-		expect(await changeStatus(first.id)).toEqual({ status: "pending", applied_at: null });
+		const empty = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, ""));
+		expect(empty.ok).toBe(true);
+		if (!empty.ok) return;
+		const emptyApplied = await applyMcpChange({ id: empty.id, orgId: seed.org.id });
+		expect(emptyApplied).toEqual({ ok: true, id: empty.id, status: "approved" });
 		expect(await secretRows(seed.org.id, app.id, envType.id, key)).toHaveLength(0);
 
-		const applied = await applyMcpChange({ id: first.id, orgId: seed.org.id });
-		expect(applied).toEqual({ ok: true, id: first.id, status: "approved" });
+		const firstId = await insertPendingChange({
+			orgId: seed.org.id,
+			agentClientId,
+			appId: app.id,
+			envTypeId: envType.id,
+			key,
+			value: "first-value",
+		});
+
+		const foreign = await applyMcpChange({ id: firstId, orgId: other.org.id });
+		expectFailure(foreign, 404, "MCP_CHANGE_NOT_FOUND");
+		expect(await changeStatus(firstId)).toEqual({ status: "pending", applied_at: null });
+		expect(await secretRows(seed.org.id, app.id, envType.id, key)).toHaveLength(0);
+
+		const applied = await applyMcpChange({ id: firstId, orgId: seed.org.id });
+		expect(applied).toEqual({ ok: true, id: firstId, status: "approved" });
 
 		let rows = await secretRows(seed.org.id, app.id, envType.id, key);
 		expect(rows).toHaveLength(1);
 		expect(rows[0]?.value).toBe("first-value");
 		const secretId = rows[0]?.id ?? "";
 		expect(secretId).not.toBe("");
-		expect((await changeStatus(first.id))?.status).toBe("approved");
+		expect((await changeStatus(firstId))?.status).toBe("approved");
 
-		const second = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, key, "second-value"));
-		expect(second.ok).toBe(true);
-		if (!second.ok) return;
-		const updated = await applyMcpChange({ id: second.id, orgId: seed.org.id });
-		expect(updated).toEqual({ ok: true, id: second.id, status: "approved" });
+		const secondId = await insertPendingChange({
+			orgId: seed.org.id,
+			agentClientId,
+			appId: app.id,
+			envTypeId: envType.id,
+			key,
+			value: "second-value",
+		});
+		const updated = await applyMcpChange({ id: secondId, orgId: seed.org.id });
+		expect(updated).toEqual({ ok: true, id: secondId, status: "approved" });
 
 		rows = await secretRows(seed.org.id, app.id, envType.id, key);
 		expect(rows).toHaveLength(1);
@@ -172,7 +225,7 @@ describe("mcp read/apply", () => {
 		const db = await getDB();
 		await db.updateTable("mcp_secret").set({ value: SENTINEL }).where("id", "=", secretId).execute();
 
-		for (const id of [first.id, second.id]) {
+		for (const id of [empty.id, firstId, secondId]) {
 			const replay = await applyMcpChange({ id, orgId: seed.org.id });
 			expect(replay).toEqual({ ok: true, id, status: "approved" });
 		}

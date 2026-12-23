@@ -1,5 +1,5 @@
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
-import { createHash, randomBytes, randomUUID } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { exportJWK, generateKeyPair, SignJWT, type JWK } from "jose";
 
@@ -495,10 +495,6 @@ function mockAtriumManagement(url: string, init?: RequestInit): Promise<Response
 	if (clientLookup.kind === "status") return new Response("", { status: clientLookup.status });
 	if (clientLookup.kind === "json") return Response.json(clientLookup.body);
 	return new Response("", { status: 404 });
-}
-
-function digestOf(value: string) {
-	return createHash("sha256").update(value).digest("hex");
 }
 
 describe.serial("mcp atrium access token", () => {
@@ -1387,8 +1383,7 @@ describe.serial("mcp atrium access token", () => {
 		const otherParty = `azp-${randomUUID()}`;
 		const clientName = "Docs Bot";
 		const sub = "writer-user";
-		const createValue = generatedValue();
-		const secondValue = generatedValue();
+		const forbiddenValue = generatedValue();
 		const token = await signAccessToken({
 			claims: {
 				org_id: bound.org.id,
@@ -1409,6 +1404,22 @@ describe.serial("mcp atrium access token", () => {
 			.execute();
 		expect(before).toHaveLength(0);
 
+		const rejected = await postMcp(
+			"/",
+			token,
+			toolBody("create_secret", {
+				app_id: app.id,
+				env_type_id: envType.id,
+				key: "CREATE_KEY",
+				value: forbiddenValue,
+			}),
+		);
+		expect(rejected.status).toBe(422);
+		expect(rejected.json?.code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
+		expect(rejected.json?.error).toBe("Secret values cannot be sent through MCP. Run: envsync push");
+		expect(JSON.stringify(rejected.json).includes(forbiddenValue)).toBe(false);
+		expect(await db.selectFrom("mcp_change_request").select("id").where("org_id", "=", bound.org.id).execute()).toHaveLength(0);
+
 		const created = await postMcp(
 			"/",
 			token,
@@ -1416,7 +1427,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "CREATE_KEY",
-				value: createValue,
 			}),
 		);
 		expect(created.status).toBe(200);
@@ -1431,7 +1441,6 @@ describe.serial("mcp atrium access token", () => {
 			createdBody?.result?.structuredContent,
 		);
 		expect(createdBody?.result?.structuredContent?.status).toBe("pending");
-		expect(JSON.stringify(createdBody).includes(createValue)).toBe(false);
 
 		const second = await postMcp(
 			"/mcp",
@@ -1440,7 +1449,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "CREATE_KEY_2",
-				value: secondValue,
 			}),
 		);
 		expect(second.status).toBe(200);
@@ -1455,7 +1463,6 @@ describe.serial("mcp atrium access token", () => {
 			secondBody?.result?.structuredContent,
 		);
 		expect(secondBody?.result?.structuredContent?.status).toBe("pending");
-		expect(JSON.stringify(secondBody).includes(secondValue)).toBe(false);
 
 		const authors = await db
 			.selectFrom("mcp_agent_client")
@@ -1495,8 +1502,8 @@ describe.serial("mcp atrium access token", () => {
 		const secondRow = changes.find(change => change.key === "CREATE_KEY_2");
 		expect(createRow?.operation).toBe("CREATE");
 		expect(secondRow?.operation).toBe("CREATE");
-		expect(digestOf(createRow?.proposed_value ?? "")).toBe(digestOf(createValue));
-		expect(digestOf(secondRow?.proposed_value ?? "")).toBe(digestOf(secondValue));
+		expect(createRow?.proposed_value).toBe("");
+		expect(secondRow?.proposed_value).toBe("");
 
 		const secretsBefore = await db
 			.selectFrom("mcp_secret")
@@ -1515,8 +1522,7 @@ describe.serial("mcp atrium access token", () => {
 			.select(["key", "value"])
 			.where("org_id", "=", bound.org.id)
 			.execute();
-		expect(secretsAfter.map(row => row.key)).toEqual(["CREATE_KEY"]);
-		expect(digestOf(secretsAfter[0]?.value ?? "")).toBe(digestOf(createValue));
+		expect(secretsAfter).toHaveLength(0);
 
 		const stillPending = await db
 			.selectFrom("mcp_change_request")
@@ -1554,7 +1560,6 @@ describe.serial("mcp atrium access token", () => {
 					app_id: app.id,
 					env_type_id: envType.id,
 					key: "RACE_A",
-					value: generatedValue(),
 				}),
 			),
 			postMcp(
@@ -1564,7 +1569,6 @@ describe.serial("mcp atrium access token", () => {
 					app_id: app.id,
 					env_type_id: envType.id,
 					key: "RACE_B",
-					value: generatedValue(),
 				}),
 			),
 		]);
@@ -1577,7 +1581,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "RACE_C",
-				value: generatedValue(),
 			}),
 		);
 		expect(again.status).toBe(200);
@@ -1635,7 +1638,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: otherApp.id,
 				env_type_id: otherEnv.id,
 				key: "OTHER_KEY",
-				value: generatedValue(),
 			}),
 		);
 		expect(otherWrite.status).toBe(200);
@@ -1669,7 +1671,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "MISSING_CLIENT",
-				value: generatedValue(),
 			}),
 		);
 		expect(rejected.status).toBe(400);
@@ -1715,7 +1716,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "CROSS_KEY",
-				value: generatedValue(),
 			}),
 			{ "X-EnvSync-Org-Id": other.org.id },
 		);
@@ -1733,7 +1733,6 @@ describe.serial("mcp atrium access token", () => {
 					app_id: app.id,
 					env_type_id: envType.id,
 					key: "CROSS_KEY",
-					value: generatedValue(),
 					org_id: bound.org.id,
 				},
 			},
@@ -1780,7 +1779,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "REVOKE_KEY",
-				value: generatedValue(),
 			}),
 		);
 		expect(staged.status).toBe(200);
@@ -1805,7 +1803,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "REVOKE_KEY_2",
-				value: generatedValue(),
 			}),
 		);
 		expect(again.status).toBe(403);
@@ -1842,7 +1839,6 @@ describe.serial("mcp atrium access token", () => {
 					app_id: app.id,
 					env_type_id: envType.id,
 					key: `KEY_${oauthClientId.slice(0, 8)}`,
-					value: generatedValue(),
 				}),
 			);
 			expect(staged.status).toBe(200);
@@ -1897,7 +1893,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "RENAME_KEY",
-				value: generatedValue(),
 			}),
 		);
 		expect(staged.status).toBe(200);
@@ -1957,7 +1952,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "HANG_KEY",
-				value: generatedValue(),
 			}),
 		);
 		expect(hungWrite.status).toBe(200);
@@ -1978,7 +1972,6 @@ describe.serial("mcp atrium access token", () => {
 					app_id: app.id,
 					env_type_id: envType.id,
 					key,
-					value: generatedValue(),
 				}),
 			);
 			expect(staged.status).toBe(200);
@@ -2030,7 +2023,6 @@ describe.serial("mcp atrium access token", () => {
 					app_id: app.id,
 					env_type_id: envType.id,
 					key: "NOCONFIG_KEY",
-					value: generatedValue(),
 				}),
 			);
 			expect(staged.status).toBe(200);
@@ -2082,7 +2074,6 @@ describe.serial("mcp atrium access token", () => {
 				app_id: app.id,
 				env_type_id: envType.id,
 				key: "QUEUE_KEY",
-				value: generatedValue(),
 			}),
 		);
 		expect(staged.status).toBe(200);

@@ -21,6 +21,7 @@ const SECRET_SENTINEL = "guide-must-not-leak-9f2c41";
 type RpcBody = {
 	jsonrpc?: string;
 	id?: unknown;
+	code?: string;
 	error?: { code?: number; message?: string };
 	result?: {
 		protocolVersion?: string;
@@ -208,6 +209,24 @@ describe.serial("mcp json-rpc contract", () => {
 		expect(page.step_up).toBe(false);
 		expect(jsonKeys(page).has("value")).toBe(false);
 
+		const listed = await rpc("/", agentToken, { jsonrpc: "2.0", id: 3, method: "resources/list" });
+		expect(listed.status).toBe(200);
+		expect(JSON.stringify(listed.json)).toContain("envsync://agent-guide/onboarding");
+
+		const onboard = await rpc("/", agentToken, {
+			jsonrpc: "2.0",
+			id: 3,
+			method: "resources/read",
+			params: { uri: "envsync://agent-guide/onboarding" },
+		});
+		expect(onboard.status).toBe(200);
+		const onboardText = onboard.json?.result?.contents?.[0]?.text ?? "";
+		expect(onboardText).toContain("MCP_SECRET_VALUE_FORBIDDEN");
+		expect(onboardText).toContain("envsync onboard");
+		expect(onboardText).toContain("envsyncrc.toml");
+		expect(onboardText).not.toContain("envsync sync");
+		expect(onboardText).not.toMatch(/"value"\s*:/);
+
 		for (const unknownUri of [
 			"envsync://agent-guide/tools/get_secret_v2",
 			"envsync://agent-guide/secrets/get_secret",
@@ -316,5 +335,28 @@ describe.serial("mcp json-rpc contract", () => {
 		});
 		expect(pendingUnknown.status).toBe(403);
 		expect(pendingUnknown.json?.code).toBe("AGENT_NOT_APPROVED");
+	});
+
+	test("create_secret with a plaintext value is 422", async () => {
+		const app = await seedApp(seed.org.id, { name: "Guardrail project" });
+		const env = await seedEnvType(seed.org.id, app.id, { name: "dev" });
+		const rejected = await rpc("/", agentToken, {
+			jsonrpc: "2.0",
+			id: 30,
+			method: "tools/call",
+			params: {
+				name: "create_secret",
+				arguments: {
+					app_id: app.id,
+					env_type_id: env.id,
+					key: "TOKEN",
+					value: SECRET_SENTINEL,
+				},
+			},
+		});
+		expect(rejected.status).toBe(422);
+		expect(rejected.json?.code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
+		expect(rejected.text).toContain("envsync push");
+		expect(rejected.text).not.toContain(SECRET_SENTINEL);
 	});
 });

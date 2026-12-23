@@ -15,6 +15,10 @@ import { PlanLimitService } from "@/services/plan_limit.service";
 import { SecretService } from "@/services/secret.service";
 import { SecretStorePiTService } from "@/services/secret_store_pit.service";
 import type { AgentRecord } from "@/services/mcp/agent-client.service";
+import {
+	MCP_SECRET_VALUE_FORBIDDEN_CODE,
+	MCP_SECRET_VALUE_FORBIDDEN_MESSAGE,
+} from "@/services/mcp/mcp-secret-guardrail";
 
 type ChangeKind = "variable" | "secret";
 type ChangeOp = "create" | "update" | "delete";
@@ -216,11 +220,13 @@ function parseChanges(value: unknown): ChangeInput[] {
 		if (!kind || !op || !key) {
 			throw new ValidationError("Each change needs kind, op, and key.", "MCP_CHANGES_INVALID");
 		}
-		const raw = typeof row.value === "string" ? row.value : "";
-		if (op !== "delete" && raw.length === 0) {
-			throw new ValidationError("create and update changes need a value.", "MCP_CHANGES_INVALID");
+		if (Object.prototype.hasOwnProperty.call(row, "value")) {
+			throw new ValidationError(MCP_SECRET_VALUE_FORBIDDEN_MESSAGE, MCP_SECRET_VALUE_FORBIDDEN_CODE);
 		}
-		return { kind, op, key, value: op === "delete" ? undefined : raw };
+		if (op !== "delete") {
+			throw new ValidationError(MCP_SECRET_VALUE_FORBIDDEN_MESSAGE, MCP_SECRET_VALUE_FORBIDDEN_CODE);
+		}
+		return { kind, op, key };
 	});
 }
 

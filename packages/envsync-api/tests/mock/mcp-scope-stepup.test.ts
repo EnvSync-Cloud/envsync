@@ -58,7 +58,7 @@ const STEP_UP_TARGETS: Array<[string, Record<string, unknown>, string]> = [
 		{
 			app_id: "app",
 			env_type_id: "env",
-			changes: [{ kind: "variable", op: "create", key: "APP_URL", value: "https://example.test/stepup" }],
+			changes: [{ kind: "secret", op: "delete", key: "OLD_TOKEN" }],
 		},
 		"mcp:changes.write",
 	],
@@ -132,8 +132,8 @@ describe.serial("mcp scope and step-up enforcement", () => {
 			expect(codeOf(denied.body)).toBe("STEP_UP_REQUIRED");
 		}
 
-		// With the scope and a live elevation, modify_secret opens one pending
-		// change request and does not apply the value.
+		// With the scope and a live elevation, modify_secret opens a delete-only
+		// change request. A plaintext value is 422 even with step-up.
 		const created = await callMcpTool(ownedAgent(), "create_project", { name: "StepUp" }, {
 			scopes: ["mcp:projects.write"],
 			elevatedUntil: null,
@@ -148,7 +148,7 @@ describe.serial("mcp scope and step-up enforcement", () => {
 		const environment = payload(env.body);
 
 		const value = "stepup-opened-value-91";
-		const opened = await callMcpTool(ownedAgent(), "modify_secret", {
+		const forbidden = await callMcpTool(ownedAgent(), "modify_secret", {
 			app_id: project.id,
 			env_type_id: environment.id,
 			changes: [{ kind: "variable", op: "create", key: "APP_URL", value }],
@@ -156,10 +156,21 @@ describe.serial("mcp scope and step-up enforcement", () => {
 			scopes: ["mcp:changes.write", "step_up"],
 			elevatedUntil: futureElevation(),
 		});
+		expect(forbidden.status).toBe(422);
+		expect(codeOf(forbidden.body)).toBe("MCP_SECRET_VALUE_FORBIDDEN");
+		expect(JSON.stringify(forbidden.body).includes(value)).toBe(false);
+
+		const opened = await callMcpTool(ownedAgent(), "modify_secret", {
+			app_id: project.id,
+			env_type_id: environment.id,
+			changes: [{ kind: "secret", op: "delete", key: "OLD_TOKEN" }],
+		}, {
+			scopes: ["mcp:changes.write", "step_up"],
+			elevatedUntil: futureElevation(),
+		});
 		expect(opened.status).toBe(200);
 		const change = payload(opened.body);
 		expect(change.status).toBe("pending");
-		expect(JSON.stringify(opened.body).includes(value)).toBe(false);
 
 		const db = await getDB();
 		const requests = await db
@@ -171,11 +182,11 @@ describe.serial("mcp scope and step-up enforcement", () => {
 		expect(requests).toHaveLength(1);
 		expect(requests[0]?.status).toBe("pending");
 		const items = await db
-			.selectFrom("change_request_env_item")
+			.selectFrom("change_request_secret_item")
 			.select("key")
 			.where("change_request_id", "=", String(requests[0]?.id))
 			.execute();
-		expect(items.map(row => row.key)).toEqual(["APP_URL"]);
+		expect(items.map(row => row.key)).toEqual(["OLD_TOKEN"]);
 
 		const still = await callMcpTool(ownedAgent(), "get_variable", {
 			app_id: project.id,

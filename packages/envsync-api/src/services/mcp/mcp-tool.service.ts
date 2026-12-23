@@ -1,6 +1,6 @@
 import type { AgentRecord } from "@/services/mcp/agent-client.service";
 import { AgentClientService } from "@/services/mcp/agent-client.service";
-import { readAgentGuide } from "@/services/mcp/mcp-guide";
+
 import {
 	createEnvironment,
 	createProject,
@@ -25,6 +25,11 @@ import {
 	listProjectRefs,
 	listSecretRefs,
 } from "@/services/mcp/mcp-read.service";
+import { ONBOARDING_GUIDE, readAgentGuide } from "@/services/mcp/mcp-guide";
+import {
+	forbiddenPlaintextToolResponse,
+	hasForbiddenPlaintextValue,
+} from "@/services/mcp/mcp-secret-guardrail";
 import { pendingCheckAccessText, publishMcpResult } from "@/services/mcp/redaction";
 
 const stringProp = { type: "string" };
@@ -51,7 +56,7 @@ const valueSchema = {
 
 const TOOL_META: Record<string, { scope: string; stepUp?: boolean; example?: unknown; outputSchema?: unknown }> = {
 	check_access: { scope: "mcp:access.read", example: {} },
-	get_agent_guide: { scope: "mcp:guide.read", example: { name: "get_secret" } },
+	get_agent_guide: { scope: "mcp:guide.read", example: { name: "onboarding" } },
 	list_projects: { scope: "mcp:projects.read", example: {} },
 	create_project: {
 		scope: "mcp:projects.write",
@@ -90,7 +95,7 @@ const TOOL_META: Record<string, { scope: string; stepUp?: boolean; example?: unk
 		example: {
 			app_id: "app",
 			env_type_id: "env",
-			changes: [{ kind: "variable", op: "update", key: "APP_URL", value: "https://app.example" }],
+			changes: [{ kind: "secret", op: "delete", key: "OLD_TOKEN" }],
 		},
 		outputSchema: {
 			type: "object",
@@ -100,7 +105,7 @@ const TOOL_META: Record<string, { scope: string; stepUp?: boolean; example?: unk
 	},
 	list_change_requests: { scope: "mcp:changes.read", example: {} },
 	list_agent_changes: { scope: "mcp:changes.read", example: {} },
-	create_secret: { scope: "mcp:changes.write", example: { app_id: "app", env_type_id: "env", key: "TOKEN", value: "use modify_secret" } },
+	create_secret: { scope: "mcp:changes.write", example: { app_id: "app", env_type_id: "env", key: "TOKEN" } },
 	list_members: { scope: "mcp:members.read", example: {} },
 	list_audit: { scope: "mcp:audit.read", example: {} },
 	list_agent_access: { scope: "mcp:agents.read", example: {} },
@@ -158,8 +163,13 @@ export const MCP_TOOLS = [
 	mcpTool("list_agent_changes", "List agent secret change requests. Proposed values are omitted.", {}),
 	mcpTool("list_members", "List members of the organization.", {}),
 	mcpTool("list_audit", "List recent audit actions. Details and messages are omitted.", {}),
-	mcpTool("get_agent_guide", "Read one tool page: scope, input schema, result schema, and an example.", { name: stringProp }, ["name"]),
-	mcpTool("create_project", "Create a project.", { name: stringProp, description: stringProp }, ["name"]),
+	mcpTool(
+		"get_agent_guide",
+		"Read a tool page, or name onboarding for URL-only MCP, envsync onboard, envsyncrc.toml, and the CLI-only secret rule.",
+		{ name: stringProp },
+		["name"],
+	),
+	mcpTool("create_project", "Create a project. Also creates a Development environment. Write envsyncrc.toml with app_name and env_type_name, then envsync push.", { name: stringProp, description: stringProp }, ["name"]),
 	mcpTool("update_project", "Update a project name or description.", { app_id: stringProp, name: stringProp, description: stringProp }, ["app_id"]),
 	mcpTool("delete_project", "Delete a project. Requires step-up.", { app_id: stringProp }, ["app_id"]),
 	mcpTool("create_environment", "Create an environment.", { app_id: stringProp, name: stringProp, is_protected: boolProp }, ["app_id", "name"]),
@@ -191,7 +201,7 @@ export const MCP_TOOLS = [
 	),
 	mcpTool(
 		"modify_secret",
-		"Open one dashboard change request for secrets and variables. Requires step-up. Does not apply the change.",
+		"Open one dashboard change request. Delete-by-key is allowed. Do not send secret or variable values; that is 422 MCP_SECRET_VALUE_FORBIDDEN. Set values with envsync push. Requires step-up.",
 		{
 			app_id: stringProp,
 			env_type_id: stringProp,
@@ -201,9 +211,9 @@ export const MCP_TOOLS = [
 	),
 	mcpTool(
 		"create_secret",
-		"Stage a new secret for approval.",
-		{ app_id: stringProp, env_type_id: stringProp, key: stringProp, value: stringProp },
-		["app_id", "env_type_id", "key", "value"],
+		"Stage a secret KEY for approval. Do not send the value; that is 422 MCP_SECRET_VALUE_FORBIDDEN. Set values with envsync push.",
+		{ app_id: stringProp, env_type_id: stringProp, key: stringProp },
+		["app_id", "env_type_id", "key"],
 	),
 	mcpTool("list_agent_access", "List agent access requests for the organization.", {}),
 ];
@@ -251,27 +261,24 @@ async function authorForWrite(agent: AgentRecord): Promise<
 }
 
 async function stageSecretWrite(agent: AgentRecord, args: Record<string, unknown>): Promise<ToolResponse> {
-	const value = textArg(args, "value");
 	const staged = await stageMcpChange({
 		orgId: agent.org_id,
 		agentClientId: agent.atrium ? "" : agent.id,
 		appId: textArg(args, "app_id"),
 		envTypeId: textArg(args, "env_type_id"),
 		key: textArg(args, "key"),
-		value,
+		value: "",
 		resolveAuthor: agent.atrium ? () => authorForWrite(agent) : undefined,
 	});
 	if (!staged.ok) return { status: staged.status, body: { error: staged.error, code: staged.code } };
 	return {
 		status: 200,
-		body: publishMcpResult(
-			{
-				change_request_id: staged.id,
-				status: "pending",
-				reference: `change-request://${staged.id}`,
-			},
-			[value],
-		),
+		body: publishMcpResult({
+			change_request_id: staged.id,
+			status: "pending",
+			needs_cli_push: true,
+			reference: `change-request://${staged.id}`,
+		}),
 	};
 }
 
@@ -346,7 +353,7 @@ export async function callMcpTool(
 		return { status: 403, body: { error: "Agent access was revoked", code: "AGENT_REVOKED" } };
 	}
 
-	const denied = scopeDenied(name, grant) ?? stepUpDenied(name, grant);
+	const denied = scopeDenied(name, grant);
 	if (denied) return denied;
 
 	if (name === "check_access") {
@@ -361,8 +368,19 @@ export async function callMcpTool(
 		return { status: 403, body: { error: "Approval required", code: "AGENT_NOT_APPROVED" } };
 	}
 
+	if ((name === "create_secret" || name === "modify_secret") && hasForbiddenPlaintextValue(args)) {
+		return forbiddenPlaintextToolResponse();
+	}
+
+	const stepUp = stepUpDenied(name, grant);
+	if (stepUp) return stepUp;
+
 	if (name === "get_agent_guide") {
-		const page = readAgentGuide(MCP_TOOLS, `envsync://agent-guide/tools/${textArg(args, "name")}`);
+		const pageName = textArg(args, "name");
+		if (pageName === "onboarding" || pageName === "onboard") {
+			return { status: 200, body: publishMcpResult(ONBOARDING_GUIDE) };
+		}
+		const page = readAgentGuide(MCP_TOOLS, `envsync://agent-guide/tools/${pageName}`);
 		if (!page) return { status: 404, body: { error: "Tool guide was not found", code: "MCP_GUIDE_NOT_FOUND" } };
 		return { status: 200, body: publishMcpResult(page) };
 	}
@@ -423,10 +441,7 @@ export async function callMcpTool(
 				clientName: agent.atrium?.oauthClientName || agent.client_name,
 				metadata: authorResult.metadata,
 			}, textArg(args, "app_id"), textArg(args, "env_type_id"), args.changes);
-			const secrets = Array.isArray(args.changes)
-				? args.changes.flatMap(item => item && typeof item === "object" && typeof (item as { value?: unknown }).value === "string" ? [(item as { value: string }).value] : [])
-				: [];
-			return { status: 200, body: publishMcpResult(opened, secrets) };
+			return { status: 200, body: publishMcpResult(opened) };
 		} catch (error) {
 			const mapped = platformError(error);
 			if (mapped) return mapped;
