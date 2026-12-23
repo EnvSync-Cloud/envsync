@@ -16,8 +16,11 @@ test("routes both homepage signup links to hosted onboarding", () => {
   expect(html).toContain('href="/product/security"');
   expect(html).toContain('href="/product/certificates"');
   expect(html).toContain('href="#agent-prompt"');
+  expect(html).toContain("Are you a vibe coder?");
   expect(html).toContain("Copy agent prompt");
-  expect(html).toContain('href="/llms.txt"');
-  expect(html).toContain("Default: skip");
+  expect(html).toContain("flex-wrap items-center justify-between");
+  expect(html).not.toContain("<pre");
+  expect(html).not.toContain("Default: skip");
   expect(html).not.toContain("envsync sync");
 });
+
