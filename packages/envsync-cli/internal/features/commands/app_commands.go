@@ -26,7 +26,7 @@ func CreateCommand(handler *handlers.AppHandler) *cli.Command {
 		Action: handler.Create,
 		Description: `Create a new application.
 
-Omit --name to be prompted interactively for the application details.
+Omit --name only when stdin is a TTY; agents must pass --name (and --json).
 
 Examples:
   envsync app create --name my-app --description "Customer-facing API"
@@ -40,7 +40,7 @@ Notes:
 		Flags: []cli.Flag{
 			&cli.StringFlag{
 				Name:    "name",
-				Usage:   "Application name; omit to be prompted interactively",
+				Usage:   "Application name; required unless stdin is a TTY",
 				Aliases: []string{"n"},
 			},
 			&cli.StringFlag{

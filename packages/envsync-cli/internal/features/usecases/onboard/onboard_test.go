@@ -108,6 +108,9 @@ func TestExecuteAlreadyLoggedIn(t *testing.T) {
 	if res.Message != "Already logged in" {
 		t.Fatalf("message = %s", res.Message)
 	}
+	if res.MCP == nil || res.MCP.URL != DefaultMCPURL || res.MCP.Auth != "oauth_browser" {
+		t.Fatalf("mcp = %+v", res.MCP)
+	}
 }
 
 func TestExecuteSignupDisabled(t *testing.T) {
@@ -132,6 +135,9 @@ func TestExecuteNoWaitIncludesCliLogin(t *testing.T) {
 	if res.SessionID != "ob_1" || res.PollSecret != "poll" || res.CliLogin == nil || res.CliLogin.DeviceCode != "device" {
 		t.Fatalf("response = %+v", res)
 	}
+	if res.MCP == nil || res.MCP.URL != DefaultMCPURL || res.MCP.Auth != "oauth_browser" {
+		t.Fatalf("mcp = %+v", res.MCP)
+	}
 }
 
 func TestWaitCompletesCLILogin(t *testing.T) {
@@ -148,6 +154,9 @@ func TestWaitCompletesCLILogin(t *testing.T) {
 	}
 	if !res.Success || res.Status != "completed" || !ready {
 		t.Fatalf("response = %+v ready=%v", res, ready)
+	}
+	if res.MCP == nil || res.MCP.URL != DefaultMCPURL || res.MCP.Auth != "oauth_browser" {
+		t.Fatalf("mcp = %+v", res.MCP)
 	}
 }
 

@@ -906,6 +906,19 @@ func TestAppHandlerCreateListDelete(t *testing.T) {
 		if err != nil || !strings.Contains(out, `"payments"`) {
 			t.Fatalf("create json: err=%v out=%q", err, out)
 		}
+		if got.Description != "payments" {
+			t.Fatalf("json without --description should default description to name, got %+v", got)
+		}
+
+		_, _, err = runCLI(t, appCreateSpec, h.Create, "--json")
+		if err == nil || !strings.Contains(err.Error(), "name is required") {
+			t.Fatalf("json without name: %v", err)
+		}
+
+		_, _, err = runCLI(t, appCreateSpec, h.Create)
+		if err == nil || !strings.Contains(err.Error(), "name is required") {
+			t.Fatalf("non-interactive without name: %v", err)
+		}
 	})
 
 	t.Run("CreateWarnings", func(t *testing.T) {
@@ -1411,16 +1424,34 @@ func TestInitHandlerInit(t *testing.T) {
 	silenceTTY(t)
 
 	t.Run("JSON", func(t *testing.T) {
-		h := NewInitHandler(&fakeInit{}, formatters.NewInitFormatter())
+		called := false
+		h := NewInitHandler(&fakeInit{executeWithOptions: func(_ context.Context, _, appID, envTypeID string) (initUseCase.InitResult, error) {
+			called = true
+			if appID != "app-1" || envTypeID != "env-1" {
+				t.Errorf("options = %q/%q", appID, envTypeID)
+			}
+			return initUseCase.InitResult{
+				Path:        "envsyncrc.toml",
+				AppID:       appID,
+				EnvTypeID:   envTypeID,
+				AppName:     "payments",
+				EnvTypeName: "Development",
+			}, nil
+		}}, formatters.NewInitFormatter())
 
 		out, _, err := runCLI(t, initSpec, h.Init, "--json", "--app-id", "app-1", "--env-type-id", "env-1")
-		if err != nil || !strings.Contains(out, "envsyncrc.toml") {
-			t.Fatalf("init json: err=%v out=%q", err, out)
+		if err != nil || !called || !strings.Contains(out, "envsyncrc.toml") || !strings.Contains(out, `"app_name": "payments"`) {
+			t.Fatalf("init json: err=%v called=%v out=%q", err, called, out)
 		}
 
 		_, _, err = runCLI(t, initSpec, h.Init, "--json")
 		if err == nil || !strings.Contains(err.Error(), "app-id and env-type-id are required") {
 			t.Fatalf("init json without ids: %v", err)
+		}
+
+		_, _, err = runCLI(t, initSpec, h.Init)
+		if err == nil || !strings.Contains(err.Error(), "app-id and env-type-id are required") {
+			t.Fatalf("non-interactive init without ids: %v", err)
 		}
 	})
 

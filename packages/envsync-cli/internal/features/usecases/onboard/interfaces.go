@@ -22,10 +22,31 @@ type CompleteOptions struct {
 	Timeout    int
 }
 
+const DefaultMCPURL = "https://mcp.envsync.cloud"
+
 type MCPInfo struct {
 	URL       string `json:"url"`
 	Transport string `json:"transport"`
 	Auth      string `json:"auth"`
+}
+
+func DefaultMCP() *MCPInfo {
+	return &MCPInfo{
+		URL:       DefaultMCPURL,
+		Transport: "streamable-http",
+		Auth:      "oauth_browser",
+	}
+}
+
+func MCPFromPoll(url, transport string) *MCPInfo {
+	mcp := DefaultMCP()
+	if url != "" {
+		mcp.URL = url
+	}
+	if transport != "" {
+		mcp.Transport = transport
+	}
+	return mcp
 }
 
 type CliLoginInfo struct {

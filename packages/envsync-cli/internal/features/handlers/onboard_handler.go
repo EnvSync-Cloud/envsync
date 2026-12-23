@@ -3,6 +3,7 @@ package handlers
 import (
 	"context"
 	"errors"
+	"fmt"
 
 	"github.com/urfave/cli/v3"
 
@@ -35,7 +36,7 @@ func (h *OnboardHandler) Onboard(ctx context.Context, cmd *cli.Command) error {
 	if jsonOutput {
 		return h.formatter.FormatJSON(cmd.Writer, response)
 	}
-	return h.formatter.FormatSuccess(cmd.Writer, response.Message)
+	return h.formatHumanSuccess(cmd, response)
 }
 
 func (h *OnboardHandler) Complete(ctx context.Context, cmd *cli.Command) error {
@@ -56,7 +57,22 @@ func (h *OnboardHandler) Complete(ctx context.Context, cmd *cli.Command) error {
 	if jsonOutput {
 		return h.formatter.FormatJSON(cmd.Writer, response)
 	}
-	return h.formatter.FormatSuccess(cmd.Writer, response.Message)
+	return h.formatHumanSuccess(cmd, response)
+}
+
+func (h *OnboardHandler) formatHumanSuccess(cmd *cli.Command, response *onboard.Response) error {
+	if err := h.formatter.FormatSuccess(cmd.Writer, response.Message); err != nil {
+		return err
+	}
+	if response.MCP == nil || response.MCP.URL == "" {
+		return nil
+	}
+	_, err := fmt.Fprintf(
+		cmd.Writer,
+		"\nAdd EnvSync MCP with this URL only. First tool call runs OAuth:\n%s\n",
+		response.MCP.URL,
+	)
+	return err
 }
 
 func (h *OnboardHandler) formatError(cmd *cli.Command, jsonOutput bool, err error) error {

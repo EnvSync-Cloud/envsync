@@ -39,7 +39,7 @@ func (uc *useCase) Execute(ctx context.Context, opts Options) (response *Respons
 
 	if !opts.Force {
 		if info, whoErr := uc.auth.Whoami(ctx); whoErr == nil && info != nil {
-			return &Response{Success: true, Message: "Already logged in"}, nil
+			return &Response{Success: true, Message: "Already logged in", MCP: DefaultMCP()}, nil
 		}
 	}
 
@@ -174,11 +174,7 @@ func (uc *useCase) wait(ctx context.Context, session responses.CreateOnboardSess
 					SessionID: session.SessionID,
 					Status:    "completed",
 					OrgName:   orgName,
-					MCP: &MCPInfo{
-						URL:       poll.MCP.URL,
-						Transport: poll.MCP.Transport,
-						Auth:      "oauth_browser",
-					},
+					MCP: MCPFromPoll(poll.MCP.URL, poll.MCP.Transport),
 				}, nil
 			}
 			if errors.Is(tokenErr, repository.ErrSlowDown) {
@@ -216,11 +212,7 @@ func sessionResponse(session responses.CreateOnboardSessionResponse, message str
 			ClientID:                session.CliLogin.ClientId,
 			TokenURL:                session.CliLogin.TokenUrl,
 		},
-		MCP: &MCPInfo{
-			URL:       "https://mcp.envsync.cloud",
-			Transport: "streamable-http",
-			Auth:      "oauth_browser",
-		},
+		MCP: DefaultMCP(),
 	}
 }
 

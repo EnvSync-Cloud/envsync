@@ -114,7 +114,7 @@ func TestOnboardCompleteJSON(t *testing.T) {
 func TestOnboardAlreadyLoggedIn(t *testing.T) {
 	handler := NewOnboardHandler(&fakeOnboard{
 		execute: func(context.Context, onboard.Options) (*onboard.Response, error) {
-			return &onboard.Response{Success: true, Message: "Already logged in"}, nil
+			return &onboard.Response{Success: true, Message: "Already logged in", MCP: onboard.DefaultMCP()}, nil
 		},
 	}, formatters.NewOnboardFormatter())
 	out, _, err := runCLI(t, onboardSpec, handler.Onboard)
@@ -123,5 +123,33 @@ func TestOnboardAlreadyLoggedIn(t *testing.T) {
 	}
 	if !strings.Contains(out, "Already logged in") {
 		t.Fatalf("output = %s", out)
+	}
+	if !strings.Contains(out, "https://mcp.envsync.cloud") || !strings.Contains(out, "URL only") {
+		t.Fatalf("missing MCP next step: %s", out)
+	}
+	if strings.Contains(out, "access_token") || strings.Contains(out, "poll_secret") {
+		t.Fatalf("human output crossed token planes: %s", out)
+	}
+}
+
+func TestOnboardJSONIncludesMCPURLOnly(t *testing.T) {
+	handler := NewOnboardHandler(&fakeOnboard{
+		execute: func(context.Context, onboard.Options) (*onboard.Response, error) {
+			return &onboard.Response{
+				Success: true,
+				Message: "Onboarding complete",
+				MCP:     onboard.DefaultMCP(),
+			}, nil
+		},
+	}, formatters.NewOnboardFormatter())
+	out, _, err := runCLI(t, onboardSpec, handler.Onboard, "--json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"url": "https://mcp.envsync.cloud"`) || !strings.Contains(out, `"auth": "oauth_browser"`) {
+		t.Fatalf("json = %s", out)
+	}
+	if strings.Contains(out, "access_token") {
+		t.Fatalf("json included an access token: %s", out)
 	}
 }
