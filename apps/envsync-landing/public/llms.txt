@@ -1,0 +1,30 @@
+# EnvSync
+
+> EnvSync stores secrets and environment variables for teams and coding agents. Hosted signup is email OTP on `/onboard`. MCP is URL-only (OAuth 2.1 + DCR + PKCE on first tool call). Plaintext secret and env values move only through `envsync push` / `envsync pull`.
+
+Base URL: https://envsync.cloud/
+
+Identity is Atrium. Three token planes stay separate: dashboard DPoP, CLI DPoP (`{os.UserConfigDir}/envsync/config.json` and `dpop-key.pem`), MCP Bearer `at+jwt`. Never copy CLI or dashboard tokens into MCP config.
+
+## Start
+
+- [CLI](https://github.com/EnvSync-Cloud/envsync/releases): install `envsync` (or `scripts/install.sh` / `scripts/install.ps1`)
+- [Onboard](https://envsync.cloud/onboard): run `envsync onboard` (optional `--email`, `--json`). Browser: email → OTP → organization. CLI poll finishes the device grant.
+- [MCP](https://mcp.envsync.cloud): Streamable HTTP, POST only. Config is `{"mcpServers":{"envsync":{"url":"https://mcp.envsync.cloud"}}}`. No token, no `env`, no command.
+
+## Project
+
+- [envsyncrc.toml](https://docs.envsync.cloud/cli): `app_name` and `env_type_name`. Not `envsync.toml`.
+- MCP `create_project` creates Development. Add Staging and Production with `create_environment`.
+- [CLI](https://docs.envsync.cloud/cli): `onboard`, `auth`, `app create --name`, `init`, `push`, `pull`, `export`
+
+## Rules
+
+- [Agent guide](https://mcp.envsync.cloud): `get_agent_guide` name `onboarding`. Do not set `skip_consent` on MCP clients.
+- `create_secret` and `modify_secret` reject plaintext values with HTTP 422 `MCP_SECRET_VALUE_FORBIDDEN`. Run `envsync push`.
+- Public OTP signup is hosted-only. Self-host first org is `/setup`.
+
+## Optional
+
+- [Dashboard](https://app.envsync.cloud)
+- [Self-hosting](https://docs.envsync.cloud/self-hosting)

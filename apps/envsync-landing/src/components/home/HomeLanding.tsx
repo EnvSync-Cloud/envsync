@@ -10,6 +10,7 @@ import {
   ShieldCheck,
   Terminal,
 } from "lucide-react";
+import AgentOnboardPrompt from "@/components/AgentOnboardPrompt";
 import { trackAction } from "@/telemetry";
 import { runtimeConfig } from "@/utils/runtime-config";
 import "./home.css";
@@ -535,9 +536,14 @@ export default function HomeLanding() {
                 View docs
               </Pill>
             </div>
+            <a href="#agent-prompt" className="mt-4 inline-block text-[14px] text-white/80 underline decoration-white/30 underline-offset-4 hover:text-white">
+              Onboard with an agent
+            </a>
           </div>
         </div>
       </section>
+
+      <AgentOnboardPrompt />
 
       <section className="px-6 pb-8 pt-16 md:pt-24" data-motion="region">
         <h2 className={titleClass}>One store for every environment</h2>
