@@ -10,7 +10,7 @@ Sign-in is Atrium, through `envsync auth login`.
 curl -fsSL https://cli.envsync.cloud/install.sh | sh
 ```
 
-Pin a tag with `ENVSYNC_VERSION=v0.27.0-rc.94`. GitHub `/releases/latest` is the latest non-prerelease; set `ENVSYNC_PRERELEASE=1` for the newest GitHub release (including rc tags). Windows: `scripts/install.ps1`.
+Pin a tag with `ENVSYNC_VERSION=v0.27.0-rc.94`. With no pin, the installer uses the newest published GitHub release, including rc tags (drafts skipped). Windows: `scripts/install.ps1`. After install, `envsync upgrade` replaces this binary in place (rc tags included; `--check` to preview).
 
 Release binaries are also published from this monorepo. From a clone:
 
@@ -29,6 +29,7 @@ Go 1.26 or newer. See [AGENTS.md](./AGENTS.md) for the internal layout.
 
 | Command | What it does |
 |---------|----------------|
+| `envsync upgrade` | Replace this binary with a GitHub release. `--check`, `--version`, `--force` |
 | `envsync onboard` | Hosted signup or sign-in. `--email`, `--json`, `--no-wait`, `--no-browser` |
 | `envsync auth login` | Device-flow sign-in. `--no-browser`, `--no-wait` |
 | `envsync auth whoami` | Print the signed-in identity |

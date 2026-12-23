@@ -43,6 +43,7 @@ type CommandRegistry struct {
 	rotationHandler      *handlers.RotationHandler
 	dynamicSecretHandler *handlers.DynamicSecretHandler
 	onboardHandler       *handlers.OnboardHandler
+	upgradeHandler       *handlers.UpgradeHandler
 }
 
 func NewCommandRegistry(
@@ -64,6 +65,7 @@ func NewCommandRegistry(
 	rotationHandler *handlers.RotationHandler,
 	dynamicSecretHandler *handlers.DynamicSecretHandler,
 	onboardHandler *handlers.OnboardHandler,
+	upgradeHandler *handlers.UpgradeHandler,
 ) *CommandRegistry {
 	return &CommandRegistry{
 		appHandler:           appHandler,
@@ -84,10 +86,16 @@ func NewCommandRegistry(
 		rotationHandler:      rotationHandler,
 		dynamicSecretHandler: dynamicSecretHandler,
 		onboardHandler:       onboardHandler,
+		upgradeHandler:       upgradeHandler,
 	}
 }
 
 var version = "dev"
+
+// Version is the CLI version injected at build time via ldflags.
+func Version() string {
+	return version
+}
 
 func (r *CommandRegistry) RegisterCLI() *cli.Command {
 	root := &cli.Command{
@@ -111,6 +119,7 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 			AppCommands(r.appHandler),
 			AuthCommands(r.authHandler),
 			OnboardCommand(r.onboardHandler),
+			UpgradeCommand(r.upgradeHandler),
 			ConfigCommands(r.configHandler),
 			EnvironmentCommands(r.environmentHandler),
 			PullCommand(r.syncHandler),

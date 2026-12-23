@@ -85,7 +85,7 @@ def ensure_aws() -> str:
         "-o", str(zip_path),
     ])
     subprocess.check_call(["unzip", "-q", str(zip_path), "-d", str(tmp)])
-    subprocess.check_call([str(tmp / "aws" / "install"), "-i", "/tmp/aws-cli", "-b", "/tmp/aws-bin"])
+    subprocess.check_call([str(tmp / "aws" / "install"), "-i", "/tmp/aws-cli", "-b", "/tmp/aws-bin", "--update"])
     return "/tmp/aws-bin/aws"
 
 aws = ensure_aws()

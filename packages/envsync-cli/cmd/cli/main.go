@@ -10,7 +10,6 @@ import (
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/handlers"
 	appUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/app"
 	authUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/auth"
-	onboardUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/onboard"
 	certUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/certificate"
 	configUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/config"
 	envUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/environment"
@@ -18,9 +17,11 @@ import (
 	genpem "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/gen_pem"
 	gpgUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/gpg_key"
 	inituc "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/init"
+	onboardUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/onboard"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/run"
 	serviceTokenUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/service_token"
 	syncUseCase "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/sync"
+	upgradeUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/upgrade"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/formatters"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/tui/factory"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
@@ -50,6 +51,7 @@ func main() {
 		container.RotationHandler,
 		container.DynamicSecretHandler,
 		container.OnboardHandler,
+		container.UpgradeHandler,
 	)
 
 	// Build CLI app
@@ -85,6 +87,7 @@ type Container struct {
 	RotationHandler      *handlers.RotationHandler
 	DynamicSecretHandler *handlers.DynamicSecretHandler
 	OnboardHandler       *handlers.OnboardHandler
+	UpgradeHandler       *handlers.UpgradeHandler
 }
 
 // buildDependencyContainer creates and wires all handler dependencies
@@ -174,6 +177,12 @@ func buildDependencyContainer() *Container {
 	c.OnboardHandler = handlers.NewOnboardHandler(
 		onboardUseCase,
 		formatters.NewOnboardFormatter(),
+	)
+
+	c.UpgradeHandler = handlers.NewUpgradeHandlerWithVersion(
+		upgradeUseCases.NewUseCase(),
+		formatters.NewUpgradeFormatter(),
+		commands.Version,
 	)
 
 	c.ConfigHandler = handlers.NewConfigHandler(
