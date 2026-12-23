@@ -291,9 +291,39 @@ export interface LicenseState extends BaseTable {
 	validated_at?: ColumnType<Date | null>;
 }
 
+export type EnterpriseSyncProviderType =
+	| "github"
+	| "gitlab"
+	| "aws-ssm"
+	| "vercel"
+	| "google-secret-manager"
+	| "azure-key-vault"
+	| "aws-secrets-manager"
+	| "cloudflare-workers"
+	| "circleci"
+	| "jenkins"
+	| "azure-devops"
+	| "bitbucket"
+	| "travisci"
+	| "netlify"
+	| "railway"
+	| "fly-io"
+	| "render"
+	| "supabase"
+	| "digitalocean-app-platform"
+	| "azure-app-service"
+	| "codefresh"
+	| "deno-deploy"
+	| "harness"
+	| "hasura-cloud"
+	| "heroku"
+	| "laravel-forge"
+	| "qovery"
+	| "terraform-cloud";
+
 export interface ProviderConnection extends BaseTable {
 	org_id: ColumnType<string>;
-	provider_type: ColumnType<"github" | "gitlab" | "aws-ssm" | "vercel" | "google-secret-manager">;
+	provider_type: ColumnType<EnterpriseSyncProviderType>;
 	name: ColumnType<string>;
 	status: ColumnType<"active" | "inactive" | "error">;
 	auth_config: ColumnType<Record<string, unknown>>;
@@ -313,7 +343,7 @@ export interface IntegrationBinding extends BaseTable {
 	org_id: ColumnType<string>;
 	app_id: ColumnType<string>;
 	provider_connection_id: ColumnType<string>;
-	provider_type: ColumnType<"github" | "gitlab" | "aws-ssm" | "vercel" | "google-secret-manager">;
+	provider_type: ColumnType<EnterpriseSyncProviderType>;
 	is_enabled: ColumnType<boolean>;
 	metadata: ColumnType<Record<string, unknown>>;
 }
@@ -332,7 +362,7 @@ export interface EnvTypeMapping extends BaseTable {
 export interface SyncRun extends BaseTable {
 	org_id: ColumnType<string>;
 	app_id?: ColumnType<string | null>;
-	provider_type: ColumnType<"github" | "gitlab" | "aws-ssm" | "vercel" | "google-secret-manager">;
+	provider_type: ColumnType<EnterpriseSyncProviderType>;
 	status: ColumnType<"pending" | "running" | "succeeded" | "failed">;
 	actor_user_id?: ColumnType<string | null>;
 	started_at: ColumnType<Date>;
@@ -346,7 +376,7 @@ export interface SyncAuditEvent extends BaseTable {
 	sync_run_id?: ColumnType<string | null>;
 	app_id?: ColumnType<string | null>;
 	env_type_id?: ColumnType<string | null>;
-	provider_type: ColumnType<"github" | "gitlab" | "aws-ssm" | "vercel" | "google-secret-manager">;
+	provider_type: ColumnType<EnterpriseSyncProviderType>;
 	action: ColumnType<string>;
 	result: ColumnType<"info" | "success" | "error">;
 	actor_user_id?: ColumnType<string | null>;

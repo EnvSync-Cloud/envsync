@@ -2,15 +2,11 @@ import z from "zod";
 
 import "zod-openapi/extend";
 
+import { enterpriseProviders } from "../services/enterprise-provider.service";
+
 const jsonRecordSchema = z.record(z.string(), z.any()).default({}).openapi({ type: "object" });
 
-export const providerTypeSchema = z.enum([
-	"github",
-	"gitlab",
-	"aws-ssm",
-	"vercel",
-	"google-secret-manager",
-]);
+export const providerTypeSchema = z.enum(enterpriseProviders);
 
 export const enterpriseProviderProfileSchema = z.object({
 	id: providerTypeSchema,
