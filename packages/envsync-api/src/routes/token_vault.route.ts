@@ -6,6 +6,7 @@ import { AgentVaultController } from "@/controllers/agent_vault.controller";
 import { TokenVaultController } from "@/controllers/token_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
+import { flagGuard } from "@/middlewares/flag.middleware";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
 import { mcpTransportMethodNotAllowed } from "@/services/mcp/streamable-http";
@@ -38,6 +39,7 @@ app.use(cliMiddleware());
 
 app.get(
 	"/settings",
+	flagGuard("agentic_vault"),
 	describeRoute({
 		operationId: "getTokenVaultSettings",
 		summary: "Get Token Vault settings",
@@ -49,6 +51,7 @@ app.get(
 
 app.put(
 	"/settings",
+	flagGuard("agentic_vault"),
 	describeRoute({
 		operationId: "setTokenVaultEnabled",
 		summary: "Update Token Vault settings",

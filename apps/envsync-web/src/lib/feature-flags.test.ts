@@ -52,6 +52,40 @@ describe("isFeatureFlagEnabled", () => {
 });
 
 describe("isGatedRouteAllowed", () => {
+  test("anyFlags allows the route when at least one linked flag is on", () => {
+    expect(
+      isGatedRouteAllowed({
+        anyFlags: ["agentic_vault"],
+        user: { features: [] },
+      }),
+    ).toBe(false);
+    expect(
+      isGatedRouteAllowed({
+        anyFlags: ["agentic_vault"],
+        user: { features: ["agentic_vault"] },
+      }),
+    ).toBe(true);
+    expect(
+      isGatedRouteAllowed({
+        anyFlags: ["agentic_vault", "mcp_server"],
+        user: { features: ["mcp_server"] },
+      }),
+    ).toBe(true);
+    expect(
+      isGatedRouteAllowed({
+        anyFlags: [],
+        user: { features: ["agentic_vault"] },
+      }),
+    ).toBe(false);
+    expect(
+      isGatedRouteAllowed({
+        anyFlags: ["agentic_vault"],
+        user: { features: ["agentic_vault"] },
+        flags: { flags: { agentic_vault: { enabled: false, defaulted: false } }, degraded: false },
+      }),
+    ).toBe(false);
+  });
+
   test("requires both the plan feature and the live flag", () => {
     const flags = { flags: { project_integrations: { enabled: true, defaulted: false } }, degraded: false };
     expect(

@@ -11,6 +11,11 @@ import {
   type PreferencesViewStatus,
 } from "@/components/token-vault/preferences-card";
 import { useAuthContext } from "@/contexts/auth";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
+import {
+  availablePreferenceSections,
+  type PreferenceSectionId,
+} from "@/lib/preference-sections";
 
 function isOrgAdmin(user: unknown) {
   if (!user || typeof user !== "object" || !("role" in user)) return false;
@@ -21,9 +26,17 @@ function isOrgAdmin(user: unknown) {
 
 export function PreferencesPage() {
   const { user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const isAdmin = isOrgAdmin(user);
+  const availableSections = availablePreferenceSections(user, flags)
+    .map((section) => section.id)
+    .filter((id): id is PreferenceSectionId =>
+      id === "token-vault" || id === "approval-policy",
+    );
+  const needsVaultSettings =
+    availableSections.includes("token-vault") || availableSections.includes("approval-policy");
   const [status, setStatus] = useState<PreferencesViewStatus>(
-    isAdmin ? "loading" : "ready",
+    isAdmin && needsVaultSettings ? "loading" : "ready",
   );
   const [settings, setSettings] = useState<TokenVaultSettings | null>(null);
   const [error, setError] = useState("");
@@ -44,9 +57,9 @@ export function PreferencesPage() {
   }, []);
 
   useEffect(() => {
-    if (!isAdmin) return;
+    if (!isAdmin || !needsVaultSettings) return;
     void load();
-  }, [isAdmin, load]);
+  }, [isAdmin, needsVaultSettings, load]);
 
   async function onEnabledChange(enabled: boolean) {
     setSaving(true);
@@ -70,6 +83,7 @@ export function PreferencesPage() {
       error={error}
       settings={settings}
       saving={saving}
+      availableSections={availableSections}
       onRetry={() => {
         void load();
       }}

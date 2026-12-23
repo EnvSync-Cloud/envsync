@@ -32,7 +32,13 @@ function RouteElement({ route }: { route: WebRouteDefinition }) {
     () => (loader ? lazy(loader) : () => null),
     [loader],
   );
-  if (!isGatedRouteAllowed({ feature: route.requiredFeature, flag: route.requiredFlag, user, flags })) {
+  if (!isGatedRouteAllowed({
+    feature: route.requiredFeature,
+    flag: route.requiredFlag,
+    anyFlags: route.requiredAnyFlags,
+    user,
+    flags,
+  })) {
     return (
       <Suspense fallback={<RouteFallback />}>
         <NotFoundPage />

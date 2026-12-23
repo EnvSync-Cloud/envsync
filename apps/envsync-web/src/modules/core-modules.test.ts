@@ -93,5 +93,20 @@ describe("core web routes", () => {
     expect(scopes["byok-agent"]?.({ features: ["agent_chat"] } as never)).toBe(true);
     expect(scopes["agent-workspace"]?.({ role: { is_admin: true }, features: [] } as never)).toBe(true);
   });
+
+  test("hides Preferences unless an org admin has at least one preference section", () => {
+    const routes = getWebRoutes(coreWebModules);
+    const preferences = routes.find((route) => route.id === "org-preferences");
+    const scopes = coreWebModules[0]?.scopeRules ?? {};
+    const admin = { role: { is_admin: true }, features: ["agentic_vault"] } as never;
+    const adminWithoutVault = { role: { is_admin: true }, features: [] } as never;
+    const viewer = { role: { is_admin: false, is_master: false }, features: ["agentic_vault"] } as never;
+
+    expect(preferences?.requiredAnyFlags).toEqual(["agentic_vault"]);
+    expect(preferences?.requiredFlag).toBeUndefined();
+    expect(scopes["preferences"]?.(admin)).toBe(true);
+    expect(scopes["preferences"]?.(adminWithoutVault)).toBe(false);
+    expect(scopes["preferences"]?.(viewer)).toBe(false);
+  });
 });
 
