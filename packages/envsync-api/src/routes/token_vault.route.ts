@@ -51,13 +51,14 @@ app.get(
 
 app.put(
 	"/settings",
-	flagGuard("agentic_vault"),
 	describeRoute({
 		operationId: "setTokenVaultEnabled",
 		summary: "Update Token Vault settings",
 		tags: ["Token Vault"],
 		responses: { 200: { description: "Updated token vault flag and approval policy state" } },
 	}),
+	// Enable/loosen requires agentic_vault inside TokenVaultService.updateSettings.
+	// Disable/tighten stays available after the flag is revoked.
 	TokenVaultController.setEnabled,
 );
 

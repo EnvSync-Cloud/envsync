@@ -10,6 +10,8 @@ import { VaultEntryService } from "@/services/vault_entry.service";
 import { config } from "@/utils/env";
 
 import { AuditLogService } from "./audit_log.service";
+import { EntitlementService } from "./entitlement.service";
+import { assertLiveFeatureFlag } from "./feature-flag-guard";
 import {
 	isTokenVaultEnvName,
 	scrubSecrets,
@@ -64,6 +66,11 @@ export type TokenVaultSettingsUpdate = {
 	enabled?: boolean;
 	auto_approve_non_protected?: boolean;
 };
+
+/** Enabling or loosening Token Vault requires `agentic_vault`. Disable/tighten does not. */
+export function tokenVaultSettingsWriteRequiresFlag(input: TokenVaultSettingsUpdate): boolean {
+	return input.enabled === true || input.auto_approve_non_protected === true;
+}
 
 export type TokenVaultPublicItem = {
 	reference: string;
@@ -246,6 +253,10 @@ export class TokenVaultService {
 		const setPolicy = input.auto_approve_non_protected !== undefined;
 		if (!setEnabledFlag && !setPolicy) {
 			throw new ValidationError("No token vault settings were provided.", "VALIDATION_ERROR");
+		}
+		if (tokenVaultSettingsWriteRequiresFlag(input)) {
+			await assertLiveFeatureFlag({ orgId: caller.orgId, userId: caller.userId, flag: "agentic_vault" });
+			await EntitlementService.assertOrgFeature(caller.orgId, "agentic_vault");
 		}
 		if (setEnabledFlag && !tokenVaultProcessEnabled()) {
 			tokenVaultLog(`toggle ignored while process gate is off org=${caller.orgId}`, "info");

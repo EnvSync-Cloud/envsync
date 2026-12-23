@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/command";
 import { navGroups, API_KEYS } from "@/constants";
 import { useAuthContext } from "@/contexts/auth";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
+import { filterNavItemsByLiveFlags } from "@/lib/nav-feature-flags";
 import { sdk } from "@/api/base";
 import {
   PALETTE_ORG_LINKS,
@@ -87,6 +89,7 @@ export function CommandPalette() {
   const [search, setSearch] = useState("");
   const navigate = useNavigate();
   const { allowedScopes, user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const orgId = user?.org?.id;
   const [recentItems, setRecentItems] = useState<RecentItem[]>([]);
 
@@ -123,8 +126,13 @@ export function CommandPalette() {
   }, []);
 
   const authorizedNavItems = useMemo(
-    () => navGroups.flatMap((group) => group.items).filter((item) => allowedScopes.includes(item.id)),
-    [allowedScopes]
+    () =>
+      filterNavItemsByLiveFlags(
+        navGroups.flatMap((group) => group.items).filter((item) => allowedScopes.includes(item.id)),
+        user,
+        flags,
+      ),
+    [allowedScopes, flags, user],
   );
 
   const { data: projects = [] } = useQuery<

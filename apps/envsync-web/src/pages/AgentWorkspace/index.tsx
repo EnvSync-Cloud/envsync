@@ -14,6 +14,8 @@ import {
   type AgentWorkspaceStatus,
 } from "@/components/token-vault/request-banners";
 import { useAuthContext } from "@/contexts/auth";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
+import { loadAgentWorkspace, shouldFetchTokenVaultSettings } from "./load-workspace";
 
 function isOrgAdmin(user: unknown) {
   if (!user || typeof user !== "object" || !("role" in user)) return false;
@@ -24,6 +26,7 @@ function isOrgAdmin(user: unknown) {
 
 export function AgentWorkspacePage() {
   const { user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const isAdmin = isOrgAdmin(user);
   const [status, setStatus] = useState<AgentWorkspaceStatus>(
     isAdmin ? "loading" : "ready",
@@ -33,20 +36,22 @@ export function AgentWorkspacePage() {
   const [requests, setRequests] = useState<TokenVaultRequestItem[]>([]);
   const [providingId, setProvidingId] = useState<string | null>(null);
   const enabled = isTokenVaultEnabled(settings);
+  const flagsPending = flags === undefined;
+  const vaultFlagEnabled = shouldFetchTokenVaultSettings(user, flags);
 
   const load = useCallback(async () => {
     setStatus("loading");
     setError("");
     try {
-      const nextSettings = await getTokenVaultSettings();
-      setSettings(nextSettings);
-      if (!isTokenVaultEnabled(nextSettings)) {
-        setRequests([]);
-        setStatus("ready");
-        return;
-      }
-      const listed = await listTokenVaultRequests();
-      setRequests(listed.items);
+      const next = await loadAgentWorkspace({
+        pending: flagsPending,
+        vaultFlagEnabled,
+        getSettings: getTokenVaultSettings,
+        listRequests: listTokenVaultRequests,
+      });
+      if (next.status === "pending") return;
+      setSettings(next.settings);
+      setRequests(next.requests);
       setStatus("ready");
     } catch (err) {
       setError(
@@ -56,7 +61,7 @@ export function AgentWorkspacePage() {
       );
       setStatus("error");
     }
-  }, []);
+  }, [flagsPending, vaultFlagEnabled]);
 
   useEffect(() => {
     if (!isAdmin) return;
