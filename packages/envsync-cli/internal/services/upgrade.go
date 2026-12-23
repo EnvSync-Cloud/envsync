@@ -584,9 +584,8 @@ func replaceWindows(dest, src string) error {
 		_ = os.Remove(tmp)
 		return mapWriteErr(dest, err)
 	}
-	if err := os.Remove(old); err != nil && !os.IsNotExist(err) {
-		// The previous process may still lock dest.old; the next upgrade removes it.
-	}
+	// The previous process may still lock dest.old; the next upgrade removes it.
+	_ = os.Remove(old)
 	return nil
 }
 

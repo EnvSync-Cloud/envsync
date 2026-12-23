@@ -578,43 +578,65 @@ func TestLatestReleaseTurnsPastDraftPages(t *testing.T) {
 	}
 }
 
-func TestPersistCustomBackendURL(t *testing.T) {
-	isolateConfigDir(t)
-	const custom = "http://api.lvh.me:4000"
-	if err := persistCustomBackendURL(custom, constants.BackendURL); err != nil {
-		t.Fatal(err)
+func TestUpgradeLeavesAuthConfigUntouched(t *testing.T) {
+	dir := t.TempDir()
+	dest := writeDest(t, dir, "envsync", "old")
+	archive := linuxArchive("0.27.0-rc.97")
+	payload := tarGzNamed(t, "envsync", []byte("new-97"))
+	files := map[string][]byte{archive: payload}
+	files["checksums.txt"] = checksumsFor(t, files)
+	g := &ghFiles{
+		files: files,
+		releases: []map[string]any{
+			rel("v0.27.0-rc.97", false, true, time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC), archive, "checksums.txt"),
+		},
 	}
-	got, err := config.ReadConfigFile()
-	if err != nil {
+	srv := startGitHub(t, g)
+	uc := newUseCase(t, srv, dest, "linux", "amd64", "")
+
+	existing := config.DefaultConfig()
+	existing.BackendURL = constants.BackendURL
+	existing.AuthConfig.AccessToken = "live-access"
+	existing.AuthConfig.RefreshToken = "live-refresh"
+	existing.AuthConfig.DeviceRegistrationPending = true
+	if err := existing.WriteConfigFile(); err != nil {
 		t.Fatal(err)
-	}
-	if got.BackendURL != custom {
-		t.Fatalf("backend_url=%q", got.BackendURL)
 	}
 
-	got.BackendURL = custom
-	if err := got.WriteConfigFile(); err != nil {
+	if _, err := uc.Execute(context.Background(), Options{CurrentVersion: "0.27.0-rc.94"}); err != nil {
 		t.Fatal(err)
 	}
-	if err := persistCustomBackendURL("https://other.example", constants.BackendURL); err != nil {
-		t.Fatal(err)
-	}
+
 	kept, err := config.ReadConfigFile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if kept.BackendURL != custom {
-		t.Fatalf("custom origin was overwritten: %q", kept.BackendURL)
+	if kept.BackendURL != constants.BackendURL {
+		t.Fatalf("backend_url=%q", kept.BackendURL)
+	}
+	if kept.AuthConfig.AccessToken != "live-access" || kept.AuthConfig.RefreshToken != "live-refresh" {
+		t.Fatalf("upgrade rewrote credentials: %+v", kept.AuthConfig)
+	}
+	if !kept.AuthConfig.DeviceRegistrationPending {
+		t.Fatal("upgrade cleared device registration pending")
 	}
 
-	if err := persistCustomBackendURL(constants.BackendURL, constants.BackendURL); err != nil {
+	custom := existing
+	custom.BackendURL = "http://api.lvh.me:4000"
+	if err := custom.WriteConfigFile(); err != nil {
 		t.Fatal(err)
 	}
-	unchanged, err := config.ReadConfigFile()
+	if _, err := uc.Execute(context.Background(), Options{CurrentVersion: "0.27.0-rc.94", Force: true}); err != nil {
+		t.Fatal(err)
+	}
+	keptCustom, err := config.ReadConfigFile()
 	if err != nil {
 		t.Fatal(err)
 	}
-	if unchanged.BackendURL != custom {
-		t.Fatalf("release default overwrote custom origin: %q", unchanged.BackendURL)
+	if keptCustom.BackendURL != "http://api.lvh.me:4000" {
+		t.Fatalf("custom origin was overwritten: %q", keptCustom.BackendURL)
+	}
+	if keptCustom.AuthConfig.AccessToken != "live-access" {
+		t.Fatalf("second upgrade rewrote credentials: %+v", keptCustom.AuthConfig)
 	}
 }

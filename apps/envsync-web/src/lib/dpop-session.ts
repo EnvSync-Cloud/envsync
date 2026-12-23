@@ -6,6 +6,7 @@ import {
   safeBrowserReturnPath,
   STEP_UP_STATE_KEY,
 } from "@/pages/AgentVault/step-up";
+import { ONBOARD_SIGNIN_FAILED_MESSAGE } from "@/lib/onboard-complete";
 import { runtimeConfig } from "@/utils/runtime-config";
 import { createUuid } from "@/utils/uuid";
 
@@ -389,7 +390,7 @@ export async function completeOnboardWebSession(sessionId: string, nonce: string
     error?: string;
   } | null;
   if (!response.ok || !body?.access_token) {
-    throw new Error(body?.error || "Your CLI is ready. Sign in to the dashboard separately.");
+    throw new Error(body?.error || ONBOARD_SIGNIN_FAILED_MESSAGE);
   }
   setAccessToken(body.access_token);
 }

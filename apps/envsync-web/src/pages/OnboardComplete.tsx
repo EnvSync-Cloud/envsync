@@ -2,7 +2,10 @@ import { useEffect, useState } from "react";
 import { Link, useSearchParams } from "react-router-dom";
 
 import { completeOnboardWebSession } from "@/lib/dpop-session";
-import { parseOnboardCompleteParams } from "@/lib/onboard-complete";
+import {
+  ONBOARD_SIGNIN_FAILED_MESSAGE,
+  parseOnboardCompleteParams,
+} from "@/lib/onboard-complete";
 
 const OnboardComplete = () => {
   const [params] = useSearchParams();
@@ -29,7 +32,7 @@ const OnboardComplete = () => {
         if (cancelled) return;
         setFailed(true);
         setMessage(
-          error instanceof Error ? error.message : "Your CLI is ready. Sign in to the dashboard separately.",
+          error instanceof Error ? error.message : ONBOARD_SIGNIN_FAILED_MESSAGE,
         );
       });
 

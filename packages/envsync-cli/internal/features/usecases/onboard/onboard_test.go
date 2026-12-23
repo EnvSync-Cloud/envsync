@@ -16,8 +16,13 @@ import (
 )
 
 type capturedStderr struct {
-	mu  sync.Mutex
-	buf strings.Builder
+	mu     sync.Mutex
+	buf    strings.Builder
+	old    *os.File
+	r      *os.File
+	w      *os.File
+	done   chan struct{}
+	closed bool
 }
 
 func (c *capturedStderr) snapshot() string {
@@ -26,18 +31,36 @@ func (c *capturedStderr) snapshot() string {
 	return c.buf.String()
 }
 
+func (c *capturedStderr) finalize() string {
+	c.mu.Lock()
+	if c.closed {
+		c.mu.Unlock()
+		return c.buf.String()
+	}
+	c.closed = true
+	c.mu.Unlock()
+	os.Stderr = c.old
+	_ = c.w.Close()
+	<-c.done
+	_ = c.r.Close()
+	return c.snapshot()
+}
+
 func captureStderr(t *testing.T) *capturedStderr {
 	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := os.Stderr
+	captured := &capturedStderr{
+		old:  os.Stderr,
+		r:    r,
+		w:    w,
+		done: make(chan struct{}),
+	}
 	os.Stderr = w
-	captured := &capturedStderr{}
-	done := make(chan struct{})
 	go func() {
-		defer close(done)
+		defer close(captured.done)
 		buf := make([]byte, 1024)
 		for {
 			n, readErr := r.Read(buf)
@@ -52,10 +75,7 @@ func captureStderr(t *testing.T) *capturedStderr {
 		}
 	}()
 	t.Cleanup(func() {
-		os.Stderr = old
-		_ = w.Close()
-		<-done
-		_ = r.Close()
+		_ = captured.finalize()
 	})
 	return captured
 }
@@ -187,8 +207,8 @@ func TestExecuteNoWaitIncludesCliLogin(t *testing.T) {
 	if res.MCP == nil || res.MCP.URL != DefaultMCPURL || res.MCP.Auth != "oauth_browser" {
 		t.Fatalf("mcp = %+v", res.MCP)
 	}
-	if strings.Contains(stderr.snapshot(), "Open this URL") {
-		t.Fatalf("--no-wait --json must not print wait instructions: %q", stderr.snapshot())
+	if got := stderr.finalize(); strings.Contains(got, "Open this URL") {
+		t.Fatalf("--no-wait --json must not print wait instructions: %q", got)
 	}
 }
 
