@@ -10,6 +10,7 @@ export type OrgFeatureGrantResponse = {
     overlay_features: Array<string>;
     controls: {
         agentic_vault: boolean;
+        agent_chat: boolean;
         mcp_server: boolean;
         project_integrations: boolean;
     };

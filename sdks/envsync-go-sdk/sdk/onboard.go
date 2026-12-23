@@ -253,6 +253,7 @@ type CreateOnboardSessionResponse struct {
 	UserCode   string                                `json:"user_code" url:"user_code"`
 	BrowserUrl string                                `json:"browser_url" url:"browser_url"`
 	PollUrl    string                                `json:"poll_url" url:"poll_url"`
+	StatusUrl  string                                `json:"status_url" url:"status_url"`
 	ExpiresIn  float64                               `json:"expires_in" url:"expires_in"`
 	Interval   float64                               `json:"interval" url:"interval"`
 	CliLogin   *CreateOnboardSessionResponseCliLogin `json:"cli_login" url:"cli_login"`
@@ -294,6 +295,13 @@ func (c *CreateOnboardSessionResponse) GetPollUrl() string {
 		return ""
 	}
 	return c.PollUrl
+}
+
+func (c *CreateOnboardSessionResponse) GetStatusUrl() string {
+	if c == nil {
+		return ""
+	}
+	return c.StatusUrl
 }
 
 func (c *CreateOnboardSessionResponse) GetExpiresIn() float64 {
@@ -518,7 +526,9 @@ type GetOnboardSessionResponse struct {
 	UserCode  string                        `json:"user_code" url:"user_code"`
 	ExpiresIn float64                       `json:"expires_in" url:"expires_in"`
 	Interval  float64                       `json:"interval" url:"interval"`
+	OrgId     *string                       `json:"org_id,omitempty" url:"org_id,omitempty"`
 	OrgName   *string                       `json:"org_name,omitempty" url:"org_name,omitempty"`
+	Email     *string                       `json:"email,omitempty" url:"email,omitempty"`
 	Mcp       *GetOnboardSessionResponseMcp `json:"mcp" url:"mcp"`
 
 	extraProperties map[string]interface{}
@@ -553,11 +563,25 @@ func (g *GetOnboardSessionResponse) GetInterval() float64 {
 	return g.Interval
 }
 
+func (g *GetOnboardSessionResponse) GetOrgId() *string {
+	if g == nil {
+		return nil
+	}
+	return g.OrgId
+}
+
 func (g *GetOnboardSessionResponse) GetOrgName() *string {
 	if g == nil {
 		return nil
 	}
 	return g.OrgName
+}
+
+func (g *GetOnboardSessionResponse) GetEmail() *string {
+	if g == nil {
+		return nil
+	}
+	return g.Email
 }
 
 func (g *GetOnboardSessionResponse) GetMcp() *GetOnboardSessionResponseMcp {
@@ -698,6 +722,129 @@ func NewGetOnboardSessionResponseMcpAuthFromString(s string) (GetOnboardSessionR
 }
 
 func (g GetOnboardSessionResponseMcpAuth) Ptr() *GetOnboardSessionResponseMcpAuth {
+	return &g
+}
+
+type GetOnboardSessionStatusResponse struct {
+	Status    GetOnboardSessionStatusResponseStatus `json:"status" url:"status"`
+	UserCode  string                                `json:"user_code" url:"user_code"`
+	ExpiresIn float64                               `json:"expires_in" url:"expires_in"`
+	OrgId     *string                               `json:"org_id,omitempty" url:"org_id,omitempty"`
+	OrgName   *string                               `json:"org_name,omitempty" url:"org_name,omitempty"`
+	Email     *string                               `json:"email,omitempty" url:"email,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (g *GetOnboardSessionStatusResponse) GetStatus() GetOnboardSessionStatusResponseStatus {
+	if g == nil {
+		return ""
+	}
+	return g.Status
+}
+
+func (g *GetOnboardSessionStatusResponse) GetUserCode() string {
+	if g == nil {
+		return ""
+	}
+	return g.UserCode
+}
+
+func (g *GetOnboardSessionStatusResponse) GetExpiresIn() float64 {
+	if g == nil {
+		return 0
+	}
+	return g.ExpiresIn
+}
+
+func (g *GetOnboardSessionStatusResponse) GetOrgId() *string {
+	if g == nil {
+		return nil
+	}
+	return g.OrgId
+}
+
+func (g *GetOnboardSessionStatusResponse) GetOrgName() *string {
+	if g == nil {
+		return nil
+	}
+	return g.OrgName
+}
+
+func (g *GetOnboardSessionStatusResponse) GetEmail() *string {
+	if g == nil {
+		return nil
+	}
+	return g.Email
+}
+
+func (g *GetOnboardSessionStatusResponse) GetExtraProperties() map[string]interface{} {
+	return g.extraProperties
+}
+
+func (g *GetOnboardSessionStatusResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler GetOnboardSessionStatusResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*g = GetOnboardSessionStatusResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *g)
+	if err != nil {
+		return err
+	}
+	g.extraProperties = extraProperties
+	g.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (g *GetOnboardSessionStatusResponse) String() string {
+	if len(g.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(g.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(g); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", g)
+}
+
+type GetOnboardSessionStatusResponseStatus string
+
+const (
+	GetOnboardSessionStatusResponseStatusPendingEmail      GetOnboardSessionStatusResponseStatus = "pending_email"
+	GetOnboardSessionStatusResponseStatusPendingOrg        GetOnboardSessionStatusResponseStatus = "pending_org"
+	GetOnboardSessionStatusResponseStatusPendingWebSession GetOnboardSessionStatusResponseStatus = "pending_web_session"
+	GetOnboardSessionStatusResponseStatusPendingCli        GetOnboardSessionStatusResponseStatus = "pending_cli"
+	GetOnboardSessionStatusResponseStatusCompleted         GetOnboardSessionStatusResponseStatus = "completed"
+	GetOnboardSessionStatusResponseStatusExpired           GetOnboardSessionStatusResponseStatus = "expired"
+	GetOnboardSessionStatusResponseStatusDenied            GetOnboardSessionStatusResponseStatus = "denied"
+)
+
+func NewGetOnboardSessionStatusResponseStatusFromString(s string) (GetOnboardSessionStatusResponseStatus, error) {
+	switch s {
+	case "pending_email":
+		return GetOnboardSessionStatusResponseStatusPendingEmail, nil
+	case "pending_org":
+		return GetOnboardSessionStatusResponseStatusPendingOrg, nil
+	case "pending_web_session":
+		return GetOnboardSessionStatusResponseStatusPendingWebSession, nil
+	case "pending_cli":
+		return GetOnboardSessionStatusResponseStatusPendingCli, nil
+	case "completed":
+		return GetOnboardSessionStatusResponseStatusCompleted, nil
+	case "expired":
+		return GetOnboardSessionStatusResponseStatusExpired, nil
+	case "denied":
+		return GetOnboardSessionStatusResponseStatusDenied, nil
+	}
+	var t GetOnboardSessionStatusResponseStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (g GetOnboardSessionStatusResponseStatus) Ptr() *GetOnboardSessionStatusResponseStatus {
 	return &g
 }
 

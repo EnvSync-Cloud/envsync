@@ -99,7 +99,7 @@ export class EnvSyncAPISDK {
     constructor(config?: Partial<OpenAPIConfig>, HttpRequest: HttpRequestConstructor = FetchHttpRequest) {
         this.request = new HttpRequest({
             BASE: config?.BASE ?? 'http://api.lvh.me:4000',
-            VERSION: config?.VERSION ?? '0.27.0-rc.94',
+            VERSION: config?.VERSION ?? '0.27.0-rc.100',
             WITH_CREDENTIALS: config?.WITH_CREDENTIALS ?? false,
             CREDENTIALS: config?.CREDENTIALS ?? 'include',
             TOKEN: config?.TOKEN,

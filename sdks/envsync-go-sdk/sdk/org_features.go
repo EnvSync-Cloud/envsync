@@ -155,6 +155,7 @@ func (o *OrgFeatureGrantResponse) String() string {
 
 type OrgFeatureGrantResponseControls struct {
 	AgenticVault        bool `json:"agentic_vault" url:"agentic_vault"`
+	AgentChat           bool `json:"agent_chat" url:"agent_chat"`
 	McpServer           bool `json:"mcp_server" url:"mcp_server"`
 	ProjectIntegrations bool `json:"project_integrations" url:"project_integrations"`
 
@@ -167,6 +168,13 @@ func (o *OrgFeatureGrantResponseControls) GetAgenticVault() bool {
 		return false
 	}
 	return o.AgenticVault
+}
+
+func (o *OrgFeatureGrantResponseControls) GetAgentChat() bool {
+	if o == nil {
+		return false
+	}
+	return o.AgentChat
 }
 
 func (o *OrgFeatureGrantResponseControls) GetMcpServer() bool {
@@ -279,6 +287,7 @@ func (o *OrgFeatureGrantResponseLimitsValue) Accept(visitor OrgFeatureGrantRespo
 
 type PutOrgFeatureGrantRequestControls struct {
 	AgenticVault        *bool `json:"agentic_vault,omitempty" url:"agentic_vault,omitempty"`
+	AgentChat           *bool `json:"agent_chat,omitempty" url:"agent_chat,omitempty"`
 	McpServer           *bool `json:"mcp_server,omitempty" url:"mcp_server,omitempty"`
 	ProjectIntegrations *bool `json:"project_integrations,omitempty" url:"project_integrations,omitempty"`
 
@@ -291,6 +300,13 @@ func (p *PutOrgFeatureGrantRequestControls) GetAgenticVault() *bool {
 		return nil
 	}
 	return p.AgenticVault
+}
+
+func (p *PutOrgFeatureGrantRequestControls) GetAgentChat() *bool {
+	if p == nil {
+		return nil
+	}
+	return p.AgentChat
 }
 
 func (p *PutOrgFeatureGrantRequestControls) GetMcpServer() *bool {

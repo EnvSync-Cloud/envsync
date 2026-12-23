@@ -8,6 +8,7 @@ export type CreateOnboardSessionResponse = {
     user_code: string;
     browser_url: string;
     poll_url: string;
+    status_url: string;
     expires_in: number;
     interval: number;
     cli_login: {

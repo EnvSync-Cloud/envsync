@@ -136,6 +136,7 @@ export type { GetAuditLogsResponse } from './models/GetAuditLogsResponse';
 export type { GetAuditLogsResponseWrapper } from './models/GetAuditLogsResponseWrapper';
 export type { GetEnvRequest } from './models/GetEnvRequest';
 export { GetOnboardSessionResponse } from './models/GetOnboardSessionResponse';
+export { GetOnboardSessionStatusResponse } from './models/GetOnboardSessionStatusResponse';
 export type { GetOrgInviteByCodeResponse } from './models/GetOrgInviteByCodeResponse';
 export type { GetSecretRequest } from './models/GetSecretRequest';
 export type { GetTeamResponse } from './models/GetTeamResponse';
