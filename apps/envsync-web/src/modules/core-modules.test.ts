@@ -77,5 +77,21 @@ describe("core web routes", () => {
     expect(orgGroup?.items.map((item) => item.id)).not.toContain("gpgkeys");
     expect(securityGroup?.items.map((item) => item.id)).toEqual(["apikeys"]);
   });
+
+  test("gates the Agent chat sub-menu independently of Workspace", () => {
+    const routes = getWebRoutes(coreWebModules);
+    const agent = routes.find((route) => route.id === "byok-agent");
+    const workspace = routes.find((route) => route.id === "org-agent-workspace");
+    const groups = coreWebModules.flatMap((module) => module.navGroups);
+    const agents = groups.find((group) => group.label === "Agents");
+    const scopes = coreWebModules[0]?.scopeRules ?? {};
+
+    expect(agent?.requiredFlag).toBe("agent_chat");
+    expect(workspace?.requiredFlag).toBeUndefined();
+    expect(agents?.items.map((item) => item.id)).toEqual(["byok-agent", "agent-workspace", "agent-vault"]);
+    expect(scopes["byok-agent"]?.({ features: [] } as never)).toBe(false);
+    expect(scopes["byok-agent"]?.({ features: ["agent_chat"] } as never)).toBe(true);
+    expect(scopes["agent-workspace"]?.({ role: { is_admin: true }, features: [] } as never)).toBe(true);
+  });
 });
 

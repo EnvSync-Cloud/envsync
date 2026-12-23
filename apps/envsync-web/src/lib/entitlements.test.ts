@@ -15,6 +15,7 @@ describe("hasEntitledFeature", () => {
 
   test("SKU flags are entitlement-backed", () => {
     expect(isEntitlementFlag("mcp_server")).toBe(true);
+    expect(isEntitlementFlag("agent_chat")).toBe(true);
     expect(isEntitlementFlag("product_tour")).toBe(false);
   });
 });

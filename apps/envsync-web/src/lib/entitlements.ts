@@ -10,6 +10,7 @@ const ENTITLEMENT_FLAG_KEYS = new Set([
   "multi_org",
   "kms",
   "agentic_vault",
+  "agent_chat",
   "mcp_server",
   "project_integrations",
 ]);

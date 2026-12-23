@@ -117,6 +117,10 @@ describe("Flagsmith plan segments", () => {
 		expect(enterprise.flags.kms?.enabled).toBe(true);
 		expect(enterprise.flags.certificates?.enabled).toBe(true);
 		expect(featureKeysForPlanTemplate("enterprise")).toContain("plan");
+		expect(featureKeysForPlanTemplate("enterprise")).toContain("agent_chat");
+		expect(developer.flags.agent_chat?.enabled).toBe(false);
+		expect(pro.flags.agent_chat?.enabled).toBe(false);
+		expect(enterprise.flags.agent_chat?.enabled).toBe(false);
 	});
 
 	test("tenant overlay is additive on the stored plan", () => {

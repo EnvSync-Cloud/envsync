@@ -2,6 +2,7 @@ import { afterEach, describe, expect, test } from "bun:test";
 
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { setByokAgentFetchForTests } from "@/services/byok-agent.service";
+import { FeatureFlagsService, FeatureFlagsTestOverrides } from "@/services/feature-flags.service";
 import { getDB, seedOrg, seedUser } from "../helpers/db";
 import { testRequest } from "../helpers/request";
 
@@ -29,6 +30,8 @@ function installUpstream(status = 200, body: Record<string, unknown> = {}) {
 afterEach(() => {
 	setByokAgentFetchForTests(null);
 	setProviderHostResolverForTests(null);
+	FeatureFlagsService.resetForTests();
+	FeatureFlagsTestOverrides.client = null;
 	upstreamCalls = 0;
 });
 
@@ -279,5 +282,23 @@ describe("byok agent key", () => {
 		expect(autoBody.gateway_id).toBe(onlyId);
 		expect(autoBody.project_id).toBeNull();
 		expect(firstId).not.toBe(secondId);
+	});
+
+	test("live explicit off closes probe", async () => {
+		FeatureFlagsTestOverrides.client = {
+			listFlags: async () => [],
+			evaluateIdentity: async () => ({
+				agent_chat: { enabled: false, variant: null, defaulted: false },
+			}),
+		};
+		FeatureFlagsService.resetForTests();
+		const seed = await seedOrg({ orgName: "Agent chat flag off" });
+		const closed = await testRequest("/api/ai/agent/probe", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {},
+		});
+		expect(closed.status).toBe(403);
+		expect(JSON.parse(await closed.text()).code).toBe("FEATURE_FLAG_DISABLED");
 	});
 });
