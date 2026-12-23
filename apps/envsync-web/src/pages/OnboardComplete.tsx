@@ -28,7 +28,9 @@ const OnboardComplete = () => {
       .catch((error: unknown) => {
         if (cancelled) return;
         setFailed(true);
-        setMessage(error instanceof Error ? error.message : "Could not finish dashboard sign-in.");
+        setMessage(
+          error instanceof Error ? error.message : "Your CLI is ready. Sign in to the dashboard separately.",
+        );
       });
 
     return () => {

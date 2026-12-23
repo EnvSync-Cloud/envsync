@@ -389,7 +389,7 @@ export async function completeOnboardWebSession(sessionId: string, nonce: string
     error?: string;
   } | null;
   if (!response.ok || !body?.access_token) {
-    throw new Error(body?.error || "Could not finish dashboard sign-in.");
+    throw new Error(body?.error || "Your CLI is ready. Sign in to the dashboard separately.");
   }
   setAccessToken(body.access_token);
 }

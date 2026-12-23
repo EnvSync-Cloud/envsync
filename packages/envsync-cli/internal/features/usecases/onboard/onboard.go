@@ -52,14 +52,19 @@ func (uc *useCase) Execute(ctx context.Context, opts Options) (response *Respons
 		return sessionResponse(session, "Open the browser URL, then run envsync onboard complete"), nil
 	}
 
-	if !opts.JSON {
-		fmt.Fprintf(os.Stderr, "Open this URL to continue:\n%s\n\nPairing code: %s\n", session.BrowserURL, session.UserCode)
-	}
+	// Stderr is flushed immediately so --json wait mode is not a silent hang
+	// for agents that only watch logs until stdout JSON arrives.
+	printBrowserWait(session.BrowserURL, session.UserCode)
 	if !opts.NoBrowser {
 		_ = browser.OpenURL(session.BrowserURL)
 	}
 
 	return uc.wait(ctx, session, opts.JSON, opts.Timeout)
+}
+
+func printBrowserWait(browserURL, userCode string) {
+	_, _ = fmt.Fprintf(os.Stderr, "Open this URL to continue:\n%s\n\nPairing code: %s\n", browserURL, userCode)
+	_ = os.Stderr.Sync()
 }
 
 func (uc *useCase) Complete(ctx context.Context, opts CompleteOptions) (response *Response, err error) {

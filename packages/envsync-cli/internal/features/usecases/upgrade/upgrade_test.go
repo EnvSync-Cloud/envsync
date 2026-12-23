@@ -18,6 +18,8 @@ import (
 	"testing"
 	"time"
 
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/constants"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
 )
 
@@ -27,6 +29,7 @@ type ghFiles struct {
 	headers   []http.Header
 	files     map[string][]byte
 	releases  []map[string]any
+	page2     []map[string]any
 	byTag     map[string]map[string]any
 }
 
@@ -40,8 +43,13 @@ func startGitHub(t *testing.T, g *ghFiles) *httptest.Server {
 		if r.Header.Get("User-Agent") != "envsync-cli" {
 			t.Errorf("User-Agent=%q", r.Header.Get("User-Agent"))
 		}
-		if r.URL.Query().Get("per_page") != "20" {
+		if r.URL.Query().Get("per_page") != "100" {
 			t.Errorf("per_page=%q", r.URL.Query().Get("per_page"))
+		}
+		page := r.URL.Query().Get("page")
+		if page == "2" {
+			writeJSON(t, w, withAssetURLs(r, g.page2))
+			return
 		}
 		writeJSON(t, w, withAssetURLs(r, g.releases))
 	})
@@ -134,8 +142,17 @@ func rel(tag string, draft, pre bool, published time.Time, assets ...string) map
 	}
 }
 
+func isolateConfigDir(t *testing.T) {
+	t.Helper()
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", filepath.Join(home, ".config"))
+	t.Setenv("APPDATA", t.TempDir())
+}
+
 func newUseCase(t *testing.T, srv *httptest.Server, dest, goos, goarch, token string) UseCase {
 	t.Helper()
+	isolateConfigDir(t)
 	lookup := func(key string) (string, bool) {
 		if key == "GITHUB_TOKEN" && token != "" {
 			return token, true
@@ -525,5 +542,79 @@ func TestMissingChecksumsLine(t *testing.T) {
 	got, _ := os.ReadFile(dest)
 	if string(got) != "old" {
 		t.Fatalf("binary replaced: %q", got)
+	}
+}
+
+func TestLatestReleaseTurnsPastDraftPages(t *testing.T) {
+	dir := t.TempDir()
+	dest := writeDest(t, dir, "envsync", "old")
+	archive := linuxArchive("0.27.0-rc.97")
+	payload := tarGzNamed(t, "envsync", []byte("from-page-2"))
+	files := map[string][]byte{archive: payload}
+	files["checksums.txt"] = checksumsFor(t, files)
+
+	g := &ghFiles{
+		files: files,
+		releases: []map[string]any{
+			rel("v0.27.0-rc.98", true, true, time.Date(2026, 4, 3, 0, 0, 0, 0, time.UTC), archive, "checksums.txt"),
+		},
+		page2: []map[string]any{
+			rel("v0.27.0-rc.97", false, true, time.Date(2026, 4, 2, 0, 0, 0, 0, time.UTC), archive, "checksums.txt"),
+		},
+	}
+	srv := startGitHub(t, g)
+	uc := newUseCase(t, srv, dest, "linux", "amd64", "")
+
+	res, err := uc.Execute(context.Background(), Options{CurrentVersion: "0.27.0-rc.94"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Target != "v0.27.0-rc.97" {
+		t.Fatalf("%+v", res)
+	}
+	got, _ := os.ReadFile(dest)
+	if string(got) != "from-page-2" {
+		t.Fatalf("binary=%q", got)
+	}
+}
+
+func TestPersistCustomBackendURL(t *testing.T) {
+	isolateConfigDir(t)
+	const custom = "http://api.lvh.me:4000"
+	if err := persistCustomBackendURL(custom, constants.BackendURL); err != nil {
+		t.Fatal(err)
+	}
+	got, err := config.ReadConfigFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.BackendURL != custom {
+		t.Fatalf("backend_url=%q", got.BackendURL)
+	}
+
+	got.BackendURL = custom
+	if err := got.WriteConfigFile(); err != nil {
+		t.Fatal(err)
+	}
+	if err := persistCustomBackendURL("https://other.example", constants.BackendURL); err != nil {
+		t.Fatal(err)
+	}
+	kept, err := config.ReadConfigFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if kept.BackendURL != custom {
+		t.Fatalf("custom origin was overwritten: %q", kept.BackendURL)
+	}
+
+	if err := persistCustomBackendURL(constants.BackendURL, constants.BackendURL); err != nil {
+		t.Fatal(err)
+	}
+	unchanged, err := config.ReadConfigFile()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if unchanged.BackendURL != custom {
+		t.Fatalf("release default overwrote custom origin: %q", unchanged.BackendURL)
 	}
 }

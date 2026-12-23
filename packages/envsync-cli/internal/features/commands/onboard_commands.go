@@ -14,6 +14,11 @@ func OnboardCommand(handler *handlers.OnboardHandler) *cli.Command {
 finishes email OTP, organization creation, dashboard sign-in, and CLI
 device approval.
 
+The browser URL and pairing code are printed on stderr immediately,
+including with --json, so the wait is not a silent hang. stdout stays
+reserved for the final JSON payload. Use --no-wait --json to print
+session JSON and exit, then envsync onboard complete.
+
 This command does not print access tokens. CLI credentials are stored
 the same way as 'envsync auth login'. MCP is not given a token.
 

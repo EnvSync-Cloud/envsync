@@ -402,6 +402,89 @@ describe("onboard new org + web-session", () => {
 			grantSpy.mockRestore();
 		}
 	});
+
+	test("password grant failure still hands the CLI off", async () => {
+		const dpopSpy = spyOn(dpop, "verifyDpopProof").mockResolvedValue("test-jkt");
+		const grantError = Object.assign(
+			new Error(`Atrium token request failed: 401 {"error":"unauthorized_client"}`),
+			{ name: "AtriumHTTPError", status: 401, body: `{"error":"unauthorized_client"}` },
+		);
+		const grantSpy = spyOn(identity, "passwordGrantLogin").mockRejectedValue(grantError);
+		const approveSpy = spyOn(identity, "approveDeviceGrant").mockResolvedValue(true);
+
+		try {
+			const created = await createSession();
+			const session = await created.json();
+			const bind = await testRequest(`/api/onboard/sessions/${session.session_id}/bind-browser`, {
+				method: "POST",
+			});
+			const nonce = (await bind.json()).browser_nonce as string;
+			await testRequest(`/api/onboard/sessions/${session.session_id}/email`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Nonce": nonce },
+				body: { email: "cli-handoff@example.com" },
+			});
+			const code = lastOtp();
+			await testRequest(`/api/onboard/sessions/${session.session_id}/otp/verify`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Nonce": nonce },
+				body: { code },
+			});
+			const org = await testRequest(`/api/onboard/sessions/${session.session_id}/org`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Nonce": nonce },
+				body: { name: "HandoffOrg", full_name: "Handoff User" },
+			});
+			expect(org.status).toBe(200);
+
+			const { DB } = await import("@/libs/db");
+			const db = await DB.getInstance();
+			const user = await db
+				.selectFrom("users")
+				.selectAll()
+				.where("email", "=", "cli-handoff@example.com")
+				.executeTakeFirstOrThrow();
+			await db.updateTable("users").set({ auth_service_id: "atrium-handoff-user" }).where("id", "=", user.id).execute();
+			await db
+				.updateTable("onboard_sessions")
+				.set({ atrium_user_id: "atrium-handoff-user" })
+				.where("id", "=", session.session_id)
+				.execute();
+
+			const web = await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
+				method: "POST",
+				headers: {
+					"X-EnvSync-Onboard-Nonce": nonce,
+					DPoP: "proof",
+				},
+				body: { device_label: "Chrome on macOS" },
+			});
+			expect(web.status).toBe(401);
+			const failed = await web.json();
+			expect(failed.code).toBe("DPOP_EXCHANGE_FAILED");
+			expect(failed.error).toContain("CLI is ready");
+			expect(grantSpy).toHaveBeenCalled();
+			expect(approveSpy).toHaveBeenCalled();
+
+			const row = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(row.status).toBe("pending_cli");
+			expect(row.bootstrap_secret_blob).toBeNull();
+
+			const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
+				headers: { Authorization: `Bearer ${session.poll_secret}` },
+			});
+			expect(poll.status).toBe(200);
+			expect((await poll.json()).status).toBe("pending_cli");
+		} finally {
+			dpopSpy.mockRestore();
+			grantSpy.mockRestore();
+			approveSpy.mockRestore();
+		}
+	});
 });
 
 describe("onboard crypto unused export", () => {

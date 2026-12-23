@@ -11,6 +11,8 @@ import (
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/trace"
 
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/constants"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/telemetry"
 )
@@ -84,6 +86,9 @@ func (uc *useCase) Execute(ctx context.Context, opts Options) (result *Result, e
 	if err != nil {
 		return nil, err
 	}
+	if err := persistCustomBackendURL(config.LinkerBackendURL(), constants.BackendURL); err != nil {
+		return nil, err
+	}
 	if err := uc.svc.Install(ctx, rel, dest, uc.goos, uc.goarch); err != nil {
 		return nil, err
 	}
@@ -138,4 +143,31 @@ func displayVersion(v string) string {
 		return v
 	}
 	return normalizeTag(v)
+}
+
+func persistCustomBackendURL(current, releaseDefault string) error {
+	current = strings.TrimRight(strings.TrimSpace(current), "/")
+	releaseDefault = strings.TrimRight(strings.TrimSpace(releaseDefault), "/")
+	if current == "" || strings.EqualFold(current, releaseDefault) {
+		return nil
+	}
+
+	saved, err := config.ReadConfigFile()
+	if err != nil {
+		if os.IsNotExist(err) {
+			cfg := config.DefaultConfig()
+			cfg.BackendURL = current
+			return cfg.WriteConfigFile()
+		}
+		return fmt.Errorf("cannot preserve API origin before upgrade: %w", err)
+	}
+	existing := strings.TrimRight(strings.TrimSpace(saved.BackendURL), "/")
+	if existing != "" && !strings.EqualFold(existing, releaseDefault) {
+		return nil
+	}
+	saved.BackendURL = current
+	if err := saved.WriteConfigFile(); err != nil {
+		return fmt.Errorf("cannot preserve API origin before upgrade: %w", err)
+	}
+	return nil
 }

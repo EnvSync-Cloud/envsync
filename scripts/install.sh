@@ -70,45 +70,72 @@ github_get() {
   return 1
 }
 
-pick_newest_nondraft_tag() {
-  # GitHub lists newest first. Skip drafts; include prereleases.
-  # Walks tag_name/draft pairs in document order (pretty or minified JSON).
+pick_release_candidates() {
+  # Prints "timestamp<TAB>tag" for each non-draft release (prereleases included).
+  # Walks tag_name/draft/published_at/created_at in document order.
   awk '
+    function flush() {
+      if (tag == "") return
+      if (draft != "false") {
+        tag = ""; draft = ""; published = ""; created = ""
+        return
+      }
+      ts = published
+      if (ts == "") ts = created
+      print ts "\t" tag
+      tag = ""; draft = ""; published = ""; created = ""
+    }
     {
       line = $0
       while (length(line) > 0) {
-        t_start = 0
-        t_len = 0
-        d_start = 0
-        d_len = 0
+        t_start = 0; t_len = 0
+        d_start = 0; d_len = 0
+        p_start = 0; p_len = 0
+        c_start = 0; c_len = 0
         if (match(line, /"tag_name"[[:space:]]*:[[:space:]]*"[^"]+"/)) {
-          t_start = RSTART
-          t_len = RLENGTH
+          t_start = RSTART; t_len = RLENGTH
         }
         if (match(line, /"draft"[[:space:]]*:[[:space:]]*(true|false)/)) {
-          d_start = RSTART
-          d_len = RLENGTH
+          d_start = RSTART; d_len = RLENGTH
         }
-        if (t_start == 0 && d_start == 0) {
-          break
+        if (match(line, /"published_at"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+          p_start = RSTART; p_len = RLENGTH
         }
-        if (t_start != 0 && (d_start == 0 || t_start < d_start)) {
-          token = substr(line, t_start, t_len)
+        if (match(line, /"created_at"[[:space:]]*:[[:space:]]*"[^"]*"/)) {
+          c_start = RSTART; c_len = RLENGTH
+        }
+        nstart = 0; nlen = 0; kind = ""
+        if (t_start != 0 && (nstart == 0 || t_start < nstart)) { nstart = t_start; nlen = t_len; kind = "tag" }
+        if (d_start != 0 && (nstart == 0 || d_start < nstart)) { nstart = d_start; nlen = d_len; kind = "draft" }
+        if (p_start != 0 && (nstart == 0 || p_start < nstart)) { nstart = p_start; nlen = p_len; kind = "published" }
+        if (c_start != 0 && (nstart == 0 || c_start < nstart)) { nstart = c_start; nlen = c_len; kind = "created" }
+        if (kind == "") break
+        token = substr(line, nstart, nlen)
+        if (kind == "tag") {
+          flush()
           sub(/^"tag_name"[[:space:]]*:[[:space:]]*"/, "", token)
           sub(/"$/, "", token)
           tag = token
-          line = substr(line, t_start + t_len)
-          continue
+        } else if (kind == "draft") {
+          if (token ~ /true$/) draft = "true"
+          else draft = "false"
+        } else if (kind == "published") {
+          if (published == "") {
+            sub(/^"published_at"[[:space:]]*:[[:space:]]*"/, "", token)
+            sub(/"$/, "", token)
+            published = token
+          }
+        } else if (kind == "created") {
+          if (created == "") {
+            sub(/^"created_at"[[:space:]]*:[[:space:]]*"/, "", token)
+            sub(/"$/, "", token)
+            created = token
+          }
         }
-        token = substr(line, d_start, d_len)
-        if (tag != "" && token ~ /false$/) {
-          print tag
-          exit 0
-        }
-        tag = ""
-        line = substr(line, d_start + d_len)
+        line = substr(line, nstart + nlen)
       }
     }
+    END { flush() }
   '
 }
 
@@ -134,8 +161,26 @@ resolve_tag() {
     return 0
   fi
 
-  body=$(github_get "${GITHUB_API}/releases?per_page=20") || die "Error: failed to list GitHub releases"
-  tag=$(printf '%s\n' "$body" | pick_newest_nondraft_tag || true)
+  page=1
+  best_line=""
+  while [ "$page" -le 10 ]; do
+    body=$(github_get "${GITHUB_API}/releases?per_page=100&page=${page}") || die "Error: failed to list GitHub releases"
+    compact=$(printf '%s' "$body" | tr -d '[:space:]')
+    if [ -z "$compact" ] || [ "$compact" = "[]" ]; then
+      break
+    fi
+    page_lines=$(printf '%s\n' "$body" | pick_release_candidates || true)
+    if [ -n "$page_lines" ]; then
+      if [ -n "$best_line" ]; then
+        best_line=$(printf '%s\n%s\n' "$best_line" "$page_lines" | sort | tail -n 1)
+      else
+        best_line=$(printf '%s\n' "$page_lines" | sort | tail -n 1)
+      fi
+      break
+    fi
+    page=$((page + 1))
+  done
+  tag=$(printf '%s\n' "$best_line" | awk -F '\t' '{print $2}')
   [ -n "${tag:-}" ] || die "Error: could not resolve a published release tag from GitHub"
   printf '%s\n' "$tag"
 }

@@ -478,12 +478,19 @@ export class OnboardService {
 				proof,
 			);
 		} catch (error) {
+			const details = atriumErrorDetails(error);
 			infoLogs(
-				`Onboard web-session mint failed: ${error instanceof Error ? error.message : "unknown"}`,
+				`Onboard web-session mint failed: status=${details.status} body=${details.body} message=${details.message}`,
 				LogTypes.ERROR,
 				"OnboardService",
 			);
-			throw new AppError("Could not finish dashboard sign-in.", 401, "DPOP_EXCHANGE_FAILED");
+			await this.promoteToPendingCli(row);
+			clearOnboardCookie(c);
+			throw new AppError(
+				"Your CLI is ready. Sign in to the dashboard separately.",
+				401,
+				"DPOP_EXCHANGE_FAILED",
+			);
 		}
 
 		const session = await bindBrowserSession(
@@ -493,21 +500,7 @@ export class OnboardService {
 			deviceLabel(input.device_label, "Browser"),
 		);
 
-		await touch(row.id, {
-			status: "pending_cli",
-			bootstrap_secret_blob: null,
-			bootstrap_secret_expires_at: null,
-		});
-
-		try {
-			await approveDeviceGrant(row.user_code, row.atrium_user_id);
-		} catch (error) {
-			infoLogs(
-				`Onboard CLI device approve skipped: ${error instanceof Error ? error.message : "unknown"}`,
-				LogTypes.LOGS,
-				"OnboardService",
-			);
-		}
+		await this.promoteToPendingCli(row);
 
 		clearOnboardCookie(c);
 		return {
@@ -572,4 +565,33 @@ export class OnboardService {
 			bootstrap_secret_expires_at: new Date(Date.now() + BOOTSTRAP_TTL_MS),
 		});
 	}
+
+	private static async promoteToPendingCli(row: OnboardRow) {
+		await touch(row.id, {
+			status: "pending_cli",
+			bootstrap_secret_blob: null,
+			bootstrap_secret_expires_at: null,
+		});
+		try {
+			await approveDeviceGrant(row.user_code, row.atrium_user_id);
+		} catch (error) {
+			infoLogs(
+				`Onboard CLI device approve skipped: ${error instanceof Error ? error.message : "unknown"}`,
+				LogTypes.LOGS,
+				"OnboardService",
+			);
+		}
+	}
+}
+
+function atriumErrorDetails(error: unknown): { status: string; body: string; message: string } {
+	const message = error instanceof Error ? error.message : String(error);
+	if (error && typeof error === "object" && "status" in error && "body" in error) {
+		const status = (error as { status: unknown }).status;
+		const body = (error as { body: unknown }).body;
+		if ((typeof status === "number" || typeof status === "string") && typeof body === "string") {
+			return { status: String(status), body: body.slice(0, 2000), message };
+		}
+	}
+	return { status: "unknown", body: "", message };
 }

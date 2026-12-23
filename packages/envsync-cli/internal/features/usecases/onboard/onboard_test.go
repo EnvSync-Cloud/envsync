@@ -3,6 +3,9 @@ package onboard
 import (
 	"context"
 	"errors"
+	"os"
+	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -11,6 +14,51 @@ import (
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/repository/responses"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
 )
+
+type capturedStderr struct {
+	mu  sync.Mutex
+	buf strings.Builder
+}
+
+func (c *capturedStderr) snapshot() string {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.buf.String()
+}
+
+func captureStderr(t *testing.T) *capturedStderr {
+	t.Helper()
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := os.Stderr
+	os.Stderr = w
+	captured := &capturedStderr{}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		buf := make([]byte, 1024)
+		for {
+			n, readErr := r.Read(buf)
+			if n > 0 {
+				captured.mu.Lock()
+				captured.buf.Write(buf[:n])
+				captured.mu.Unlock()
+			}
+			if readErr != nil {
+				return
+			}
+		}
+	}()
+	t.Cleanup(func() {
+		os.Stderr = old
+		_ = w.Close()
+		<-done
+		_ = r.Close()
+	})
+	return captured
+}
 
 type fakeOnboardService struct {
 	create func(context.Context, string) (responses.CreateOnboardSessionResponse, error)
@@ -127,8 +175,9 @@ func TestExecuteSignupDisabled(t *testing.T) {
 }
 
 func TestExecuteNoWaitIncludesCliLogin(t *testing.T) {
+	stderr := captureStderr(t)
 	uc := NewUseCaseWith(&fakeOnboardService{}, &fakeAuthService{})
-	res, err := uc.Execute(context.Background(), Options{NoWait: true, Email: "ada@example.com", Force: true})
+	res, err := uc.Execute(context.Background(), Options{NoWait: true, JSON: true, Email: "ada@example.com", Force: true})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,6 +186,67 @@ func TestExecuteNoWaitIncludesCliLogin(t *testing.T) {
 	}
 	if res.MCP == nil || res.MCP.URL != DefaultMCPURL || res.MCP.Auth != "oauth_browser" {
 		t.Fatalf("mcp = %+v", res.MCP)
+	}
+	if strings.Contains(stderr.snapshot(), "Open this URL") {
+		t.Fatalf("--no-wait --json must not print wait instructions: %q", stderr.snapshot())
+	}
+}
+
+func TestJSONWaitPrintsBrowserURLToStderrBeforePoll(t *testing.T) {
+	inPoll := make(chan struct{})
+	release := make(chan struct{})
+	uc := NewUseCaseWith(&fakeOnboardService{
+		poll: func(ctx context.Context, _, _ string) (responses.PollOnboardSessionResponse, int, error) {
+			select {
+			case <-inPoll:
+			default:
+				close(inPoll)
+			}
+			select {
+			case <-release:
+			case <-ctx.Done():
+				return responses.PollOnboardSessionResponse{}, 0, ctx.Err()
+			}
+			org := "Acme"
+			return responses.PollOnboardSessionResponse{
+				Status:   "pending_cli",
+				UserCode: "WDJB-MJHT",
+				OrgName:  &org,
+				MCP:      responses.OnboardMcp{URL: "https://mcp.envsync.cloud", Transport: "streamable-http", Auth: "pending_oauth"},
+			}, 200, nil
+		},
+	}, &fakeAuthService{})
+
+	stderr := captureStderr(t)
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	errCh := make(chan error, 1)
+	go func() {
+		_, err := uc.Execute(ctx, Options{JSON: true, NoBrowser: true, Force: true, Timeout: 5})
+		errCh <- err
+	}()
+
+	select {
+	case <-inPoll:
+	case <-time.After(3 * time.Second):
+		t.Fatal("poll did not start")
+	}
+	deadline := time.Now().Add(time.Second)
+	var got string
+	for {
+		got = stderr.snapshot()
+		if strings.Contains(got, "http://localhost:8002/onboard?sid=ob_1") && strings.Contains(got, "WDJB-MJHT") {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("stderr before poll completed = %q", got)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	close(release)
+	if err := <-errCh; err != nil {
+		t.Fatal(err)
 	}
 }
 

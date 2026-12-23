@@ -8,14 +8,15 @@ Rules:
 - MCP config is the server URL only. First tool call runs OAuth 2.1 + DCR + PKCE. Do not copy CLI tokens into MCP.
 
 1) CLI
-   If \`envsync version\` fails, install with \`curl -fsSL https://cli.envsync.cloud/install.sh | sh\` (Windows: scripts/install.ps1). Pin with ENVSYNC_VERSION. Newest prerelease: ENVSYNC_PRERELEASE=1.
+   If \`envsync version\` fails, install with \`curl -fsSL https://cli.envsync.cloud/install.sh | sh\` (Windows: scripts/install.ps1). Pin with ENVSYNC_VERSION. With no pin, the installer uses the newest published GitHub release, including rc tags (drafts skipped).
 
 2) MCP
    Streamable HTTP, POST only, URL https://mcp.envsync.cloud, name envsync. No headers, no token, no command.
 
 3) Account
    Ask if they already have an EnvSync account. Default: No.
-   Run \`envsync onboard\` (\`--email\` if they gave one; \`--json\` for machine output).
+   Run \`envsync onboard --json\` (\`--email\` if they gave one). The browser URL and pairing code print on stderr immediately; wait until stdout JSON reports success. Do not scrape browser tabs.
+   Alternative: \`envsync onboard --no-wait --json\`, open browser_url, then \`envsync onboard complete\` with the returned session-id, poll-secret, and cli_login fields.
    They finish Email → OTP → organization in the browser. Do not ask them to sign in again.
    Exit 0: run \`envsync auth whoami\`. If that fails, run \`envsync auth login\`.
 
