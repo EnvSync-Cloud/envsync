@@ -14,6 +14,7 @@ import {
 	createOnboardWebSessionRequestBodySchema,
 	createOnboardWebSessionResponseSchema,
 	getOnboardSessionResponseSchema,
+	getOnboardSessionStatusResponseSchema,
 	onboardStatusResponseSchema,
 	submitOnboardEmailRequestBodySchema,
 	submitOnboardEmailResponseSchema,
@@ -73,6 +74,25 @@ app.get(
 		},
 	}),
 	OnboardController.poll,
+);
+
+app.get(
+	"/sessions/:id/status",
+	describeRoute({
+		operationId: "getOnboardSessionStatus",
+		summary: "Public onboarding status",
+		description:
+			"Pollable state machine for agents. Authenticate with X-EnvSync-Onboard-Poll. Never returns tokens or OTP.",
+		tags: ["Onboard"],
+		responses: {
+			200: {
+				description: "Public session status",
+				content: { "application/json": { schema: resolver(getOnboardSessionStatusResponseSchema) } },
+			},
+			...errorResponses,
+		},
+	}),
+	OnboardController.status,
 );
 
 app.post(

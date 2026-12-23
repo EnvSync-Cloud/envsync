@@ -23,6 +23,7 @@ import { deviceLabel, verifyDpopProof } from "@/helpers/dpop";
 import { bindBrowserSession } from "@/helpers/web-session";
 import {
 	ONBOARD_NONCE_HEADER,
+	ONBOARD_POLL_HEADER,
 	clearOnboardCookie,
 	readOnboardCookie,
 	setOnboardCookie,
@@ -49,6 +50,38 @@ const TERMINAL: ReadonlySet<OnboardSessionStatus> = new Set([
 	"failed",
 ]);
 
+export const PUBLIC_ONBOARD_STATUSES = [
+	"pending_email",
+	"pending_org",
+	"pending_web_session",
+	"pending_cli",
+	"completed",
+	"expired",
+	"denied",
+] as const;
+
+export type PublicOnboardStatus = (typeof PUBLIC_ONBOARD_STATUSES)[number];
+
+export function publicOnboardStatus(status: OnboardSessionStatus): PublicOnboardStatus {
+	switch (status) {
+		case "pending_org":
+			return "pending_org";
+		case "pending_web_session":
+			return "pending_web_session";
+		case "pending_cli":
+			return "pending_cli";
+		case "completed":
+			return "completed";
+		case "expired":
+			return "expired";
+		case "denied":
+		case "failed":
+			return "denied";
+		default:
+			return "pending_email";
+	}
+}
+
 type OnboardRow = OnboardSession;
 
 function landingOrigin() {
@@ -73,6 +106,8 @@ function clientIp(c: Context) {
 }
 
 function pollSecretFrom(c: Context) {
+	const pollHeader = c.req.header(ONBOARD_POLL_HEADER)?.trim();
+	if (pollHeader) return pollHeader;
 	const header = c.req.header("Authorization") ?? "";
 	return header.replace(/^Bearer\s+/i, "").trim();
 }
@@ -99,8 +134,21 @@ function pollShape(row: OnboardRow, interval = ONBOARD_POLL_INTERVAL_SEC) {
 		user_code: row.user_code,
 		expires_in: expiresIn(row),
 		interval,
+		org_id: row.org_id,
 		org_name: row.org_name,
+		email: row.email,
 		mcp: mcpPayload(row.status),
+	};
+}
+
+function statusShape(row: OnboardRow) {
+	return {
+		status: publicOnboardStatus(row.status),
+		user_code: row.user_code,
+		expires_in: expiresIn(row),
+		org_id: row.org_id,
+		org_name: row.org_name,
+		email: row.email,
 	};
 }
 
@@ -117,6 +165,17 @@ async function touch(id: string, patch: Partial<OnboardRow>) {
 		.where("id", "=", id)
 		.returningAll()
 		.executeTakeFirstOrThrow();
+}
+
+async function touchLive(id: string, patch: Partial<OnboardRow>) {
+	const db = await DB.getInstance();
+	return db
+		.updateTable("onboard_sessions")
+		.set({ ...patch, updated_at: new Date() })
+		.where("id", "=", id)
+		.where("status", "not in", ["completed", "expired", "denied", "failed"])
+		.returningAll()
+		.executeTakeFirst();
 }
 
 async function expireIfNeeded(row: OnboardRow) {
@@ -231,6 +290,7 @@ export class OnboardService {
 			user_code: device.user_code,
 			browser_url: browserUrl.toString(),
 			poll_url: `${apiOrigin()}/api/onboard/sessions/${sessionId}`,
+			status_url: `${apiOrigin()}/api/onboard/sessions/${sessionId}/status`,
 			expires_in: Math.floor(ONBOARD_SESSION_TTL_MS / 1000),
 			interval: ONBOARD_POLL_INTERVAL_SEC,
 			cli_login: {
@@ -266,13 +326,33 @@ export class OnboardService {
 			throw new AppError("Onboarding failed. Start again.", 409, "ONBOARD_FAILED");
 		}
 
-		if (row.status === "pending_cli" && row.bootstrap_secret_blob) {
-			await this.finishCliApproval(row);
+		if (
+			(row.status === "pending_web_session" || row.status === "pending_cli") &&
+			row.atrium_user_id
+		) {
+			await this.promoteToPendingCli(row);
 			const latest = await loadSession(row.id);
 			if (latest) row = latest;
 		}
 
 		return pollShape(row, interval);
+	}
+
+	public static async status(c: Context, sessionId: string) {
+		this.assertHosted();
+		let row = await expireIfNeeded(await this.requireSession(sessionId));
+		assertPollAuth(row, pollSecretFrom(c));
+
+		if (
+			(row.status === "pending_web_session" || row.status === "pending_cli") &&
+			row.atrium_user_id
+		) {
+			await this.promoteToPendingCli(row);
+			const latest = await loadSession(row.id);
+			if (latest) row = latest;
+		}
+
+		return statusShape(row);
 	}
 
 	public static async bindBrowser(c: Context, sessionId: string) {
@@ -359,10 +439,12 @@ export class OnboardService {
 				atrium_user_id: user.auth_service_id,
 				org_name: org?.name ?? null,
 			});
+			await this.promoteToPendingCli(updated);
+			const latest = (await loadSession(row.id)) ?? updated;
 			return {
-				status: updated.status,
+				status: latest.status,
 				account: "existing" as const,
-				user_code: updated.user_code,
+				user_code: latest.user_code,
 				complete_url: `${dashboardOrigin()}/onboard/complete?sid=${encodeURIComponent(row.id)}`,
 			};
 		}
@@ -413,7 +495,7 @@ export class OnboardService {
 				.where("id", "=", provisioned.user_id)
 				.executeTakeFirstOrThrow();
 
-			await touch(row.id, {
+			const updated = await touch(row.id, {
 				status: "pending_web_session",
 				org_id: provisioned.org_id,
 				user_id: provisioned.user_id,
@@ -422,9 +504,11 @@ export class OnboardService {
 				bootstrap_secret_blob: encryptBootstrapSecret(password),
 				bootstrap_secret_expires_at: new Date(Date.now() + BOOTSTRAP_TTL_MS),
 			});
+			await this.promoteToPendingCli(updated);
+			const latest = (await loadSession(row.id)) ?? updated;
 
 			return {
-				status: "pending_web_session" as const,
+				status: latest.status,
 				org_name: input.name.trim(),
 				complete_url: `${dashboardOrigin()}/onboard/complete?sid=${encodeURIComponent(row.id)}`,
 				generated_certificate_bundle: provisioned.generated_certificate_bundle ?? null,
@@ -453,8 +537,11 @@ export class OnboardService {
 		const row = await expireIfNeeded(await this.requireSession(sessionId));
 		assertLive(row);
 		assertBrowserAuth(row, browserNonceFrom(c));
-		const retryableCliHandoff = row.status === "pending_cli" && Boolean(row.bootstrap_secret_blob);
-		if (row.status !== "pending_web_session" && !retryableCliHandoff) {
+		const webSessionAllowed =
+			row.status === "pending_web_session" ||
+			row.status === "pending_cli" ||
+			row.status === "completed";
+		if (!webSessionAllowed) {
 			throw new AppError("This onboarding step is not available.", 409, "ONBOARD_INVALID_STATE");
 		}
 		if (!row.email_normalized || !row.atrium_user_id) {
@@ -493,7 +580,21 @@ export class OnboardService {
 				LogTypes.ERROR,
 				"OnboardService",
 			);
+			const latest = await loadSession(row.id);
+			if (latest?.status === "denied") {
+				throw new AppError("This onboarding session was cancelled.", 409, "ONBOARD_DENIED");
+			}
+			if (latest?.status === "expired") {
+				throw new AppError("This onboarding session expired.", 410, "ONBOARD_EXPIRED");
+			}
 			const handedOff = await this.promoteToPendingCli(row);
+			const after = await loadSession(row.id);
+			if (after?.status === "denied") {
+				throw new AppError("This onboarding session was cancelled.", 409, "ONBOARD_DENIED");
+			}
+			if (after?.status === "expired") {
+				throw new AppError("This onboarding session expired.", 410, "ONBOARD_EXPIRED");
+			}
 			if (handedOff) {
 				clearOnboardCookie(c);
 				throw new AppError(
@@ -501,10 +602,6 @@ export class OnboardService {
 					401,
 					"DPOP_EXCHANGE_FAILED",
 				);
-			}
-			const latest = await loadSession(row.id);
-			if (latest?.status === "denied") {
-				throw new AppError("This onboarding session was cancelled.", 409, "ONBOARD_DENIED");
 			}
 			throw new AppError(
 				"Sign-in could not be completed. Try again.",
@@ -521,11 +618,29 @@ export class OnboardService {
 		);
 
 		await this.promoteToPendingCli(row);
+		const db = await DB.getInstance();
+		await db
+			.updateTable("onboard_sessions")
+			.set({
+				bootstrap_secret_blob: null,
+				bootstrap_secret_expires_at: null,
+				updated_at: new Date(),
+			})
+			.where("id", "=", row.id)
+			.where("status", "not in", ["denied", "expired"])
+			.execute();
+		const latest = await loadSession(row.id);
 
 		clearOnboardCookie(c);
+		const status =
+			latest?.status === "completed"
+				? ("completed" as const)
+				: latest?.status === "pending_cli"
+					? ("pending_cli" as const)
+					: ("pending_web_session" as const);
 		return {
 			...session,
-			status: "pending_cli" as const,
+			status,
 		};
 	}
 
@@ -587,62 +702,37 @@ export class OnboardService {
 	}
 
 	private static async promoteToPendingCli(row: OnboardRow): Promise<boolean> {
-		const db = await DB.getInstance();
 		let current = await loadSession(row.id);
-		if (!current) return false;
-
-		if (current.status === "pending_web_session") {
-			const result = await db
-				.updateTable("onboard_sessions")
-				.set({
-					status: "pending_cli",
-					updated_at: new Date(),
-				})
-				.where("id", "=", row.id)
-				.where("status", "=", "pending_web_session")
-				.executeTakeFirst();
-			if (Number(result.numUpdatedRows ?? 0n) === 0) {
-				current = await loadSession(row.id);
-				if (!current || current.status !== "pending_cli") return false;
-			} else {
-				current = { ...current, status: "pending_cli" };
-			}
-		} else if (current.status !== "pending_cli") {
+		if (!current || TERMINAL.has(current.status)) return false;
+		if (current.status !== "pending_web_session" && current.status !== "pending_cli") {
 			return false;
 		}
 
-		if (!current.bootstrap_secret_blob) {
-			return true;
-		}
-		return this.finishCliApproval(current);
+		const approved = await this.finishCliApproval(current);
+		if (!approved) return false;
+
+		current = (await loadSession(row.id)) ?? current;
+		if (!current || TERMINAL.has(current.status)) return false;
+		if (current.status === "pending_cli") return true;
+
+		const updated = await touchLive(row.id, { status: "pending_cli" });
+		return updated?.status === "pending_cli";
 	}
 
 	private static async finishCliApproval(row: OnboardRow): Promise<boolean> {
-		let approved = false;
+		const current = await loadSession(row.id);
+		if (!current || TERMINAL.has(current.status) || !current.atrium_user_id) return false;
+
 		try {
-			approved = await approveDeviceGrant(row.user_code, row.atrium_user_id);
+			return await approveDeviceGrant(current.user_code, current.atrium_user_id);
 		} catch (error) {
 			infoLogs(
 				`Onboard CLI device approve skipped: ${error instanceof Error ? error.message : "unknown"}`,
 				LogTypes.LOGS,
 				"OnboardService",
 			);
+			return false;
 		}
-		if (!approved) return false;
-
-		const db = await DB.getInstance();
-		await db
-			.updateTable("onboard_sessions")
-			.set({
-				bootstrap_secret_blob: null,
-				bootstrap_secret_expires_at: null,
-				updated_at: new Date(),
-			})
-			.where("id", "=", row.id)
-			.where("status", "=", "pending_cli")
-			.executeTakeFirst();
-		const latest = await loadSession(row.id);
-		return latest?.status === "pending_cli";
 	}
 }
 

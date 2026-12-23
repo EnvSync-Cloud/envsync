@@ -18,6 +18,7 @@ export const AuthContextProvider = ({
     isSwitchingOrg,
     createOrganization,
     isCreatingOrganization,
+    reloadSession,
   } = useAuth();
   const registeredScopes = useMemo(() => getRegisteredScopeIds(), []);
   const scopeRules = useMemo(() => getWebScopeRuleMap(), []);
@@ -42,6 +43,7 @@ export const AuthContextProvider = ({
       isSwitchingOrg,
       createOrganization,
       isCreatingOrganization,
+      reloadSession,
     };
   }, [
     user,
@@ -56,6 +58,7 @@ export const AuthContextProvider = ({
     isSwitchingOrg,
     createOrganization,
     isCreatingOrganization,
+    reloadSession,
   ]);
 
   return (

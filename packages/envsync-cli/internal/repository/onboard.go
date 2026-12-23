@@ -80,6 +80,7 @@ func (s *onboardRepo) PollSession(ctx context.Context, sessionID, pollSecret str
 	res, err := s.httpClient.R().
 		SetContext(ctx).
 		SetHeader("Authorization", "Bearer "+pollSecret).
+		SetHeader("X-EnvSync-Onboard-Poll", pollSecret).
 		Get("/api/onboard/sessions/" + url.PathEscape(sessionID))
 	if err != nil {
 		return responses.PollOnboardSessionResponse{}, 0, fmt.Errorf("failed to poll onboard session: %w", err)
@@ -94,6 +95,7 @@ func (s *onboardRepo) MarkCliReady(ctx context.Context, sessionID, pollSecret st
 	res, err := s.httpClient.R().
 		SetContext(ctx).
 		SetHeader("Authorization", "Bearer "+pollSecret).
+		SetHeader("X-EnvSync-Onboard-Poll", pollSecret).
 		Post("/api/onboard/sessions/" + url.PathEscape(sessionID) + "/cli-ready")
 	if err != nil {
 		return fmt.Errorf("failed to mark CLI ready: %w", err)

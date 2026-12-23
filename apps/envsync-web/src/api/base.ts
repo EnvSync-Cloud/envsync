@@ -1,6 +1,6 @@
 import { EnvSyncAPISDK } from "@envsync-cloud/envsync-ts-sdk";
-import { deleteDeviceKey, readCsrfToken, resourceProofHeaders, resourceRequestUrl } from "@/lib/dpop-session";
-import { isPublicAuthPath } from "@/lib/login-auth";
+import { deleteDeviceKey, ensureAccessToken, readCsrfToken, resourceProofHeaders, resourceRequestUrl } from "@/lib/dpop-session";
+import { isPublicAuthPath, loginRedirectHref } from "@/lib/login-auth";
 import { env, type Function } from "@/utils/env";
 import { runtimeConfig } from "@/utils/runtime-config";
 
@@ -52,11 +52,20 @@ function readErrorCode(error: unknown) {
 }
 
 export async function redirectToLogin(error?: unknown) {
-  if (readErrorCode(error) === "DPOP_REVOKED") {
-    await deleteDeviceKey().catch(() => undefined);
-  }
   if (typeof window === "undefined") return;
+  const errorCode = readErrorCode(error);
   if (isPublicAuthPath(window.location.pathname)) return;
+
+  let accessToken: string | null = null;
+  if (errorCode === "DPOP_REVOKED") {
+    await deleteDeviceKey().catch(() => undefined);
+  } else {
+    accessToken = await ensureAccessToken();
+  }
+
+  if (!loginRedirectHref(window.location.pathname, { accessToken, errorCode })) {
+    return;
+  }
   if (loginRedirectInFlight) return;
   loginRedirectInFlight = true;
   window.location.href = "/login";

@@ -3,6 +3,7 @@ import { describe, expect, test } from "bun:test";
 import {
   isPublicAuthPath,
   isSafeHttpRedirectUrl,
+  loginRedirectHref,
   readLoginMethod,
   rememberLoginMethod,
   requestSsoRedirectUrl,
@@ -11,10 +12,11 @@ import {
 } from "./login-auth";
 
 describe("isPublicAuthPath", () => {
-  test("treats login, callback, and invite accept as public", () => {
+  test("treats login, callback, onboard complete, and invite accept as public", () => {
     expect(isPublicAuthPath("/login")).toBe(true);
     expect(isPublicAuthPath("/setup")).toBe(true);
     expect(isPublicAuthPath("/auth/callback")).toBe(true);
+    expect(isPublicAuthPath("/onboard/complete")).toBe(true);
     expect(isPublicAuthPath("/onboarding/accept-user-invite/abc")).toBe(true);
   });
 
@@ -22,6 +24,18 @@ describe("isPublicAuthPath", () => {
     expect(isPublicAuthPath("/")).toBe(false);
     expect(isPublicAuthPath("/dashboard")).toBe(false);
     expect(isPublicAuthPath("/organisation")).toBe(false);
+  });
+});
+
+describe("loginRedirectHref", () => {
+  test("never bounces /onboard/complete or a hydrated session to /login", () => {
+    expect(loginRedirectHref("/onboard/complete", { accessToken: null, errorCode: "AUTH_MISSING" })).toBeNull();
+    expect(loginRedirectHref("/", { accessToken: "dpop-access", errorCode: "AUTH_MISSING" })).toBeNull();
+  });
+
+  test("sends a missing session on a product route to /login", () => {
+    expect(loginRedirectHref("/", { accessToken: null, errorCode: "AUTH_MISSING" })).toBe("/login");
+    expect(loginRedirectHref("/", { accessToken: "stale", errorCode: "DPOP_REVOKED" })).toBe("/login");
   });
 });
 

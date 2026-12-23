@@ -5,14 +5,20 @@ import { AGENT_ONBOARD_PROMPT, copyAgentPrompt } from "./agent-onboard-prompt";
 
 test("prompt covers the onboard path and forbids MCP secret values", () => {
   expect(AGENT_ONBOARD_PROMPT).toContain("envsync onboard --json");
-  expect(AGENT_ONBOARD_PROMPT).toContain("envsync onboard --no-wait --json");
-  expect(AGENT_ONBOARD_PROMPT).toContain("envsync onboard complete");
-  expect(AGENT_ONBOARD_PROMPT).toContain("https://mcp.envsync.cloud");
+  expect(AGENT_ONBOARD_PROMPT).toContain("Do NOT inspect CLI source code, onboard.go, --help, or browser tabs.");
+  expect(AGENT_ONBOARD_PROMPT).toContain("Do NOT re-prompt the user to confirm when they finish in the browser.");
+  expect(AGENT_ONBOARD_PROMPT).toContain("session_started");
+  expect(AGENT_ONBOARD_PROMPT).toContain(
+    "Opening EnvSync in your browser — finish email OTP and org setup there; I'll continue automatically.",
+  );
+  expect(AGENT_ONBOARD_PROMPT).toContain("https://mcp.envsync.cloud/mcp");
   expect(AGENT_ONBOARD_PROMPT).toContain("envsyncrc.toml");
   expect(AGENT_ONBOARD_PROMPT).toContain("app_name");
   expect(AGENT_ONBOARD_PROMPT).toContain("env_type_name");
   expect(AGENT_ONBOARD_PROMPT).toContain("envsync push");
   expect(AGENT_ONBOARD_PROMPT).toContain("OAuth 2.1 + DCR + PKCE");
+  expect(AGENT_ONBOARD_PROMPT).not.toContain("envsync onboard --no-wait");
+  expect(AGENT_ONBOARD_PROMPT).not.toContain("envsync onboard complete");
   expect(AGENT_ONBOARD_PROMPT).not.toContain("envsync sync");
   expect(AGENT_ONBOARD_PROMPT).not.toContain("~/.envsyncrc.toml");
   expect(AGENT_ONBOARD_PROMPT).toContain("Default: skip");
@@ -41,9 +47,11 @@ test("llms.txt is machine-readable and has no stale commands", async () => {
   expect(text.startsWith("# EnvSync\n")).toBe(true);
   expect(text).toContain("Base URL: https://envsync.cloud/");
   expect(text).toContain("envsync onboard --json");
-  expect(text).toContain("envsync onboard --no-wait --json");
-  expect(text).toContain("envsync onboard complete");
-  expect(text).toContain("https://mcp.envsync.cloud");
+  expect(text).toContain("session_started");
+  expect(text).toContain("X-EnvSync-Onboard-Poll");
+  expect(text).toContain("https://mcp.envsync.cloud/mcp");
+  expect(text).not.toContain("envsync onboard --no-wait");
+  expect(text).not.toContain("envsync onboard complete");
   expect(text).toContain("envsyncrc.toml");
   expect(text).toContain("MCP_SECRET_VALUE_FORBIDDEN");
   expect(text).toContain("envsync push");

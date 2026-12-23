@@ -159,9 +159,14 @@ const Onboard = () => {
             ) : (
               <>
                 {userCode ? (
-                  <p className="mb-6 text-sm text-muted-foreground">
-                    Pairing code <span className="font-mono text-foreground">{userCode}</span>
-                    {" "}— it should match your terminal.
+                  <p className="mb-6 flex flex-wrap items-center gap-2 text-sm text-muted-foreground">
+                    Matches your terminal
+                    <span
+                      data-testid="onboard-pairing-code"
+                      className="inline-flex items-center rounded-sm border border-border bg-background px-2 py-0.5 font-mono text-foreground"
+                    >
+                      {userCode}
+                    </span>
                   </p>
                 ) : null}
 
