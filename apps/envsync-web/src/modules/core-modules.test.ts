@@ -19,6 +19,7 @@ describe("core web routes", () => {
     expect(paths).toContain("projects/:appId/settings/service-tokens");
     expect(paths).toContain("org/certificates");
     expect(paths).toContain("org");
+    expect(paths).toContain("/onboard/complete");
   });
 
   test("keeps legacy paths as redirects", () => {

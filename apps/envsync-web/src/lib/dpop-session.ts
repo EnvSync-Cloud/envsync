@@ -366,6 +366,34 @@ export async function resourceProofHeaders(
   };
 }
 
+export async function completeOnboardWebSession(sessionId: string, nonce: string) {
+  const key = await ensureDeviceKey();
+  const proof = await signProof({ key, method: "POST", url: atriumTokenUrl() });
+  const response = await fetch(
+    `${runtimeConfig.apiBaseUrl}/api/onboard/sessions/${encodeURIComponent(sessionId)}/web-session`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: {
+        "Content-Type": "application/json",
+        DPoP: proof,
+        "X-EnvSync-Onboard-Nonce": nonce,
+      },
+      body: JSON.stringify({
+        device_label: browserDeviceLabel(),
+      }),
+    },
+  );
+  const body = (await response.json().catch(() => null)) as {
+    access_token?: string;
+    error?: string;
+  } | null;
+  if (!response.ok || !body?.access_token) {
+    throw new Error(body?.error || "Could not finish dashboard sign-in.");
+  }
+  setAccessToken(body.access_token);
+}
+
 export async function exchangeWebLogin(code: string, state: string) {
   const expected = sessionStorage.getItem(LOGIN_STATE_KEY);
   if (expected && expected !== state) {
