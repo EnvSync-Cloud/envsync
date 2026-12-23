@@ -1,4 +1,4 @@
-import { defineConfig } from "tsup";
+import { defineConfig } from "tsdown";
 
 /**
  * Enterprise deploy CLI: thin entry that forces edition=enterprise and loads
@@ -6,16 +6,14 @@ import { defineConfig } from "tsup";
  */
 export default defineConfig({
 	entry: ["src/index.ts"],
-	format: ["esm"],
+	format: "esm",
 	platform: "node",
 	target: "node18",
 	outDir: "dist",
-	bundle: true,
-	splitting: false,
+	fixedExtension: false,
 	clean: true,
 	sourcemap: false,
 	dts: false,
-	external: ["chalk", "yaml", "zod", "@envsync-cloud/deploy", "@envsync-cloud/deploy/cli"],
 	banner: {
 		js: "#!/usr/bin/env node",
 	},

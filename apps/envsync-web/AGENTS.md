@@ -1,6 +1,6 @@
 # EnvSync Web Dashboard
 
-React 18 + Vite 7 dashboard shell. Dev server: `bun run dev` → http://localhost:8001. EE pages inject from `packages/envsync-enterprise-web`.
+React 18 + Vite 8 dashboard shell. Dev server: `bun run dev` → http://localhost:8001. EE pages inject from `packages/envsync-enterprise-web`.
 
 ## Skills — load before working
 

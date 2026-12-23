@@ -11,7 +11,7 @@ import { isGatedRouteAllowed } from "@/lib/feature-flags";
 import RootLayout from "@/layout/root";
 import type { WebRouteDefinition } from "@/modules/types";
 
-const Showcase = lazy(() => import("./Showcase"));
+const Showcase = import.meta.env.DEV ? lazy(() => import("./Showcase")) : null;
 const NotFoundPage = lazy(() => import("./NotFound"));
 
 const webRoutes = getWebRoutes();
@@ -97,7 +97,7 @@ export const AppRoutes = () => {
           {rootRoutes.map(renderRoute)}
         </Route>
         {standaloneRoutes.map(renderRoute)}
-        {import.meta.env.DEV && (
+        {Showcase && (
           <Route
             path="/__showcase"
             element={
