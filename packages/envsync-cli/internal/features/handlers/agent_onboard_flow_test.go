@@ -37,7 +37,7 @@ func (flowAuth) CompleteLogin(context.Context, *domain.LoginCredentials) (*domai
 	return &domain.AccessToken{Token: "cli-token", TokenType: "DPoP", ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 func (flowAuth) SaveToken(*domain.AccessToken, *domain.LoginCredentials) error { return nil }
-func (flowAuth) Logout() error                                                { return nil }
+func (flowAuth) Logout() error                                                 { return nil }
 
 type flowApps struct {
 	apps []domain.Application
@@ -86,13 +86,13 @@ func TestAgentNonInteractiveOnboardFlow(t *testing.T) {
 			"expires_in":  900,
 			"interval":    1,
 			"cli_login": map[string]any{
-				"device_code":                "device",
-				"user_code":                  "WDJB-MJHT",
-				"verification_uri_complete":  "http://localhost/device",
-				"expires_in":                 900,
-				"interval":                   1,
-				"client_id":                  "envsync-cli",
-				"token_url":                  "http://localhost/oauth/token",
+				"device_code":               "device",
+				"user_code":                 "WDJB-MJHT",
+				"verification_uri_complete": "http://localhost/device",
+				"expires_in":                900,
+				"interval":                  1,
+				"client_id":                 "envsync-cli",
+				"token_url":                 "http://localhost/oauth/token",
 			},
 		})
 	})
@@ -138,9 +138,10 @@ func TestAgentNonInteractiveOnboardFlow(t *testing.T) {
 	if err != nil {
 		t.Fatalf("onboard: err=%v stderr=%q stdout=%q", err, errOut, out)
 	}
-	if !strings.Contains(out, `"session_id": "ob_1"`) || !strings.Contains(out, `"url": "https://mcp.envsync.cloud"`) {
+	if !strings.Contains(out, `"session_id": "ob_1"`) {
 		t.Fatalf("onboard json = %s", out)
 	}
+	requireMCPOrigin(t, mcpURLFromJSON(t, out))
 	if strings.Contains(out, "access_token") || strings.Contains(out, pollSecret) {
 		t.Fatalf("onboard json crossed token planes: %s", out)
 	}

@@ -101,7 +101,15 @@ export const createOnboardOrgRequestBodySchema = z
 			.string()
 			.max(200)
 			.optional()
-			.refine(value => !value || /^https?:\/\//i.test(value), "Website must be an http(s) URL"),
+			.refine(value => {
+				if (!value) return true;
+				try {
+					const parsed = new URL(value);
+					return parsed.protocol === "http:" || parsed.protocol === "https:";
+				} catch {
+					return false;
+				}
+			}, "Website must be an http(s) URL"),
 	})
 	.openapi({ ref: "CreateOnboardOrgRequest" });
 

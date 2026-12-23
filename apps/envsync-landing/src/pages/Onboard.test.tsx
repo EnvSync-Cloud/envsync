@@ -23,6 +23,12 @@ test("complete URL carries the browser nonce", () => {
   );
 });
 
+test("complete URL rejects a different origin", () => {
+  expect(() => onboardCompleteUrl("https://evil.example/onboard/complete?sid=ob_1", "nonce-1")).toThrow(
+    "Sign-in link was not a dashboard onboarding URL.",
+  );
+});
+
 test("/onboard without a session tells the user to run the CLI", async () => {
   const { default: Onboard } = await import("./Onboard");
   const html = htmlFor("/onboard", <Onboard />);

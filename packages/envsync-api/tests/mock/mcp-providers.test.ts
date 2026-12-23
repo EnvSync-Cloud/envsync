@@ -40,7 +40,8 @@ describe("mcp provider catalog", () => {
 		expect(providerSetupUrl("https://app.envsync.cloud/")).toBe(
 			`https://app.envsync.cloud${PROVIDER_SETUP_PATH}`,
 		);
-		expect(providerSetupUrl(config.DASHBOARD_URL).endsWith(PROVIDER_SETUP_PATH)).toBe(true);
+		const setup = new URL(providerSetupUrl(config.DASHBOARD_URL));
+		expect(setup.pathname).toBe(PROVIDER_SETUP_PATH);
 	});
 
 	test("rejects credential fields on the tool args", () => {

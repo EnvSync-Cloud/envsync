@@ -129,6 +129,47 @@ describe("SignupOtpService", () => {
 		})).toBe("invalid");
 	});
 
+	test("parallel wrong guesses cannot exceed max attempts", async () => {
+		const sessionId = await insertSession("ob_parallel");
+		const db = await DB.getInstance();
+		const now = new Date();
+		await db
+			.insertInto("signup_otps")
+			.values({
+				id: "otp_parallel",
+				session_id: sessionId,
+				email_normalized: "ada@example.com",
+				code_hash: hashOnboardSecret("123456"),
+				attempts: 0,
+				max_attempts: OTP_MAX_ATTEMPTS,
+				resend_after: now,
+				expires_at: new Date(now.getTime() + 10 * 60 * 1000),
+				consumed_at: null,
+				created_at: now,
+			})
+			.execute();
+
+		const results = await Promise.all(
+			Array.from({ length: 20 }, () =>
+				SignupOtpService.verify({
+					sessionId,
+					emailNormalized: "ada@example.com",
+					code: "000000",
+				}),
+			),
+		);
+		const row = await db.selectFrom("signup_otps").select(["attempts", "consumed_at"]).where("id", "=", "otp_parallel").executeTakeFirstOrThrow();
+		expect(row.attempts).toBe(OTP_MAX_ATTEMPTS);
+		expect(row.consumed_at).toBeNull();
+		expect(results.every(result => result === "invalid" || result === "locked")).toBe(true);
+		expect(results.filter(result => result === "invalid").length).toBeLessThan(OTP_MAX_ATTEMPTS);
+		expect(await SignupOtpService.verify({
+			sessionId,
+			emailNormalized: "ada@example.com",
+			code: "123456",
+		})).toBe("locked");
+	});
+
 	test("locks after max attempts", async () => {
 		const sessionId = await insertSession();
 		const db = await DB.getInstance();

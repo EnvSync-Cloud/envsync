@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 
 	"resty.dev/v3"
 
@@ -79,7 +80,7 @@ func (s *onboardRepo) PollSession(ctx context.Context, sessionID, pollSecret str
 	res, err := s.httpClient.R().
 		SetContext(ctx).
 		SetHeader("Authorization", "Bearer "+pollSecret).
-		Get("/api/onboard/sessions/" + sessionID)
+		Get("/api/onboard/sessions/" + url.PathEscape(sessionID))
 	if err != nil {
 		return responses.PollOnboardSessionResponse{}, 0, fmt.Errorf("failed to poll onboard session: %w", err)
 	}
@@ -93,7 +94,7 @@ func (s *onboardRepo) MarkCliReady(ctx context.Context, sessionID, pollSecret st
 	res, err := s.httpClient.R().
 		SetContext(ctx).
 		SetHeader("Authorization", "Bearer "+pollSecret).
-		Post("/api/onboard/sessions/" + sessionID + "/cli-ready")
+		Post("/api/onboard/sessions/" + url.PathEscape(sessionID) + "/cli-ready")
 	if err != nil {
 		return fmt.Errorf("failed to mark CLI ready: %w", err)
 	}

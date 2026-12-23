@@ -1,5 +1,7 @@
 import { randomBytes } from "node:crypto";
 
+import { sql } from "kysely";
+
 import { DB } from "@/libs/db";
 import { generateSignupOtpCode, hashOnboardSecret, secretsMatch } from "@/helpers/onboard-crypto";
 import { consumeRateLimit } from "@/helpers/onboard-rate-limit";
@@ -118,20 +120,30 @@ export class SignupOtpService {
 
 		const match = secretsMatch(code, row.code_hash);
 		if (!match) {
-			const attempts = row.attempts + 1;
-			await db
+			const updated = await db
 				.updateTable("signup_otps")
-				.set({ attempts })
+				.set({ attempts: sql<number>`attempts + 1` })
 				.where("id", "=", row.id)
-				.execute();
-			return attempts >= row.max_attempts ? "locked" : "invalid";
+				.where("consumed_at", "is", null)
+				.where("attempts", "<", row.max_attempts)
+				.returning(["attempts", "max_attempts"])
+				.executeTakeFirst();
+			if (!updated || updated.attempts >= updated.max_attempts) {
+				return "locked";
+			}
+			return "invalid";
 		}
 
-		await db
+		const consumed = await db
 			.updateTable("signup_otps")
 			.set({ consumed_at: new Date() })
 			.where("id", "=", row.id)
-			.execute();
+			.where("consumed_at", "is", null)
+			.where("attempts", "<", row.max_attempts)
+			.executeTakeFirst();
+		if (!consumed || Number(consumed.numUpdatedRows ?? 0n) === 0) {
+			return "locked";
+		}
 		return "ok";
 	}
 

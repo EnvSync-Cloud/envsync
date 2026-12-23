@@ -114,13 +114,13 @@ func (uc *useCase) wait(ctx context.Context, session responses.CreateOnboardSess
 	var credentials *domain.LoginCredentials
 	if session.CliLogin.DeviceCode != "" {
 		credentials = &domain.LoginCredentials{
-			DeviceCode: session.CliLogin.DeviceCode,
-			UserCode:   session.CliLogin.UserCode,
+			DeviceCode:      session.CliLogin.DeviceCode,
+			UserCode:        session.CliLogin.UserCode,
 			VerificationUri: session.CliLogin.VerificationUriComplete,
-			ExpiresIn:  session.CliLogin.ExpiresIn,
-			Interval:   session.CliLogin.Interval,
-			ClientId:   session.CliLogin.ClientId,
-			TokenUrl:   session.CliLogin.TokenUrl,
+			ExpiresIn:       session.CliLogin.ExpiresIn,
+			Interval:        session.CliLogin.Interval,
+			ClientId:        session.CliLogin.ClientId,
+			TokenUrl:        session.CliLogin.TokenUrl,
 		}
 	}
 
@@ -133,7 +133,8 @@ func (uc *useCase) wait(ctx context.Context, session responses.CreateOnboardSess
 
 		poll, status, err := uc.onboard.PollSession(ctx, session.SessionID, session.PollSecret)
 		if err != nil {
-			return nil, Network("could not reach EnvSync", err)
+			time.Sleep(interval)
+			continue
 		}
 		switch status {
 		case 410:
@@ -174,7 +175,7 @@ func (uc *useCase) wait(ctx context.Context, session responses.CreateOnboardSess
 					SessionID: session.SessionID,
 					Status:    "completed",
 					OrgName:   orgName,
-					MCP: MCPFromPoll(poll.MCP.URL, poll.MCP.Transport),
+					MCP:       MCPFromPoll(poll.MCP.URL, poll.MCP.Transport),
 				}, nil
 			}
 			if errors.Is(tokenErr, repository.ErrSlowDown) {
@@ -187,7 +188,10 @@ func (uc *useCase) wait(ctx context.Context, session responses.CreateOnboardSess
 		}
 
 		if poll.Interval > 0 {
-			interval = time.Duration(poll.Interval) * time.Second
+			pollInterval := time.Duration(poll.Interval) * time.Second
+			if pollInterval > interval {
+				interval = pollInterval
+			}
 		}
 		time.Sleep(interval)
 	}

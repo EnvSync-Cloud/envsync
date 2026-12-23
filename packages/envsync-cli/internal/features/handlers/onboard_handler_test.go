@@ -2,13 +2,55 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"net/url"
 	"strings"
 	"testing"
 
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/onboard"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/formatters"
 )
+
+func requireMCPOrigin(t *testing.T, rawURL string) {
+	t.Helper()
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		t.Fatalf("mcp url %q: %v", rawURL, err)
+	}
+	if parsed.Scheme != "https" || parsed.Host != "mcp.envsync.cloud" || (parsed.Path != "" && parsed.Path != "/") {
+		t.Fatalf("mcp url = %q", rawURL)
+	}
+}
+
+func mcpURLFromJSON(t *testing.T, raw string) string {
+	t.Helper()
+	var payload struct {
+		MCP *struct {
+			URL string `json:"url"`
+		} `json:"mcp"`
+	}
+	if err := json.Unmarshal([]byte(raw), &payload); err != nil {
+		t.Fatalf("json: %v out=%s", err, raw)
+	}
+	if payload.MCP == nil {
+		t.Fatalf("missing mcp: %s", raw)
+	}
+	return payload.MCP.URL
+}
+
+func outputHasMCPOrigin(out string) bool {
+	for _, line := range strings.Split(out, "\n") {
+		parsed, err := url.Parse(strings.TrimSpace(line))
+		if err != nil {
+			continue
+		}
+		if parsed.Scheme == "https" && parsed.Host == "mcp.envsync.cloud" && (parsed.Path == "" || parsed.Path == "/") {
+			return true
+		}
+	}
+	return false
+}
 
 var onboardSpec = flagSpec{
 	bools: []string{"json", "no-browser", "no-wait", "force"},
@@ -124,7 +166,7 @@ func TestOnboardAlreadyLoggedIn(t *testing.T) {
 	if !strings.Contains(out, "Already logged in") {
 		t.Fatalf("output = %s", out)
 	}
-	if !strings.Contains(out, "https://mcp.envsync.cloud") || !strings.Contains(out, "URL only") {
+	if !outputHasMCPOrigin(out) || !strings.Contains(out, "URL only") {
 		t.Fatalf("missing MCP next step: %s", out)
 	}
 	if strings.Contains(out, "access_token") || strings.Contains(out, "poll_secret") {
@@ -146,7 +188,8 @@ func TestOnboardJSONIncludesMCPURLOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !strings.Contains(out, `"url": "https://mcp.envsync.cloud"`) || !strings.Contains(out, `"auth": "oauth_browser"`) {
+	requireMCPOrigin(t, mcpURLFromJSON(t, out))
+	if !strings.Contains(out, `"auth": "oauth_browser"`) {
 		t.Fatalf("json = %s", out)
 	}
 	if strings.Contains(out, "access_token") {

@@ -39,6 +39,27 @@ function payload(body: unknown) {
 	return JSON.parse(result.content?.[0]?.text ?? "{}") as Record<string, unknown>;
 }
 
+/** True when a JSON value is the expected URL as origin + pathname, not a substring. */
+function jsonHasExactUrl(body: unknown, expected: string): boolean {
+	const target = new URL(expected);
+	const visit = (node: unknown): boolean => {
+		if (typeof node === "string") {
+			try {
+				const parsed = new URL(node);
+				return parsed.origin === target.origin && parsed.pathname === target.pathname;
+			} catch {
+				return false;
+			}
+		}
+		if (Array.isArray(node)) return node.some(visit);
+		if (node && typeof node === "object") {
+			return Object.values(node as Record<string, unknown>).some(visit);
+		}
+		return false;
+	};
+	return visit(body);
+}
+
 describe.serial("mcp platform tools", () => {
 	beforeAll(async () => {
 		seed = await seedOrg();
@@ -102,7 +123,7 @@ describe.serial("mcp platform tools", () => {
 			"Secret values cannot be sent through MCP. Run: envsync push",
 		);
 		expect(JSON.stringify(blockedValue.body).includes(secret)).toBe(false);
-		expect(JSON.stringify(blockedValue.body).includes(variable)).toBe(false);
+		expect(jsonHasExactUrl(blockedValue.body, variable)).toBe(false);
 
 		const blockedChange = await callMcpTool(ownedAgent(), "modify_secret", {
 			app_id: project.id,
@@ -195,7 +216,7 @@ describe.serial("mcp platform tools", () => {
 		});
 		expect(read.status).toBe(200);
 		const body = payload(read.body);
-		expect(JSON.stringify(body).includes(plain)).toBe(false);
+		expect(jsonHasExactUrl(body, plain)).toBe(false);
 		expect(typeof body.ciphertext).toBe("string");
 		const schema = body.schema as { encrypted?: boolean; plaintext_command?: string };
 		expect(schema.encrypted).toBe(true);

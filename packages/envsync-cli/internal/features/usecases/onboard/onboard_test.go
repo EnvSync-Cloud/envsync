@@ -180,3 +180,29 @@ func TestCompleteRequiresDeviceCode(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+func TestWaitRetriesPollError(t *testing.T) {
+	calls := 0
+	uc := NewUseCaseWith(&fakeOnboardService{
+		poll: func(context.Context, string, string) (responses.PollOnboardSessionResponse, int, error) {
+			calls++
+			if calls == 1 {
+				return responses.PollOnboardSessionResponse{}, 0, errors.New("temporary")
+			}
+			org := "Acme"
+			return responses.PollOnboardSessionResponse{
+				Status:   "pending_cli",
+				UserCode: "WDJB-MJHT",
+				OrgName:  &org,
+				MCP:      responses.OnboardMcp{URL: "https://mcp.envsync.cloud", Transport: "streamable-http", Auth: "pending_oauth"},
+			}, 200, nil
+		},
+	}, &fakeAuthService{})
+	res, err := uc.Execute(context.Background(), Options{NoBrowser: true, Force: true, Timeout: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls < 2 || !res.Success || res.Status != "completed" {
+		t.Fatalf("calls=%d response=%+v", calls, res)
+	}
+}
