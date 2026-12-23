@@ -21,7 +21,7 @@ export type OpenAPIConfig = {
 
 export const OpenAPI: OpenAPIConfig = {
     BASE: 'http://api.lvh.me:4000',
-    VERSION: '0.27.0-rc.94',
+    VERSION: '0.27.0-rc.100',
     WITH_CREDENTIALS: false,
     CREDENTIALS: 'include',
     TOKEN: undefined,

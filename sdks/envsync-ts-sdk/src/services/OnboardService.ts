@@ -10,6 +10,7 @@ import type { CreateOnboardSessionResponse } from '../models/CreateOnboardSessio
 import type { CreateOnboardWebSessionRequest } from '../models/CreateOnboardWebSessionRequest';
 import type { CreateOnboardWebSessionResponse } from '../models/CreateOnboardWebSessionResponse';
 import type { GetOnboardSessionResponse } from '../models/GetOnboardSessionResponse';
+import type { GetOnboardSessionStatusResponse } from '../models/GetOnboardSessionStatusResponse';
 import type { OnboardStatusResponse } from '../models/OnboardStatusResponse';
 import type { SubmitOnboardEmailRequest } from '../models/SubmitOnboardEmailRequest';
 import type { SubmitOnboardEmailResponse } from '../models/SubmitOnboardEmailResponse';
@@ -54,6 +55,29 @@ export class OnboardService {
         return this.httpRequest.request({
             method: 'GET',
             url: '/api/onboard/sessions/{id}',
+            path: {
+                'id': id,
+            },
+            errors: {
+                400: `Bad request`,
+                403: `Public signup disabled`,
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Public onboarding status
+     * Pollable state machine for agents. Authenticate with X-EnvSync-Onboard-Poll. Never returns tokens or OTP.
+     * @param id
+     * @returns GetOnboardSessionStatusResponse Public session status
+     * @throws ApiError
+     */
+    public getOnboardSessionStatus(
+        id: string,
+    ): CancelablePromise<GetOnboardSessionStatusResponse> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/onboard/sessions/{id}/status',
             path: {
                 'id': id,
             },

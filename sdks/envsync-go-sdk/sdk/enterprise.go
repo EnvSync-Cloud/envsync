@@ -287,11 +287,34 @@ func (e *EnterpriseProviderProfile) String() string {
 type EnterpriseProviderProfileId string
 
 const (
-	EnterpriseProviderProfileIdGithub              EnterpriseProviderProfileId = "github"
-	EnterpriseProviderProfileIdGitlab              EnterpriseProviderProfileId = "gitlab"
-	EnterpriseProviderProfileIdAwsSsm              EnterpriseProviderProfileId = "aws-ssm"
-	EnterpriseProviderProfileIdVercel              EnterpriseProviderProfileId = "vercel"
-	EnterpriseProviderProfileIdGoogleSecretManager EnterpriseProviderProfileId = "google-secret-manager"
+	EnterpriseProviderProfileIdGithub                  EnterpriseProviderProfileId = "github"
+	EnterpriseProviderProfileIdGitlab                  EnterpriseProviderProfileId = "gitlab"
+	EnterpriseProviderProfileIdAwsSsm                  EnterpriseProviderProfileId = "aws-ssm"
+	EnterpriseProviderProfileIdVercel                  EnterpriseProviderProfileId = "vercel"
+	EnterpriseProviderProfileIdGoogleSecretManager     EnterpriseProviderProfileId = "google-secret-manager"
+	EnterpriseProviderProfileIdAzureKeyVault           EnterpriseProviderProfileId = "azure-key-vault"
+	EnterpriseProviderProfileIdAwsSecretsManager       EnterpriseProviderProfileId = "aws-secrets-manager"
+	EnterpriseProviderProfileIdCloudflareWorkers       EnterpriseProviderProfileId = "cloudflare-workers"
+	EnterpriseProviderProfileIdCircleci                EnterpriseProviderProfileId = "circleci"
+	EnterpriseProviderProfileIdJenkins                 EnterpriseProviderProfileId = "jenkins"
+	EnterpriseProviderProfileIdAzureDevops             EnterpriseProviderProfileId = "azure-devops"
+	EnterpriseProviderProfileIdBitbucket               EnterpriseProviderProfileId = "bitbucket"
+	EnterpriseProviderProfileIdTravisci                EnterpriseProviderProfileId = "travisci"
+	EnterpriseProviderProfileIdNetlify                 EnterpriseProviderProfileId = "netlify"
+	EnterpriseProviderProfileIdRailway                 EnterpriseProviderProfileId = "railway"
+	EnterpriseProviderProfileIdFlyIo                   EnterpriseProviderProfileId = "fly-io"
+	EnterpriseProviderProfileIdRender                  EnterpriseProviderProfileId = "render"
+	EnterpriseProviderProfileIdSupabase                EnterpriseProviderProfileId = "supabase"
+	EnterpriseProviderProfileIdDigitaloceanAppPlatform EnterpriseProviderProfileId = "digitalocean-app-platform"
+	EnterpriseProviderProfileIdAzureAppService         EnterpriseProviderProfileId = "azure-app-service"
+	EnterpriseProviderProfileIdCodefresh               EnterpriseProviderProfileId = "codefresh"
+	EnterpriseProviderProfileIdDenoDeploy              EnterpriseProviderProfileId = "deno-deploy"
+	EnterpriseProviderProfileIdHarness                 EnterpriseProviderProfileId = "harness"
+	EnterpriseProviderProfileIdHasuraCloud             EnterpriseProviderProfileId = "hasura-cloud"
+	EnterpriseProviderProfileIdHeroku                  EnterpriseProviderProfileId = "heroku"
+	EnterpriseProviderProfileIdLaravelForge            EnterpriseProviderProfileId = "laravel-forge"
+	EnterpriseProviderProfileIdQovery                  EnterpriseProviderProfileId = "qovery"
+	EnterpriseProviderProfileIdTerraformCloud          EnterpriseProviderProfileId = "terraform-cloud"
 )
 
 func NewEnterpriseProviderProfileIdFromString(s string) (EnterpriseProviderProfileId, error) {
@@ -306,6 +329,52 @@ func NewEnterpriseProviderProfileIdFromString(s string) (EnterpriseProviderProfi
 		return EnterpriseProviderProfileIdVercel, nil
 	case "google-secret-manager":
 		return EnterpriseProviderProfileIdGoogleSecretManager, nil
+	case "azure-key-vault":
+		return EnterpriseProviderProfileIdAzureKeyVault, nil
+	case "aws-secrets-manager":
+		return EnterpriseProviderProfileIdAwsSecretsManager, nil
+	case "cloudflare-workers":
+		return EnterpriseProviderProfileIdCloudflareWorkers, nil
+	case "circleci":
+		return EnterpriseProviderProfileIdCircleci, nil
+	case "jenkins":
+		return EnterpriseProviderProfileIdJenkins, nil
+	case "azure-devops":
+		return EnterpriseProviderProfileIdAzureDevops, nil
+	case "bitbucket":
+		return EnterpriseProviderProfileIdBitbucket, nil
+	case "travisci":
+		return EnterpriseProviderProfileIdTravisci, nil
+	case "netlify":
+		return EnterpriseProviderProfileIdNetlify, nil
+	case "railway":
+		return EnterpriseProviderProfileIdRailway, nil
+	case "fly-io":
+		return EnterpriseProviderProfileIdFlyIo, nil
+	case "render":
+		return EnterpriseProviderProfileIdRender, nil
+	case "supabase":
+		return EnterpriseProviderProfileIdSupabase, nil
+	case "digitalocean-app-platform":
+		return EnterpriseProviderProfileIdDigitaloceanAppPlatform, nil
+	case "azure-app-service":
+		return EnterpriseProviderProfileIdAzureAppService, nil
+	case "codefresh":
+		return EnterpriseProviderProfileIdCodefresh, nil
+	case "deno-deploy":
+		return EnterpriseProviderProfileIdDenoDeploy, nil
+	case "harness":
+		return EnterpriseProviderProfileIdHarness, nil
+	case "hasura-cloud":
+		return EnterpriseProviderProfileIdHasuraCloud, nil
+	case "heroku":
+		return EnterpriseProviderProfileIdHeroku, nil
+	case "laravel-forge":
+		return EnterpriseProviderProfileIdLaravelForge, nil
+	case "qovery":
+		return EnterpriseProviderProfileIdQovery, nil
+	case "terraform-cloud":
+		return EnterpriseProviderProfileIdTerraformCloud, nil
 	}
 	var t EnterpriseProviderProfileId
 	return "", fmt.Errorf("%s is not a valid %T", s, t)
@@ -602,11 +671,34 @@ func (i *IntegrationBinding) String() string {
 type IntegrationBindingProviderType string
 
 const (
-	IntegrationBindingProviderTypeGithub              IntegrationBindingProviderType = "github"
-	IntegrationBindingProviderTypeGitlab              IntegrationBindingProviderType = "gitlab"
-	IntegrationBindingProviderTypeAwsSsm              IntegrationBindingProviderType = "aws-ssm"
-	IntegrationBindingProviderTypeVercel              IntegrationBindingProviderType = "vercel"
-	IntegrationBindingProviderTypeGoogleSecretManager IntegrationBindingProviderType = "google-secret-manager"
+	IntegrationBindingProviderTypeGithub                  IntegrationBindingProviderType = "github"
+	IntegrationBindingProviderTypeGitlab                  IntegrationBindingProviderType = "gitlab"
+	IntegrationBindingProviderTypeAwsSsm                  IntegrationBindingProviderType = "aws-ssm"
+	IntegrationBindingProviderTypeVercel                  IntegrationBindingProviderType = "vercel"
+	IntegrationBindingProviderTypeGoogleSecretManager     IntegrationBindingProviderType = "google-secret-manager"
+	IntegrationBindingProviderTypeAzureKeyVault           IntegrationBindingProviderType = "azure-key-vault"
+	IntegrationBindingProviderTypeAwsSecretsManager       IntegrationBindingProviderType = "aws-secrets-manager"
+	IntegrationBindingProviderTypeCloudflareWorkers       IntegrationBindingProviderType = "cloudflare-workers"
+	IntegrationBindingProviderTypeCircleci                IntegrationBindingProviderType = "circleci"
+	IntegrationBindingProviderTypeJenkins                 IntegrationBindingProviderType = "jenkins"
+	IntegrationBindingProviderTypeAzureDevops             IntegrationBindingProviderType = "azure-devops"
+	IntegrationBindingProviderTypeBitbucket               IntegrationBindingProviderType = "bitbucket"
+	IntegrationBindingProviderTypeTravisci                IntegrationBindingProviderType = "travisci"
+	IntegrationBindingProviderTypeNetlify                 IntegrationBindingProviderType = "netlify"
+	IntegrationBindingProviderTypeRailway                 IntegrationBindingProviderType = "railway"
+	IntegrationBindingProviderTypeFlyIo                   IntegrationBindingProviderType = "fly-io"
+	IntegrationBindingProviderTypeRender                  IntegrationBindingProviderType = "render"
+	IntegrationBindingProviderTypeSupabase                IntegrationBindingProviderType = "supabase"
+	IntegrationBindingProviderTypeDigitaloceanAppPlatform IntegrationBindingProviderType = "digitalocean-app-platform"
+	IntegrationBindingProviderTypeAzureAppService         IntegrationBindingProviderType = "azure-app-service"
+	IntegrationBindingProviderTypeCodefresh               IntegrationBindingProviderType = "codefresh"
+	IntegrationBindingProviderTypeDenoDeploy              IntegrationBindingProviderType = "deno-deploy"
+	IntegrationBindingProviderTypeHarness                 IntegrationBindingProviderType = "harness"
+	IntegrationBindingProviderTypeHasuraCloud             IntegrationBindingProviderType = "hasura-cloud"
+	IntegrationBindingProviderTypeHeroku                  IntegrationBindingProviderType = "heroku"
+	IntegrationBindingProviderTypeLaravelForge            IntegrationBindingProviderType = "laravel-forge"
+	IntegrationBindingProviderTypeQovery                  IntegrationBindingProviderType = "qovery"
+	IntegrationBindingProviderTypeTerraformCloud          IntegrationBindingProviderType = "terraform-cloud"
 )
 
 func NewIntegrationBindingProviderTypeFromString(s string) (IntegrationBindingProviderType, error) {
@@ -621,6 +713,52 @@ func NewIntegrationBindingProviderTypeFromString(s string) (IntegrationBindingPr
 		return IntegrationBindingProviderTypeVercel, nil
 	case "google-secret-manager":
 		return IntegrationBindingProviderTypeGoogleSecretManager, nil
+	case "azure-key-vault":
+		return IntegrationBindingProviderTypeAzureKeyVault, nil
+	case "aws-secrets-manager":
+		return IntegrationBindingProviderTypeAwsSecretsManager, nil
+	case "cloudflare-workers":
+		return IntegrationBindingProviderTypeCloudflareWorkers, nil
+	case "circleci":
+		return IntegrationBindingProviderTypeCircleci, nil
+	case "jenkins":
+		return IntegrationBindingProviderTypeJenkins, nil
+	case "azure-devops":
+		return IntegrationBindingProviderTypeAzureDevops, nil
+	case "bitbucket":
+		return IntegrationBindingProviderTypeBitbucket, nil
+	case "travisci":
+		return IntegrationBindingProviderTypeTravisci, nil
+	case "netlify":
+		return IntegrationBindingProviderTypeNetlify, nil
+	case "railway":
+		return IntegrationBindingProviderTypeRailway, nil
+	case "fly-io":
+		return IntegrationBindingProviderTypeFlyIo, nil
+	case "render":
+		return IntegrationBindingProviderTypeRender, nil
+	case "supabase":
+		return IntegrationBindingProviderTypeSupabase, nil
+	case "digitalocean-app-platform":
+		return IntegrationBindingProviderTypeDigitaloceanAppPlatform, nil
+	case "azure-app-service":
+		return IntegrationBindingProviderTypeAzureAppService, nil
+	case "codefresh":
+		return IntegrationBindingProviderTypeCodefresh, nil
+	case "deno-deploy":
+		return IntegrationBindingProviderTypeDenoDeploy, nil
+	case "harness":
+		return IntegrationBindingProviderTypeHarness, nil
+	case "hasura-cloud":
+		return IntegrationBindingProviderTypeHasuraCloud, nil
+	case "heroku":
+		return IntegrationBindingProviderTypeHeroku, nil
+	case "laravel-forge":
+		return IntegrationBindingProviderTypeLaravelForge, nil
+	case "qovery":
+		return IntegrationBindingProviderTypeQovery, nil
+	case "terraform-cloud":
+		return IntegrationBindingProviderTypeTerraformCloud, nil
 	}
 	var t IntegrationBindingProviderType
 	return "", fmt.Errorf("%s is not a valid %T", s, t)
@@ -1239,11 +1377,34 @@ func (p *ProviderConnection) String() string {
 type ProviderConnectionProviderType string
 
 const (
-	ProviderConnectionProviderTypeGithub              ProviderConnectionProviderType = "github"
-	ProviderConnectionProviderTypeGitlab              ProviderConnectionProviderType = "gitlab"
-	ProviderConnectionProviderTypeAwsSsm              ProviderConnectionProviderType = "aws-ssm"
-	ProviderConnectionProviderTypeVercel              ProviderConnectionProviderType = "vercel"
-	ProviderConnectionProviderTypeGoogleSecretManager ProviderConnectionProviderType = "google-secret-manager"
+	ProviderConnectionProviderTypeGithub                  ProviderConnectionProviderType = "github"
+	ProviderConnectionProviderTypeGitlab                  ProviderConnectionProviderType = "gitlab"
+	ProviderConnectionProviderTypeAwsSsm                  ProviderConnectionProviderType = "aws-ssm"
+	ProviderConnectionProviderTypeVercel                  ProviderConnectionProviderType = "vercel"
+	ProviderConnectionProviderTypeGoogleSecretManager     ProviderConnectionProviderType = "google-secret-manager"
+	ProviderConnectionProviderTypeAzureKeyVault           ProviderConnectionProviderType = "azure-key-vault"
+	ProviderConnectionProviderTypeAwsSecretsManager       ProviderConnectionProviderType = "aws-secrets-manager"
+	ProviderConnectionProviderTypeCloudflareWorkers       ProviderConnectionProviderType = "cloudflare-workers"
+	ProviderConnectionProviderTypeCircleci                ProviderConnectionProviderType = "circleci"
+	ProviderConnectionProviderTypeJenkins                 ProviderConnectionProviderType = "jenkins"
+	ProviderConnectionProviderTypeAzureDevops             ProviderConnectionProviderType = "azure-devops"
+	ProviderConnectionProviderTypeBitbucket               ProviderConnectionProviderType = "bitbucket"
+	ProviderConnectionProviderTypeTravisci                ProviderConnectionProviderType = "travisci"
+	ProviderConnectionProviderTypeNetlify                 ProviderConnectionProviderType = "netlify"
+	ProviderConnectionProviderTypeRailway                 ProviderConnectionProviderType = "railway"
+	ProviderConnectionProviderTypeFlyIo                   ProviderConnectionProviderType = "fly-io"
+	ProviderConnectionProviderTypeRender                  ProviderConnectionProviderType = "render"
+	ProviderConnectionProviderTypeSupabase                ProviderConnectionProviderType = "supabase"
+	ProviderConnectionProviderTypeDigitaloceanAppPlatform ProviderConnectionProviderType = "digitalocean-app-platform"
+	ProviderConnectionProviderTypeAzureAppService         ProviderConnectionProviderType = "azure-app-service"
+	ProviderConnectionProviderTypeCodefresh               ProviderConnectionProviderType = "codefresh"
+	ProviderConnectionProviderTypeDenoDeploy              ProviderConnectionProviderType = "deno-deploy"
+	ProviderConnectionProviderTypeHarness                 ProviderConnectionProviderType = "harness"
+	ProviderConnectionProviderTypeHasuraCloud             ProviderConnectionProviderType = "hasura-cloud"
+	ProviderConnectionProviderTypeHeroku                  ProviderConnectionProviderType = "heroku"
+	ProviderConnectionProviderTypeLaravelForge            ProviderConnectionProviderType = "laravel-forge"
+	ProviderConnectionProviderTypeQovery                  ProviderConnectionProviderType = "qovery"
+	ProviderConnectionProviderTypeTerraformCloud          ProviderConnectionProviderType = "terraform-cloud"
 )
 
 func NewProviderConnectionProviderTypeFromString(s string) (ProviderConnectionProviderType, error) {
@@ -1258,6 +1419,52 @@ func NewProviderConnectionProviderTypeFromString(s string) (ProviderConnectionPr
 		return ProviderConnectionProviderTypeVercel, nil
 	case "google-secret-manager":
 		return ProviderConnectionProviderTypeGoogleSecretManager, nil
+	case "azure-key-vault":
+		return ProviderConnectionProviderTypeAzureKeyVault, nil
+	case "aws-secrets-manager":
+		return ProviderConnectionProviderTypeAwsSecretsManager, nil
+	case "cloudflare-workers":
+		return ProviderConnectionProviderTypeCloudflareWorkers, nil
+	case "circleci":
+		return ProviderConnectionProviderTypeCircleci, nil
+	case "jenkins":
+		return ProviderConnectionProviderTypeJenkins, nil
+	case "azure-devops":
+		return ProviderConnectionProviderTypeAzureDevops, nil
+	case "bitbucket":
+		return ProviderConnectionProviderTypeBitbucket, nil
+	case "travisci":
+		return ProviderConnectionProviderTypeTravisci, nil
+	case "netlify":
+		return ProviderConnectionProviderTypeNetlify, nil
+	case "railway":
+		return ProviderConnectionProviderTypeRailway, nil
+	case "fly-io":
+		return ProviderConnectionProviderTypeFlyIo, nil
+	case "render":
+		return ProviderConnectionProviderTypeRender, nil
+	case "supabase":
+		return ProviderConnectionProviderTypeSupabase, nil
+	case "digitalocean-app-platform":
+		return ProviderConnectionProviderTypeDigitaloceanAppPlatform, nil
+	case "azure-app-service":
+		return ProviderConnectionProviderTypeAzureAppService, nil
+	case "codefresh":
+		return ProviderConnectionProviderTypeCodefresh, nil
+	case "deno-deploy":
+		return ProviderConnectionProviderTypeDenoDeploy, nil
+	case "harness":
+		return ProviderConnectionProviderTypeHarness, nil
+	case "hasura-cloud":
+		return ProviderConnectionProviderTypeHasuraCloud, nil
+	case "heroku":
+		return ProviderConnectionProviderTypeHeroku, nil
+	case "laravel-forge":
+		return ProviderConnectionProviderTypeLaravelForge, nil
+	case "qovery":
+		return ProviderConnectionProviderTypeQovery, nil
+	case "terraform-cloud":
+		return ProviderConnectionProviderTypeTerraformCloud, nil
 	}
 	var t ProviderConnectionProviderType
 	return "", fmt.Errorf("%s is not a valid %T", s, t)
@@ -1431,11 +1638,34 @@ func (s *SyncAuditEvent) String() string {
 type SyncAuditEventProviderType string
 
 const (
-	SyncAuditEventProviderTypeGithub              SyncAuditEventProviderType = "github"
-	SyncAuditEventProviderTypeGitlab              SyncAuditEventProviderType = "gitlab"
-	SyncAuditEventProviderTypeAwsSsm              SyncAuditEventProviderType = "aws-ssm"
-	SyncAuditEventProviderTypeVercel              SyncAuditEventProviderType = "vercel"
-	SyncAuditEventProviderTypeGoogleSecretManager SyncAuditEventProviderType = "google-secret-manager"
+	SyncAuditEventProviderTypeGithub                  SyncAuditEventProviderType = "github"
+	SyncAuditEventProviderTypeGitlab                  SyncAuditEventProviderType = "gitlab"
+	SyncAuditEventProviderTypeAwsSsm                  SyncAuditEventProviderType = "aws-ssm"
+	SyncAuditEventProviderTypeVercel                  SyncAuditEventProviderType = "vercel"
+	SyncAuditEventProviderTypeGoogleSecretManager     SyncAuditEventProviderType = "google-secret-manager"
+	SyncAuditEventProviderTypeAzureKeyVault           SyncAuditEventProviderType = "azure-key-vault"
+	SyncAuditEventProviderTypeAwsSecretsManager       SyncAuditEventProviderType = "aws-secrets-manager"
+	SyncAuditEventProviderTypeCloudflareWorkers       SyncAuditEventProviderType = "cloudflare-workers"
+	SyncAuditEventProviderTypeCircleci                SyncAuditEventProviderType = "circleci"
+	SyncAuditEventProviderTypeJenkins                 SyncAuditEventProviderType = "jenkins"
+	SyncAuditEventProviderTypeAzureDevops             SyncAuditEventProviderType = "azure-devops"
+	SyncAuditEventProviderTypeBitbucket               SyncAuditEventProviderType = "bitbucket"
+	SyncAuditEventProviderTypeTravisci                SyncAuditEventProviderType = "travisci"
+	SyncAuditEventProviderTypeNetlify                 SyncAuditEventProviderType = "netlify"
+	SyncAuditEventProviderTypeRailway                 SyncAuditEventProviderType = "railway"
+	SyncAuditEventProviderTypeFlyIo                   SyncAuditEventProviderType = "fly-io"
+	SyncAuditEventProviderTypeRender                  SyncAuditEventProviderType = "render"
+	SyncAuditEventProviderTypeSupabase                SyncAuditEventProviderType = "supabase"
+	SyncAuditEventProviderTypeDigitaloceanAppPlatform SyncAuditEventProviderType = "digitalocean-app-platform"
+	SyncAuditEventProviderTypeAzureAppService         SyncAuditEventProviderType = "azure-app-service"
+	SyncAuditEventProviderTypeCodefresh               SyncAuditEventProviderType = "codefresh"
+	SyncAuditEventProviderTypeDenoDeploy              SyncAuditEventProviderType = "deno-deploy"
+	SyncAuditEventProviderTypeHarness                 SyncAuditEventProviderType = "harness"
+	SyncAuditEventProviderTypeHasuraCloud             SyncAuditEventProviderType = "hasura-cloud"
+	SyncAuditEventProviderTypeHeroku                  SyncAuditEventProviderType = "heroku"
+	SyncAuditEventProviderTypeLaravelForge            SyncAuditEventProviderType = "laravel-forge"
+	SyncAuditEventProviderTypeQovery                  SyncAuditEventProviderType = "qovery"
+	SyncAuditEventProviderTypeTerraformCloud          SyncAuditEventProviderType = "terraform-cloud"
 )
 
 func NewSyncAuditEventProviderTypeFromString(s string) (SyncAuditEventProviderType, error) {
@@ -1450,6 +1680,52 @@ func NewSyncAuditEventProviderTypeFromString(s string) (SyncAuditEventProviderTy
 		return SyncAuditEventProviderTypeVercel, nil
 	case "google-secret-manager":
 		return SyncAuditEventProviderTypeGoogleSecretManager, nil
+	case "azure-key-vault":
+		return SyncAuditEventProviderTypeAzureKeyVault, nil
+	case "aws-secrets-manager":
+		return SyncAuditEventProviderTypeAwsSecretsManager, nil
+	case "cloudflare-workers":
+		return SyncAuditEventProviderTypeCloudflareWorkers, nil
+	case "circleci":
+		return SyncAuditEventProviderTypeCircleci, nil
+	case "jenkins":
+		return SyncAuditEventProviderTypeJenkins, nil
+	case "azure-devops":
+		return SyncAuditEventProviderTypeAzureDevops, nil
+	case "bitbucket":
+		return SyncAuditEventProviderTypeBitbucket, nil
+	case "travisci":
+		return SyncAuditEventProviderTypeTravisci, nil
+	case "netlify":
+		return SyncAuditEventProviderTypeNetlify, nil
+	case "railway":
+		return SyncAuditEventProviderTypeRailway, nil
+	case "fly-io":
+		return SyncAuditEventProviderTypeFlyIo, nil
+	case "render":
+		return SyncAuditEventProviderTypeRender, nil
+	case "supabase":
+		return SyncAuditEventProviderTypeSupabase, nil
+	case "digitalocean-app-platform":
+		return SyncAuditEventProviderTypeDigitaloceanAppPlatform, nil
+	case "azure-app-service":
+		return SyncAuditEventProviderTypeAzureAppService, nil
+	case "codefresh":
+		return SyncAuditEventProviderTypeCodefresh, nil
+	case "deno-deploy":
+		return SyncAuditEventProviderTypeDenoDeploy, nil
+	case "harness":
+		return SyncAuditEventProviderTypeHarness, nil
+	case "hasura-cloud":
+		return SyncAuditEventProviderTypeHasuraCloud, nil
+	case "heroku":
+		return SyncAuditEventProviderTypeHeroku, nil
+	case "laravel-forge":
+		return SyncAuditEventProviderTypeLaravelForge, nil
+	case "qovery":
+		return SyncAuditEventProviderTypeQovery, nil
+	case "terraform-cloud":
+		return SyncAuditEventProviderTypeTerraformCloud, nil
 	}
 	var t SyncAuditEventProviderType
 	return "", fmt.Errorf("%s is not a valid %T", s, t)
@@ -1623,11 +1899,34 @@ func (s *SyncRun) String() string {
 type SyncRunProviderType string
 
 const (
-	SyncRunProviderTypeGithub              SyncRunProviderType = "github"
-	SyncRunProviderTypeGitlab              SyncRunProviderType = "gitlab"
-	SyncRunProviderTypeAwsSsm              SyncRunProviderType = "aws-ssm"
-	SyncRunProviderTypeVercel              SyncRunProviderType = "vercel"
-	SyncRunProviderTypeGoogleSecretManager SyncRunProviderType = "google-secret-manager"
+	SyncRunProviderTypeGithub                  SyncRunProviderType = "github"
+	SyncRunProviderTypeGitlab                  SyncRunProviderType = "gitlab"
+	SyncRunProviderTypeAwsSsm                  SyncRunProviderType = "aws-ssm"
+	SyncRunProviderTypeVercel                  SyncRunProviderType = "vercel"
+	SyncRunProviderTypeGoogleSecretManager     SyncRunProviderType = "google-secret-manager"
+	SyncRunProviderTypeAzureKeyVault           SyncRunProviderType = "azure-key-vault"
+	SyncRunProviderTypeAwsSecretsManager       SyncRunProviderType = "aws-secrets-manager"
+	SyncRunProviderTypeCloudflareWorkers       SyncRunProviderType = "cloudflare-workers"
+	SyncRunProviderTypeCircleci                SyncRunProviderType = "circleci"
+	SyncRunProviderTypeJenkins                 SyncRunProviderType = "jenkins"
+	SyncRunProviderTypeAzureDevops             SyncRunProviderType = "azure-devops"
+	SyncRunProviderTypeBitbucket               SyncRunProviderType = "bitbucket"
+	SyncRunProviderTypeTravisci                SyncRunProviderType = "travisci"
+	SyncRunProviderTypeNetlify                 SyncRunProviderType = "netlify"
+	SyncRunProviderTypeRailway                 SyncRunProviderType = "railway"
+	SyncRunProviderTypeFlyIo                   SyncRunProviderType = "fly-io"
+	SyncRunProviderTypeRender                  SyncRunProviderType = "render"
+	SyncRunProviderTypeSupabase                SyncRunProviderType = "supabase"
+	SyncRunProviderTypeDigitaloceanAppPlatform SyncRunProviderType = "digitalocean-app-platform"
+	SyncRunProviderTypeAzureAppService         SyncRunProviderType = "azure-app-service"
+	SyncRunProviderTypeCodefresh               SyncRunProviderType = "codefresh"
+	SyncRunProviderTypeDenoDeploy              SyncRunProviderType = "deno-deploy"
+	SyncRunProviderTypeHarness                 SyncRunProviderType = "harness"
+	SyncRunProviderTypeHasuraCloud             SyncRunProviderType = "hasura-cloud"
+	SyncRunProviderTypeHeroku                  SyncRunProviderType = "heroku"
+	SyncRunProviderTypeLaravelForge            SyncRunProviderType = "laravel-forge"
+	SyncRunProviderTypeQovery                  SyncRunProviderType = "qovery"
+	SyncRunProviderTypeTerraformCloud          SyncRunProviderType = "terraform-cloud"
 )
 
 func NewSyncRunProviderTypeFromString(s string) (SyncRunProviderType, error) {
@@ -1642,6 +1941,52 @@ func NewSyncRunProviderTypeFromString(s string) (SyncRunProviderType, error) {
 		return SyncRunProviderTypeVercel, nil
 	case "google-secret-manager":
 		return SyncRunProviderTypeGoogleSecretManager, nil
+	case "azure-key-vault":
+		return SyncRunProviderTypeAzureKeyVault, nil
+	case "aws-secrets-manager":
+		return SyncRunProviderTypeAwsSecretsManager, nil
+	case "cloudflare-workers":
+		return SyncRunProviderTypeCloudflareWorkers, nil
+	case "circleci":
+		return SyncRunProviderTypeCircleci, nil
+	case "jenkins":
+		return SyncRunProviderTypeJenkins, nil
+	case "azure-devops":
+		return SyncRunProviderTypeAzureDevops, nil
+	case "bitbucket":
+		return SyncRunProviderTypeBitbucket, nil
+	case "travisci":
+		return SyncRunProviderTypeTravisci, nil
+	case "netlify":
+		return SyncRunProviderTypeNetlify, nil
+	case "railway":
+		return SyncRunProviderTypeRailway, nil
+	case "fly-io":
+		return SyncRunProviderTypeFlyIo, nil
+	case "render":
+		return SyncRunProviderTypeRender, nil
+	case "supabase":
+		return SyncRunProviderTypeSupabase, nil
+	case "digitalocean-app-platform":
+		return SyncRunProviderTypeDigitaloceanAppPlatform, nil
+	case "azure-app-service":
+		return SyncRunProviderTypeAzureAppService, nil
+	case "codefresh":
+		return SyncRunProviderTypeCodefresh, nil
+	case "deno-deploy":
+		return SyncRunProviderTypeDenoDeploy, nil
+	case "harness":
+		return SyncRunProviderTypeHarness, nil
+	case "hasura-cloud":
+		return SyncRunProviderTypeHasuraCloud, nil
+	case "heroku":
+		return SyncRunProviderTypeHeroku, nil
+	case "laravel-forge":
+		return SyncRunProviderTypeLaravelForge, nil
+	case "qovery":
+		return SyncRunProviderTypeQovery, nil
+	case "terraform-cloud":
+		return SyncRunProviderTypeTerraformCloud, nil
 	}
 	var t SyncRunProviderType
 	return "", fmt.Errorf("%s is not a valid %T", s, t)
@@ -1684,11 +2029,34 @@ type SyncRunsResponse = []*SyncRun
 type CreateIntegrationBindingRequestProviderType string
 
 const (
-	CreateIntegrationBindingRequestProviderTypeGithub              CreateIntegrationBindingRequestProviderType = "github"
-	CreateIntegrationBindingRequestProviderTypeGitlab              CreateIntegrationBindingRequestProviderType = "gitlab"
-	CreateIntegrationBindingRequestProviderTypeAwsSsm              CreateIntegrationBindingRequestProviderType = "aws-ssm"
-	CreateIntegrationBindingRequestProviderTypeVercel              CreateIntegrationBindingRequestProviderType = "vercel"
-	CreateIntegrationBindingRequestProviderTypeGoogleSecretManager CreateIntegrationBindingRequestProviderType = "google-secret-manager"
+	CreateIntegrationBindingRequestProviderTypeGithub                  CreateIntegrationBindingRequestProviderType = "github"
+	CreateIntegrationBindingRequestProviderTypeGitlab                  CreateIntegrationBindingRequestProviderType = "gitlab"
+	CreateIntegrationBindingRequestProviderTypeAwsSsm                  CreateIntegrationBindingRequestProviderType = "aws-ssm"
+	CreateIntegrationBindingRequestProviderTypeVercel                  CreateIntegrationBindingRequestProviderType = "vercel"
+	CreateIntegrationBindingRequestProviderTypeGoogleSecretManager     CreateIntegrationBindingRequestProviderType = "google-secret-manager"
+	CreateIntegrationBindingRequestProviderTypeAzureKeyVault           CreateIntegrationBindingRequestProviderType = "azure-key-vault"
+	CreateIntegrationBindingRequestProviderTypeAwsSecretsManager       CreateIntegrationBindingRequestProviderType = "aws-secrets-manager"
+	CreateIntegrationBindingRequestProviderTypeCloudflareWorkers       CreateIntegrationBindingRequestProviderType = "cloudflare-workers"
+	CreateIntegrationBindingRequestProviderTypeCircleci                CreateIntegrationBindingRequestProviderType = "circleci"
+	CreateIntegrationBindingRequestProviderTypeJenkins                 CreateIntegrationBindingRequestProviderType = "jenkins"
+	CreateIntegrationBindingRequestProviderTypeAzureDevops             CreateIntegrationBindingRequestProviderType = "azure-devops"
+	CreateIntegrationBindingRequestProviderTypeBitbucket               CreateIntegrationBindingRequestProviderType = "bitbucket"
+	CreateIntegrationBindingRequestProviderTypeTravisci                CreateIntegrationBindingRequestProviderType = "travisci"
+	CreateIntegrationBindingRequestProviderTypeNetlify                 CreateIntegrationBindingRequestProviderType = "netlify"
+	CreateIntegrationBindingRequestProviderTypeRailway                 CreateIntegrationBindingRequestProviderType = "railway"
+	CreateIntegrationBindingRequestProviderTypeFlyIo                   CreateIntegrationBindingRequestProviderType = "fly-io"
+	CreateIntegrationBindingRequestProviderTypeRender                  CreateIntegrationBindingRequestProviderType = "render"
+	CreateIntegrationBindingRequestProviderTypeSupabase                CreateIntegrationBindingRequestProviderType = "supabase"
+	CreateIntegrationBindingRequestProviderTypeDigitaloceanAppPlatform CreateIntegrationBindingRequestProviderType = "digitalocean-app-platform"
+	CreateIntegrationBindingRequestProviderTypeAzureAppService         CreateIntegrationBindingRequestProviderType = "azure-app-service"
+	CreateIntegrationBindingRequestProviderTypeCodefresh               CreateIntegrationBindingRequestProviderType = "codefresh"
+	CreateIntegrationBindingRequestProviderTypeDenoDeploy              CreateIntegrationBindingRequestProviderType = "deno-deploy"
+	CreateIntegrationBindingRequestProviderTypeHarness                 CreateIntegrationBindingRequestProviderType = "harness"
+	CreateIntegrationBindingRequestProviderTypeHasuraCloud             CreateIntegrationBindingRequestProviderType = "hasura-cloud"
+	CreateIntegrationBindingRequestProviderTypeHeroku                  CreateIntegrationBindingRequestProviderType = "heroku"
+	CreateIntegrationBindingRequestProviderTypeLaravelForge            CreateIntegrationBindingRequestProviderType = "laravel-forge"
+	CreateIntegrationBindingRequestProviderTypeQovery                  CreateIntegrationBindingRequestProviderType = "qovery"
+	CreateIntegrationBindingRequestProviderTypeTerraformCloud          CreateIntegrationBindingRequestProviderType = "terraform-cloud"
 )
 
 func NewCreateIntegrationBindingRequestProviderTypeFromString(s string) (CreateIntegrationBindingRequestProviderType, error) {
@@ -1703,6 +2071,52 @@ func NewCreateIntegrationBindingRequestProviderTypeFromString(s string) (CreateI
 		return CreateIntegrationBindingRequestProviderTypeVercel, nil
 	case "google-secret-manager":
 		return CreateIntegrationBindingRequestProviderTypeGoogleSecretManager, nil
+	case "azure-key-vault":
+		return CreateIntegrationBindingRequestProviderTypeAzureKeyVault, nil
+	case "aws-secrets-manager":
+		return CreateIntegrationBindingRequestProviderTypeAwsSecretsManager, nil
+	case "cloudflare-workers":
+		return CreateIntegrationBindingRequestProviderTypeCloudflareWorkers, nil
+	case "circleci":
+		return CreateIntegrationBindingRequestProviderTypeCircleci, nil
+	case "jenkins":
+		return CreateIntegrationBindingRequestProviderTypeJenkins, nil
+	case "azure-devops":
+		return CreateIntegrationBindingRequestProviderTypeAzureDevops, nil
+	case "bitbucket":
+		return CreateIntegrationBindingRequestProviderTypeBitbucket, nil
+	case "travisci":
+		return CreateIntegrationBindingRequestProviderTypeTravisci, nil
+	case "netlify":
+		return CreateIntegrationBindingRequestProviderTypeNetlify, nil
+	case "railway":
+		return CreateIntegrationBindingRequestProviderTypeRailway, nil
+	case "fly-io":
+		return CreateIntegrationBindingRequestProviderTypeFlyIo, nil
+	case "render":
+		return CreateIntegrationBindingRequestProviderTypeRender, nil
+	case "supabase":
+		return CreateIntegrationBindingRequestProviderTypeSupabase, nil
+	case "digitalocean-app-platform":
+		return CreateIntegrationBindingRequestProviderTypeDigitaloceanAppPlatform, nil
+	case "azure-app-service":
+		return CreateIntegrationBindingRequestProviderTypeAzureAppService, nil
+	case "codefresh":
+		return CreateIntegrationBindingRequestProviderTypeCodefresh, nil
+	case "deno-deploy":
+		return CreateIntegrationBindingRequestProviderTypeDenoDeploy, nil
+	case "harness":
+		return CreateIntegrationBindingRequestProviderTypeHarness, nil
+	case "hasura-cloud":
+		return CreateIntegrationBindingRequestProviderTypeHasuraCloud, nil
+	case "heroku":
+		return CreateIntegrationBindingRequestProviderTypeHeroku, nil
+	case "laravel-forge":
+		return CreateIntegrationBindingRequestProviderTypeLaravelForge, nil
+	case "qovery":
+		return CreateIntegrationBindingRequestProviderTypeQovery, nil
+	case "terraform-cloud":
+		return CreateIntegrationBindingRequestProviderTypeTerraformCloud, nil
 	}
 	var t CreateIntegrationBindingRequestProviderType
 	return "", fmt.Errorf("%s is not a valid %T", s, t)
@@ -1715,11 +2129,34 @@ func (c CreateIntegrationBindingRequestProviderType) Ptr() *CreateIntegrationBin
 type CreateManualSyncRunRequestProviderType string
 
 const (
-	CreateManualSyncRunRequestProviderTypeGithub              CreateManualSyncRunRequestProviderType = "github"
-	CreateManualSyncRunRequestProviderTypeGitlab              CreateManualSyncRunRequestProviderType = "gitlab"
-	CreateManualSyncRunRequestProviderTypeAwsSsm              CreateManualSyncRunRequestProviderType = "aws-ssm"
-	CreateManualSyncRunRequestProviderTypeVercel              CreateManualSyncRunRequestProviderType = "vercel"
-	CreateManualSyncRunRequestProviderTypeGoogleSecretManager CreateManualSyncRunRequestProviderType = "google-secret-manager"
+	CreateManualSyncRunRequestProviderTypeGithub                  CreateManualSyncRunRequestProviderType = "github"
+	CreateManualSyncRunRequestProviderTypeGitlab                  CreateManualSyncRunRequestProviderType = "gitlab"
+	CreateManualSyncRunRequestProviderTypeAwsSsm                  CreateManualSyncRunRequestProviderType = "aws-ssm"
+	CreateManualSyncRunRequestProviderTypeVercel                  CreateManualSyncRunRequestProviderType = "vercel"
+	CreateManualSyncRunRequestProviderTypeGoogleSecretManager     CreateManualSyncRunRequestProviderType = "google-secret-manager"
+	CreateManualSyncRunRequestProviderTypeAzureKeyVault           CreateManualSyncRunRequestProviderType = "azure-key-vault"
+	CreateManualSyncRunRequestProviderTypeAwsSecretsManager       CreateManualSyncRunRequestProviderType = "aws-secrets-manager"
+	CreateManualSyncRunRequestProviderTypeCloudflareWorkers       CreateManualSyncRunRequestProviderType = "cloudflare-workers"
+	CreateManualSyncRunRequestProviderTypeCircleci                CreateManualSyncRunRequestProviderType = "circleci"
+	CreateManualSyncRunRequestProviderTypeJenkins                 CreateManualSyncRunRequestProviderType = "jenkins"
+	CreateManualSyncRunRequestProviderTypeAzureDevops             CreateManualSyncRunRequestProviderType = "azure-devops"
+	CreateManualSyncRunRequestProviderTypeBitbucket               CreateManualSyncRunRequestProviderType = "bitbucket"
+	CreateManualSyncRunRequestProviderTypeTravisci                CreateManualSyncRunRequestProviderType = "travisci"
+	CreateManualSyncRunRequestProviderTypeNetlify                 CreateManualSyncRunRequestProviderType = "netlify"
+	CreateManualSyncRunRequestProviderTypeRailway                 CreateManualSyncRunRequestProviderType = "railway"
+	CreateManualSyncRunRequestProviderTypeFlyIo                   CreateManualSyncRunRequestProviderType = "fly-io"
+	CreateManualSyncRunRequestProviderTypeRender                  CreateManualSyncRunRequestProviderType = "render"
+	CreateManualSyncRunRequestProviderTypeSupabase                CreateManualSyncRunRequestProviderType = "supabase"
+	CreateManualSyncRunRequestProviderTypeDigitaloceanAppPlatform CreateManualSyncRunRequestProviderType = "digitalocean-app-platform"
+	CreateManualSyncRunRequestProviderTypeAzureAppService         CreateManualSyncRunRequestProviderType = "azure-app-service"
+	CreateManualSyncRunRequestProviderTypeCodefresh               CreateManualSyncRunRequestProviderType = "codefresh"
+	CreateManualSyncRunRequestProviderTypeDenoDeploy              CreateManualSyncRunRequestProviderType = "deno-deploy"
+	CreateManualSyncRunRequestProviderTypeHarness                 CreateManualSyncRunRequestProviderType = "harness"
+	CreateManualSyncRunRequestProviderTypeHasuraCloud             CreateManualSyncRunRequestProviderType = "hasura-cloud"
+	CreateManualSyncRunRequestProviderTypeHeroku                  CreateManualSyncRunRequestProviderType = "heroku"
+	CreateManualSyncRunRequestProviderTypeLaravelForge            CreateManualSyncRunRequestProviderType = "laravel-forge"
+	CreateManualSyncRunRequestProviderTypeQovery                  CreateManualSyncRunRequestProviderType = "qovery"
+	CreateManualSyncRunRequestProviderTypeTerraformCloud          CreateManualSyncRunRequestProviderType = "terraform-cloud"
 )
 
 func NewCreateManualSyncRunRequestProviderTypeFromString(s string) (CreateManualSyncRunRequestProviderType, error) {
@@ -1734,6 +2171,52 @@ func NewCreateManualSyncRunRequestProviderTypeFromString(s string) (CreateManual
 		return CreateManualSyncRunRequestProviderTypeVercel, nil
 	case "google-secret-manager":
 		return CreateManualSyncRunRequestProviderTypeGoogleSecretManager, nil
+	case "azure-key-vault":
+		return CreateManualSyncRunRequestProviderTypeAzureKeyVault, nil
+	case "aws-secrets-manager":
+		return CreateManualSyncRunRequestProviderTypeAwsSecretsManager, nil
+	case "cloudflare-workers":
+		return CreateManualSyncRunRequestProviderTypeCloudflareWorkers, nil
+	case "circleci":
+		return CreateManualSyncRunRequestProviderTypeCircleci, nil
+	case "jenkins":
+		return CreateManualSyncRunRequestProviderTypeJenkins, nil
+	case "azure-devops":
+		return CreateManualSyncRunRequestProviderTypeAzureDevops, nil
+	case "bitbucket":
+		return CreateManualSyncRunRequestProviderTypeBitbucket, nil
+	case "travisci":
+		return CreateManualSyncRunRequestProviderTypeTravisci, nil
+	case "netlify":
+		return CreateManualSyncRunRequestProviderTypeNetlify, nil
+	case "railway":
+		return CreateManualSyncRunRequestProviderTypeRailway, nil
+	case "fly-io":
+		return CreateManualSyncRunRequestProviderTypeFlyIo, nil
+	case "render":
+		return CreateManualSyncRunRequestProviderTypeRender, nil
+	case "supabase":
+		return CreateManualSyncRunRequestProviderTypeSupabase, nil
+	case "digitalocean-app-platform":
+		return CreateManualSyncRunRequestProviderTypeDigitaloceanAppPlatform, nil
+	case "azure-app-service":
+		return CreateManualSyncRunRequestProviderTypeAzureAppService, nil
+	case "codefresh":
+		return CreateManualSyncRunRequestProviderTypeCodefresh, nil
+	case "deno-deploy":
+		return CreateManualSyncRunRequestProviderTypeDenoDeploy, nil
+	case "harness":
+		return CreateManualSyncRunRequestProviderTypeHarness, nil
+	case "hasura-cloud":
+		return CreateManualSyncRunRequestProviderTypeHasuraCloud, nil
+	case "heroku":
+		return CreateManualSyncRunRequestProviderTypeHeroku, nil
+	case "laravel-forge":
+		return CreateManualSyncRunRequestProviderTypeLaravelForge, nil
+	case "qovery":
+		return CreateManualSyncRunRequestProviderTypeQovery, nil
+	case "terraform-cloud":
+		return CreateManualSyncRunRequestProviderTypeTerraformCloud, nil
 	}
 	var t CreateManualSyncRunRequestProviderType
 	return "", fmt.Errorf("%s is not a valid %T", s, t)
@@ -1746,11 +2229,34 @@ func (c CreateManualSyncRunRequestProviderType) Ptr() *CreateManualSyncRunReques
 type CreateProviderConnectionRequestProviderType string
 
 const (
-	CreateProviderConnectionRequestProviderTypeGithub              CreateProviderConnectionRequestProviderType = "github"
-	CreateProviderConnectionRequestProviderTypeGitlab              CreateProviderConnectionRequestProviderType = "gitlab"
-	CreateProviderConnectionRequestProviderTypeAwsSsm              CreateProviderConnectionRequestProviderType = "aws-ssm"
-	CreateProviderConnectionRequestProviderTypeVercel              CreateProviderConnectionRequestProviderType = "vercel"
-	CreateProviderConnectionRequestProviderTypeGoogleSecretManager CreateProviderConnectionRequestProviderType = "google-secret-manager"
+	CreateProviderConnectionRequestProviderTypeGithub                  CreateProviderConnectionRequestProviderType = "github"
+	CreateProviderConnectionRequestProviderTypeGitlab                  CreateProviderConnectionRequestProviderType = "gitlab"
+	CreateProviderConnectionRequestProviderTypeAwsSsm                  CreateProviderConnectionRequestProviderType = "aws-ssm"
+	CreateProviderConnectionRequestProviderTypeVercel                  CreateProviderConnectionRequestProviderType = "vercel"
+	CreateProviderConnectionRequestProviderTypeGoogleSecretManager     CreateProviderConnectionRequestProviderType = "google-secret-manager"
+	CreateProviderConnectionRequestProviderTypeAzureKeyVault           CreateProviderConnectionRequestProviderType = "azure-key-vault"
+	CreateProviderConnectionRequestProviderTypeAwsSecretsManager       CreateProviderConnectionRequestProviderType = "aws-secrets-manager"
+	CreateProviderConnectionRequestProviderTypeCloudflareWorkers       CreateProviderConnectionRequestProviderType = "cloudflare-workers"
+	CreateProviderConnectionRequestProviderTypeCircleci                CreateProviderConnectionRequestProviderType = "circleci"
+	CreateProviderConnectionRequestProviderTypeJenkins                 CreateProviderConnectionRequestProviderType = "jenkins"
+	CreateProviderConnectionRequestProviderTypeAzureDevops             CreateProviderConnectionRequestProviderType = "azure-devops"
+	CreateProviderConnectionRequestProviderTypeBitbucket               CreateProviderConnectionRequestProviderType = "bitbucket"
+	CreateProviderConnectionRequestProviderTypeTravisci                CreateProviderConnectionRequestProviderType = "travisci"
+	CreateProviderConnectionRequestProviderTypeNetlify                 CreateProviderConnectionRequestProviderType = "netlify"
+	CreateProviderConnectionRequestProviderTypeRailway                 CreateProviderConnectionRequestProviderType = "railway"
+	CreateProviderConnectionRequestProviderTypeFlyIo                   CreateProviderConnectionRequestProviderType = "fly-io"
+	CreateProviderConnectionRequestProviderTypeRender                  CreateProviderConnectionRequestProviderType = "render"
+	CreateProviderConnectionRequestProviderTypeSupabase                CreateProviderConnectionRequestProviderType = "supabase"
+	CreateProviderConnectionRequestProviderTypeDigitaloceanAppPlatform CreateProviderConnectionRequestProviderType = "digitalocean-app-platform"
+	CreateProviderConnectionRequestProviderTypeAzureAppService         CreateProviderConnectionRequestProviderType = "azure-app-service"
+	CreateProviderConnectionRequestProviderTypeCodefresh               CreateProviderConnectionRequestProviderType = "codefresh"
+	CreateProviderConnectionRequestProviderTypeDenoDeploy              CreateProviderConnectionRequestProviderType = "deno-deploy"
+	CreateProviderConnectionRequestProviderTypeHarness                 CreateProviderConnectionRequestProviderType = "harness"
+	CreateProviderConnectionRequestProviderTypeHasuraCloud             CreateProviderConnectionRequestProviderType = "hasura-cloud"
+	CreateProviderConnectionRequestProviderTypeHeroku                  CreateProviderConnectionRequestProviderType = "heroku"
+	CreateProviderConnectionRequestProviderTypeLaravelForge            CreateProviderConnectionRequestProviderType = "laravel-forge"
+	CreateProviderConnectionRequestProviderTypeQovery                  CreateProviderConnectionRequestProviderType = "qovery"
+	CreateProviderConnectionRequestProviderTypeTerraformCloud          CreateProviderConnectionRequestProviderType = "terraform-cloud"
 )
 
 func NewCreateProviderConnectionRequestProviderTypeFromString(s string) (CreateProviderConnectionRequestProviderType, error) {
@@ -1765,6 +2271,52 @@ func NewCreateProviderConnectionRequestProviderTypeFromString(s string) (CreateP
 		return CreateProviderConnectionRequestProviderTypeVercel, nil
 	case "google-secret-manager":
 		return CreateProviderConnectionRequestProviderTypeGoogleSecretManager, nil
+	case "azure-key-vault":
+		return CreateProviderConnectionRequestProviderTypeAzureKeyVault, nil
+	case "aws-secrets-manager":
+		return CreateProviderConnectionRequestProviderTypeAwsSecretsManager, nil
+	case "cloudflare-workers":
+		return CreateProviderConnectionRequestProviderTypeCloudflareWorkers, nil
+	case "circleci":
+		return CreateProviderConnectionRequestProviderTypeCircleci, nil
+	case "jenkins":
+		return CreateProviderConnectionRequestProviderTypeJenkins, nil
+	case "azure-devops":
+		return CreateProviderConnectionRequestProviderTypeAzureDevops, nil
+	case "bitbucket":
+		return CreateProviderConnectionRequestProviderTypeBitbucket, nil
+	case "travisci":
+		return CreateProviderConnectionRequestProviderTypeTravisci, nil
+	case "netlify":
+		return CreateProviderConnectionRequestProviderTypeNetlify, nil
+	case "railway":
+		return CreateProviderConnectionRequestProviderTypeRailway, nil
+	case "fly-io":
+		return CreateProviderConnectionRequestProviderTypeFlyIo, nil
+	case "render":
+		return CreateProviderConnectionRequestProviderTypeRender, nil
+	case "supabase":
+		return CreateProviderConnectionRequestProviderTypeSupabase, nil
+	case "digitalocean-app-platform":
+		return CreateProviderConnectionRequestProviderTypeDigitaloceanAppPlatform, nil
+	case "azure-app-service":
+		return CreateProviderConnectionRequestProviderTypeAzureAppService, nil
+	case "codefresh":
+		return CreateProviderConnectionRequestProviderTypeCodefresh, nil
+	case "deno-deploy":
+		return CreateProviderConnectionRequestProviderTypeDenoDeploy, nil
+	case "harness":
+		return CreateProviderConnectionRequestProviderTypeHarness, nil
+	case "hasura-cloud":
+		return CreateProviderConnectionRequestProviderTypeHasuraCloud, nil
+	case "heroku":
+		return CreateProviderConnectionRequestProviderTypeHeroku, nil
+	case "laravel-forge":
+		return CreateProviderConnectionRequestProviderTypeLaravelForge, nil
+	case "qovery":
+		return CreateProviderConnectionRequestProviderTypeQovery, nil
+	case "terraform-cloud":
+		return CreateProviderConnectionRequestProviderTypeTerraformCloud, nil
 	}
 	var t CreateProviderConnectionRequestProviderType
 	return "", fmt.Errorf("%s is not a valid %T", s, t)

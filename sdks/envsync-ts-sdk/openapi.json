@@ -3005,6 +3005,9 @@
           "poll_url": {
             "type": "string"
           },
+          "status_url": {
+            "type": "string"
+          },
           "expires_in": {
             "type": "number",
             "example": 900
@@ -3055,6 +3058,7 @@
           "user_code",
           "browser_url",
           "poll_url",
+          "status_url",
           "expires_in",
           "interval",
           "cli_login"
@@ -3097,7 +3101,19 @@
           "interval": {
             "type": "number"
           },
+          "org_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
           "org_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
             "type": [
               "string",
               "null"
@@ -3136,6 +3152,56 @@
           "interval",
           "org_name",
           "mcp"
+        ]
+      },
+      "GetOnboardSessionStatusResponse": {
+        "type": "object",
+        "properties": {
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending_email",
+              "pending_org",
+              "pending_web_session",
+              "pending_cli",
+              "completed",
+              "expired",
+              "denied"
+            ],
+            "example": "pending_email"
+          },
+          "user_code": {
+            "type": "string"
+          },
+          "expires_in": {
+            "type": "number"
+          },
+          "org_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "org_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "email": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "status",
+          "user_code",
+          "expires_in",
+          "org_id",
+          "org_name",
+          "email"
         ]
       },
       "BindOnboardBrowserResponse": {
@@ -8009,7 +8075,30 @@
               "gitlab",
               "aws-ssm",
               "vercel",
-              "google-secret-manager"
+              "google-secret-manager",
+              "azure-key-vault",
+              "aws-secrets-manager",
+              "cloudflare-workers",
+              "circleci",
+              "jenkins",
+              "azure-devops",
+              "bitbucket",
+              "travisci",
+              "netlify",
+              "railway",
+              "fly-io",
+              "render",
+              "supabase",
+              "digitalocean-app-platform",
+              "azure-app-service",
+              "codefresh",
+              "deno-deploy",
+              "harness",
+              "hasura-cloud",
+              "heroku",
+              "laravel-forge",
+              "qovery",
+              "terraform-cloud"
             ]
           },
           "name": {
@@ -8095,7 +8184,30 @@
               "gitlab",
               "aws-ssm",
               "vercel",
-              "google-secret-manager"
+              "google-secret-manager",
+              "azure-key-vault",
+              "aws-secrets-manager",
+              "cloudflare-workers",
+              "circleci",
+              "jenkins",
+              "azure-devops",
+              "bitbucket",
+              "travisci",
+              "netlify",
+              "railway",
+              "fly-io",
+              "render",
+              "supabase",
+              "digitalocean-app-platform",
+              "azure-app-service",
+              "codefresh",
+              "deno-deploy",
+              "harness",
+              "hasura-cloud",
+              "heroku",
+              "laravel-forge",
+              "qovery",
+              "terraform-cloud"
             ]
           },
           "name": {
@@ -8144,7 +8256,30 @@
               "gitlab",
               "aws-ssm",
               "vercel",
-              "google-secret-manager"
+              "google-secret-manager",
+              "azure-key-vault",
+              "aws-secrets-manager",
+              "cloudflare-workers",
+              "circleci",
+              "jenkins",
+              "azure-devops",
+              "bitbucket",
+              "travisci",
+              "netlify",
+              "railway",
+              "fly-io",
+              "render",
+              "supabase",
+              "digitalocean-app-platform",
+              "azure-app-service",
+              "codefresh",
+              "deno-deploy",
+              "harness",
+              "hasura-cloud",
+              "heroku",
+              "laravel-forge",
+              "qovery",
+              "terraform-cloud"
             ]
           },
           "name": {
@@ -8862,7 +8997,30 @@
               "gitlab",
               "aws-ssm",
               "vercel",
-              "google-secret-manager"
+              "google-secret-manager",
+              "azure-key-vault",
+              "aws-secrets-manager",
+              "cloudflare-workers",
+              "circleci",
+              "jenkins",
+              "azure-devops",
+              "bitbucket",
+              "travisci",
+              "netlify",
+              "railway",
+              "fly-io",
+              "render",
+              "supabase",
+              "digitalocean-app-platform",
+              "azure-app-service",
+              "codefresh",
+              "deno-deploy",
+              "harness",
+              "hasura-cloud",
+              "heroku",
+              "laravel-forge",
+              "qovery",
+              "terraform-cloud"
             ]
           },
           "is_enabled": {
@@ -8904,7 +9062,30 @@
               "gitlab",
               "aws-ssm",
               "vercel",
-              "google-secret-manager"
+              "google-secret-manager",
+              "azure-key-vault",
+              "aws-secrets-manager",
+              "cloudflare-workers",
+              "circleci",
+              "jenkins",
+              "azure-devops",
+              "bitbucket",
+              "travisci",
+              "netlify",
+              "railway",
+              "fly-io",
+              "render",
+              "supabase",
+              "digitalocean-app-platform",
+              "azure-app-service",
+              "codefresh",
+              "deno-deploy",
+              "harness",
+              "hasura-cloud",
+              "heroku",
+              "laravel-forge",
+              "qovery",
+              "terraform-cloud"
             ]
           },
           "is_enabled": {
@@ -9080,7 +9261,30 @@
               "gitlab",
               "aws-ssm",
               "vercel",
-              "google-secret-manager"
+              "google-secret-manager",
+              "azure-key-vault",
+              "aws-secrets-manager",
+              "cloudflare-workers",
+              "circleci",
+              "jenkins",
+              "azure-devops",
+              "bitbucket",
+              "travisci",
+              "netlify",
+              "railway",
+              "fly-io",
+              "render",
+              "supabase",
+              "digitalocean-app-platform",
+              "azure-app-service",
+              "codefresh",
+              "deno-deploy",
+              "harness",
+              "hasura-cloud",
+              "heroku",
+              "laravel-forge",
+              "qovery",
+              "terraform-cloud"
             ]
           },
           "status": {
@@ -9150,7 +9354,30 @@
               "gitlab",
               "aws-ssm",
               "vercel",
-              "google-secret-manager"
+              "google-secret-manager",
+              "azure-key-vault",
+              "aws-secrets-manager",
+              "cloudflare-workers",
+              "circleci",
+              "jenkins",
+              "azure-devops",
+              "bitbucket",
+              "travisci",
+              "netlify",
+              "railway",
+              "fly-io",
+              "render",
+              "supabase",
+              "digitalocean-app-platform",
+              "azure-app-service",
+              "codefresh",
+              "deno-deploy",
+              "harness",
+              "hasura-cloud",
+              "heroku",
+              "laravel-forge",
+              "qovery",
+              "terraform-cloud"
             ]
           },
           "metadata": {
@@ -9201,7 +9428,30 @@
               "gitlab",
               "aws-ssm",
               "vercel",
-              "google-secret-manager"
+              "google-secret-manager",
+              "azure-key-vault",
+              "aws-secrets-manager",
+              "cloudflare-workers",
+              "circleci",
+              "jenkins",
+              "azure-devops",
+              "bitbucket",
+              "travisci",
+              "netlify",
+              "railway",
+              "fly-io",
+              "render",
+              "supabase",
+              "digitalocean-app-platform",
+              "azure-app-service",
+              "codefresh",
+              "deno-deploy",
+              "harness",
+              "hasura-cloud",
+              "heroku",
+              "laravel-forge",
+              "qovery",
+              "terraform-cloud"
             ]
           },
           "action": {
@@ -10741,6 +10991,9 @@
               "agentic_vault": {
                 "type": "boolean"
               },
+              "agent_chat": {
+                "type": "boolean"
+              },
               "mcp_server": {
                 "type": "boolean"
               },
@@ -10750,6 +11003,7 @@
             },
             "required": [
               "agentic_vault",
+              "agent_chat",
               "mcp_server",
               "project_integrations"
             ]
@@ -10904,6 +11158,9 @@
             "type": "object",
             "properties": {
               "agentic_vault": {
+                "type": "boolean"
+              },
+              "agent_chat": {
                 "type": "boolean"
               },
               "mcp_server": {
@@ -14976,6 +15233,68 @@
         ],
         "summary": "Poll onboarding session",
         "description": "CLI poll. Never returns tokens or OTP."
+      }
+    },
+    "/api/onboard/sessions/{id}/status": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Public session status",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/GetOnboardSessionStatusResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Bad request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Public signup disabled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getOnboardSessionStatus",
+        "tags": [
+          "Onboard"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Public onboarding status",
+        "description": "Pollable state machine for agents. Authenticate with X-EnvSync-Onboard-Poll. Never returns tokens or OTP."
       }
     },
     "/api/onboard/sessions/{id}/bind-browser": {
