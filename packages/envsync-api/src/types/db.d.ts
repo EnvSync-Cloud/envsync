@@ -928,6 +928,57 @@ export interface ByokMessage {
 	created_at: ColumnType<Date>;
 }
 
+export type OnboardSessionStatus =
+	| "pending_browser"
+	| "pending_email"
+	| "pending_otp"
+	| "pending_org"
+	| "pending_web_session"
+	| "pending_cli"
+	| "completed"
+	| "expired"
+	| "denied"
+	| "failed";
+
+export interface OnboardSession {
+	id: ColumnType<string>;
+	poll_secret_hash: ColumnType<string>;
+	browser_nonce_hash: ColumnType<string | null, string | null | undefined, string | null>;
+	email: ColumnType<string | null, string | null | undefined, string | null>;
+	email_normalized: ColumnType<string | null, string | null | undefined, string | null>;
+	status: ColumnType<OnboardSessionStatus>;
+	user_code: ColumnType<string>;
+	cli_device_code_hash: ColumnType<string | null, string | null | undefined, string | null>;
+	cli_client_id: ColumnType<string | null, string | null | undefined, string | null>;
+	cli_token_url: ColumnType<string | null, string | null | undefined, string | null>;
+	org_id: ColumnType<string | null, string | null | undefined, string | null>;
+	user_id: ColumnType<string | null, string | null | undefined, string | null>;
+	atrium_user_id: ColumnType<string | null, string | null | undefined, string | null>;
+	org_name: ColumnType<string | null, string | null | undefined, string | null>;
+	bootstrap_secret_blob: ColumnType<string | null, string | null | undefined, string | null>;
+	bootstrap_secret_expires_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	ip_hash: ColumnType<string | null, string | null | undefined, string | null>;
+	user_agent: ColumnType<string | null, string | null | undefined, string | null>;
+	expires_at: ColumnType<Date>;
+	completed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	last_poll_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
+export interface SignupOtp {
+	id: ColumnType<string>;
+	session_id: ColumnType<string>;
+	email_normalized: ColumnType<string>;
+	code_hash: ColumnType<string>;
+	attempts: ColumnType<number, number | undefined, number>;
+	max_attempts: ColumnType<number, number | undefined, number>;
+	resend_after: ColumnType<Date>;
+	expires_at: ColumnType<Date>;
+	consumed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
+	created_at: ColumnType<Date>;
+}
+
 /** Single-row claim table: exactly one first-visit setup can be in flight per install. */
 export interface FirstVisitClaim {
 	id: ColumnType<string>;
@@ -1012,6 +1063,8 @@ export interface BaseDatabase {
 	atrium_org_link: AtriumOrgLink;
 	atrium_org_member_link: AtriumOrgMemberLink;
 	first_visit_claim: FirstVisitClaim;
+	onboard_sessions: OnboardSession;
+	signup_otps: SignupOtp;
 }
 
 /**

@@ -1,0 +1,143 @@
+import { randomBytes } from "node:crypto";
+
+import { DB } from "@/libs/db";
+import { generateSignupOtpCode, hashOnboardSecret, secretsMatch } from "@/helpers/onboard-crypto";
+import { consumeRateLimit } from "@/helpers/onboard-rate-limit";
+import { onSignupOtp } from "@/libs/mail";
+
+export const OTP_TTL_MS = 10 * 60 * 1000;
+export const OTP_RESEND_MS = 60 * 1000;
+export const OTP_MAX_ATTEMPTS = 5;
+export const OTP_SEND_MESSAGE = "If that inbox can receive mail, a code is on the way.";
+export const OTP_MIN_SEND_MS = 40;
+
+const EMAIL_SENDS_PER_HOUR = 5;
+const IP_SENDS_PER_HOUR = 10;
+
+function sleep(ms: number) {
+	return new Promise(resolve => setTimeout(resolve, ms));
+}
+
+export type OtpVerifyResult = "ok" | "invalid" | "locked";
+
+export class SignupOtpService {
+	/** Hash a dummy code so skip paths spend the same work as a send. */
+	public static burnDummyHash() {
+		return hashOnboardSecret(generateSignupOtpCode());
+	}
+
+	public static async send(input: {
+		sessionId: string;
+		emailNormalized: string;
+		ipHash: string;
+	}): Promise<void> {
+		const started = Date.now();
+		try {
+			this.burnDummyHash();
+
+			const emailAllowed = await consumeRateLimit(
+				`onboard:email:${hashOnboardSecret(input.emailNormalized)}`,
+				EMAIL_SENDS_PER_HOUR,
+				3600,
+			);
+			const ipAllowed = await consumeRateLimit(
+				`onboard:ip-otp:${input.ipHash}`,
+				IP_SENDS_PER_HOUR,
+				3600,
+			);
+			if (!emailAllowed || !ipAllowed) {
+				return;
+			}
+
+			const db = await DB.getInstance();
+			const latest = await db
+				.selectFrom("signup_otps")
+				.select(["resend_after"])
+				.where("session_id", "=", input.sessionId)
+				.orderBy("created_at", "desc")
+				.executeTakeFirst();
+			if (latest && latest.resend_after > new Date()) {
+				return;
+			}
+
+			const code = generateSignupOtpCode();
+			const now = new Date();
+			await db
+				.insertInto("signup_otps")
+				.values({
+					id: `otp_${randomBytes(12).toString("hex")}`,
+					session_id: input.sessionId,
+					email_normalized: input.emailNormalized,
+					code_hash: hashOnboardSecret(code),
+					attempts: 0,
+					max_attempts: OTP_MAX_ATTEMPTS,
+					resend_after: new Date(now.getTime() + OTP_RESEND_MS),
+					expires_at: new Date(now.getTime() + OTP_TTL_MS),
+					consumed_at: null,
+					created_at: now,
+				})
+				.execute();
+
+			await onSignupOtp(input.emailNormalized, { code });
+		} finally {
+			const elapsed = Date.now() - started;
+			if (elapsed < OTP_MIN_SEND_MS) {
+				await sleep(OTP_MIN_SEND_MS - elapsed);
+			}
+		}
+	}
+
+	public static async verify(input: {
+		sessionId: string;
+		emailNormalized: string;
+		code: string;
+	}): Promise<OtpVerifyResult> {
+		const code = input.code.trim();
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("signup_otps")
+			.selectAll()
+			.where("session_id", "=", input.sessionId)
+			.where("email_normalized", "=", input.emailNormalized)
+			.where("consumed_at", "is", null)
+			.orderBy("created_at", "desc")
+			.executeTakeFirst();
+
+		if (!row) {
+			this.burnDummyHash();
+			return "invalid";
+		}
+		if (row.expires_at.getTime() <= Date.now()) {
+			this.burnDummyHash();
+			return "invalid";
+		}
+		if (row.attempts >= row.max_attempts) {
+			this.burnDummyHash();
+			return "locked";
+		}
+
+		const match = secretsMatch(code, row.code_hash);
+		if (!match) {
+			const attempts = row.attempts + 1;
+			await db
+				.updateTable("signup_otps")
+				.set({ attempts })
+				.where("id", "=", row.id)
+				.execute();
+			return attempts >= row.max_attempts ? "locked" : "invalid";
+		}
+
+		await db
+			.updateTable("signup_otps")
+			.set({ consumed_at: new Date() })
+			.where("id", "=", row.id)
+			.execute();
+		return "ok";
+	}
+
+	public static async purgeExpired(olderThanMs = 24 * 60 * 60 * 1000) {
+		const db = await DB.getInstance();
+		const cutoff = new Date(Date.now() - olderThanMs);
+		await db.deleteFrom("signup_otps").where("expires_at", "<", cutoff).execute();
+	}
+}

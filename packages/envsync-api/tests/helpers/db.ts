@@ -10,6 +10,8 @@ import type { Database } from "@/types/db";
 
 // Tables in FK-safe truncation order (children first)
 const TABLES_IN_ORDER = [
+	"signup_otps",
+	"onboard_sessions",
 	"byok_message",
 	"byok_conversation",
 	"acme_orders",
