@@ -260,4 +260,54 @@ describe("Enterprise Sync E2E", () => {
 		expect(mappings.some(mapping => mapping.id === mappingId && mapping.target_identifier === "proj_e2e")).toBe(true);
 		expect(runs.some(run => run.provider_type === "vercel" && run.status === "succeeded")).toBe(true);
 	});
+
+	test("provider catalog HTTP accepts all 28 registry ids", async () => {
+		const listed = await managementTestRequest("/api/enterprise/providers", {
+			token: seed.masterUser.token,
+		});
+		expect(listed.status).toBe(200);
+		const body = await listed.json<{ providers: Array<{ id: string }> }>();
+		expect(body.providers.map(provider => provider.id).sort()).toEqual([
+			"aws-secrets-manager",
+			"aws-ssm",
+			"azure-app-service",
+			"azure-devops",
+			"azure-key-vault",
+			"bitbucket",
+			"circleci",
+			"cloudflare-workers",
+			"codefresh",
+			"deno-deploy",
+			"digitalocean-app-platform",
+			"fly-io",
+			"github",
+			"gitlab",
+			"google-secret-manager",
+			"harness",
+			"hasura-cloud",
+			"heroku",
+			"jenkins",
+			"laravel-forge",
+			"netlify",
+			"qovery",
+			"railway",
+			"render",
+			"supabase",
+			"terraform-cloud",
+			"travisci",
+			"vercel",
+		]);
+
+		const created = await managementTestRequest("/api/enterprise/provider-connections", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {
+				provider_type: "netlify",
+				name: "Netlify catalog check",
+				status: "inactive",
+			},
+		});
+		expect(created.status).toBe(201);
+		expect((await created.json<{ provider_type: string }>()).provider_type).toBe("netlify");
+	});
 });

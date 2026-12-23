@@ -1,11 +1,44 @@
 import { describe, expect, test } from "bun:test";
 
+import type { EnterpriseProvider } from "../src/api/types";
 import {
   enterpriseProviderUi,
   extractKnownFieldValues,
   mergeFieldValuesIntoRecord,
   omitKnownFields,
+  providerLogo,
 } from "../src/lib/enterprise-provider-ui";
+
+const CATALOG_IDS: EnterpriseProvider[] = [
+  "github",
+  "gitlab",
+  "aws-ssm",
+  "vercel",
+  "google-secret-manager",
+  "azure-key-vault",
+  "aws-secrets-manager",
+  "cloudflare-workers",
+  "circleci",
+  "jenkins",
+  "azure-devops",
+  "bitbucket",
+  "travisci",
+  "netlify",
+  "railway",
+  "fly-io",
+  "render",
+  "supabase",
+  "digitalocean-app-platform",
+  "azure-app-service",
+  "codefresh",
+  "deno-deploy",
+  "harness",
+  "hasura-cloud",
+  "heroku",
+  "laravel-forge",
+  "qovery",
+  "terraform-cloud",
+];
 
 const fields = enterpriseProviderUi.circleci.connectionAuthFields;
 
@@ -45,5 +78,28 @@ describe("CircleCI connection form storage", () => {
       org_id: "legacy-context",
     });
     expect(omitKnownFields(saved, fields)).toEqual({ org_id: "legacy-context" });
+  });
+});
+
+describe("provider UI catalog", () => {
+  test("covers every enterprise provider id with a name and auth fields", () => {
+    expect(Object.keys(enterpriseProviderUi).sort()).toEqual([...CATALOG_IDS].sort());
+    for (const id of CATALOG_IDS) {
+      const config = enterpriseProviderUi[id];
+      expect(config.id).toBe(id);
+      expect(config.name.trim().length).toBeGreaterThan(0);
+      expect(config.connectionAuthFields.length).toBeGreaterThan(0);
+      const filled = Object.fromEntries(
+        config.connectionAuthFields.map((field) => [field.key, "value"]),
+      );
+      const stored = mergeFieldValuesIntoRecord(config.connectionAuthFields, filled);
+      expect(Object.keys(stored).length).toBeGreaterThan(0);
+    }
+  });
+
+  test("missing logos fall back in the dashboard rather than throwing", () => {
+    expect(providerLogo("github")).toBe("/images/integrations/github-actions.svg");
+    expect(providerLogo("harness")).toBeUndefined();
+    expect(providerLogo("qovery")).toBeUndefined();
   });
 });
