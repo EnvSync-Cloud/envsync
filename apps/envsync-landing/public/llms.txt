@@ -4,13 +4,17 @@
 
 Base URL: https://envsync.cloud/
 
-Identity is Atrium. Three token planes stay separate: dashboard DPoP, CLI DPoP (`{os.UserConfigDir}/envsync/config.json` and `dpop-key.pem`), MCP Bearer `at+jwt`. Never copy CLI or dashboard tokens into MCP config.
+Identity is Atrium. Three token planes stay separate and are never copied into each other:
+
+- Dashboard DPoP: in-memory access token plus HttpOnly refresh cookie for `app.envsync.cloud`.
+- CLI DPoP device token: `{os.UserConfigDir}/envsync/config.json` and `dpop-key.pem`. This is what `envsync push` / `envsync pull` / `envsync export` use. `envsync onboard --json` mints it as soon as email OTP and organization creation finish.
+- MCP OAuth 2.1 + DCR Bearer `at+jwt`: register `https://mcp.envsync.cloud/mcp` by URL only. The first tool call runs OAuth in the browser and reuses the Atrium SSO session. Do not put CLI tokens in MCP config.
 
 ## Start
 
 - [CLI](https://cli.envsync.cloud/install.sh): `curl -fsSL https://cli.envsync.cloud/install.sh | sh`. Pin with `ENVSYNC_VERSION=vX.Y.Z`. With no pin, the newest published GitHub release is used, including rc tags (drafts skipped). Windows: `scripts/install.ps1`.
-- [Onboard](https://envsync.cloud/onboard): run `envsync onboard --json` (optional `--email`). Browser URL and pairing code print on stderr immediately; stdout JSON arrives when the CLI is ready. Or `envsync onboard --no-wait --json` then `envsync onboard complete`. Browser: email → OTP → organization.
-- [MCP](https://mcp.envsync.cloud): Streamable HTTP, POST only. Config is `{"mcpServers":{"envsync":{"url":"https://mcp.envsync.cloud"}}}`. No token, no `env`, no command.
+- [Onboard](https://envsync.cloud/onboard): the canonical agent path is one command, `envsync onboard --json` (optional `--email`). Do not inspect `--help` or CLI source. An immediate stderr NDJSON `session_started` event has `browser_url`, `session_id`, `user_code`, and `status_url`. Open `browser_url`, say once that the user should finish email OTP and org setup there, and wait for that same process to exit 0. Stdout JSON arrives only when the CLI DPoP token is saved. `GET {status_url}` with header `X-EnvSync-Onboard-Poll` returns `pending_email` → `pending_org` → `pending_web_session` → `pending_cli` → `completed` | `expired` | `denied`. Pairing `user_code` is a visual badge, not something to type.
+- [MCP](https://mcp.envsync.cloud/mcp): Streamable HTTP, POST only. Config is `{"mcpServers":{"envsync":{"url":"https://mcp.envsync.cloud/mcp"}}}`. No token, no `env`, no command.
 
 ## Project
 
@@ -23,6 +27,7 @@ Identity is Atrium. Three token planes stay separate: dashboard DPoP, CLI DPoP (
 - [Agent guide](https://mcp.envsync.cloud): `get_agent_guide` name `onboarding`. Do not set `skip_consent` on MCP clients.
 - `create_secret` and `modify_secret` reject plaintext values with HTTP 422 `MCP_SECRET_VALUE_FORBIDDEN`. Run `envsync push`.
 - Public OTP signup is hosted-only. Self-host first org is `/setup`.
+- Do not re-prompt the user after they finish in the browser. Continue from CLI exit 0.
 
 ## Optional
 

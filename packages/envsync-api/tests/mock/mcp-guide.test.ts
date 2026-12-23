@@ -19,7 +19,8 @@ describe("mcp agent guide", () => {
 		expect(ONBOARDING_GUIDE.secrets.code).toBe(MCP_SECRET_VALUE_FORBIDDEN_CODE);
 		expect(ONBOARDING_GUIDE.secrets.cli).toEqual(["envsync push", "envsync pull"]);
 		expect(ONBOARDING_GUIDE.example.project_file).toBe("envsyncrc.toml");
-		expect(ONBOARDING_GUIDE.example.onboard).toBe("envsync onboard");
+		expect(ONBOARDING_GUIDE.example.onboard).toBe("envsync onboard --json");
+		expect(ONBOARDING_GUIDE.mcp.url).toBe("https://mcp.envsync.cloud/mcp");
 		expect(text).toContain("envsync onboard");
 		expect(text).toContain("envsyncrc.toml");
 		expect(text).not.toContain("envsync sync");

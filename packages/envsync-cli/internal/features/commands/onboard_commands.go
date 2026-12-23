@@ -11,13 +11,12 @@ func OnboardCommand(handler *handlers.OnboardHandler) *cli.Command {
 		Name:  "onboard",
 		Usage: "Sign up or sign in via the browser, then finish CLI device login",
 		Description: `Open EnvSync hosted onboarding and wait until the browser
-finishes email OTP, organization creation, dashboard sign-in, and CLI
-device approval.
+finishes email OTP and organization creation, then save the CLI device token.
 
-The browser URL and pairing code are printed on stderr immediately,
-including with --json, so the wait is not a silent hang. stdout stays
-reserved for the final JSON payload. Use --no-wait --json to print
-session JSON and exit, then envsync onboard complete.
+With --json, stderr immediately emits one NDJSON session_started event
+(session_id, browser_url, user_code, status_url). stdout stays reserved for
+the final completion JSON. Without --json, the browser URL and pairing code
+print as human text on stderr.
 
 This command does not print access tokens. CLI credentials are stored
 the same way as 'envsync auth login'. MCP is not given a token.

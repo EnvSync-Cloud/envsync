@@ -14,24 +14,28 @@ export type GuideTool = {
 export const ONBOARDING_GUIDE = {
 	name: "onboarding",
 	description:
-		"URL-only MCP. First tool call is OAuth 2.1 + DCR + PKCE. Do not copy CLI tokens. Do not set skip_consent. Secret values move only through envsync push / envsync pull. Connecting a sync provider is optional; default skip.",
+		"URL-only MCP at https://mcp.envsync.cloud/mcp. First tool call is OAuth 2.1 + DCR + PKCE in the browser (Atrium SSO). Do not copy CLI DPoP tokens. Do not set skip_consent. Secret values move only through envsync push / envsync pull. Connecting a sync provider is optional; default skip.",
 	scope: null,
 	step_up: false,
 	input_schema: { type: "object" },
 	result_schema: { type: "object" },
 	example: {
-		mcp: { url: "https://mcp.envsync.cloud" },
-		onboard: "envsync onboard",
+		mcp: { url: "https://mcp.envsync.cloud/mcp" },
+		onboard: "envsync onboard --json",
 		project_file: "envsyncrc.toml",
 		push: "envsync push",
 	},
 	mcp: {
-		url: "https://mcp.envsync.cloud",
+		url: "https://mcp.envsync.cloud/mcp",
 		transport: "streamable-http",
 		auth: "oauth_2.1_dcr_pkce",
-		config: "URL only. First tool call runs OAuth in the browser.",
+		config: "URL only. First tool call runs OAuth in the browser and reuses the Atrium SSO session.",
 		skip_consent: false,
-		token_planes: ["dashboard DPoP", "CLI DPoP", "MCP Bearer at+jwt"],
+		token_planes: [
+			"dashboard DPoP (in-memory access token + HttpOnly refresh cookie)",
+			"CLI DPoP device token for envsync push/pull/export",
+			"MCP Bearer at+jwt from OAuth 2.1 + DCR",
+		],
 	},
 	secrets: {
 		rule: "Plaintext secret and variable values are forbidden on MCP write tools.",
@@ -44,7 +48,7 @@ export const ONBOARDING_GUIDE = {
 		credentials: "never",
 	},
 	workflow: [
-		"envsync onboard",
+		"envsync onboard --json",
 		"create_project",
 		"write envsyncrc.toml with app_name and env_type_name",
 		"envsync push",

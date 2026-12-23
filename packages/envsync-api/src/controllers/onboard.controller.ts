@@ -26,6 +26,12 @@ export class OnboardController {
 		return c.json(result, 200);
 	};
 
+	public static readonly status = async (c: Context) => {
+		const result = await OnboardService.status(c, c.req.param("id"));
+		noStore(c);
+		return c.json(result, 200);
+	};
+
 	public static readonly bindBrowser = async (c: Context) => {
 		const result = await OnboardService.bindBrowser(c, c.req.param("id"));
 		noStore(c);

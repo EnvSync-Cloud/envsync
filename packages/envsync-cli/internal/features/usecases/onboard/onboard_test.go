@@ -2,6 +2,7 @@ package onboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"strings"
@@ -19,6 +20,7 @@ type capturedStderr struct {
 	mu     sync.Mutex
 	buf    strings.Builder
 	old    *os.File
+	slot   **os.File
 	r      *os.File
 	w      *os.File
 	done   chan struct{}
@@ -39,7 +41,11 @@ func (c *capturedStderr) finalize() string {
 	}
 	c.closed = true
 	c.mu.Unlock()
-	os.Stderr = c.old
+	if c.slot != nil {
+		*c.slot = c.old
+	} else {
+		os.Stderr = c.old
+	}
 	_ = c.w.Close()
 	<-c.done
 	_ = c.r.Close()
@@ -48,17 +54,28 @@ func (c *capturedStderr) finalize() string {
 
 func captureStderr(t *testing.T) *capturedStderr {
 	t.Helper()
+	return captureFile(t, &os.Stderr)
+}
+
+func captureStdout(t *testing.T) *capturedStderr {
+	t.Helper()
+	return captureFile(t, &os.Stdout)
+}
+
+func captureFile(t *testing.T, slot **os.File) *capturedStderr {
+	t.Helper()
 	r, w, err := os.Pipe()
 	if err != nil {
 		t.Fatal(err)
 	}
 	captured := &capturedStderr{
-		old:  os.Stderr,
+		old:  *slot,
+		slot: slot,
 		r:    r,
 		w:    w,
 		done: make(chan struct{}),
 	}
-	os.Stderr = w
+	*slot = w
 	go func() {
 		defer close(captured.done)
 		buf := make([]byte, 1024)
@@ -95,6 +112,8 @@ func (f *fakeOnboardService) CreateSession(ctx context.Context, email string) (r
 		PollSecret: "poll",
 		UserCode:   "WDJB-MJHT",
 		BrowserURL: "http://localhost:8002/onboard?sid=ob_1",
+		PollURL:    "http://localhost:4000/api/onboard/sessions/ob_1",
+		StatusURL:  "http://localhost:4000/api/onboard/sessions/ob_1/status",
 		ExpiresIn:  900,
 		Interval:   1,
 		CliLogin: responses.OnboardCliLogin{
@@ -212,7 +231,7 @@ func TestExecuteNoWaitIncludesCliLogin(t *testing.T) {
 	}
 }
 
-func TestJSONWaitPrintsBrowserURLToStderrBeforePoll(t *testing.T) {
+func TestJSONWaitPrintsSessionStartedNDJSONOnStderrBeforePoll(t *testing.T) {
 	inPoll := make(chan struct{})
 	release := make(chan struct{})
 	uc := NewUseCaseWith(&fakeOnboardService{
@@ -237,6 +256,7 @@ func TestJSONWaitPrintsBrowserURLToStderrBeforePoll(t *testing.T) {
 		},
 	}, &fakeAuthService{})
 
+	stdout := captureStdout(t)
 	stderr := captureStderr(t)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -253,20 +273,53 @@ func TestJSONWaitPrintsBrowserURLToStderrBeforePoll(t *testing.T) {
 		t.Fatal("poll did not start")
 	}
 	deadline := time.Now().Add(time.Second)
-	var got string
+	var event map[string]string
 	for {
-		got = stderr.snapshot()
-		if strings.Contains(got, "http://localhost:8002/onboard?sid=ob_1") && strings.Contains(got, "WDJB-MJHT") {
-			break
+		got := stderr.snapshot()
+		line := strings.TrimSpace(got)
+		if line != "" {
+			if err := json.Unmarshal([]byte(line), &event); err == nil && event["event"] == "session_started" {
+				break
+			}
 		}
 		if time.Now().After(deadline) {
 			t.Fatalf("stderr before poll completed = %q", got)
 		}
 		time.Sleep(10 * time.Millisecond)
 	}
+	if event["session_id"] != "ob_1" {
+		t.Fatalf("session_id = %q", event["session_id"])
+	}
+	if event["browser_url"] != "http://localhost:8002/onboard?sid=ob_1" {
+		t.Fatalf("browser_url = %q", event["browser_url"])
+	}
+	if event["user_code"] != "WDJB-MJHT" {
+		t.Fatalf("user_code = %q", event["user_code"])
+	}
+	if event["status_url"] != "http://localhost:4000/api/onboard/sessions/ob_1/status" {
+		t.Fatalf("status_url = %q", event["status_url"])
+	}
+	if out := stdout.snapshot(); strings.TrimSpace(out) != "" {
+		t.Fatalf("stdout must stay empty until completion JSON: %q", out)
+	}
 	close(release)
 	if err := <-errCh; err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestHumanWaitPrintsBrowserURLAndPairingCode(t *testing.T) {
+	stderr := captureStderr(t)
+	uc := NewUseCaseWith(&fakeOnboardService{}, &fakeAuthService{})
+	if _, err := uc.Execute(context.Background(), Options{NoBrowser: true, Force: true, Timeout: 5}); err != nil {
+		t.Fatal(err)
+	}
+	got := stderr.finalize()
+	if !strings.Contains(got, "Open this URL to continue:") || !strings.Contains(got, "Pairing code: WDJB-MJHT") {
+		t.Fatalf("human stderr = %q", got)
+	}
+	if strings.Contains(got, `"event":"session_started"`) {
+		t.Fatalf("human mode emitted JSON: %q", got)
 	}
 }
 

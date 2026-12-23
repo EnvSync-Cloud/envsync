@@ -22,6 +22,7 @@ type CreateOnboardSessionResponse struct {
 	UserCode    string          `json:"user_code"`
 	BrowserURL  string          `json:"browser_url"`
 	PollURL     string          `json:"poll_url"`
+	StatusURL   string          `json:"status_url"`
 	ExpiresIn   int             `json:"expires_in"`
 	Interval    int             `json:"interval"`
 	CliLogin    OnboardCliLogin `json:"cli_login"`

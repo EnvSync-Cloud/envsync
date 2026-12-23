@@ -12,6 +12,7 @@ const ACTIVE_MEMBERSHIP_COOKIE = "envsync_active_membership";
 const DPOP_COOKIE = "envsync_dpop";
 const ONBOARD_COOKIE = "envsync_onboard";
 export const ONBOARD_NONCE_HEADER = "X-EnvSync-Onboard-Nonce";
+export const ONBOARD_POLL_HEADER = "X-EnvSync-Onboard-Poll";
 
 type SameSitePolicy = "Lax" | "Strict" | "None";
 
@@ -23,11 +24,11 @@ export interface WebSessionTokens {
 	id_token?: string;
 }
 
-function shouldUseSecureCookies() {
+export function shouldUseSecureCookies() {
 	return config.NODE_ENV === "production" || config.DASHBOARD_URL.startsWith("https://");
 }
 
-function sharedCookieDomain() {
+export function sharedCookieDomain() {
 	try {
 		const hostname = new URL(config.DASHBOARD_URL).hostname;
 		if (hostname === "localhost" || /^[0-9.]+$/.test(hostname) || hostname.includes(":")) {
@@ -43,6 +44,17 @@ function sharedCookieDomain() {
 	} catch {
 		return undefined;
 	}
+}
+
+export function webAuthCookiePolicy() {
+	return {
+		domain: sharedCookieDomain(),
+		secure: shouldUseSecureCookies(),
+		sameSite: "Lax" as SameSitePolicy,
+		refresh: { httpOnly: true, path: "/api" },
+		dpop: { httpOnly: false, path: "/" },
+		csrf: { httpOnly: false, path: "/" },
+	};
 }
 
 function cookieBaseOptions(path = "/api") {

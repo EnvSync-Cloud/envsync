@@ -2,9 +2,11 @@ package onboard
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 	"time"
 
 	"github.com/pkg/browser"
@@ -54,7 +56,7 @@ func (uc *useCase) Execute(ctx context.Context, opts Options) (response *Respons
 
 	// Stderr is flushed immediately so --json wait mode is not a silent hang
 	// for agents that only watch logs until stdout JSON arrives.
-	printBrowserWait(session.BrowserURL, session.UserCode)
+	printSessionStarted(session, opts.JSON)
 	if !opts.NoBrowser {
 		_ = browser.OpenURL(session.BrowserURL)
 	}
@@ -62,8 +64,29 @@ func (uc *useCase) Execute(ctx context.Context, opts Options) (response *Respons
 	return uc.wait(ctx, session, opts.JSON, opts.Timeout)
 }
 
-func printBrowserWait(browserURL, userCode string) {
-	_, _ = fmt.Fprintf(os.Stderr, "Open this URL to continue:\n%s\n\nPairing code: %s\n", browserURL, userCode)
+func statusURL(session responses.CreateOnboardSessionResponse) string {
+	if session.StatusURL != "" {
+		return session.StatusURL
+	}
+	if session.PollURL != "" {
+		return strings.TrimRight(session.PollURL, "/") + "/status"
+	}
+	return ""
+}
+
+func printSessionStarted(session responses.CreateOnboardSessionResponse, jsonOut bool) {
+	if jsonOut {
+		_ = json.NewEncoder(os.Stderr).Encode(map[string]string{
+			"event":       "session_started",
+			"session_id":  session.SessionID,
+			"browser_url": session.BrowserURL,
+			"user_code":   session.UserCode,
+			"status_url":  statusURL(session),
+		})
+		_ = os.Stderr.Sync()
+		return
+	}
+	_, _ = fmt.Fprintf(os.Stderr, "Open this URL to continue:\n%s\n\nPairing code: %s\n", session.BrowserURL, session.UserCode)
 	_ = os.Stderr.Sync()
 }
 

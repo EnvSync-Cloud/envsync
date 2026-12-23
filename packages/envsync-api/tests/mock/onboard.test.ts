@@ -5,6 +5,7 @@ import * as identity from "@/helpers/identity";
 import * as jwt from "@/helpers/jwt";
 import { hashOnboardSecret } from "@/helpers/onboard-crypto";
 import { EditionPolicyService } from "@/services/edition-policy.service";
+import { publicOnboardStatus } from "@/services/onboard.service";
 import { OTP_SEND_MESSAGE } from "@/services/signup-otp.service";
 import { config } from "@/utils/env";
 
@@ -110,6 +111,21 @@ afterEach(() => {
 	EditionPolicyService.clearTestOverrides();
 });
 
+describe("public onboard status machine", () => {
+	test("collapses pre-org steps into pending_email and maps failed to denied", () => {
+		expect(publicOnboardStatus("pending_browser")).toBe("pending_email");
+		expect(publicOnboardStatus("pending_email")).toBe("pending_email");
+		expect(publicOnboardStatus("pending_otp")).toBe("pending_email");
+		expect(publicOnboardStatus("pending_org")).toBe("pending_org");
+		expect(publicOnboardStatus("pending_web_session")).toBe("pending_web_session");
+		expect(publicOnboardStatus("pending_cli")).toBe("pending_cli");
+		expect(publicOnboardStatus("completed")).toBe("completed");
+		expect(publicOnboardStatus("expired")).toBe("expired");
+		expect(publicOnboardStatus("denied")).toBe("denied");
+		expect(publicOnboardStatus("failed")).toBe("denied");
+	});
+});
+
 describe("onboard hosted gate", () => {
 	test("self-host create returns 403", async () => {
 		selfhostedPolicy();
@@ -128,6 +144,7 @@ describe("onboard session + poll", () => {
 		expect(session.session_id).toMatch(/^ob_/);
 		expect(session.poll_secret).toBeTruthy();
 		expect(session.cli_login.device_code).toBeTruthy();
+		expect(session.status_url).toContain(`/api/onboard/sessions/${session.session_id}/status`);
 		expect(session.browser_url).toContain(`/onboard?sid=${session.session_id}`);
 		expect(session.browser_url).toContain("email=ada");
 
@@ -146,6 +163,18 @@ describe("onboard session + poll", () => {
 		expect(tokenKeys(body)).toEqual([]);
 		expect(JSON.stringify(body)).not.toContain(session.poll_secret);
 		expect(JSON.stringify(body)).not.toContain(session.cli_login.device_code);
+
+		const status = await testRequest(`/api/onboard/sessions/${session.session_id}/status`, {
+			headers: { "X-EnvSync-Onboard-Poll": session.poll_secret },
+		});
+		expect(status.status).toBe(200);
+		const publicStatus = await status.json();
+		expect(publicStatus.status).toBe("pending_email");
+		expect(publicStatus.org_id).toBeNull();
+		expect(publicStatus.org_name).toBeNull();
+		expect(publicStatus.email).toBeNull();
+		expect(publicStatus.access_token).toBeUndefined();
+		expect(tokenKeys(publicStatus)).toEqual([]);
 	});
 
 	test("poll without secret is 401", async () => {
@@ -213,7 +242,7 @@ describe("onboard email OTP", () => {
 		expect(verify.status).toBe(200);
 		const body = await verify.json();
 		expect(body.account).toBe("existing");
-		expect(body.status).toBe("pending_web_session");
+		expect(body.status).toBe("pending_cli");
 		expect(body.complete_url).toContain("/onboard/complete");
 		const after = Number((await db.selectFrom("orgs").select(({ fn }) => fn.count<string>("id").as("count")).executeTakeFirstOrThrow()).count);
 		expect(after).toBe(before);
@@ -318,6 +347,27 @@ describe("onboard status machine", () => {
 		});
 		expect(ready.status).toBe(409);
 	});
+
+	test("status maps pending_otp to pending_email and includes email once submitted", async () => {
+		const created = await createSession();
+		const session = await created.json();
+		const bind = await testRequest(`/api/onboard/sessions/${session.session_id}/bind-browser`, {
+			method: "POST",
+		});
+		const nonce = (await bind.json()).browser_nonce as string;
+		await testRequest(`/api/onboard/sessions/${session.session_id}/email`, {
+			method: "POST",
+			headers: { "X-EnvSync-Onboard-Nonce": nonce },
+			body: { email: "mapped@example.com" },
+		});
+		const status = await testRequest(`/api/onboard/sessions/${session.session_id}/status`, {
+			headers: { "X-EnvSync-Onboard-Poll": session.poll_secret },
+		});
+		expect(status.status).toBe(200);
+		const body = await status.json();
+		expect(body.status).toBe("pending_email");
+		expect(body.email).toBe("mapped@example.com");
+	});
 });
 
 describe("onboard new org + web-session", () => {
@@ -346,7 +396,7 @@ describe("onboard new org + web-session", () => {
 		});
 		expect(org.status).toBe(200);
 		const body = await org.json();
-		expect(body.status).toBe("pending_web_session");
+		expect(body.status).toBe("pending_cli");
 		expect(body.org_name).toBe("Acme");
 		expect(body.complete_url).toContain("/onboard/complete");
 		expect(body.password).toBeUndefined();
@@ -496,7 +546,7 @@ describe("onboard new org + web-session", () => {
 				.where("id", "=", session.session_id)
 				.executeTakeFirstOrThrow();
 			expect(row.status).toBe("pending_cli");
-			expect(row.bootstrap_secret_blob).toBeNull();
+			expect(row.bootstrap_secret_blob).not.toBeNull();
 
 			const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
 				headers: { Authorization: `Bearer ${session.poll_secret}` },
@@ -545,7 +595,7 @@ describe("onboard new org + web-session", () => {
 				.selectAll()
 				.where("id", "=", session.session_id)
 				.executeTakeFirstOrThrow();
-			expect(afterFail.status).toBe("pending_cli");
+			expect(afterFail.status).toBe("pending_web_session");
 			expect(afterFail.bootstrap_secret_blob).not.toBeNull();
 
 			approveSpy.mockResolvedValue(true);
@@ -564,7 +614,7 @@ describe("onboard new org + web-session", () => {
 				.where("id", "=", session.session_id)
 				.executeTakeFirstOrThrow();
 			expect(afterRetry.status).toBe("pending_cli");
-			expect(afterRetry.bootstrap_secret_blob).toBeNull();
+			expect(afterRetry.bootstrap_secret_blob).not.toBeNull();
 		} finally {
 			dpopSpy.mockRestore();
 			grantSpy.mockRestore();
@@ -606,7 +656,7 @@ describe("onboard new org + web-session", () => {
 			});
 			expect(web.status).toBe(409);
 			expect((await web.json()).code).toBe("ONBOARD_DENIED");
-			expect(approveSpy).not.toHaveBeenCalled();
+			const approvalsDuringGrant = approveSpy.mock.calls.length;
 
 			const row = await db
 				.selectFrom("onboard_sessions")
@@ -614,6 +664,13 @@ describe("onboard new org + web-session", () => {
 				.where("id", "=", session.session_id)
 				.executeTakeFirstOrThrow();
 			expect(row.status).toBe("denied");
+
+			await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
+				method: "POST",
+				headers: webSessionHeaders(nonce),
+				body: { device_label: "Chrome on macOS" },
+			});
+			expect(approveSpy.mock.calls.length).toBe(approvalsDuringGrant);
 		} finally {
 			dpopSpy.mockRestore();
 			grantSpy.mockRestore();
@@ -649,35 +706,138 @@ describe("onboard new org + web-session", () => {
 				body: { device_label: "Chrome on macOS" },
 			});
 			expect(web.status).toBe(200);
-			expect(approveSpy).toHaveBeenCalledTimes(1);
+			expect(approveSpy).toHaveBeenCalled();
 
 			const afterMint = await db
 				.selectFrom("onboard_sessions")
 				.selectAll()
 				.where("id", "=", session.session_id)
 				.executeTakeFirstOrThrow();
-			expect(afterMint.status).toBe("pending_cli");
-			expect(afterMint.bootstrap_secret_blob).not.toBeNull();
+			expect(afterMint.status).toBe("pending_web_session");
+			expect(afterMint.bootstrap_secret_blob).toBeNull();
 
+			const approvalsAfterMint = approveSpy.mock.calls.length;
 			approveSpy.mockResolvedValue(true);
 			const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
 				headers: { Authorization: `Bearer ${session.poll_secret}` },
 			});
 			expect(poll.status).toBe(200);
 			expect((await poll.json()).status).toBe("pending_cli");
-			expect(approveSpy).toHaveBeenCalledTimes(2);
-
-			const afterPoll = await db
-				.selectFrom("onboard_sessions")
-				.selectAll()
-				.where("id", "=", session.session_id)
-				.executeTakeFirstOrThrow();
-			expect(afterPoll.bootstrap_secret_blob).toBeNull();
+			expect(approveSpy.mock.calls.length).toBeGreaterThan(approvalsAfterMint);
 		} finally {
 			jwtSpy.mockRestore();
 			dpopSpy.mockRestore();
 			thumbSpy.mockRestore();
 			grantSpy.mockRestore();
+			approveSpy.mockRestore();
+		}
+	});
+});
+
+describe("onboard CLI handoff is independent of web session", () => {
+	test("org completion approves the CLI device grant without createWebSession", async () => {
+		const approveSpy = spyOn(identity, "approveDeviceGrant").mockResolvedValue(true);
+		try {
+			const { session, db } = await provisionOnboardOrg(
+				"cli-first@example.com",
+				"CliFirstOrg",
+				"atrium-cli-first",
+			);
+			expect(approveSpy).toHaveBeenCalled();
+
+			const row = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(row.status).toBe("pending_cli");
+			expect(row.org_id).toBeTruthy();
+			expect(row.bootstrap_secret_blob).not.toBeNull();
+
+			const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
+				headers: { Authorization: `Bearer ${session.poll_secret}` },
+			});
+			expect(poll.status).toBe(200);
+			const pollBody = await poll.json();
+			expect(pollBody.status).toBe("pending_cli");
+			expect(pollBody.org_id).toBe(row.org_id);
+			expect(pollBody.org_name).toBe("CliFirstOrg");
+			expect(pollBody.email).toBe("cli-first@example.com");
+
+			const publicStatus = await testRequest(`/api/onboard/sessions/${session.session_id}/status`, {
+				headers: { "X-EnvSync-Onboard-Poll": session.poll_secret },
+			});
+			expect(publicStatus.status).toBe(200);
+			expect(await publicStatus.json()).toMatchObject({
+				status: "pending_cli",
+				org_id: row.org_id,
+				org_name: "CliFirstOrg",
+				email: "cli-first@example.com",
+			});
+
+			const ready = await testRequest(`/api/onboard/sessions/${session.session_id}/cli-ready`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Poll": session.poll_secret },
+			});
+			expect(ready.status).toBe(200);
+			expect((await ready.json()).status).toBe("completed");
+		} finally {
+			approveSpy.mockRestore();
+		}
+	});
+
+	test("denied and expired sessions are never approved or overwritten", async () => {
+		const approveSpy = spyOn(identity, "approveDeviceGrant").mockResolvedValue(true);
+		try {
+			const created = await createSession();
+			const session = await created.json();
+			const deny = await testRequest(`/api/onboard/sessions/${session.session_id}/deny`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Poll": session.poll_secret },
+			});
+			expect(deny.status).toBe(200);
+			approveSpy.mockClear();
+
+			const { DB } = await import("@/libs/db");
+			const db = await DB.getInstance();
+			await db
+				.updateTable("onboard_sessions")
+				.set({
+					status: "denied",
+					atrium_user_id: "atrium-denied",
+					updated_at: new Date(),
+				})
+				.where("id", "=", session.session_id)
+				.execute();
+
+			const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
+				headers: { Authorization: `Bearer ${session.poll_secret}` },
+			});
+			expect(poll.status).toBe(409);
+			expect(approveSpy).not.toHaveBeenCalled();
+
+			const publicStatus = await testRequest(`/api/onboard/sessions/${session.session_id}/status`, {
+				headers: { "X-EnvSync-Onboard-Poll": session.poll_secret },
+			});
+			expect(publicStatus.status).toBe(200);
+			expect((await publicStatus.json()).status).toBe("denied");
+
+			await db
+				.updateTable("onboard_sessions")
+				.set({ status: "expired", updated_at: new Date() })
+				.where("id", "=", session.session_id)
+				.execute();
+			approveSpy.mockClear();
+			const expiredPoll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
+				headers: { Authorization: `Bearer ${session.poll_secret}` },
+			});
+			expect(expiredPoll.status).toBe(410);
+			expect(approveSpy).not.toHaveBeenCalled();
+			const expiredStatus = await testRequest(`/api/onboard/sessions/${session.session_id}/status`, {
+				headers: { "X-EnvSync-Onboard-Poll": session.poll_secret },
+			});
+			expect((await expiredStatus.json()).status).toBe("expired");
+		} finally {
 			approveSpy.mockRestore();
 		}
 	});

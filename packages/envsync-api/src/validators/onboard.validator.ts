@@ -32,6 +32,7 @@ export const createOnboardSessionResponseSchema = z
 		user_code: z.string().openapi({ example: "WDJB-MJHT" }),
 		browser_url: z.string(),
 		poll_url: z.string(),
+		status_url: z.string(),
 		expires_in: z.number().openapi({ example: 900 }),
 		interval: z.number().openapi({ example: 2 }),
 		cli_login: z.object({
@@ -46,16 +47,41 @@ export const createOnboardSessionResponseSchema = z
 	})
 	.openapi({ ref: "CreateOnboardSessionResponse" });
 
+export const publicOnboardStatusSchema = z
+	.enum([
+		"pending_email",
+		"pending_org",
+		"pending_web_session",
+		"pending_cli",
+		"completed",
+		"expired",
+		"denied",
+	])
+	.openapi({ example: "pending_email" });
+
 export const getOnboardSessionResponseSchema = z
 	.object({
 		status: z.string(),
 		user_code: z.string(),
 		expires_in: z.number(),
 		interval: z.number(),
+		org_id: z.string().nullable().optional(),
 		org_name: z.string().nullable(),
+		email: z.string().nullable().optional(),
 		mcp: mcpSchema,
 	})
 	.openapi({ ref: "GetOnboardSessionResponse" });
+
+export const getOnboardSessionStatusResponseSchema = z
+	.object({
+		status: publicOnboardStatusSchema,
+		user_code: z.string(),
+		expires_in: z.number(),
+		org_id: z.string().nullable(),
+		org_name: z.string().nullable(),
+		email: z.string().nullable(),
+	})
+	.openapi({ ref: "GetOnboardSessionStatusResponse" });
 
 export const bindOnboardBrowserResponseSchema = z
 	.object({

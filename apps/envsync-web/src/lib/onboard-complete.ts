@@ -8,3 +8,15 @@ export function parseOnboardCompleteParams(search: string) {
     nonce: params.get("n")?.trim() || "",
   };
 }
+
+export async function finishOnboardComplete(input: {
+  sessionId: string;
+  nonce: string;
+  completeSession: (sessionId: string, nonce: string) => Promise<void>;
+  reloadSession: () => Promise<void>;
+  navigateHome: () => void;
+}) {
+  await input.completeSession(input.sessionId, input.nonce);
+  await input.reloadSession();
+  input.navigateHome();
+}
