@@ -248,6 +248,17 @@ if (!isE2E) {
 				startCliStepUpDeviceAuthorization: async () => {
 					throw new Error("startCliStepUpDeviceAuthorization is not stubbed");
 				},
+				startCliDeviceAuthorization: async () => ({
+					device_code: `device-${Date.now()}`,
+					user_code: "WDJB-MJHT",
+					verification_uri: "http://localhost:8080/device",
+					verification_uri_complete: "http://localhost:8080/device?user_code=WDJB-MJHT",
+					expires_in: 900,
+					interval: 5,
+					client_id: "envsync-cli",
+					token_endpoint: "http://localhost:8080/oauth/token",
+				}),
+				approveDeviceGrant: async () => true,
 			}));
 
 		// Mock KMS — in-memory AES-256-GCM with deterministic test keys + Vault + Session mocks
@@ -284,6 +295,9 @@ if (!isE2E) {
 			},
 			onUserOnboardingInvite: async (...args: any[]) => {
 				mailCalls.push({ fn: "onUserOnboardingInvite", args });
+			},
+			onSignupOtp: async (...args: any[]) => {
+				mailCalls.push({ fn: "onSignupOtp", args });
 			},
 		}));
 

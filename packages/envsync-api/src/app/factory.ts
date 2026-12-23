@@ -246,6 +246,7 @@ export async function createApiApp(surface: ApiSurface) {
 				"X-EnvSync-Client",
 				"X-EnvSync-Platform-Token",
 				"X-EnvSync-Setup-Token",
+				"X-EnvSync-Onboard-Nonce",
 				"DPoP",
 			],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],

@@ -296,6 +296,7 @@ export async function passwordGrantLogin(
 	password: string,
 	clientId = config.ATRIUM_E2E_CLIENT_ID || config.ATRIUM_WEB_CLIENT_ID,
 	clientSecret?: string,
+	dpopProof?: string,
 ): Promise<IdentityTokenSet> {
 	const body = new URLSearchParams({
 		grant_type: "password",
@@ -305,7 +306,7 @@ export async function passwordGrantLogin(
 		scope: "openid email profile",
 	});
 	if (clientSecret) body.set("client_secret", clientSecret);
-	return tokenRequest(body);
+	return tokenRequest(body, dpopProof);
 }
 
 export type CliDeviceAuthorization = {
@@ -325,7 +326,7 @@ export type CliDeviceAuthorization = {
  * authorization-code callback cannot be bound to the CLI DPoP key.
  * Scope is step-up only; the long-lived CLI login is a separate grant.
  */
-export async function startCliStepUpDeviceAuthorization(): Promise<CliDeviceAuthorization> {
+async function startCliDeviceAuthorizationWithScope(scope: string): Promise<CliDeviceAuthorization> {
 	const clientId = config.ATRIUM_CLI_CLIENT_ID;
 	const authConfig = await openid.discovery(
 		new URL(`${getIdentityIssuer()}/.well-known/openid-configuration`),
@@ -334,9 +335,7 @@ export async function startCliStepUpDeviceAuthorization(): Promise<CliDeviceAuth
 		openid.None(),
 		{ execute: [openid.allowInsecureRequests] },
 	);
-	const started = await openid.initiateDeviceAuthorization(authConfig, {
-		scope: "openid email profile step_up",
-	});
+	const started = await openid.initiateDeviceAuthorization(authConfig, { scope });
 	const tokenEndpoint = authConfig.serverMetadata().token_endpoint;
 	const verification = started.verification_uri_complete || started.verification_uri;
 	if (!started.device_code || !verification || !tokenEndpoint) {
@@ -352,4 +351,33 @@ export async function startCliStepUpDeviceAuthorization(): Promise<CliDeviceAuth
 		client_id: clientId,
 		token_endpoint: tokenEndpoint,
 	};
+}
+
+export async function startCliDeviceAuthorization(): Promise<CliDeviceAuthorization> {
+	return startCliDeviceAuthorizationWithScope("openid email profile token_vault");
+}
+
+/**
+ * Device-code step-up for the registered `envsync-cli` client.
+ * That client has no redirect URI and only the device-code grant, so a browser
+ * authorization-code callback cannot be bound to the CLI DPoP key.
+ * Scope is step-up only; the long-lived CLI login is a separate grant.
+ */
+export async function startCliStepUpDeviceAuthorization(): Promise<CliDeviceAuthorization> {
+	return startCliDeviceAuthorizationWithScope("openid email profile step_up");
+}
+
+/** Best-effort Atrium management approve of an RFC 8628 device code. */
+export async function approveDeviceGrant(userCode: string, directoryUserId: string): Promise<boolean> {
+	if (!userCode || !directoryUserId) return false;
+	const body = JSON.stringify({ user_code: userCode, user_id: directoryUserId });
+	for (const path of ["/device", "/devices/approve"]) {
+		try {
+			const res = await managementFetch(path, { method: "POST", body });
+			if (res.ok) return true;
+		} catch {
+			// Try the next path. Failure here is not fatal for dashboard login.
+		}
+	}
+	return false;
 }
