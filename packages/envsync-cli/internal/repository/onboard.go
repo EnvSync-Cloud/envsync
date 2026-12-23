@@ -24,13 +24,16 @@ type onboardRepo struct {
 }
 
 func NewOnboardRepository() OnboardRepository {
-	cfg := config.New()
+	return NewOnboardRepositoryWithBaseURL(config.New().BackendURL)
+}
+
+func NewOnboardRepositoryWithBaseURL(baseURL string) OnboardRepository {
 	return &onboardRepo{
 		// Plain client: poll_secret is the Authorization value. The shared
 		// CLI session transport would overwrite it with a DPoP access token.
 		httpClient: resty.New().
 			SetLoggerWarnLevel(false).
-			SetBaseURL(cfg.BackendURL).
+			SetBaseURL(baseURL).
 			SetHeader("Content-Type", "application/json").
 			SetTransport(telemetry.NewInstrumentedTransport(http.DefaultTransport)),
 	}

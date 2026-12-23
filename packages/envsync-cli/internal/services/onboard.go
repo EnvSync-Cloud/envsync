@@ -21,7 +21,11 @@ type onboard struct {
 }
 
 func NewOnboardService() OnboardService {
-	return &onboard{repo: repository.NewOnboardRepository()}
+	return NewOnboardServiceWith(repository.NewOnboardRepository())
+}
+
+func NewOnboardServiceWith(repo repository.OnboardRepository) OnboardService {
+	return &onboard{repo: repo}
 }
 
 func (s *onboard) CreateSession(ctx context.Context, email string) (result responses.CreateOnboardSessionResponse, err error) {
