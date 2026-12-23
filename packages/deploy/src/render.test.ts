@@ -480,6 +480,7 @@ describe("renderAtriumClients", () => {
 		const configYaml = renderAtriumConfig(config, runtimeEnv);
 		expect(clients).toContain("\"id\": \"envsync-web\"");
 		const web = JSON.parse(clients).clients.find((client: { id: string }) => client.id === "envsync-web");
+		expect(web.grant_types).toEqual(["authorization_code", "refresh_token", "password"]);
 		expect(web.dpop_bound_access_tokens).toBe(true);
 		expect(web.skip_consent).toBe(true);
 		expect(web.scopes).not.toContain("token_vault");

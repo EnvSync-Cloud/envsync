@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
 	"time"
 
@@ -26,11 +27,13 @@ import (
 )
 
 const (
-	githubRepo      = "EnvSync-Cloud/envsync"
-	githubUserAgent = "envsync-cli"
-	checksumsName   = "checksums.txt"
-	maxAPIBody      = 8 << 20
-	maxAssetBytes   = 256 << 20
+	githubRepo             = "EnvSync-Cloud/envsync"
+	githubUserAgent        = "envsync-cli"
+	checksumsName          = "checksums.txt"
+	maxAPIBody             = 8 << 20
+	maxAssetBytes          = 256 << 20
+	githubReleasesPerPage  = 100
+	githubReleasesMaxPages = 10
 )
 
 // Release is one GitHub release used by CLI self-upgrade.
@@ -126,27 +129,55 @@ func (s *upgradeService) LatestRelease(ctx context.Context) (result Release, err
 	ctx, end := telemetry.StartSpan(ctx, "svc.upgrade.latest")
 	defer end(&err)
 
-	endpoint, err := s.apiURL("repos", githubRepo, "releases")
-	if err != nil {
-		return Release{}, err
-	}
-	u, err := url.Parse(endpoint)
-	if err != nil {
-		return Release{}, err
-	}
-	q := u.Query()
-	q.Set("per_page", "20")
-	u.RawQuery = q.Encode()
-
 	var releases []githubRelease
-	if err := s.getJSON(ctx, u.String(), &releases); err != nil {
-		return Release{}, err
+	for page := 1; page <= githubReleasesMaxPages; page++ {
+		batch, err := s.listReleasePage(ctx, page)
+		if err != nil {
+			return Release{}, err
+		}
+		if len(batch) == 0 {
+			break
+		}
+		releases = append(releases, batch...)
+		if hasNonDraft(releases) {
+			break
+		}
 	}
 	picked, err := pickLatest(releases)
 	if err != nil {
 		return Release{}, err
 	}
 	return picked.toRelease(), nil
+}
+
+func (s *upgradeService) listReleasePage(ctx context.Context, page int) ([]githubRelease, error) {
+	endpoint, err := s.apiURL("repos", githubRepo, "releases")
+	if err != nil {
+		return nil, err
+	}
+	u, err := url.Parse(endpoint)
+	if err != nil {
+		return nil, err
+	}
+	q := u.Query()
+	q.Set("per_page", strconv.Itoa(githubReleasesPerPage))
+	q.Set("page", strconv.Itoa(page))
+	u.RawQuery = q.Encode()
+
+	var releases []githubRelease
+	if err := s.getJSON(ctx, u.String(), &releases); err != nil {
+		return nil, err
+	}
+	return releases, nil
+}
+
+func hasNonDraft(releases []githubRelease) bool {
+	for _, r := range releases {
+		if !r.Draft && strings.TrimSpace(r.TagName) != "" {
+			return true
+		}
+	}
+	return false
 }
 
 func (s *upgradeService) ReleaseByTag(ctx context.Context, tag string) (result Release, err error) {
@@ -409,7 +440,7 @@ func extractZipBinary(archivePath, destPath, goos string) error {
 			return fmt.Errorf("invalid path in archive: %s", zf.Name)
 		}
 		name := preferredBinary(zf.Name, goos, found)
-		if name == "" {
+		if name == "" || name == found {
 			continue
 		}
 		found = name
@@ -536,8 +567,12 @@ func replaceWindows(dest, src string) error {
 	}
 	_ = os.Chmod(tmp, 0o755)
 
+	cleanWindowsOldFiles(dest)
+
 	old := dest + ".old"
-	_ = os.Remove(old)
+	if err := os.Remove(old); err != nil && !os.IsNotExist(err) {
+		old = fmt.Sprintf("%s.%d", old, time.Now().UnixNano())
+	}
 	if _, err := os.Stat(dest); err == nil {
 		if err := os.Rename(dest, old); err != nil {
 			_ = os.Remove(tmp)
@@ -549,8 +584,24 @@ func replaceWindows(dest, src string) error {
 		_ = os.Remove(tmp)
 		return mapWriteErr(dest, err)
 	}
+	// The previous process may still lock dest.old; the next upgrade removes it.
 	_ = os.Remove(old)
 	return nil
+}
+
+func cleanWindowsOldFiles(dest string) {
+	dir := filepath.Dir(dest)
+	prefix := filepath.Base(dest) + ".old"
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		return
+	}
+	for _, e := range entries {
+		name := e.Name()
+		if name == prefix || strings.HasPrefix(name, prefix+".") {
+			_ = os.Remove(filepath.Join(dir, name))
+		}
+	}
 }
 
 func writeSiblingTemp(dest, src string) (string, error) {

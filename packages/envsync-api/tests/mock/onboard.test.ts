@@ -33,9 +33,13 @@ function selfhostedPolicy() {
 	EditionPolicyService.setTestOverrides({ edition: "oss", deployment_mode: "selfhosted" });
 }
 
+let onboardIpSeq = 0;
+
 async function createSession(email?: string) {
+	onboardIpSeq += 1;
 	return testRequest("/api/onboard/sessions", {
 		method: "POST",
+		headers: { "X-Forwarded-For": `203.0.113.${(onboardIpSeq % 250) + 1}` },
 		body: { email, client: "cli" },
 	});
 }
@@ -49,6 +53,50 @@ function tokenKeys(body: Record<string, unknown>) {
 function lastOtp() {
 	const sent = [...mailCalls].reverse().find(call => call.fn === "onSignupOtp");
 	return sent?.args[1]?.code as string;
+}
+
+async function provisionOnboardOrg(email: string, orgName: string, atriumUserId: string) {
+	const created = await createSession();
+	const session = await created.json();
+	const bind = await testRequest(`/api/onboard/sessions/${session.session_id}/bind-browser`, {
+		method: "POST",
+	});
+	const nonce = (await bind.json()).browser_nonce as string;
+	await testRequest(`/api/onboard/sessions/${session.session_id}/email`, {
+		method: "POST",
+		headers: { "X-EnvSync-Onboard-Nonce": nonce },
+		body: { email },
+	});
+	const code = lastOtp();
+	await testRequest(`/api/onboard/sessions/${session.session_id}/otp/verify`, {
+		method: "POST",
+		headers: { "X-EnvSync-Onboard-Nonce": nonce },
+		body: { code },
+	});
+	const org = await testRequest(`/api/onboard/sessions/${session.session_id}/org`, {
+		method: "POST",
+		headers: { "X-EnvSync-Onboard-Nonce": nonce },
+		body: { name: orgName, full_name: "Test User" },
+	});
+	expect(org.status).toBe(200);
+
+	const { DB } = await import("@/libs/db");
+	const db = await DB.getInstance();
+	const user = await db.selectFrom("users").selectAll().where("email", "=", email).executeTakeFirstOrThrow();
+	await db.updateTable("users").set({ auth_service_id: atriumUserId }).where("id", "=", user.id).execute();
+	await db
+		.updateTable("onboard_sessions")
+		.set({ atrium_user_id: atriumUserId })
+		.where("id", "=", session.session_id)
+		.execute();
+	return { session, nonce, db };
+}
+
+function webSessionHeaders(nonce: string) {
+	return {
+		"X-EnvSync-Onboard-Nonce": nonce,
+		DPoP: "proof",
+	};
 }
 
 beforeEach(async () => {
@@ -317,6 +365,7 @@ describe("onboard new org + web-session", () => {
 			expires_in: 900,
 			token_type: "DPoP",
 		});
+		const approveSpy = spyOn(identity, "approveDeviceGrant").mockResolvedValue(true);
 
 		try {
 			const created = await createSession();
@@ -367,6 +416,15 @@ describe("onboard new org + web-session", () => {
 			expect(minted.token_type).toBe("DPoP");
 			expect(minted.status).toBe("pending_cli");
 			expect(grantSpy).toHaveBeenCalled();
+			expect(approveSpy).toHaveBeenCalled();
+
+			const afterMint = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(afterMint.status).toBe("pending_cli");
+			expect(afterMint.bootstrap_secret_blob).toBeNull();
 
 			const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
 				headers: { Authorization: `Bearer ${session.poll_secret}` },
@@ -400,6 +458,227 @@ describe("onboard new org + web-session", () => {
 			dpopSpy.mockRestore();
 			thumbSpy.mockRestore();
 			grantSpy.mockRestore();
+			approveSpy.mockRestore();
+		}
+	});
+
+	test("password grant failure still hands the CLI off", async () => {
+		const dpopSpy = spyOn(dpop, "verifyDpopProof").mockResolvedValue("test-jkt");
+		const grantError = Object.assign(
+			new Error(`Atrium token request failed: 401 {"error":"unauthorized_client"}`),
+			{ name: "AtriumHTTPError", status: 401, body: `{"error":"unauthorized_client"}` },
+		);
+		const grantSpy = spyOn(identity, "passwordGrantLogin").mockRejectedValue(grantError);
+		const approveSpy = spyOn(identity, "approveDeviceGrant").mockResolvedValue(true);
+
+		try {
+			const { session, nonce, db } = await provisionOnboardOrg(
+				"cli-handoff@example.com",
+				"HandoffOrg",
+				"atrium-handoff-user",
+			);
+
+			const web = await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
+				method: "POST",
+				headers: webSessionHeaders(nonce),
+				body: { device_label: "Chrome on macOS" },
+			});
+			expect(web.status).toBe(401);
+			const failed = await web.json();
+			expect(failed.code).toBe("DPOP_EXCHANGE_FAILED");
+			expect(failed.error).toContain("CLI is ready");
+			expect(grantSpy).toHaveBeenCalled();
+			expect(approveSpy).toHaveBeenCalled();
+
+			const row = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(row.status).toBe("pending_cli");
+			expect(row.bootstrap_secret_blob).toBeNull();
+
+			const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
+				headers: { Authorization: `Bearer ${session.poll_secret}` },
+			});
+			expect(poll.status).toBe(200);
+			expect((await poll.json()).status).toBe("pending_cli");
+		} finally {
+			dpopSpy.mockRestore();
+			grantSpy.mockRestore();
+			approveSpy.mockRestore();
+		}
+	});
+
+	test("approval failure stays retryable", async () => {
+		const dpopSpy = spyOn(dpop, "verifyDpopProof").mockResolvedValue("test-jkt");
+		const grantSpy = spyOn(identity, "passwordGrantLogin").mockRejectedValue(
+			Object.assign(new Error("Atrium token request failed: 401"), {
+				name: "AtriumHTTPError",
+				status: 401,
+				body: `{"error":"unauthorized_client"}`,
+			}),
+		);
+		const approveSpy = spyOn(identity, "approveDeviceGrant").mockResolvedValue(false);
+
+		try {
+			const { session, nonce, db } = await provisionOnboardOrg(
+				"retry-approve@example.com",
+				"RetryOrg",
+				"atrium-retry-user",
+			);
+
+			const first = await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
+				method: "POST",
+				headers: webSessionHeaders(nonce),
+				body: { device_label: "Chrome on macOS" },
+			});
+			expect(first.status).toBe(401);
+			const firstBody = await first.json();
+			expect(firstBody.code).toBe("DPOP_EXCHANGE_FAILED");
+			expect(firstBody.error).not.toContain("CLI is ready");
+			expect(firstBody.error).toContain("Try again");
+			expect(approveSpy).toHaveBeenCalled();
+
+			const afterFail = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(afterFail.status).toBe("pending_cli");
+			expect(afterFail.bootstrap_secret_blob).not.toBeNull();
+
+			approveSpy.mockResolvedValue(true);
+			const retry = await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
+				method: "POST",
+				headers: webSessionHeaders(nonce),
+				body: { device_label: "Chrome on macOS" },
+			});
+			expect(retry.status).toBe(401);
+			const retryBody = await retry.json();
+			expect(retryBody.error).toContain("CLI is ready");
+
+			const afterRetry = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(afterRetry.status).toBe("pending_cli");
+			expect(afterRetry.bootstrap_secret_blob).toBeNull();
+		} finally {
+			dpopSpy.mockRestore();
+			grantSpy.mockRestore();
+			approveSpy.mockRestore();
+		}
+	});
+
+	test("denied during password grant stays denied with no approval", async () => {
+		const dpopSpy = spyOn(dpop, "verifyDpopProof").mockResolvedValue("test-jkt");
+		const approveSpy = spyOn(identity, "approveDeviceGrant").mockResolvedValue(true);
+		let sessionId = "";
+		let pollSecret = "";
+		const grantSpy = spyOn(identity, "passwordGrantLogin").mockImplementation(async () => {
+			const deny = await testRequest(`/api/onboard/sessions/${sessionId}/deny`, {
+				method: "POST",
+				headers: { Authorization: `Bearer ${pollSecret}` },
+			});
+			expect(deny.status).toBe(200);
+			throw Object.assign(new Error("Atrium token request failed: 401"), {
+				name: "AtriumHTTPError",
+				status: 401,
+				body: `{"error":"unauthorized_client"}`,
+			});
+		});
+
+		try {
+			const { session, nonce, db } = await provisionOnboardOrg(
+				"denied-handoff@example.com",
+				"DeniedOrg",
+				"atrium-denied-user",
+			);
+			sessionId = session.session_id;
+			pollSecret = session.poll_secret;
+
+			const web = await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
+				method: "POST",
+				headers: webSessionHeaders(nonce),
+				body: { device_label: "Chrome on macOS" },
+			});
+			expect(web.status).toBe(409);
+			expect((await web.json()).code).toBe("ONBOARD_DENIED");
+			expect(approveSpy).not.toHaveBeenCalled();
+
+			const row = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(row.status).toBe("denied");
+		} finally {
+			dpopSpy.mockRestore();
+			grantSpy.mockRestore();
+			approveSpy.mockRestore();
+		}
+	});
+
+	test("poll retries CLI approval after a failed handoff", async () => {
+		const jwtSpy = spyOn(jwt, "verifyJWTToken").mockImplementation(async () => ({
+			sub: "atrium-poll-retry-user",
+			cnf: { jkt: "test-jkt" },
+		}));
+		const dpopSpy = spyOn(dpop, "verifyDpopProof").mockResolvedValue("test-jkt");
+		const thumbSpy = spyOn(dpop, "confirmationThumbprint").mockReturnValue("test-jkt");
+		const grantSpy = spyOn(identity, "passwordGrantLogin").mockResolvedValue({
+			access_token: "dpop-access",
+			refresh_token: "dpop-refresh",
+			expires_in: 900,
+			token_type: "DPoP",
+		});
+		const approveSpy = spyOn(identity, "approveDeviceGrant").mockResolvedValue(false);
+
+		try {
+			const { session, nonce, db } = await provisionOnboardOrg(
+				"poll-retry@example.com",
+				"PollRetryOrg",
+				"atrium-poll-retry-user",
+			);
+
+			const web = await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
+				method: "POST",
+				headers: webSessionHeaders(nonce),
+				body: { device_label: "Chrome on macOS" },
+			});
+			expect(web.status).toBe(200);
+			expect(approveSpy).toHaveBeenCalledTimes(1);
+
+			const afterMint = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(afterMint.status).toBe("pending_cli");
+			expect(afterMint.bootstrap_secret_blob).not.toBeNull();
+
+			approveSpy.mockResolvedValue(true);
+			const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
+				headers: { Authorization: `Bearer ${session.poll_secret}` },
+			});
+			expect(poll.status).toBe(200);
+			expect((await poll.json()).status).toBe("pending_cli");
+			expect(approveSpy).toHaveBeenCalledTimes(2);
+
+			const afterPoll = await db
+				.selectFrom("onboard_sessions")
+				.selectAll()
+				.where("id", "=", session.session_id)
+				.executeTakeFirstOrThrow();
+			expect(afterPoll.bootstrap_secret_blob).toBeNull();
+		} finally {
+			jwtSpy.mockRestore();
+			dpopSpy.mockRestore();
+			thumbSpy.mockRestore();
+			grantSpy.mockRestore();
+			approveSpy.mockRestore();
 		}
 	});
 });

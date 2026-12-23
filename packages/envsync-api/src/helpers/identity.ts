@@ -228,6 +228,18 @@ export async function disableDirectoryMfa(userId: string) {
 	}
 }
 
+export class AtriumHTTPError extends Error {
+	readonly status: number;
+	readonly body: string;
+
+	constructor(operation: string, status: number, body: string) {
+		super(`${operation} failed: ${status} ${body}`);
+		this.name = "AtriumHTTPError";
+		this.status = status;
+		this.body = body;
+	}
+}
+
 async function tokenRequest(body: URLSearchParams, dpopProof?: string): Promise<IdentityTokenSet> {
 	const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
 	if (dpopProof) headers.DPoP = dpopProof;
@@ -238,7 +250,7 @@ async function tokenRequest(body: URLSearchParams, dpopProof?: string): Promise<
 		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) {
-		throw new Error(`Atrium token request failed: ${res.status} ${await res.text()}`);
+		throw new AtriumHTTPError("Atrium token request", res.status, await res.text());
 	}
 	return (await res.json()) as IdentityTokenSet;
 }

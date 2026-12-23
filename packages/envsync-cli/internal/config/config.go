@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/constants"
@@ -57,6 +58,11 @@ var (
 	// -X github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config.backendURL=...
 	backendURL = constants.BackendURL
 )
+
+// LinkerBackendURL is the API origin compiled into this binary.
+func LinkerBackendURL() string {
+	return strings.TrimRight(strings.TrimSpace(backendURL), "/")
+}
 
 func New() AppConfig {
 	cfg, err := NewWithError()

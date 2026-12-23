@@ -144,6 +144,64 @@ func TestExtractZipAndReplaceWindows(t *testing.T) {
 	}
 }
 
+func TestExtractZipKeepsEnvSyncExeWhenListedFirst(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	archive := filepath.Join(dir, "cli.zip")
+	if err := os.WriteFile(archive, zipBytesInOrder(t, []string{
+		"README.md",
+		"envsync.exe",
+		"envsync-cli.exe",
+	}, map[string][]byte{
+		"README.md":       []byte("docs"),
+		"envsync.exe":     []byte("canonical-exe"),
+		"envsync-cli.exe": []byte("legacy-exe"),
+	}), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	dest := filepath.Join(dir, "out.exe")
+	if err := extractCLIBinary(archive, dest, "windows"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "canonical-exe" {
+		t.Fatalf("got %q", got)
+	}
+}
+
+func TestReplaceWindowsUsesUniqueOldWhenLeftoverLocked(t *testing.T) {
+	t.Parallel()
+	dir := t.TempDir()
+	dest := filepath.Join(dir, "envsync.exe")
+	if err := os.WriteFile(dest, []byte("old-win-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	stuck := dest + ".old"
+	if err := os.Mkdir(stuck, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(stuck, "locked"), []byte("cannot-delete"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	src := filepath.Join(dir, "new.exe")
+	if err := os.WriteFile(src, []byte("new-win-bin"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := replaceExecutable(dest, src, "windows"); err != nil {
+		t.Fatal(err)
+	}
+	got, err := os.ReadFile(dest)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if string(got) != "new-win-bin" {
+		t.Fatalf("dest=%q", got)
+	}
+}
+
 func TestExtractPrefersEnvSyncOverEnvSyncCLI(t *testing.T) {
 	t.Parallel()
 	dir := t.TempDir()
@@ -210,9 +268,19 @@ func tarGzBytes(t *testing.T, files map[string][]byte) []byte {
 
 func zipBytes(t *testing.T, files map[string][]byte) []byte {
 	t.Helper()
+	names := make([]string, 0, len(files))
+	for name := range files {
+		names = append(names, name)
+	}
+	return zipBytesInOrder(t, names, files)
+}
+
+func zipBytesInOrder(t *testing.T, names []string, files map[string][]byte) []byte {
+	t.Helper()
 	var buf bytes.Buffer
 	zw := zip.NewWriter(&buf)
-	for name, body := range files {
+	for _, name := range names {
+		body := files[name]
 		w, err := zw.Create(name)
 		if err != nil {
 			t.Fatal(err)

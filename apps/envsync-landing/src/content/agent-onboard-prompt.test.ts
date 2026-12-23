@@ -4,7 +4,9 @@ import { join } from "node:path";
 import { AGENT_ONBOARD_PROMPT, copyAgentPrompt } from "./agent-onboard-prompt";
 
 test("prompt covers the onboard path and forbids MCP secret values", () => {
-  expect(AGENT_ONBOARD_PROMPT).toContain("envsync onboard");
+  expect(AGENT_ONBOARD_PROMPT).toContain("envsync onboard --json");
+  expect(AGENT_ONBOARD_PROMPT).toContain("envsync onboard --no-wait --json");
+  expect(AGENT_ONBOARD_PROMPT).toContain("envsync onboard complete");
   expect(AGENT_ONBOARD_PROMPT).toContain("https://mcp.envsync.cloud");
   expect(AGENT_ONBOARD_PROMPT).toContain("envsyncrc.toml");
   expect(AGENT_ONBOARD_PROMPT).toContain("app_name");
@@ -38,7 +40,9 @@ test("llms.txt is machine-readable and has no stale commands", async () => {
   const text = await Bun.file(join(import.meta.dir, "../../public/llms.txt")).text();
   expect(text.startsWith("# EnvSync\n")).toBe(true);
   expect(text).toContain("Base URL: https://envsync.cloud/");
-  expect(text).toContain("envsync onboard");
+  expect(text).toContain("envsync onboard --json");
+  expect(text).toContain("envsync onboard --no-wait --json");
+  expect(text).toContain("envsync onboard complete");
   expect(text).toContain("https://mcp.envsync.cloud");
   expect(text).toContain("envsyncrc.toml");
   expect(text).toContain("MCP_SECRET_VALUE_FORBIDDEN");

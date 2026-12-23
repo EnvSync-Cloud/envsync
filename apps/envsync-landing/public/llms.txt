@@ -8,8 +8,8 @@ Identity is Atrium. Three token planes stay separate: dashboard DPoP, CLI DPoP (
 
 ## Start
 
-- [CLI](https://cli.envsync.cloud/install.sh): `curl -fsSL https://cli.envsync.cloud/install.sh | sh`. Pin with `ENVSYNC_VERSION=vX.Y.Z`. Newest GitHub release, including prereleases: `ENVSYNC_PRERELEASE=1`. Windows: `scripts/install.ps1`.
-- [Onboard](https://envsync.cloud/onboard): run `envsync onboard` (optional `--email`, `--json`). Browser: email → OTP → organization. CLI poll finishes the device grant.
+- [CLI](https://cli.envsync.cloud/install.sh): `curl -fsSL https://cli.envsync.cloud/install.sh | sh`. Pin with `ENVSYNC_VERSION=vX.Y.Z`. With no pin, the newest published GitHub release is used, including rc tags (drafts skipped). Windows: `scripts/install.ps1`.
+- [Onboard](https://envsync.cloud/onboard): run `envsync onboard --json` (optional `--email`). Browser URL and pairing code print on stderr immediately; stdout JSON arrives when the CLI is ready. Or `envsync onboard --no-wait --json` then `envsync onboard complete`. Browser: email → OTP → organization.
 - [MCP](https://mcp.envsync.cloud): Streamable HTTP, POST only. Config is `{"mcpServers":{"envsync":{"url":"https://mcp.envsync.cloud"}}}`. No token, no `env`, no command.
 
 ## Project

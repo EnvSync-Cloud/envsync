@@ -247,7 +247,7 @@ export class OnboardService {
 
 	public static async poll(c: Context, sessionId: string) {
 		this.assertHosted();
-		const row = await expireIfNeeded(await this.requireSession(sessionId));
+		let row = await expireIfNeeded(await this.requireSession(sessionId));
 		assertPollAuth(row, pollSecretFrom(c));
 
 		let interval = ONBOARD_POLL_INTERVAL_SEC;
@@ -264,6 +264,12 @@ export class OnboardService {
 		}
 		if (row.status === "failed") {
 			throw new AppError("Onboarding failed. Start again.", 409, "ONBOARD_FAILED");
+		}
+
+		if (row.status === "pending_cli" && row.bootstrap_secret_blob) {
+			await this.finishCliApproval(row);
+			const latest = await loadSession(row.id);
+			if (latest) row = latest;
 		}
 
 		return pollShape(row, interval);
@@ -447,7 +453,10 @@ export class OnboardService {
 		const row = await expireIfNeeded(await this.requireSession(sessionId));
 		assertLive(row);
 		assertBrowserAuth(row, browserNonceFrom(c));
-		assertStatus(row, ["pending_web_session"]);
+		const retryableCliHandoff = row.status === "pending_cli" && Boolean(row.bootstrap_secret_blob);
+		if (row.status !== "pending_web_session" && !retryableCliHandoff) {
+			throw new AppError("This onboarding step is not available.", 409, "ONBOARD_INVALID_STATE");
+		}
 		if (!row.email_normalized || !row.atrium_user_id) {
 			throw new AppError("Verify your email first.", 400, "ONBOARD_EMAIL_REQUIRED");
 		}
@@ -478,12 +487,30 @@ export class OnboardService {
 				proof,
 			);
 		} catch (error) {
+			const details = atriumErrorDetails(error);
 			infoLogs(
-				`Onboard web-session mint failed: ${error instanceof Error ? error.message : "unknown"}`,
+				`Onboard web-session mint failed: status=${details.status} message=${details.message}`,
 				LogTypes.ERROR,
 				"OnboardService",
 			);
-			throw new AppError("Could not finish dashboard sign-in.", 401, "DPOP_EXCHANGE_FAILED");
+			const handedOff = await this.promoteToPendingCli(row);
+			if (handedOff) {
+				clearOnboardCookie(c);
+				throw new AppError(
+					"Your CLI is ready. Sign in to the dashboard separately.",
+					401,
+					"DPOP_EXCHANGE_FAILED",
+				);
+			}
+			const latest = await loadSession(row.id);
+			if (latest?.status === "denied") {
+				throw new AppError("This onboarding session was cancelled.", 409, "ONBOARD_DENIED");
+			}
+			throw new AppError(
+				"Sign-in could not be completed. Try again.",
+				401,
+				"DPOP_EXCHANGE_FAILED",
+			);
 		}
 
 		const session = await bindBrowserSession(
@@ -493,21 +520,7 @@ export class OnboardService {
 			deviceLabel(input.device_label, "Browser"),
 		);
 
-		await touch(row.id, {
-			status: "pending_cli",
-			bootstrap_secret_blob: null,
-			bootstrap_secret_expires_at: null,
-		});
-
-		try {
-			await approveDeviceGrant(row.user_code, row.atrium_user_id);
-		} catch (error) {
-			infoLogs(
-				`Onboard CLI device approve skipped: ${error instanceof Error ? error.message : "unknown"}`,
-				LogTypes.LOGS,
-				"OnboardService",
-			);
-		}
+		await this.promoteToPendingCli(row);
 
 		clearOnboardCookie(c);
 		return {
@@ -572,4 +585,75 @@ export class OnboardService {
 			bootstrap_secret_expires_at: new Date(Date.now() + BOOTSTRAP_TTL_MS),
 		});
 	}
+
+	private static async promoteToPendingCli(row: OnboardRow): Promise<boolean> {
+		const db = await DB.getInstance();
+		let current = await loadSession(row.id);
+		if (!current) return false;
+
+		if (current.status === "pending_web_session") {
+			const result = await db
+				.updateTable("onboard_sessions")
+				.set({
+					status: "pending_cli",
+					updated_at: new Date(),
+				})
+				.where("id", "=", row.id)
+				.where("status", "=", "pending_web_session")
+				.executeTakeFirst();
+			if (Number(result.numUpdatedRows ?? 0n) === 0) {
+				current = await loadSession(row.id);
+				if (!current || current.status !== "pending_cli") return false;
+			} else {
+				current = { ...current, status: "pending_cli" };
+			}
+		} else if (current.status !== "pending_cli") {
+			return false;
+		}
+
+		if (!current.bootstrap_secret_blob) {
+			return true;
+		}
+		return this.finishCliApproval(current);
+	}
+
+	private static async finishCliApproval(row: OnboardRow): Promise<boolean> {
+		let approved = false;
+		try {
+			approved = await approveDeviceGrant(row.user_code, row.atrium_user_id);
+		} catch (error) {
+			infoLogs(
+				`Onboard CLI device approve skipped: ${error instanceof Error ? error.message : "unknown"}`,
+				LogTypes.LOGS,
+				"OnboardService",
+			);
+		}
+		if (!approved) return false;
+
+		const db = await DB.getInstance();
+		await db
+			.updateTable("onboard_sessions")
+			.set({
+				bootstrap_secret_blob: null,
+				bootstrap_secret_expires_at: null,
+				updated_at: new Date(),
+			})
+			.where("id", "=", row.id)
+			.where("status", "=", "pending_cli")
+			.executeTakeFirst();
+		const latest = await loadSession(row.id);
+		return latest?.status === "pending_cli";
+	}
+}
+
+function atriumErrorDetails(error: unknown): { status: string; body: string; message: string } {
+	const message = error instanceof Error ? error.message : String(error);
+	if (error && typeof error === "object" && "status" in error && "body" in error) {
+		const status = (error as { status: unknown }).status;
+		const body = (error as { body: unknown }).body;
+		if ((typeof status === "number" || typeof status === "string") && typeof body === "string") {
+			return { status: String(status), body: body.slice(0, 2000), message };
+		}
+	}
+	return { status: "unknown", body: "", message };
 }

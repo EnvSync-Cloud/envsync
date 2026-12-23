@@ -86,14 +86,54 @@ function Resolve-ReleaseTag {
     }
 
     $headers = Get-GithubHeaders
-    $releases = @(Invoke-RestMethod -Headers $headers -Uri "$GithubApi/releases?per_page=20")
-    foreach ($release in $releases) {
-        if ($release -and $release.tag_name -and -not $release.draft) {
-            return [string]$release.tag_name
+    $bestTag = $null
+    $bestPublished = $null
+    $page = 1
+    while ($page -le 10) {
+        # Do not wrap a JSON array in extra @(); that nests Object[] so foreach
+        # sees one item and $release.draft becomes a truthy array. A 1-item JSON
+        # array is unwrapped to a single object and does need @().
+        $raw = Invoke-RestMethod -Headers $headers -Uri "$GithubApi/releases?per_page=100&page=$page"
+        if ($null -eq $raw) {
+            break
         }
+        if ($raw -is [System.Array]) {
+            $releases = $raw
+        } else {
+            $releases = @($raw)
+        }
+
+        $foundOnPage = $false
+        $count = 0
+        foreach ($release in $releases) {
+            $count++
+            if (-not $release -or -not $release.tag_name -or $release.draft) {
+                continue
+            }
+            $foundOnPage = $true
+            $published = $release.published_at
+            if (-not $published) {
+                $published = $release.created_at
+            }
+            if ($null -eq $bestPublished -or [datetime]$published -gt [datetime]$bestPublished) {
+                $bestTag = [string]$release.tag_name
+                $bestPublished = $published
+            }
+        }
+
+        if ($foundOnPage) {
+            break
+        }
+        if ($count -eq 0) {
+            break
+        }
+        $page++
     }
 
-    throw "Could not resolve a published release tag from GitHub"
+    if (-not $bestTag) {
+        throw "Could not resolve a published release tag from GitHub"
+    }
+    return $bestTag
 }
 
 function Get-ExpectedSha256 {
@@ -116,9 +156,9 @@ function Find-ExtractedBinary {
     if (Test-Path -LiteralPath $direct) {
         return $direct
     }
-    $matches = @(Get-ChildItem -Path $Dir -Recurse -Filter $BinaryName -File)
+    $matches = @(Get-ChildItem -Path $Dir -Recurse -File | Where-Object { $_.Name -eq $BinaryName })
     if ($matches.Count -ge 1) {
-        return $matches[0].FullName
+        return ($matches | Sort-Object { $_.FullName.Length }, FullName | Select-Object -First 1).FullName
     }
     throw "Archive did not contain $BinaryName"
 }

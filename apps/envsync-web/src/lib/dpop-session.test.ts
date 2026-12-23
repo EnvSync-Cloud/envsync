@@ -3,9 +3,12 @@ import { createHash } from "node:crypto";
 
 import { p256 } from "@noble/curves/nist.js";
 
+import { ONBOARD_SIGNIN_FAILED_MESSAGE } from "./onboard-complete";
 import {
   clearAccessToken,
+  completeOnboardWebSession,
   exchangeStepUp,
+  getAccessToken,
   proofUrl,
   resourceRequestUrl,
   setAccessToken,
@@ -295,5 +298,42 @@ describe("dashboard DPoP session", () => {
         env_type_id: "env/1",
       }),
     ).toBe("https://api.envsync.cloud/api/apps/app%201/env/env/1");
+  });
+
+  test("completeOnboardWebSession uses API error copy and a neutral fallback", async () => {
+    const restoreBrowserShims = installBrowserShims();
+    const originalFetch = globalThis.fetch;
+    const respond = (body: BodyInit | null, status: number, contentType?: string) =>
+      new Response(body, {
+        status,
+        headers: contentType ? { "Content-Type": contentType } : undefined,
+      });
+
+    try {
+      globalThis.fetch = (async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        respond(
+          JSON.stringify({ error: "Your CLI is ready. Sign in to the dashboard separately." }),
+          401,
+          "application/json",
+        )) as typeof fetch;
+      await expect(completeOnboardWebSession("ob_1", "nonce-1")).rejects.toThrow(
+        "Your CLI is ready. Sign in to the dashboard separately.",
+      );
+
+      globalThis.fetch = (async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        respond("Bad Gateway", 502, "text/html")) as typeof fetch;
+      await expect(completeOnboardWebSession("ob_1", "nonce-1")).rejects.toThrow(
+        ONBOARD_SIGNIN_FAILED_MESSAGE,
+      );
+
+      globalThis.fetch = (async (_input: RequestInfo | URL, _init?: RequestInit) =>
+        respond(JSON.stringify({ access_token: "dpop-access" }), 200, "application/json")) as typeof fetch;
+      await completeOnboardWebSession("ob_1", "nonce-1");
+      expect(getAccessToken()).toBe("dpop-access");
+    } finally {
+      globalThis.fetch = originalFetch;
+      clearAccessToken();
+      restoreBrowserShims();
+    }
   });
 });
