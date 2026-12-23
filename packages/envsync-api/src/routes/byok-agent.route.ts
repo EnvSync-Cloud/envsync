@@ -2,8 +2,13 @@ import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
 
 import { ByokAgentController } from "@/controllers/byok_agent.controller";
+import { flagGuard } from "@/middlewares/flag.middleware";
 
 const app = new Hono();
+
+// Auth is inherited from the sibling `/ai` mount (`ai.route.ts`). A second
+// authMiddleware here would claim the same DPoP jti twice (DPOP_REPLAYED).
+app.use(flagGuard("agent_chat"));
 
 app.post(
 	"/probe",

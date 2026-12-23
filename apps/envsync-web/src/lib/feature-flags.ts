@@ -37,10 +37,17 @@ export function isFeatureFlagEnabled(
 export function isGatedRouteAllowed(input: {
   feature?: string;
   flag?: string;
+  anyFlags?: string[];
   user: { features?: readonly string[] } | null | undefined;
   flags?: FeatureFlagSnapshot | null;
 }): boolean {
   if (input.feature && !hasEntitledFeature(input.user, input.feature)) return false;
   if (input.flag && !isFeatureFlagEnabled(input.flag, input.flags, input.user)) return false;
+  if (input.anyFlags !== undefined) {
+    if (input.anyFlags.length === 0) return false;
+    if (!input.anyFlags.some((flag) => isFeatureFlagEnabled(flag, input.flags, input.user))) {
+      return false;
+    }
+  }
   return true;
 }

@@ -29,6 +29,7 @@ export const putOrgFeatureGrantRequestSchema = z
 		}).optional(),
 		controls: z.object({
 			agentic_vault: z.boolean().optional(),
+			agent_chat: z.boolean().optional(),
 			mcp_server: z.boolean().optional(),
 			project_integrations: z.boolean().optional(),
 		}).optional(),
@@ -53,6 +54,7 @@ export const orgFeatureGrantResponseSchema = z
 		overlay_features: z.array(z.string()).openapi({ example: ["change_requests"] }),
 		controls: z.object({
 			agentic_vault: z.boolean(),
+			agent_chat: z.boolean(),
 			mcp_server: z.boolean(),
 			project_integrations: z.boolean(),
 		}),

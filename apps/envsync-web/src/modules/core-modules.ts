@@ -33,6 +33,7 @@ import {
   orgWebhooksPath,
   projectsPath,
 } from "@/lib/app-routes";
+import { hasAvailablePreferenceSections, preferenceRouteAnyFlags } from "@/lib/preference-sections";
 
 import type { WhoAmIResponse } from "@envsync-cloud/envsync-ts-sdk";
 
@@ -213,12 +214,14 @@ export const coreWebModules: WebModule[] = [
         layout: "root",
         path: orgPreferencesPath().slice(1),
         loadComponent: () => import("@/pages/Preferences"),
+        requiredAnyFlags: preferenceRouteAnyFlags(),
       },
       {
         id: "byok-agent",
         layout: "root",
         path: agentPath().slice(1),
         loadComponent: () => import("@/pages/Agent/AgentWorkspace"),
+        requiredFlag: "agent_chat",
       },
       {
         id: "org-agent-workspace",
@@ -342,8 +345,9 @@ export const coreWebModules: WebModule[] = [
         (user.role.can_edit || user.role.is_admin || user.role.is_master)
         && planAllows(user, "change_requests"),
       organisation: user => user.role.is_admin || user.role.is_master,
-      preferences: user => user.role.is_admin || user.role.is_master,
-      "byok-agent": () => true,
+      preferences: user =>
+        (user.role.is_admin || user.role.is_master) && hasAvailablePreferenceSections(user),
+      "byok-agent": user => Boolean(user.features?.includes("agent_chat")),
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
       "agent-vault": user =>
         (user.role.is_admin || user.role.is_master) && Boolean(user.features?.includes("agentic_vault")),

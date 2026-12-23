@@ -5,10 +5,13 @@ import { PageError } from "@/components/ui/page-error";
 import { PageLoader } from "@/components/ui/page-loader";
 import { Switch } from "@/components/ui/switch";
 import { orgPreferencesPath } from "@/lib/app-routes";
+import type { PreferenceSectionId } from "@/lib/preference-sections";
 import {
   readAutoApproveNonProtected,
   tokenVaultOrgEnabled,
 } from "@/lib/token-vault-policy";
+
+const ALL_PREFERENCE_SECTIONS: PreferenceSectionId[] = ["token-vault", "approval-policy"];
 
 export type PreferencesViewStatus = "loading" | "error" | "ready";
 
@@ -38,6 +41,7 @@ export function TokenVaultPreferences({
   saving,
   onRetry,
   onEnabledChange,
+  availableSections = ALL_PREFERENCE_SECTIONS,
 }: {
   isAdmin: boolean;
   status: PreferencesViewStatus;
@@ -46,6 +50,7 @@ export function TokenVaultPreferences({
   saving?: boolean;
   onRetry?: () => void;
   onEnabledChange?: (enabled: boolean) => void;
+  availableSections?: readonly PreferenceSectionId[];
 }) {
   if (!isAdmin) {
     return (
@@ -84,6 +89,8 @@ export function TokenVaultPreferences({
   }
 
   const enabled = tokenVaultOrgEnabled(settings);
+  const showTokenVault = availableSections.includes("token-vault");
+  const showApprovalPolicy = availableSections.includes("approval-policy");
 
   return (
     <div className="space-y-6" data-testid="token-vault-preferences">
@@ -96,86 +103,94 @@ export function TokenVaultPreferences({
         </p>
       </div>
 
-      <section className="rounded-xl border border-border bg-card p-5">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-sm font-medium text-foreground">Token Vault</h2>
-            <p className="mt-1 text-sm text-muted-foreground">
-              Agents ask for a secret by name. EnvSync injects the value when the job runs.
-            </p>
-          </div>
-          <Switch
-            checked={enabled}
-            disabled={saving}
-            onCheckedChange={onEnabledChange}
-            data-testid="token-vault-toggle"
-            aria-label="Token Vault"
-          />
-        </div>
-        <p
-          data-testid="token-vault-state"
-          className="mt-3 text-xs text-muted-foreground"
-        >
-          {enabled
-            ? "On. Agents can request secrets."
-            : "Off. Agents cannot request secrets."}
-        </p>
-
-        <div
-          className="mt-4 border-t border-border pt-4"
-          data-testid="token-vault-approval-policy"
-        >
-          <h2 className="text-sm font-medium text-foreground">
-            Approval Policy
-          </h2>
-          <p className="mt-1 text-sm text-muted-foreground">
-            Protected environments always need approval. Other environments follow the switch.
-          </p>
-
-          <div className="mt-3 flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-foreground">
-                Protected environments
-                <span className="ml-2 rounded border border-red-500/40 px-1.5 py-0.5 font-mono text-[11px] text-red-400">
-                  env type: protected
-                </span>
+      {showTokenVault || showApprovalPolicy ? (
+        <section className="rounded-xl border border-border bg-card p-5">
+          {showTokenVault ? (
+            <>
+              <div className="flex items-center justify-between gap-4">
+                <div>
+                  <h2 className="text-sm font-medium text-foreground">Token Vault</h2>
+                  <p className="mt-1 text-sm text-muted-foreground">
+                    Agents ask for a secret by name. EnvSync injects the value when the job runs.
+                  </p>
+                </div>
+                <Switch
+                  checked={enabled}
+                  disabled={saving}
+                  onCheckedChange={onEnabledChange}
+                  data-testid="token-vault-toggle"
+                  aria-label="Token Vault"
+                />
+              </div>
+              <p
+                data-testid="token-vault-state"
+                className="mt-3 text-xs text-muted-foreground"
+              >
+                {enabled
+                  ? "On. Agents can request secrets."
+                  : "Off. Agents cannot request secrets."}
               </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                A person approves each release. This stays on.
+            </>
+          ) : null}
+
+          {showApprovalPolicy ? (
+            <div
+              className={showTokenVault ? "mt-4 border-t border-border pt-4" : undefined}
+              data-testid="token-vault-approval-policy"
+            >
+              <h2 className="text-sm font-medium text-foreground">
+                Approval Policy
+              </h2>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Protected environments always need approval. Other environments follow the switch.
+              </p>
+
+              <div className="mt-3 flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-foreground">
+                    Protected environments
+                    <span className="ml-2 rounded border border-red-500/40 px-1.5 py-0.5 font-mono text-[11px] text-red-400">
+                      env type: protected
+                    </span>
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    A person approves each release. This stays on.
+                  </p>
+                </div>
+                <span className="shrink-0 text-xs text-muted-foreground">
+                  Always on
+                </span>
+              </div>
+
+              <div className="mt-3 flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-3">
+                <div className="min-w-0 flex-1">
+                  <p className="text-sm font-medium text-foreground">
+                    Non-protected environments
+                    <span className="ml-2 rounded border border-emerald-500/40 px-1.5 py-0.5 font-mono text-[11px] text-emerald-400">
+                      all other env types
+                    </span>
+                  </p>
+                  <p className="mt-1 text-xs text-muted-foreground">
+                    When this is on, the agent continues without a person. Each release stays in the audit log.
+                  </p>
+                </div>
+                <Switch
+                  checked={readAutoApproveNonProtected(settings)}
+                  disabled
+                  data-testid="approval-policy-non-protected"
+                  aria-label="Non-protected environments auto-approve"
+                />
+              </div>
+              <p
+                data-testid="approval-policy-state"
+                className="mt-3 text-xs text-muted-foreground"
+              >
+                {policyNote(settings)}
               </p>
             </div>
-            <span className="shrink-0 text-xs text-muted-foreground">
-              Always on
-            </span>
-          </div>
-
-          <div className="mt-3 flex items-start gap-3 rounded-lg border border-border bg-muted/40 p-3">
-            <div className="min-w-0 flex-1">
-              <p className="text-sm font-medium text-foreground">
-                Non-protected environments
-                <span className="ml-2 rounded border border-emerald-500/40 px-1.5 py-0.5 font-mono text-[11px] text-emerald-400">
-                  all other env types
-                </span>
-              </p>
-              <p className="mt-1 text-xs text-muted-foreground">
-                When this is on, the agent continues without a person. Each release stays in the audit log.
-              </p>
-            </div>
-            <Switch
-              checked={readAutoApproveNonProtected(settings)}
-              disabled
-              data-testid="approval-policy-non-protected"
-              aria-label="Non-protected environments auto-approve"
-            />
-          </div>
-          <p
-            data-testid="approval-policy-state"
-            className="mt-3 text-xs text-muted-foreground"
-          >
-            {policyNote(settings)}
-          </p>
-        </div>
-      </section>
+          ) : null}
+        </section>
+      ) : null}
     </div>
   );
 }

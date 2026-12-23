@@ -14,6 +14,7 @@ import {
 	resolveHostedDocument,
 	type EntitlementDocument,
 } from "@/services/hosted-entitlement";
+import { emptyControls } from "@/services/entitlement.types";
 import { eeFeaturesForPlan, limitsForPlan } from "@/services/plan.catalog";
 import { config } from "@/utils/env";
 
@@ -69,6 +70,7 @@ describe("planWithoutFlagsmithDocument", () => {
 			"kms",
 			"rotation",
 			"agentic_vault",
+			"agent_chat",
 			"mcp_server",
 			"project_integrations",
 		]));
@@ -185,7 +187,7 @@ describe("HostedEntitlementService.save", () => {
 			"plus",
 			eeFeaturesForPlan("plus"),
 			{ ...limitsForPlan("plus", "hosted"), max_members: 100 },
-			{ agentic_vault: false, mcp_server: false, project_integrations: false },
+			emptyControls(),
 		);
 		expect(plus.flags.max_members?.value).toBe("100");
 		expect(catalogMembers).toBe("30");
@@ -293,7 +295,7 @@ describe("HostedEntitlementService.readDocument", () => {
 });
 
 describe("mergeHostedGrant", () => {
-	test("picking plus writes the catalog and leaves the three controls off", () => {
+	test("picking plus writes the catalog and leaves the control flags off", () => {
 		const current = resolveHostedDocument(null);
 		const document = mergeHostedGrant(current, { plan: "plus" });
 		const resolved = resolveHostedDocument(document);
@@ -301,7 +303,9 @@ describe("mergeHostedGrant", () => {
 		expect(resolved.limits.max_members).toBe(limitsForPlan("plus", "hosted").max_members);
 		expect(resolved.features).toEqual(expect.arrayContaining(eeFeaturesForPlan("plus")));
 		expect(resolved.features).not.toContain("agentic_vault");
+		expect(resolved.features).not.toContain("agent_chat");
 		expect(document.flags.agentic_vault?.enabled).toBe(false);
+		expect(document.flags.agent_chat?.enabled).toBe(false);
 	});
 
 	test("a plain plus grant has no identity exceptions", () => {
@@ -314,7 +318,7 @@ describe("mergeHostedGrant", () => {
 			"plus",
 			eeFeaturesForPlan("plus"),
 			limitsForPlan("plus", "hosted"),
-			{ agentic_vault: false, mcp_server: false, project_integrations: false },
+			emptyControls(),
 		));
 		const document = mergeHostedGrant(plus, {
 			controls: { agentic_vault: true },
@@ -331,7 +335,7 @@ describe("mergeHostedGrant", () => {
 			"plus",
 			eeFeaturesForPlan("plus"),
 			limitsForPlan("plus", "hosted"),
-			{ agentic_vault: false, mcp_server: false, project_integrations: false },
+			emptyControls(),
 		));
 		const document = mergeHostedGrant(plus, {
 			controls: { agentic_vault: true },

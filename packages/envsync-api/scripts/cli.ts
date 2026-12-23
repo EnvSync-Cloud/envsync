@@ -1273,7 +1273,7 @@ async function grantOrgFeatures() {
 		await HostedEntitlementService.save(org.id, {
 			plan: "developer",
 			features: [],
-			controls: { agentic_vault: false, mcp_server: false, project_integrations: false },
+			controls: { agentic_vault: false, agent_chat: false, mcp_server: false, project_integrations: false },
 			updatedBy: "cli",
 		});
 		console.log(`Cleared Flagsmith grant for ${org.slug} (${org.id}); developer plan`);

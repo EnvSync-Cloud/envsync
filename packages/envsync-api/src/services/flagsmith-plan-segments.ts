@@ -1,5 +1,6 @@
 import {
 	CONTROL_FLAGS,
+	controlsFromFeatures,
 	isEnterpriseFeature,
 	type ControlFlag,
 	type EnterpriseFeature,
@@ -142,14 +143,6 @@ export function segmentDefinitionMatches(
 
 function isPlainObject(value: unknown): value is Record<string, unknown> {
 	return !!value && typeof value === "object" && !Array.isArray(value);
-}
-
-export function controlsFromFeatures(features: readonly string[]): Record<ControlFlag, boolean> {
-	return {
-		agentic_vault: features.includes("agentic_vault"),
-		mcp_server: features.includes("mcp_server"),
-		project_integrations: features.includes("project_integrations"),
-	};
 }
 
 /** Segment feature-state template for one plan. Identity overrides store only differences from this. */

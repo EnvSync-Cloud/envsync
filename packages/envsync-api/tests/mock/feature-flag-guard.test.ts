@@ -30,11 +30,15 @@ describe("flagGuard Flagsmith kill-switch", () => {
 		EditionPolicyService.clearTestOverrides();
 	});
 
-	async function requestMcp(flagEnabled: boolean, defaulted: boolean) {
+	async function requestFlag(
+		flag: "mcp_server" | "agent_chat" | "agentic_vault",
+		flagEnabled: boolean,
+		defaulted: boolean,
+	) {
 		FeatureFlagsTestOverrides.client = {
 			listFlags: async () => [],
 			evaluateIdentity: async () => ({
-				mcp_server: { enabled: flagEnabled, variant: null, defaulted },
+				[flag]: { enabled: flagEnabled, variant: null, defaulted },
 			}),
 		};
 		EditionPolicyService.setTestOverrides({
@@ -45,7 +49,7 @@ describe("flagGuard Flagsmith kill-switch", () => {
 			grant: {
 				org_id: "org-plus",
 				plan: "plus",
-				features: ["mcp_server"],
+				features: [flag],
 				limits: limitsForPlan("plus"),
 				overlay_features: [],
 				source: "billing",
@@ -64,24 +68,36 @@ describe("flagGuard Flagsmith kill-switch", () => {
 			}
 			throw err;
 		});
-		app.use("/mcp", async (c, next) => {
+		app.use("/gated", async (c, next) => {
 			c.set("org_id", "org-plus");
 			c.set("user_id", "user-1");
 			await next();
 		});
-		app.use("/mcp", flagGuard("mcp_server"));
-		app.get("/mcp", c => c.json({ ok: true }));
-		return app.request("http://localhost/mcp");
+		app.use("/gated", flagGuard(flag));
+		app.get("/gated", c => c.json({ ok: true }));
+		return app.request("http://localhost/gated");
 	}
 
 	test("live explicit off closes an entitled route", async () => {
-		const res = await requestMcp(false, false);
+		const res = await requestFlag("mcp_server", false, false);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({ code: "FEATURE_FLAG_DISABLED" });
+	});
+
+	test("live explicit off closes an entitled agent_chat route", async () => {
+		const res = await requestFlag("agent_chat", false, false);
+		expect(res.status).toBe(403);
+		expect(await res.json()).toMatchObject({ code: "FEATURE_FLAG_DISABLED" });
+	});
+
+	test("live explicit off closes an entitled agentic_vault route", async () => {
+		const res = await requestFlag("agentic_vault", false, false);
 		expect(res.status).toBe(403);
 		expect(await res.json()).toMatchObject({ code: "FEATURE_FLAG_DISABLED" });
 	});
 
 	test("defaulted Flagsmith leaves the entitlement gate in charge", async () => {
-		const res = await requestMcp(false, true);
+		const res = await requestFlag("mcp_server", false, true);
 		expect(res.status).toBe(200);
 		expect(await res.json()).toEqual({ ok: true });
 	});
@@ -106,6 +122,19 @@ describe("MCP collection flagGuard registration", () => {
 		expect((await app.request("http://localhost/agent-access")).status).toBe(200);
 		expect((await app.request("http://localhost/change-requests/cr-1/approve", { method: "POST" })).status).toBe(200);
 		expect(hits).toEqual(["/agent-dcr", "/agent-access", "/change-requests/cr-1/approve"]);
+	});
+
+	test("the BYOK agent router registers flagGuard for agent_chat", async () => {
+		const agent = (await import("@/routes/byok-agent.route")).default;
+		const all = agent.routes.filter(route => route.method === "ALL").map(route => route.path);
+		expect(all.length).toBeGreaterThan(0);
+		expect(agent.routes.some(route => route.path === "/probe" && route.method === "POST")).toBe(true);
+	});
+
+	test("token vault settings routes are registered", async () => {
+		const vault = (await import("@/routes/token_vault.route")).default;
+		expect(vault.routes.some(route => route.path === "/settings" && route.method === "GET")).toBe(true);
+		expect(vault.routes.some(route => route.path === "/settings" && route.method === "PUT")).toBe(true);
 	});
 
 	test("the MCP router does not register exact collection paths beside the wildcard", async () => {

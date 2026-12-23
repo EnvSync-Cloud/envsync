@@ -6,7 +6,9 @@ import { api } from "@/api";
 import type { EffectivePermissions } from "@/api/permissions.api";
 import { navGroups } from "@/constants";
 import { useAuthContext } from "@/contexts/auth";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
 import { projectsPath } from "@/lib/app-routes";
+import { isNavItemAllowedBySnapshot } from "@/lib/nav-feature-flags";
 import { planFlagEnabled } from "@/lib/plan";
 import type { ProductId } from "@/lib/shell-context";
 import { cn } from "@/lib/utils";
@@ -105,6 +107,7 @@ function filterGroups(
   allowedScopes: string[],
   predicate: (item: WebNavItem) => boolean,
   permissions?: EffectivePermissions,
+  itemAllowed: (item: WebNavItem) => boolean = () => true,
 ): WebNavGroup[] {
   return groups
     .map((group) => ({
@@ -113,7 +116,8 @@ function filterGroups(
         (item) =>
           allowedScopes.includes(item.id) &&
           predicate(item) &&
-          hasRequiredPermission(item, permissions),
+          hasRequiredPermission(item, permissions) &&
+          itemAllowed(item),
       ),
     }))
     .filter((group) => group.items.length > 0);
@@ -122,16 +126,19 @@ function filterGroups(
 export function ContextNav({ expanded, product, appId, allowedScopes, secretsEnabled }: ContextNavProps) {
   const { pathname } = useLocation();
   const { isLoading: isAuthLoading, isAuthenticated, user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const { data: permissions } = api.permissions.getMyPermissions({
     enabled: !isAuthLoading && isAuthenticated,
   });
   const groups = useMemo(() => {
+    const itemAllowed = (item: WebNavItem) => isNavItemAllowedBySnapshot(item.id, user, flags);
     if (product === "organization") {
       return filterGroups(
         navGroups,
         allowedScopes,
         (item) => !SECRETS_ORG_NAV_IDS.has(item.id),
         permissions,
+        itemAllowed,
       );
     }
 
@@ -152,8 +159,9 @@ export function ContextNav({ expanded, product, appId, allowedScopes, secretsEna
       allowedScopes,
       (item) => item.id === "dashboard" || item.id === "applications",
       permissions,
+      itemAllowed,
     );
-  }, [allowedScopes, appId, permissions, product, secretsEnabled, user]);
+  }, [allowedScopes, appId, flags, permissions, product, secretsEnabled, user]);
 
   const fallbackGroups = useMemo(() => {
     if (groups.length > 0) return groups;

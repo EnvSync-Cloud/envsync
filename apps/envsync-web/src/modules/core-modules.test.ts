@@ -77,5 +77,36 @@ describe("core web routes", () => {
     expect(orgGroup?.items.map((item) => item.id)).not.toContain("gpgkeys");
     expect(securityGroup?.items.map((item) => item.id)).toEqual(["apikeys"]);
   });
+
+  test("gates the Agent chat sub-menu independently of Workspace", () => {
+    const routes = getWebRoutes(coreWebModules);
+    const agent = routes.find((route) => route.id === "byok-agent");
+    const workspace = routes.find((route) => route.id === "org-agent-workspace");
+    const groups = coreWebModules.flatMap((module) => module.navGroups);
+    const agents = groups.find((group) => group.label === "Agents");
+    const scopes = coreWebModules[0]?.scopeRules ?? {};
+
+    expect(agent?.requiredFlag).toBe("agent_chat");
+    expect(workspace?.requiredFlag).toBeUndefined();
+    expect(agents?.items.map((item) => item.id)).toEqual(["byok-agent", "agent-workspace", "agent-vault"]);
+    expect(scopes["byok-agent"]?.({ features: [] } as never)).toBe(false);
+    expect(scopes["byok-agent"]?.({ features: ["agent_chat"] } as never)).toBe(true);
+    expect(scopes["agent-workspace"]?.({ role: { is_admin: true }, features: [] } as never)).toBe(true);
+  });
+
+  test("hides Preferences unless an org admin has at least one preference section", () => {
+    const routes = getWebRoutes(coreWebModules);
+    const preferences = routes.find((route) => route.id === "org-preferences");
+    const scopes = coreWebModules[0]?.scopeRules ?? {};
+    const admin = { role: { is_admin: true }, features: ["agentic_vault"] } as never;
+    const adminWithoutVault = { role: { is_admin: true }, features: [] } as never;
+    const viewer = { role: { is_admin: false, is_master: false }, features: ["agentic_vault"] } as never;
+
+    expect(preferences?.requiredAnyFlags).toEqual(["agentic_vault"]);
+    expect(preferences?.requiredFlag).toBeUndefined();
+    expect(scopes["preferences"]?.(admin)).toBe(true);
+    expect(scopes["preferences"]?.(adminWithoutVault)).toBe(false);
+    expect(scopes["preferences"]?.(viewer)).toBe(false);
+  });
 });
 

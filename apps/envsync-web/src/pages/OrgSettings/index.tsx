@@ -11,6 +11,7 @@ import { AgentAccessSettingsLink } from "@/components/org-settings/agent-access-
 import { PreferencesSettingsLink } from "@/components/token-vault/preferences-card";
 import { getSettingsSections } from "@/modules/load-modules";
 import { isFeatureFlagEnabled } from "@/lib/feature-flags";
+import { hasAvailablePreferenceSections } from "@/lib/preference-sections";
 import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
 import { runtimeConfig } from "@/utils/runtime-config";
 
@@ -107,7 +108,7 @@ export const OrgSettings = () => {
               Request Plus+
             </a>
           ) : null}
-          <PreferencesSettingsLink />
+          {hasAvailablePreferenceSections(user, flags) ? <PreferencesSettingsLink /> : null}
           {isFeatureFlagEnabled("mcp_server", flags, user) ? <AgentAccessSettingsLink /> : null}
         </div>
         {showEnterpriseCard ? (

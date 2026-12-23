@@ -85,6 +85,21 @@ describe("token vault preferences", () => {
     expect(html).toContain("Non-protected: a person approves each release.");
   });
 
+  test("hides Token Vault and Approval Policy when those sections are unavailable", () => {
+    const html = renderPreferences({ availableSections: [] });
+    expect(html).toContain("Preferences");
+    expect(html).not.toContain('data-testid="token-vault-toggle"');
+    expect(html).not.toContain('data-testid="token-vault-approval-policy"');
+    expect(html).not.toContain(">Token Vault<");
+    expect(html).not.toContain("Approval Policy");
+  });
+
+  test("can show Token Vault without Approval Policy", () => {
+    const html = renderPreferences({ availableSections: ["token-vault"] });
+    expect(html).toContain('data-testid="token-vault-toggle"');
+    expect(html).not.toContain('data-testid="token-vault-approval-policy"');
+  });
+
   test("links organization settings to preferences", () => {
     const html = renderToStaticMarkup(
       createElement(MemoryRouter, null, createElement(PreferencesSettingsLink)),

@@ -2,6 +2,8 @@ import { AppError } from "@/libs/errors";
 import { config } from "@/utils/env";
 import {
 	CONTROL_FLAGS,
+	controlsFromFeatures,
+	emptyControls,
 	isControlFlag,
 	isEnterpriseFeature,
 	type ControlFlag,
@@ -181,14 +183,6 @@ function capString(value: number | null): string {
 	return value === null ? "unlimited" : String(value);
 }
 
-function controlsOf(features: readonly string[]): Record<ControlFlag, boolean> {
-	return {
-		agentic_vault: features.includes("agentic_vault"),
-		mcp_server: features.includes("mcp_server"),
-		project_integrations: features.includes("project_integrations"),
-	};
-}
-
 /** Full plan template. Segments carry this. The identity stores only the differences. */
 export function documentForPlan(
 	plan: PlanId,
@@ -249,7 +243,7 @@ export function mergeHostedGrant(current: ResolvedHostedPlan, patch: HostedGrant
 		const template = limitsForPlan(plan, "hosted");
 		for (const key of LIMIT_FLAG_KEYS) limits[key] = template[key];
 	}
-	const controls = controlsOf(current.features);
+	const controls = controlsFromFeatures(current.features);
 	if (patch.controls) Object.assign(controls, patch.controls);
 	if (patch.features) {
 		for (const flag of CONTROL_FLAGS) {
@@ -272,7 +266,7 @@ export function exceptionsAgainstPlan(desired: EntitlementDocument): Entitlement
 		plan,
 		eeFeaturesForPlan(plan).filter(feature => feature !== "multi_org"),
 		limitsForPlan(plan, planChannel()),
-		{ agentic_vault: false, mcp_server: false, project_integrations: false },
+		emptyControls(),
 	);
 	const flags: EntitlementDocument["flags"] = {};
 	const keys = new Set([...Object.keys(desired.flags), ...Object.keys(template.flags)]);
@@ -291,7 +285,7 @@ export function grantFromTrait(plan: PlanId, overrides: EntitlementDocument): En
 		plan,
 		eeFeaturesForPlan(plan).filter(feature => feature !== "multi_org"),
 		limitsForPlan(plan, planChannel()),
-		{ agentic_vault: false, mcp_server: false, project_integrations: false },
+		emptyControls(),
 	);
 	for (const [key, flag] of Object.entries(overrides.flags)) {
 		if (key === "plan") continue;
@@ -347,7 +341,7 @@ export function grantView(orgId: string, resolved: ResolvedHostedPlan, updatedBy
 		plan: resolved.plan,
 		features: resolved.features.filter(feature => !isControlFlag(feature)),
 		overlay_features: resolved.overlay_features,
-		controls: controlsOf(resolved.features),
+		controls: controlsFromFeatures(resolved.features),
 		limits: resolved.limits,
 		source: resolved.source,
 		updated_by: updatedBy,
