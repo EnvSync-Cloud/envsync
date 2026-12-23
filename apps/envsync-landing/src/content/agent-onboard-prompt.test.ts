@@ -13,6 +13,10 @@ test("prompt covers the onboard path and forbids MCP secret values", () => {
   expect(AGENT_ONBOARD_PROMPT).toContain("OAuth 2.1 + DCR + PKCE");
   expect(AGENT_ONBOARD_PROMPT).not.toContain("envsync sync");
   expect(AGENT_ONBOARD_PROMPT).not.toContain("~/.envsyncrc.toml");
+  expect(AGENT_ONBOARD_PROMPT).toContain("Default: skip");
+  expect(AGENT_ONBOARD_PROMPT).toContain("list_providers");
+  expect(AGENT_ONBOARD_PROMPT).toContain("Never send provider tokens through MCP");
+  expect(AGENT_ONBOARD_PROMPT).not.toMatch(/doppler|infisical|hashicorp|1password|onepassword/i);
 });
 
 test("copy helper writes the prompt and reports failure", async () => {
@@ -41,4 +45,7 @@ test("llms.txt is machine-readable and has no stale commands", async () => {
   expect(text).toContain("{os.UserConfigDir}/envsync/config.json");
   expect(text).not.toContain("envsync sync");
   expect(text).not.toContain("~/.envsyncrc.toml");
+  expect(text).toContain("list_providers");
+  expect(text).toContain("Default: skip");
+  expect(text).not.toMatch(/doppler|infisical|hashicorp|1password|onepassword/i);
 });

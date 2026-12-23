@@ -32,6 +32,8 @@ Rules:
    If a local .env file exists, run \`envsync push\`. Never echo values.
    MCP reads return ciphertext plus \`envsync pull\` or \`envsync export\`.
 
+Ask if they want to connect a sync provider. Default: skip. If yes, call list_providers and open setup_url. Never send provider tokens through MCP.
+
 Report: whoami, project name, environments, envsyncrc.toml path, and whether push ran.`;
 
 export async function copyAgentPrompt(

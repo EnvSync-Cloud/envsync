@@ -26,5 +26,6 @@ Identity is Atrium. Three token planes stay separate: dashboard DPoP, CLI DPoP (
 
 ## Optional
 
+- After `envsyncrc.toml` exists, ask if they want to connect a sync provider. Default: skip. If yes, MCP `list_providers` then open the returned dashboard URL. Never send provider tokens through MCP.
 - [Dashboard](https://app.envsync.cloud)
 - [Self-hosting](https://docs.envsync.cloud/self-hosting)

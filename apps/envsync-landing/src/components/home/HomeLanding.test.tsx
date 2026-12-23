@@ -18,5 +18,6 @@ test("routes both homepage signup links to hosted onboarding", () => {
   expect(html).toContain('href="#agent-prompt"');
   expect(html).toContain("Copy agent prompt");
   expect(html).toContain('href="/llms.txt"');
+  expect(html).toContain("Default: skip");
   expect(html).not.toContain("envsync sync");
 });
