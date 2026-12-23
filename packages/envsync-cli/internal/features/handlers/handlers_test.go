@@ -42,10 +42,11 @@ type flagSpec struct {
 	strs   []string
 	ints   []string
 	slices []string
+	durs   []string
 }
 
 func (s flagSpec) build() []cli.Flag {
-	flags := make([]cli.Flag, 0, len(s.bools)+len(s.strs)+len(s.ints)+len(s.slices))
+	flags := make([]cli.Flag, 0, len(s.bools)+len(s.strs)+len(s.ints)+len(s.slices)+len(s.durs))
 	for _, name := range s.bools {
 		flags = append(flags, &cli.BoolFlag{Name: name})
 	}
@@ -57,6 +58,9 @@ func (s flagSpec) build() []cli.Flag {
 	}
 	for _, name := range s.slices {
 		flags = append(flags, &cli.StringSliceFlag{Name: name})
+	}
+	for _, name := range s.durs {
+		flags = append(flags, &cli.DurationFlag{Name: name})
 	}
 	return flags
 }

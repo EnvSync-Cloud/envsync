@@ -1,0 +1,173 @@
+package onboard
+
+import (
+	"context"
+	"errors"
+	"testing"
+	"time"
+
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/domain"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/repository"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/repository/responses"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
+)
+
+type fakeOnboardService struct {
+	create func(context.Context, string) (responses.CreateOnboardSessionResponse, error)
+	poll   func(context.Context, string, string) (responses.PollOnboardSessionResponse, int, error)
+	ready  func(context.Context, string, string) error
+}
+
+func (f *fakeOnboardService) CreateSession(ctx context.Context, email string) (responses.CreateOnboardSessionResponse, error) {
+	if f.create != nil {
+		return f.create(ctx, email)
+	}
+	return responses.CreateOnboardSessionResponse{
+		SessionID:  "ob_1",
+		PollSecret: "poll",
+		UserCode:   "WDJB-MJHT",
+		BrowserURL: "http://localhost:8002/onboard?sid=ob_1",
+		ExpiresIn:  900,
+		Interval:   1,
+		CliLogin: responses.OnboardCliLogin{
+			DeviceCode: "device",
+			ClientId:   "envsync-cli",
+			TokenUrl:   "http://localhost:8080/oauth/token",
+			UserCode:   "WDJB-MJHT",
+			ExpiresIn:  900,
+			Interval:   1,
+		},
+	}, nil
+}
+
+func (f *fakeOnboardService) PollSession(ctx context.Context, sessionID, pollSecret string) (responses.PollOnboardSessionResponse, int, error) {
+	if f.poll != nil {
+		return f.poll(ctx, sessionID, pollSecret)
+	}
+	org := "Acme"
+	return responses.PollOnboardSessionResponse{
+		Status:   "pending_cli",
+		UserCode: "WDJB-MJHT",
+		OrgName:  &org,
+		MCP:      responses.OnboardMcp{URL: "https://mcp.envsync.cloud", Transport: "streamable-http", Auth: "pending_oauth"},
+	}, 200, nil
+}
+
+func (f *fakeOnboardService) MarkCliReady(ctx context.Context, sessionID, pollSecret string) error {
+	if f.ready != nil {
+		return f.ready(ctx, sessionID, pollSecret)
+	}
+	return nil
+}
+
+type fakeAuthService struct {
+	whoami   func(context.Context) (*domain.UserInfo, error)
+	complete func(context.Context, *domain.LoginCredentials) (*domain.AccessToken, error)
+	save     func(*domain.AccessToken, *domain.LoginCredentials) error
+}
+
+func (f *fakeAuthService) InitiateLogin(context.Context) (*domain.LoginCredentials, error) {
+	return nil, errors.New("unused")
+}
+func (f *fakeAuthService) PollForToken(context.Context, *domain.LoginCredentials) (*domain.AccessToken, error) {
+	return nil, errors.New("unused")
+}
+func (f *fakeAuthService) Whoami(ctx context.Context) (*domain.UserInfo, error) {
+	if f.whoami != nil {
+		return f.whoami(ctx)
+	}
+	return nil, errors.New("not logged in")
+}
+func (f *fakeAuthService) CompleteLogin(ctx context.Context, credentials *domain.LoginCredentials) (*domain.AccessToken, error) {
+	if f.complete != nil {
+		return f.complete(ctx, credentials)
+	}
+	return &domain.AccessToken{Token: "cli-token", TokenType: "DPoP", ExpiresAt: time.Now().Add(time.Hour)}, nil
+}
+func (f *fakeAuthService) SaveToken(token *domain.AccessToken, credentials *domain.LoginCredentials) error {
+	if f.save != nil {
+		return f.save(token, credentials)
+	}
+	return nil
+}
+func (f *fakeAuthService) Logout() error { return nil }
+
+var _ services.OnboardService = (*fakeOnboardService)(nil)
+var _ services.AuthService = (*fakeAuthService)(nil)
+
+func TestExecuteAlreadyLoggedIn(t *testing.T) {
+	uc := NewUseCaseWith(&fakeOnboardService{}, &fakeAuthService{
+		whoami: func(context.Context) (*domain.UserInfo, error) {
+			return &domain.UserInfo{Email: "ada@example.com"}, nil
+		},
+	})
+	res, err := uc.Execute(context.Background(), Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Message != "Already logged in" {
+		t.Fatalf("message = %s", res.Message)
+	}
+}
+
+func TestExecuteSignupDisabled(t *testing.T) {
+	uc := NewUseCaseWith(&fakeOnboardService{
+		create: func(context.Context, string) (responses.CreateOnboardSessionResponse, error) {
+			return responses.CreateOnboardSessionResponse{}, &repository.APIStatusError{Status: 403, Code: "PUBLIC_ORG_SIGNUP_DISABLED", Message: "disabled"}
+		},
+	}, &fakeAuthService{})
+	_, err := uc.Execute(context.Background(), Options{Force: true})
+	var onboardErr *Error
+	if !errors.As(err, &onboardErr) || onboardErr.ExitCode != ExitSignupDisabled {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestExecuteNoWaitIncludesCliLogin(t *testing.T) {
+	uc := NewUseCaseWith(&fakeOnboardService{}, &fakeAuthService{})
+	res, err := uc.Execute(context.Background(), Options{NoWait: true, Email: "ada@example.com", Force: true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.SessionID != "ob_1" || res.PollSecret != "poll" || res.CliLogin == nil || res.CliLogin.DeviceCode != "device" {
+		t.Fatalf("response = %+v", res)
+	}
+}
+
+func TestWaitCompletesCLILogin(t *testing.T) {
+	ready := false
+	uc := NewUseCaseWith(&fakeOnboardService{
+		ready: func(context.Context, string, string) error {
+			ready = true
+			return nil
+		},
+	}, &fakeAuthService{})
+	res, err := uc.Execute(context.Background(), Options{NoBrowser: true, Force: true, Timeout: 5})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !res.Success || res.Status != "completed" || !ready {
+		t.Fatalf("response = %+v ready=%v", res, ready)
+	}
+}
+
+func TestWaitDenied(t *testing.T) {
+	uc := NewUseCaseWith(&fakeOnboardService{
+		poll: func(context.Context, string, string) (responses.PollOnboardSessionResponse, int, error) {
+			return responses.PollOnboardSessionResponse{Code: "ONBOARD_DENIED", Error: "cancelled"}, 409, nil
+		},
+	}, &fakeAuthService{})
+	_, err := uc.Execute(context.Background(), Options{NoBrowser: true, Force: true, Timeout: 5})
+	var onboardErr *Error
+	if !errors.As(err, &onboardErr) || onboardErr.ExitCode != ExitDenied {
+		t.Fatalf("err = %v", err)
+	}
+}
+
+func TestCompleteRequiresDeviceCode(t *testing.T) {
+	uc := NewUseCaseWith(&fakeOnboardService{}, &fakeAuthService{})
+	_, err := uc.Complete(context.Background(), CompleteOptions{SessionID: "ob_1", PollSecret: "poll"})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+}

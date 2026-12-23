@@ -80,10 +80,16 @@ func (s *auth) PollForToken(ctx context.Context, credentials *domain.LoginCreden
 		if err == nil {
 			return token, nil
 		}
-
-		// If it's not an authentication pending error, return the error
-		// In a real implementation, you'd check for specific error types
-		time.Sleep(interval)
+		if errors.Is(err, repository.ErrAuthorizationPending) {
+			time.Sleep(interval)
+			continue
+		}
+		if errors.Is(err, repository.ErrSlowDown) {
+			interval *= 2
+			time.Sleep(interval)
+			continue
+		}
+		return nil, err
 	}
 
 	return nil, fmt.Errorf("authentication timeout: user did not complete login within %d seconds", credentials.ExpiresIn)

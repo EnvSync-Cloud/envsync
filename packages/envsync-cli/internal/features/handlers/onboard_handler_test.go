@@ -1,0 +1,127 @@
+package handlers
+
+import (
+	"context"
+	"errors"
+	"strings"
+	"testing"
+
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/onboard"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/formatters"
+)
+
+var onboardSpec = flagSpec{
+	bools: []string{"json", "no-browser", "no-wait", "force"},
+	strs:  []string{"email"},
+	durs:  []string{"timeout"},
+}
+
+type fakeOnboard struct {
+	execute  func(context.Context, onboard.Options) (*onboard.Response, error)
+	complete func(context.Context, onboard.CompleteOptions) (*onboard.Response, error)
+}
+
+func (f *fakeOnboard) Execute(ctx context.Context, opts onboard.Options) (*onboard.Response, error) {
+	if f.execute != nil {
+		return f.execute(ctx, opts)
+	}
+	return &onboard.Response{Success: true, Message: "ok", SessionID: "ob_1", UserCode: "WDJB-MJHT"}, nil
+}
+
+func (f *fakeOnboard) Complete(ctx context.Context, opts onboard.CompleteOptions) (*onboard.Response, error) {
+	if f.complete != nil {
+		return f.complete(ctx, opts)
+	}
+	return &onboard.Response{Success: true, Message: "done"}, nil
+}
+
+func TestOnboardNoWaitJSON(t *testing.T) {
+	handler := NewOnboardHandler(&fakeOnboard{
+		execute: func(_ context.Context, opts onboard.Options) (*onboard.Response, error) {
+			if opts.Email != "ada@example.com" || !opts.NoWait || !opts.JSON {
+				t.Fatalf("opts = %+v", opts)
+			}
+			return &onboard.Response{
+				Success:    true,
+				SessionID:  "ob_1",
+				PollSecret: "secret",
+				BrowserURL: "http://localhost:8002/onboard?sid=ob_1",
+				UserCode:   "WDJB-MJHT",
+			}, nil
+		},
+	}, formatters.NewOnboardFormatter())
+
+	out, _, err := runCLI(t, onboardSpec, handler.Onboard, "--json", "--no-wait", "--email", "ada@example.com")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"session_id": "ob_1"`) {
+		t.Fatalf("output = %s", out)
+	}
+	if !strings.Contains(out, `"poll_secret": "secret"`) {
+		t.Fatalf("missing poll secret: %s", out)
+	}
+}
+
+func TestOnboardSignupDisabledExit(t *testing.T) {
+	handler := NewOnboardHandler(&fakeOnboard{
+		execute: func(context.Context, onboard.Options) (*onboard.Response, error) {
+			return nil, onboard.SignupDisabled("public signup is disabled on this deployment", nil)
+		},
+	}, formatters.NewOnboardFormatter())
+
+	_, _, err := runCLI(t, onboardSpec, handler.Onboard)
+	var rendered formatters.RenderedError
+	if !errors.As(err, &rendered) {
+		t.Fatalf("err = %v", err)
+	}
+	if rendered.ProcessExit() != onboard.ExitSignupDisabled {
+		t.Fatalf("exit = %d", rendered.ProcessExit())
+	}
+}
+
+func TestOnboardCompleteJSON(t *testing.T) {
+	completeSpec := flagSpec{
+		bools: []string{"json"},
+		strs:  []string{"session-id", "poll-secret", "device-code", "client-id", "token-url", "user-code"},
+		durs:  []string{"timeout"},
+	}
+	handler := NewOnboardHandler(&fakeOnboard{
+		complete: func(_ context.Context, opts onboard.CompleteOptions) (*onboard.Response, error) {
+			if opts.SessionID != "ob_1" || opts.PollSecret != "secret" || opts.DeviceCode != "device" {
+				t.Fatalf("opts = %+v", opts)
+			}
+			return &onboard.Response{Success: true, Status: "completed", Message: "Onboarding complete"}, nil
+		},
+	}, formatters.NewOnboardFormatter())
+
+	out, _, err := runCLI(t, completeSpec, handler.Complete,
+		"--json",
+		"--session-id", "ob_1",
+		"--poll-secret", "secret",
+		"--device-code", "device",
+		"--client-id", "envsync-cli",
+		"--token-url", "http://localhost:8080/oauth/token",
+	)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, `"status": "completed"`) {
+		t.Fatalf("output = %s", out)
+	}
+}
+
+func TestOnboardAlreadyLoggedIn(t *testing.T) {
+	handler := NewOnboardHandler(&fakeOnboard{
+		execute: func(context.Context, onboard.Options) (*onboard.Response, error) {
+			return &onboard.Response{Success: true, Message: "Already logged in"}, nil
+		},
+	}, formatters.NewOnboardFormatter())
+	out, _, err := runCLI(t, onboardSpec, handler.Onboard)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(out, "Already logged in") {
+		t.Fatalf("output = %s", out)
+	}
+}

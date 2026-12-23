@@ -42,6 +42,7 @@ type CommandRegistry struct {
 	serviceTokenHandler  *handlers.ServiceTokenHandler
 	rotationHandler      *handlers.RotationHandler
 	dynamicSecretHandler *handlers.DynamicSecretHandler
+	onboardHandler       *handlers.OnboardHandler
 }
 
 func NewCommandRegistry(
@@ -62,6 +63,7 @@ func NewCommandRegistry(
 	serviceTokenHandler *handlers.ServiceTokenHandler,
 	rotationHandler *handlers.RotationHandler,
 	dynamicSecretHandler *handlers.DynamicSecretHandler,
+	onboardHandler *handlers.OnboardHandler,
 ) *CommandRegistry {
 	return &CommandRegistry{
 		appHandler:           appHandler,
@@ -81,6 +83,7 @@ func NewCommandRegistry(
 		serviceTokenHandler:  serviceTokenHandler,
 		rotationHandler:      rotationHandler,
 		dynamicSecretHandler: dynamicSecretHandler,
+		onboardHandler:       onboardHandler,
 	}
 }
 
@@ -107,6 +110,7 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 		Commands: []*cli.Command{
 			AppCommands(r.appHandler),
 			AuthCommands(r.authHandler),
+			OnboardCommand(r.onboardHandler),
 			ConfigCommands(r.configHandler),
 			EnvironmentCommands(r.environmentHandler),
 			PullCommand(r.syncHandler),
