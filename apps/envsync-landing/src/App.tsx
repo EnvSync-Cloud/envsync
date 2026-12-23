@@ -16,8 +16,34 @@ import Index from "./pages/Index";
 
 const queryClient = new QueryClient();
 
+// A tab opened before a deploy can ask for a page file that no longer exists.
+// Load the page the visitor asked for from the new build, once per page and build.
+function reloadForNewBuild() {
+  const pending = router.state.navigation.location;
+  const target = new URL(pending ? router.createHref(pending) : window.location.href, window.location.href).href;
+  // The entry file name has a content hash, so import.meta.url identifies the build.
+  const attempt = `${import.meta.url} ${target}`;
+  try {
+    if (sessionStorage.getItem("envsync-page-reload") === attempt) return false;
+    sessionStorage.setItem("envsync-page-reload", attempt);
+  } catch {
+    return false;
+  }
+  if (target === window.location.href) window.location.reload();
+  else window.location.assign(target);
+  return true;
+}
+
 // Home is in the entry bundle. Every other page loads when its route is visited.
-const page = (load: () => Promise<ComponentType>) => async () => ({ Component: await load() });
+const page = (load: () => Promise<ComponentType>) => async () => {
+  try {
+    return { Component: await load() };
+  } catch (error) {
+    if (!reloadForNewBuild()) throw error;
+    // Keep the current page on screen until the browser leaves it.
+    return new Promise<never>(() => {});
+  }
+};
 
 const TelemetryLayout = () => (
   <>

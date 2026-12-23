@@ -79,7 +79,7 @@ Use `bun run test:e2e` from the repo root. It runs `e2e-setup init` before invok
 - **File naming:** `{resource}.controller.ts`, `{resource}.service.ts`, `{resource}.route.ts`, `{resource}.validator.ts`
 - **New env vars:** add to the base Zod schema in `src/utils/env.ts` or to a module env extension
 - **Database changes:** add a Kysely migration in `src/libs/db/migrations/`, run with `bun run db`
-- **Formatting:** `bun run format` (Oxfmt; Prettier with `@bravo68web/prettier-config` for HTML and JSON)
+- **Formatting:** `bun run --filter envsync-api format` (Oxfmt; Prettier with `@bravo68web/prettier-config` for HTML and JSON)
 
 ## Frontend Changes (`apps/envsync-web/`)
 

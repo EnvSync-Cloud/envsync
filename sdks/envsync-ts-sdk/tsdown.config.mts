@@ -1,8 +1,9 @@
+import MagicString from "magic-string";
 import { defineConfig } from "tsdown";
 
 // Matches `let X; (function(_X) { ... })(X || (X = {}));` at the top level of a chunk.
 const namespacePattern =
-  /^let (\w+);\n\(function\((\w+)\) \{\n([\s\S]*?)^\}\)\(\1 \|\| \(\1 = \{\}\)\);$/gm;
+  /^let (\w+);\n\(function\((\w+)\) \{\n[\s\S]*?^(\}\)\(\1 \|\| \(\1 = \{\}\)\);)$/gm;
 
 export default defineConfig({
   entry: ["src/index.ts"],
@@ -17,14 +18,16 @@ export default defineConfig({
       name: "pure-enum-namespaces",
       renderChunk(code, chunk) {
         if (!/\.m?js$/.test(chunk.fileName)) return null;
-        // Line breaks stay where they were, so the source map still points at the right lines.
-        return {
-          code: code.replace(
-            namespacePattern,
-            "let $1 =\n/* @__PURE__ */ (function($2) {\n$3return $2; })({});",
-          ),
-          map: null,
-        };
+        const edited = new MagicString(code);
+        for (const match of code.matchAll(namespacePattern)) {
+          const [text, name, param, tail] = match;
+          const semicolon = match.index + `let ${name}`.length;
+          const end = match.index + text.length;
+          edited.overwrite(semicolon, semicolon + 1, " =");
+          edited.appendLeft(semicolon + 2, "/* @__PURE__ */ ");
+          edited.overwrite(end - tail.length, end, `return ${param}; })({});`);
+        }
+        return { code: edited.toString(), map: edited.generateMap({ hires: "boundary" }) };
       },
     },
   ],
