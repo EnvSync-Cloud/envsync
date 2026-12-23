@@ -25,6 +25,11 @@ describe("mcp agent guide", () => {
 		expect(text).not.toContain("envsync sync");
 		expect(text).not.toContain("~/.envsyncrc.toml");
 		expect(text).not.toMatch(/"value"\s*:/);
+		expect(ONBOARDING_GUIDE.providers.skip_default).toBe(true);
+		expect(ONBOARDING_GUIDE.providers.tool).toBe("list_providers");
+		expect(ONBOARDING_GUIDE.providers.credentials).toBe("never");
+		expect(text).toContain("default skip");
+		expect(text).not.toMatch(/doppler|infisical|hashicorp|1password|onepassword/i);
 	});
 
 	test("onboarding is a listed resource and readable by uri", () => {

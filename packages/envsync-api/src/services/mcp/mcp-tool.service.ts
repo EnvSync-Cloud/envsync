@@ -27,6 +27,11 @@ import {
 } from "@/services/mcp/mcp-read.service";
 import { ONBOARDING_GUIDE, readAgentGuide } from "@/services/mcp/mcp-guide";
 import {
+	forbiddenProviderCredentialResponse,
+	hasForbiddenProviderCredential,
+	listProvidersResult,
+} from "@/services/mcp/mcp-providers";
+import {
 	forbiddenPlaintextToolResponse,
 	hasForbiddenPlaintextValue,
 } from "@/services/mcp/mcp-secret-guardrail";
@@ -57,6 +62,27 @@ const valueSchema = {
 const TOOL_META: Record<string, { scope: string; stepUp?: boolean; example?: unknown; outputSchema?: unknown }> = {
 	check_access: { scope: "mcp:access.read", example: {} },
 	get_agent_guide: { scope: "mcp:guide.read", example: { name: "onboarding" } },
+	list_providers: {
+		scope: "mcp:guide.read",
+		example: {},
+		outputSchema: {
+			type: "object",
+			properties: {
+				skip_default: boolProp,
+				setup_url: stringProp,
+				credentials: stringProp,
+				providers: {
+					type: "array",
+					items: {
+						type: "object",
+						properties: { id: stringProp, name: stringProp },
+						required: ["id", "name"],
+					},
+				},
+			},
+			required: ["skip_default", "setup_url", "credentials", "providers"],
+		},
+	},
 	list_projects: { scope: "mcp:projects.read", example: {} },
 	create_project: {
 		scope: "mcp:projects.write",
@@ -168,6 +194,11 @@ export const MCP_TOOLS = [
 		"Read a tool page, or name onboarding for URL-only MCP, envsync onboard, envsyncrc.toml, and the CLI-only secret rule.",
 		{ name: stringProp },
 		["name"],
+	),
+	mcpTool(
+		"list_providers",
+		"List supported sync providers and the dashboard setup URL. Read-only. Skip is the default. Never send provider tokens.",
+		{},
 	),
 	mcpTool("create_project", "Create a project. Also creates a Development environment. Write envsyncrc.toml with app_name and env_type_name, then envsync push.", { name: stringProp, description: stringProp }, ["name"]),
 	mcpTool("update_project", "Update a project name or description.", { app_id: stringProp, name: stringProp, description: stringProp }, ["app_id"]),
@@ -383,6 +414,11 @@ export async function callMcpTool(
 		const page = readAgentGuide(MCP_TOOLS, `envsync://agent-guide/tools/${pageName}`);
 		if (!page) return { status: 404, body: { error: "Tool guide was not found", code: "MCP_GUIDE_NOT_FOUND" } };
 		return { status: 200, body: publishMcpResult(page) };
+	}
+
+	if (name === "list_providers") {
+		if (hasForbiddenProviderCredential(args)) return forbiddenProviderCredentialResponse();
+		return { status: 200, body: publishMcpResult(await listProvidersResult()) };
 	}
 
 	if (name === "list_projects") {

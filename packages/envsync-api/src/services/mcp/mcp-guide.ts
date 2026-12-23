@@ -14,7 +14,7 @@ export type GuideTool = {
 export const ONBOARDING_GUIDE = {
 	name: "onboarding",
 	description:
-		"URL-only MCP. First tool call is OAuth 2.1 + DCR + PKCE. Do not copy CLI tokens. Do not set skip_consent. Secret values move only through envsync push / envsync pull.",
+		"URL-only MCP. First tool call is OAuth 2.1 + DCR + PKCE. Do not copy CLI tokens. Do not set skip_consent. Secret values move only through envsync push / envsync pull. Connecting a sync provider is optional; default skip.",
 	scope: null,
 	step_up: false,
 	input_schema: { type: "object" },
@@ -38,11 +38,17 @@ export const ONBOARDING_GUIDE = {
 		code: "MCP_SECRET_VALUE_FORBIDDEN",
 		cli: ["envsync push", "envsync pull"],
 	},
+	providers: {
+		skip_default: true,
+		tool: "list_providers",
+		credentials: "never",
+	},
 	workflow: [
 		"envsync onboard",
 		"create_project",
 		"write envsyncrc.toml with app_name and env_type_name",
 		"envsync push",
+		"optional: ask to connect a sync provider; default skip; if yes, list_providers then open setup_url",
 	],
 };
 

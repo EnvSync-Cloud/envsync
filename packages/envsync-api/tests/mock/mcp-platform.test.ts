@@ -160,6 +160,7 @@ describe.serial("mcp platform tools", () => {
 		const onboardPage = payload(onboarding.body);
 		expect(onboardPage.name).toBe("onboarding");
 		expect(onboardPage.secrets).toEqual(expect.objectContaining({ code: "MCP_SECRET_VALUE_FORBIDDEN" }));
+		expect(onboardPage.providers).toEqual(expect.objectContaining({ skip_default: true, tool: "list_providers" }));
 		expect(JSON.stringify(onboardPage).includes("skip_consent")).toBe(true);
 		expect(JSON.stringify(onboardPage).includes("envsync sync")).toBe(false);
 

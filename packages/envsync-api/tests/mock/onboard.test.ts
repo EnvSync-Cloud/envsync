@@ -382,6 +382,19 @@ describe("onboard new org + web-session", () => {
 			});
 			expect(ready.status).toBe(200);
 			expect((await ready.json()).status).toBe("completed");
+
+			const done = await testRequest(`/api/onboard/sessions/${session.session_id}`, {
+				headers: { Authorization: `Bearer ${session.poll_secret}` },
+			});
+			expect(done.status).toBe(200);
+			const doneBody = await done.json();
+			expect(doneBody.status).toBe("completed");
+			expect(doneBody.mcp.auth).toBe("oauth_browser");
+			expect(doneBody.access_token).toBeUndefined();
+			expect(doneBody.poll_secret).toBeUndefined();
+			expect(tokenKeys(doneBody)).toEqual([]);
+			expect(JSON.stringify(doneBody)).not.toContain("dpop-access");
+			expect(JSON.stringify(doneBody)).not.toContain(session.poll_secret);
 		} finally {
 			jwtSpy.mockRestore();
 			dpopSpy.mockRestore();

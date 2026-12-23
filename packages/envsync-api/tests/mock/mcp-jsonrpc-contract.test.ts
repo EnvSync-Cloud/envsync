@@ -224,8 +224,11 @@ describe.serial("mcp json-rpc contract", () => {
 		expect(onboardText).toContain("MCP_SECRET_VALUE_FORBIDDEN");
 		expect(onboardText).toContain("envsync onboard");
 		expect(onboardText).toContain("envsyncrc.toml");
+		expect(onboardText).toContain("list_providers");
+		expect(onboardText).toContain("default skip");
 		expect(onboardText).not.toContain("envsync sync");
 		expect(onboardText).not.toMatch(/"value"\s*:/);
+		expect(onboardText).not.toMatch(/doppler|infisical|hashicorp|1password|onepassword/i);
 
 		for (const unknownUri of [
 			"envsync://agent-guide/tools/get_secret_v2",
@@ -358,5 +361,30 @@ describe.serial("mcp json-rpc contract", () => {
 		expect(rejected.json?.code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
 		expect(rejected.text).toContain("envsync push");
 		expect(rejected.text).not.toContain(SECRET_SENTINEL);
+	});
+
+	test("list_providers is read-only and rejects tokens", async () => {
+		const listed = await rpc("/", agentToken, {
+			jsonrpc: "2.0",
+			id: 31,
+			method: "tools/call",
+			params: { name: "list_providers", arguments: {} },
+		});
+		expect(listed.status).toBe(200);
+		expect(listed.text).toContain("skip_default");
+		expect(listed.text).toContain("/organisation/integrations");
+		expect(listed.text).toContain("github");
+		expect(listed.text).not.toMatch(/doppler|infisical|hashicorp|1password|onepassword/i);
+		expect(listed.text).not.toMatch(/"token"\s*:/);
+
+		const refused = await rpc("/", agentToken, {
+			jsonrpc: "2.0",
+			id: 32,
+			method: "tools/call",
+			params: { name: "list_providers", arguments: { token: SECRET_SENTINEL } },
+		});
+		expect(refused.status).toBe(422);
+		expect(refused.json?.code).toBe("MCP_PROVIDER_CREDENTIAL_FORBIDDEN");
+		expect(refused.text).not.toContain(SECRET_SENTINEL);
 	});
 });
