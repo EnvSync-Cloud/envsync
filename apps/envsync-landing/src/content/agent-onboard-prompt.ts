@@ -8,7 +8,7 @@ Rules:
 - MCP config is the server URL only. First tool call runs OAuth 2.1 + DCR + PKCE. Do not copy CLI tokens into MCP.
 
 1) CLI
-   If \`envsync version\` fails, install from https://github.com/EnvSync-Cloud/envsync/releases (scripts/install.sh or scripts/install.ps1).
+   If \`envsync version\` fails, install with \`curl -fsSL https://cli.envsync.cloud/install.sh | sh\` (Windows: scripts/install.ps1). Pin with ENVSYNC_VERSION. Newest prerelease: ENVSYNC_PRERELEASE=1.
 
 2) MCP
    Streamable HTTP, POST only, URL https://mcp.envsync.cloud, name envsync. No headers, no token, no command.

@@ -6,7 +6,13 @@ Sign-in is Atrium, through `envsync auth login`.
 
 ## Install
 
-Release binaries are published from this monorepo. From a clone:
+```bash
+curl -fsSL https://cli.envsync.cloud/install.sh | sh
+```
+
+Pin a tag with `ENVSYNC_VERSION=v0.27.0-rc.94`. GitHub `/releases/latest` is the latest non-prerelease; set `ENVSYNC_PRERELEASE=1` for the newest GitHub release (including rc tags). Windows: `scripts/install.ps1`.
+
+Release binaries are also published from this monorepo. From a clone:
 
 ```bash
 cd packages/envsync-cli
