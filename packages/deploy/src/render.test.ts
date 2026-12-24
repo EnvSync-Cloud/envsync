@@ -26,6 +26,8 @@ import {
 	ATRIUM_HEALTHCHECK_TEST,
 	ATRIUM_IMAGE,
 	ATRIUM_REPLICAS,
+	MANAGED_ATRIUM_IMAGE_PREFIXES,
+	STALE_ATRIUM_IMAGE_PREFIXES,
 	MINIKMS_HEALTHCHECK_TEST,
 	MINIKMS_RATE_LIMIT_BURST,
 	MINIKMS_RATE_LIMIT_PER_SECOND,
@@ -1251,12 +1253,17 @@ describe("fixture: deploy-minikms-hybrid-kem-mode", () => {
 	});
 });
 
-describe("pinned Atrium image on release upgrades", () => {
-	test("managed and stale bravo68web atrium pins refresh to the current CLI pin", () => {
+describe("pinned Atrium image on deploy vs upgrade", () => {
+	test("plain deploy keeps a persisted official atrium tag so recovery can resubmit it", () => {
+		const previousOfficial = `${MANAGED_ATRIUM_IMAGE_PREFIXES[0]}0.2.0-rc.22`;
 		expect(resolvePinnedAtriumImage(undefined, ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
-		expect(resolvePinnedAtriumImage("ghcr.io/envsync-cloud/atrium:0.2.0-rc.22", ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
-		expect(resolvePinnedAtriumImage("ghcr.io/bravo68web/atrium:0.2.0-rc.22", ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
+		expect(resolvePinnedAtriumImage(previousOfficial, ATRIUM_IMAGE)).toBe(previousOfficial);
 		expect(resolvePinnedAtriumImage(ATRIUM_IMAGE, ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
+	});
+
+	test("plain deploy rewrites a stale bravo68web atrium pin to the current CLI pin", () => {
+		expect(resolvePinnedAtriumImage(`${STALE_ATRIUM_IMAGE_PREFIXES[0]}0.2.0-rc.22`, ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
+		expect(resolvePinnedAtriumImage(`${STALE_ATRIUM_IMAGE_PREFIXES[0]}0.2.0-rc.26`, ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
 	});
 
 	test("a custom atrium registry pin is kept", () => {

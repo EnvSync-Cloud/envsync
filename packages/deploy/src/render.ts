@@ -357,19 +357,25 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.26";
 export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.18";
 
-/** Official and former official Atrium registries. A persisted tag here follows the CLI pin. */
+/** Official Atrium registry. Deploy keeps a persisted tag; upgrade refreshes via versionedImages. */
 export const MANAGED_ATRIUM_IMAGE_PREFIXES = [
 	"ghcr.io/envsync-cloud/atrium:",
+] as const;
+
+/** Former official Atrium registry. Deploy rewrites these to the CLI pin. */
+export const STALE_ATRIUM_IMAGE_PREFIXES = [
 	"ghcr.io/bravo68web/atrium:",
 ] as const;
 
 /**
- * Refresh a persisted Atrium image to the CLI pin when it is an official (or former official) tag.
- * A private-registry override is kept.
+ * Atrium image for a plain Swarm deploy.
+ * Missing values and former bravo68web tags use the CLI pin.
+ * A persisted official tag is kept so rollback recovery can resubmit the previously running image.
+ * `upgrade` refreshes official tags through versionedImages.
  */
 export function resolvePinnedAtriumImage(persisted: string | undefined, pinned: string): string {
 	if (!persisted) return pinned;
-	if (MANAGED_ATRIUM_IMAGE_PREFIXES.some(prefix => persisted.startsWith(prefix))) {
+	if (STALE_ATRIUM_IMAGE_PREFIXES.some(prefix => persisted.startsWith(prefix))) {
 		return pinned;
 	}
 	return persisted;
@@ -718,7 +724,7 @@ export function buildRuntimeEnv(
  * Keys that must follow the generated template. Local deploy.env must not override them.
  * miniKMS TLS stays in lockstep with the stack. FLAGSMITH_ADMIN_URL follows expose_admin,
  * so a previous http://flagsmith:8000/admin/ line cannot outlive a hidden admin (DEV-168).
- * ATRIUM_IMAGE follows config.images.atrium so a stale bravo68web or rc.22 pin cannot linger.
+ * ATRIUM_IMAGE follows config.images.atrium so a local deploy.env pin cannot diverge from the selected image.
  */
 export const RUNTIME_ENV_FORCE_FROM_TEMPLATE = new Set([
 	"MINIKMS_TLS_ENABLED",

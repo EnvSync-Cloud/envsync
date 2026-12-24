@@ -57,8 +57,47 @@ describe("production compose hygiene", () => {
 
 	test("hosted production upgrade preserves hybrid KEM on miniKMS", () => {
 		const remote = readFileSync(path.join(root, ".github/scripts/production-upgrade-remote.sh"), "utf8");
-		expect(remote).toContain("set-env MINIKMS_HYBRID_KEM_MODE on");
-		expect(remote).toContain('MINIKMS_HYBRID_KEM_MODE=on');
+		const executable = remote
+			.split("\n")
+			.filter(line => {
+				const trimmed = line.trim();
+				return trimmed.length > 0 && !trimmed.startsWith("#");
+			});
+		const setEnvAt = executable.findIndex(line =>
+			line.trim() === "envsync-deploy-enterprise set-env MINIKMS_HYBRID_KEM_MODE on --force",
+		);
+		const upgradeAt = executable.findIndex(line =>
+			/^envsync-deploy-enterprise upgrade /.test(line.trim()),
+		);
+		expect(setEnvAt).toBeGreaterThan(-1);
+		expect(upgradeAt).toBeGreaterThan(-1);
+		expect(setEnvAt).toBeGreaterThan(upgradeAt);
+
+		const updateStart = executable.findIndex(line => line.trim().startsWith("docker service update"));
+		expect(updateStart).toBeGreaterThan(-1);
+		const updateLines = [executable[updateStart]];
+		for (let i = updateStart; executable[i]?.trimEnd().endsWith("\\"); i += 1) {
+			updateLines.push(executable[i + 1]);
+		}
+		const update = updateLines.join("\n");
+		expect(update).toContain('--env-add "MINIKMS_HYBRID_KEM_MODE=on"');
+		expect(update).toMatch(/"\$service"\s*$/);
+		expect(update).not.toContain("docker service ls");
+	});
+
+	test("hosted production upgrade updates only the target stack miniKMS service", () => {
+		const remote = readFileSync(path.join(root, ".github/scripts/production-upgrade-remote.sh"), "utf8");
+		expect(remote).not.toMatch(/awk '\/_minikms\$\//);
+		const executable = remote
+			.split("\n")
+			.filter(line => {
+				const trimmed = line.trim();
+				return trimmed.length > 0 && !trimmed.startsWith("#");
+			})
+			.join("\n");
+		expect(executable).toContain('service="${stack_name}_minikms"');
+		expect(executable).toContain("docker service inspect");
+		expect(executable).toContain("ENVSYNC_STACK_NAME");
 	});
 
 	test("fixture prod-compose-log-rotation: every service bounds its json-file logs", () => {

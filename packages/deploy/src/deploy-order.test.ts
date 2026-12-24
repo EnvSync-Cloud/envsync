@@ -105,10 +105,10 @@ describe("cmdDeploy rolling convergence placement", () => {
 	});
 });
 
-describe("normalizeConfig atrium pin on release upgrades", () => {
+describe("normalizeConfig atrium pin on deploy vs upgrade", () => {
 	const source = readFileSync(path.join(import.meta.dir, "cli.ts"), "utf8");
 
-	test("persisted managed atrium images refresh to the CLI pin instead of staying stale", () => {
+	test("plain deploy resolves atrium through resolvePinnedAtriumImage so official tags stay persisted", () => {
 		const normalize = blockAfter(source, "function normalizeConfig(");
 		expect(normalize).toContain("atrium: renderHelpers.resolvePinnedAtriumImage(raw.images?.atrium, derivedImages.atrium)");
 		expect(normalize).not.toContain("atrium: raw.images?.atrium || derivedImages.atrium");
