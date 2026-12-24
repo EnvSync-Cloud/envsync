@@ -76,4 +76,17 @@ export default defineConfig(({ mode }) => ({
     },
     dedupe: ['react', 'react-dom'],
   },
+  build: {
+    rolldownOptions: {
+      output: {
+        codeSplitting: {
+          // Large dependencies that rarely change keep their own URL across deploys.
+          groups: [
+            { name: "telemetry", test: /node_modules[\\/](@hyperdx|@opentelemetry|posthog-js|zone\.js|web-vitals)[\\/]/ },
+            { name: "react-vendor", test: /node_modules[\\/](react|react-dom|scheduler|react-router|react-router-dom|@remix-run)[\\/]/ },
+          ],
+        },
+      },
+    },
+  },
 }));

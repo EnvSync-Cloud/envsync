@@ -82,6 +82,8 @@ export default defineConfig(({ mode }) => ({
       // Enterprise package pages import shell chrome via @shell/*
       "@shell": path.resolve(__dirname, "./src"),
     },
+    // envsync-ui installs its own copy of the same version.
+    dedupe: ["tailwind-merge"],
   },
   optimizeDeps: {
     // Workspace SDK is rebuilt independently; prebundling it leaves enterpriseCmk undefined.
@@ -89,10 +91,11 @@ export default defineConfig(({ mode }) => ({
   },
   build: {
     chunkSizeWarningLimit: 1000,
-    rollupOptions: {
+    rolldownOptions: {
       output: {
         manualChunks(id) {
           if (!id.includes("node_modules")) return;
+          if (/node_modules\/(@hyperdx|@opentelemetry|posthog-js|zone\.js|web-vitals)\//.test(id)) return "telemetry";
           if (id.includes("react-router")) return "router";
           if (id.includes("react-dom") || id.includes("/react/")) return "react-vendor";
           if (id.includes("@tanstack/react-query")) return "react-query";

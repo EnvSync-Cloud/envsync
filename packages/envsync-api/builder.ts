@@ -3,7 +3,6 @@
   https://github.com/honojs/hono/blob/main/build.ts
 */
 
-import { exec } from "node:child_process";
 import fs from "node:fs";
 import path from "node:path";
 
@@ -76,5 +75,3 @@ Promise.all([esmBuild()]).then(() => {
 	copyDirSync("./src/assets", "./dist/assets");
 	copyDirSync("./src/libs/mail/templates/html", "./dist/libs/mail/templates/html");
 });
-
-exec("tsc --emitDeclarationOnly --declaration --project tsconfig.build.json");

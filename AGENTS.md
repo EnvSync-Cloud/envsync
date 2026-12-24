@@ -8,7 +8,7 @@ Bun 1.3+ workspaces + Turborepo monorepo with one Go package (`packages/envsync-
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/envsync-api`   | Backend API — Hono on Bun; one process serves product `/api/*` and EE manage `/api/v1/manage/{module}/...` — has its own `packages/envsync-api/AGENTS.md` |
 | `packages/envsync-cli`   | Go CLI `envsync` — has its own `packages/envsync-cli/AGENTS.md`                                                                              |
-| `apps/envsync-web`       | Dashboard (React 18 + Vite 7, port 8001) — has its own `apps/envsync-web/AGENTS.md`                                                          |
+| `apps/envsync-web`       | Dashboard (React 18 + Vite 8, port 8001) — has its own `apps/envsync-web/AGENTS.md`                                                          |
 | `apps/envsync-landing`   | Marketing site, Hosted only (port 8002)                                                                                                      |
 | `packages/envsync-kernel` | Shared MIT kernel: HTTP errors, `ApiModule`/`ModuleRegistry`/`mountModules`                                                                  |
 | `packages/envsync-ui`    | Shared MIT design tokens, Tailwind preset, primitives (`Button`, `Badge`, `Card`, `Input`)                                                   |
@@ -36,6 +36,16 @@ bun run test:mock                    # unit tests (mocked dependencies)
 bun run test:e2e                     # e2e tests (runs `e2e-setup init` first)
 bun run check:boundaries             # package boundary guards
 ```
+
+## Fast checks
+
+| After you edit | Run | From |
+| -------------- | --- | ---- |
+| `apps/envsync-web`, `apps/envsync-landing` | `bun run lint --format agent` | the app directory |
+| `packages/envsync-api` | `bunx oxfmt --check <files>` | `packages/envsync-api` |
+| Any package with tests | `bun test <file>` | the package directory |
+
+Lint rules for both apps are in `.oxlintrc.json`. Lint already reports 9 errors in `envsync-web` and 4 in `envsync-landing`; do not add new ones. Building needs Node 22.18+.
 
 ## CI & Generated Files
 
