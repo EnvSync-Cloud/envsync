@@ -85,7 +85,9 @@ export async function managementToken(signal?: AbortSignal): Promise<string> {
 		signal: signal ?? AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) {
-		throw new Error(`Atrium management token request failed: ${res.status} ${await res.text()}`);
+		const status = res.status;
+		await res.body?.cancel().catch(() => undefined);
+		throw new Error(`Atrium management token request failed: ${status}`);
 	}
 	const data = (await res.json()) as { access_token: string; expires_in: number };
 	managementTokenCache = {

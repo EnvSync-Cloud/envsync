@@ -242,7 +242,7 @@ services:
     networks: [envsync_network]
 
   atrium:
-    image: ${ATRIUM_IMAGE:-ghcr.io/envsync-cloud/atrium:0.2.0-rc.25}
+    image: ${ATRIUM_IMAGE:-ghcr.io/envsync-cloud/atrium:0.2.0-rc.26}
     logging:
       driver: json-file
       options:
