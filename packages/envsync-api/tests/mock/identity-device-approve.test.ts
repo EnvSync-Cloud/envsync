@@ -1,7 +1,8 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { resetAtriumManagementTokenForTests } from "@/helpers/atrium-management";
 import { approveDeviceGrant } from "@/helpers/atrium-device-grant";
+import * as logger from "@/libs/logger";
 import { config } from "@/utils/env";
 
 const originalFetch = globalThis.fetch.bind(globalThis);
@@ -16,14 +17,23 @@ function requestUrl(input: RequestInfo | URL): string {
 
 describe("approveDeviceGrant", () => {
 	const calls: RecordedCall[] = [];
+	const logLines: string[] = [];
 	let approveStatus = 200;
 	let tokenStatus = 200;
+	let rejectApprove = false;
+	let logSpy: ReturnType<typeof spyOn>;
 
 	beforeEach(() => {
 		calls.length = 0;
+		logLines.length = 0;
 		approveStatus = 200;
 		tokenStatus = 200;
+		rejectApprove = false;
 		resetAtriumManagementTokenForTests();
+		logSpy = spyOn(logger, "default").mockImplementation((msg: unknown) => {
+			if (typeof msg === "string") logLines.push(msg);
+			return undefined as never;
+		});
 		globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
 			const url = requestUrl(input);
 			const method = (init?.method ?? "GET").toUpperCase();
@@ -31,10 +41,13 @@ describe("approveDeviceGrant", () => {
 			calls.push({ url, method, body });
 			const path = new URL(url).pathname;
 			if (path === "/oauth/token") {
-				if (tokenStatus !== 200) return new Response("token failed", { status: tokenStatus });
+				if (tokenStatus !== 200) {
+					return new Response("token failed with client_secret=super-secret", { status: tokenStatus });
+				}
 				return Response.json({ access_token: "fixture-mgmt-token", expires_in: 3600 });
 			}
 			if (path === "/api/devices/approve" && method === "POST") {
+				if (rejectApprove) throw new Error("ECONNREFUSED secret-body");
 				return new Response(approveStatus === 200 ? `{"status":"approved"}` : `{"error":"not_found"}`, {
 					status: approveStatus,
 					headers: { "Content-Type": "application/json" },
@@ -46,6 +59,7 @@ describe("approveDeviceGrant", () => {
 
 	afterEach(() => {
 		globalThis.fetch = originalFetch;
+		logSpy.mockRestore();
 		resetAtriumManagementTokenForTests();
 	});
 
@@ -61,6 +75,7 @@ describe("approveDeviceGrant", () => {
 			user_id: "user-ada",
 		});
 		expect(approveCalls.some(call => new URL(call.url).pathname === "/api/device")).toBe(false);
+		expect(logLines).toEqual([]);
 	});
 
 	test("returns false and does not swallow a non-2xx without calling a fallback path", async () => {
@@ -71,11 +86,34 @@ describe("approveDeviceGrant", () => {
 			.filter(call => new URL(call.url).pathname.startsWith("/api/"))
 			.map(call => new URL(call.url).pathname);
 		expect(apiPaths).toEqual(["/api/devices/approve"]);
+		expect(logLines).toEqual(["Atrium device approve failed: POST /api/devices/approve category=approve status=404"]);
+	});
+
+	test("returns false and logs a bounded token failure when the token request is 500", async () => {
+		tokenStatus = 500;
+		const ok = await approveDeviceGrant("WDJB-MJHT", "user-ada");
+		expect(ok).toBe(false);
+		expect(logLines).toEqual([
+			"Atrium device approve failed: POST /api/devices/approve category=management_token status=500",
+		]);
+		expect(logLines.join("\n")).not.toContain("token failed");
+		expect(logLines.join("\n")).not.toContain("super-secret");
+		expect(logLines.join("\n")).not.toContain("client_secret");
+	});
+
+	test("returns false and logs a bounded failure when fetch rejects", async () => {
+		rejectApprove = true;
+		const ok = await approveDeviceGrant("WDJB-MJHT", "user-ada");
+		expect(ok).toBe(false);
+		expect(logLines).toEqual(["Atrium device approve failed: POST /api/devices/approve category=request_failed"]);
+		expect(logLines.join("\n")).not.toContain("ECONNREFUSED");
+		expect(logLines.join("\n")).not.toContain("secret-body");
 	});
 
 	test("returns false when user_code or user_id is missing", async () => {
 		expect(await approveDeviceGrant("", "user-ada")).toBe(false);
 		expect(await approveDeviceGrant("WDJB-MJHT", "")).toBe(false);
 		expect(calls).toHaveLength(0);
+		expect(logLines).toEqual([]);
 	});
 });
