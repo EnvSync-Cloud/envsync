@@ -379,17 +379,4 @@ export async function startCliStepUpDeviceAuthorization(): Promise<CliDeviceAuth
 	return startCliDeviceAuthorizationWithScope("openid email profile step_up");
 }
 
-/** Best-effort Atrium management approve of an RFC 8628 device code. */
-export async function approveDeviceGrant(userCode: string, directoryUserId: string): Promise<boolean> {
-	if (!userCode || !directoryUserId) return false;
-	const body = JSON.stringify({ user_code: userCode, user_id: directoryUserId });
-	for (const path of ["/device", "/devices/approve"]) {
-		try {
-			const res = await managementFetch(path, { method: "POST", body });
-			if (res.ok) return true;
-		} catch {
-			// Try the next path. Failure here is not fatal for dashboard login.
-		}
-	}
-	return false;
-}
+export { approveDeviceGrant } from "@/helpers/atrium-device-grant";
