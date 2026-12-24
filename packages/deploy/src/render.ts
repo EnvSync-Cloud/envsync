@@ -357,6 +357,24 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.26";
 export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.18";
 
+/** Official and former official Atrium registries. A persisted tag here follows the CLI pin. */
+export const MANAGED_ATRIUM_IMAGE_PREFIXES = [
+	"ghcr.io/envsync-cloud/atrium:",
+	"ghcr.io/bravo68web/atrium:",
+] as const;
+
+/**
+ * Refresh a persisted Atrium image to the CLI pin when it is an official (or former official) tag.
+ * A private-registry override is kept.
+ */
+export function resolvePinnedAtriumImage(persisted: string | undefined, pinned: string): string {
+	if (!persisted) return pinned;
+	if (MANAGED_ATRIUM_IMAGE_PREFIXES.some(prefix => persisted.startsWith(prefix))) {
+		return pinned;
+	}
+	return persisted;
+}
+
 /** Pinned Postgres patch tag. Shared by every Postgres service and CLI helper. */
 export const POSTGRES_IMAGE = "postgres:17.12";
 /** RepoDigest from `docker image inspect` of POSTGRES_IMAGE. */
@@ -442,6 +460,24 @@ export function minikmsDpopEnvironment(runtimeEnv: RuntimeEnv): Record<string, s
 		MINIKMS_DPOP_AUDIENCE: issuer,
 		MINIKMS_DPOP_ALLOWED_HTU_ORIGINS: apiOrigin,
 		MINIKMS_DPOP_ALLOW_DOWNGRADE: MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT,
+	};
+}
+
+/** Combined-stack default. Self-host stays off. Hosted production is an operator value in the deploy env. */
+export const MINIKMS_HYBRID_KEM_MODE_DEFAULT = "off";
+
+/**
+ * miniKMS vault layer-2 hybrid KEM (X-Wing) writes.
+ * These are set on the miniKMS service only. The API service does not receive them.
+ * Valid values are `off` and `on`. Unknown values stay off so a typo cannot refuse startup.
+ */
+export function minikmsHybridKemEnvironment(runtimeEnv: RuntimeEnv): Record<string, string> {
+	const requested = runtimeEnv.MINIKMS_HYBRID_KEM_MODE?.trim() ?? "";
+	const mode = requested === "off" || requested === "on"
+		? requested
+		: MINIKMS_HYBRID_KEM_MODE_DEFAULT;
+	return {
+		MINIKMS_HYBRID_KEM_MODE: mode,
 	};
 }
 
@@ -682,6 +718,7 @@ export function buildRuntimeEnv(
  * Keys that must follow the generated template. Local deploy.env must not override them.
  * miniKMS TLS stays in lockstep with the stack. FLAGSMITH_ADMIN_URL follows expose_admin,
  * so a previous http://flagsmith:8000/admin/ line cannot outlive a hidden admin (DEV-168).
+ * ATRIUM_IMAGE follows config.images.atrium so a stale bravo68web or rc.22 pin cannot linger.
  */
 export const RUNTIME_ENV_FORCE_FROM_TEMPLATE = new Set([
 	"MINIKMS_TLS_ENABLED",
@@ -689,6 +726,7 @@ export const RUNTIME_ENV_FORCE_FROM_TEMPLATE = new Set([
 	"MINIKMS_TLS_CLIENT_CERT_FILE",
 	"MINIKMS_TLS_CLIENT_KEY_FILE",
 	"FLAGSMITH_ADMIN_URL",
+	"ATRIUM_IMAGE",
 ]);
 
 export function mergeRuntimeEnvLocalFirst(generated: RuntimeEnv, local: RuntimeEnv): {
@@ -1787,6 +1825,7 @@ ${renderEnvList({
 		MINIKMS_TLS_KEY: "/run/secrets/minikms-grpc-server-key",
 		MINIKMS_TLS_CA_FILE: "/run/secrets/minikms-grpc-ca-cert",
 		...minikmsDpopEnvironment(runtimeEnv),
+		...minikmsHybridKemEnvironment(runtimeEnv),
 	})}
 ${renderServiceSecretBlock("minikms")}
     volumes:

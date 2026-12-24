@@ -414,6 +414,7 @@ services:
       MINIKMS_REDIS_URL: redis://redis:6379
       MINIKMS_RATE_LIMIT_PER_SECOND: "200"
       MINIKMS_RATE_LIMIT_BURST: "200"
+      MINIKMS_HYBRID_KEM_MODE: ${MINIKMS_HYBRID_KEM_MODE:-off}
       # 0.2.0-rc.4 refreshes the org admin session on CreateOrgCA.
       # TLS stays on because MINIKMS_TLS_ENABLED is true.
       MINIKMS_ALLOW_INSECURE: "true"

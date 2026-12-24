@@ -1695,7 +1695,7 @@ function normalizeConfig(raw: Partial<DeployConfig>): DeployConfig {
 		},
 		images: {
 			api: !raw.images?.api || isManagedVersionedImage(raw.images.api, "api") ? derivedImages.api : raw.images.api,
-			atrium: raw.images?.atrium || derivedImages.atrium,
+			atrium: renderHelpers.resolvePinnedAtriumImage(raw.images?.atrium, derivedImages.atrium),
 			web: !raw.images?.web || isManagedVersionedImage(raw.images.web, "web") ? derivedImages.web : raw.images.web,
 			landing: !raw.images?.landing || isManagedVersionedImage(raw.images.landing, "landing")
 				? derivedImages.landing

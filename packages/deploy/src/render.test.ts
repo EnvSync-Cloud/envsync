@@ -24,6 +24,7 @@ import {
 	swarmConfigObjectName,
 	renderTraefikDynamicConfig,
 	ATRIUM_HEALTHCHECK_TEST,
+	ATRIUM_IMAGE,
 	ATRIUM_REPLICAS,
 	MINIKMS_HEALTHCHECK_TEST,
 	MINIKMS_RATE_LIMIT_BURST,
@@ -31,7 +32,9 @@ import {
 	MINIKMS_REPLICAS,
 	MINIKMS_STOP_GRACE_PERIOD,
 	minikmsDpopEnvironment,
+	minikmsHybridKemEnvironment,
 	minikmsRateLimitEnvironment,
+	resolvePinnedAtriumImage,
 	POSTGRES_IMAGE,
 	REDIS_IMAGE,
 	RUSTFS_IMAGE,
@@ -585,6 +588,18 @@ describe("renderFrontendRuntimeConfig", () => {
 		expect(merged.forced).toContain("MINIKMS_TLS_ENABLED");
 		expect(merged.forced).toContain("MINIKMS_TLS_CA_CERT_FILE");
 		expect(merged.kept).not.toContain("MINIKMS_TLS_ENABLED");
+	});
+
+	test("forces generated ATRIUM_IMAGE over a stale local pin", () => {
+		const template = buildRuntimeEnv(config, generated);
+		const merged = mergeRuntimeEnvLocalFirst(template, {
+			...template,
+			ATRIUM_IMAGE: "ghcr.io/bravo68web/atrium:0.2.0-rc.22",
+		});
+		expect(merged.env.ATRIUM_IMAGE).toBe(template.ATRIUM_IMAGE);
+		expect(merged.env.ATRIUM_IMAGE).toBe(ATRIUM_IMAGE);
+		expect(merged.forced).toContain("ATRIUM_IMAGE");
+		expect(merged.kept).not.toContain("ATRIUM_IMAGE");
 	});
 
 	test("keeps SAML_SESSION_SECRET stable across rerenders", () => {
@@ -1183,6 +1198,70 @@ describe("fixture: deploy-minikms-dpop-mode-off", () => {
 			MINIKMS_RATE_LIMIT_PER_SECOND: "400",
 			MINIKMS_RATE_LIMIT_BURST,
 		});
+	});
+});
+
+describe("fixture: deploy-minikms-hybrid-kem-mode", () => {
+	test("combined stack defaults hybrid KEM to off and does not put it in the generated deploy.env template", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		expect(minikmsHybridKemEnvironment(runtimeEnv).MINIKMS_HYBRID_KEM_MODE).toBe("off");
+		expect(renderEnvFile(runtimeEnv)).not.toContain("MINIKMS_HYBRID_KEM_MODE");
+
+		for (const mode of ["full", "bootstrap"] as const) {
+			const stack = parse(renderStack(config, runtimeEnv, generated, mode, paths)) as {
+				services: Record<string, { environment?: string[] | Record<string, string> }>;
+			};
+			expect(serviceEnvLines(stack.services.minikms)).toContain("MINIKMS_HYBRID_KEM_MODE=off");
+		}
+
+		const full = fullStack();
+		for (const name of ["envsync_api_blue", "envsync_api_green"]) {
+			expect(serviceEnvLines(full.services[name]).some(line => line.startsWith("MINIKMS_HYBRID_KEM_MODE="))).toBe(false);
+		}
+		expect(renderStack(config, runtimeEnv, generated, "base", paths)).not.toContain("MINIKMS_HYBRID_KEM_MODE");
+	});
+
+	test("an operator on value is kept and any other value stays off", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		expect(minikmsHybridKemEnvironment({ ...runtimeEnv, MINIKMS_HYBRID_KEM_MODE: "on" }).MINIKMS_HYBRID_KEM_MODE).toBe("on");
+		expect(minikmsHybridKemEnvironment({ ...runtimeEnv, MINIKMS_HYBRID_KEM_MODE: "off" }).MINIKMS_HYBRID_KEM_MODE).toBe("off");
+		expect(minikmsHybridKemEnvironment({ ...runtimeEnv, MINIKMS_HYBRID_KEM_MODE: "hybrid" }).MINIKMS_HYBRID_KEM_MODE).toBe("off");
+		expect(minikmsHybridKemEnvironment({ ...runtimeEnv, MINIKMS_HYBRID_KEM_MODE: "banana" }).MINIKMS_HYBRID_KEM_MODE).toBe("off");
+	});
+
+	test("upgrade render keeps hybrid KEM on and DPoP enforce on the miniKMS service", () => {
+		const template = buildRuntimeEnv(config, generated);
+		const merged = mergeRuntimeEnvLocalFirst(template, {
+			MINIKMS_HYBRID_KEM_MODE: "on",
+			MINIKMS_DPOP_MODE: "enforce",
+		});
+		expect(merged.env.MINIKMS_HYBRID_KEM_MODE).toBe("on");
+		expect(merged.env.MINIKMS_DPOP_MODE).toBe("enforce");
+		expect(merged.added).toContain("MINIKMS_HYBRID_KEM_MODE");
+		expect(merged.added).toContain("MINIKMS_DPOP_MODE");
+		expect(renderEnvFile(merged.env)).toContain("MINIKMS_HYBRID_KEM_MODE=on");
+		expect(renderEnvFile(merged.env)).toContain("MINIKMS_DPOP_MODE=enforce");
+
+		const stack = parse(renderStack(config, merged.env, generated, "full", paths)) as {
+			services: Record<string, { environment?: string[] | Record<string, string> }>;
+		};
+		const minikmsEnv = serviceEnvLines(stack.services.minikms);
+		expect(minikmsEnv).toContain("MINIKMS_HYBRID_KEM_MODE=on");
+		expect(minikmsEnv).toContain("MINIKMS_DPOP_MODE=enforce");
+	});
+});
+
+describe("pinned Atrium image on release upgrades", () => {
+	test("managed and stale bravo68web atrium pins refresh to the current CLI pin", () => {
+		expect(resolvePinnedAtriumImage(undefined, ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
+		expect(resolvePinnedAtriumImage("ghcr.io/envsync-cloud/atrium:0.2.0-rc.22", ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
+		expect(resolvePinnedAtriumImage("ghcr.io/bravo68web/atrium:0.2.0-rc.22", ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
+		expect(resolvePinnedAtriumImage(ATRIUM_IMAGE, ATRIUM_IMAGE)).toBe(ATRIUM_IMAGE);
+	});
+
+	test("a custom atrium registry pin is kept", () => {
+		const custom = "registry.example.com/atrium:custom";
+		expect(resolvePinnedAtriumImage(custom, ATRIUM_IMAGE)).toBe(custom);
 	});
 });
 

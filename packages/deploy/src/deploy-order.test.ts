@@ -104,3 +104,20 @@ describe("cmdDeploy rolling convergence placement", () => {
 		expect(beforeReplicaWait).not.toContain("runMiniKmsMigrate");
 	});
 });
+
+describe("normalizeConfig atrium pin on release upgrades", () => {
+	const source = readFileSync(path.join(import.meta.dir, "cli.ts"), "utf8");
+
+	test("persisted managed atrium images refresh to the CLI pin instead of staying stale", () => {
+		const normalize = blockAfter(source, "function normalizeConfig(");
+		expect(normalize).toContain("atrium: renderHelpers.resolvePinnedAtriumImage(raw.images?.atrium, derivedImages.atrium)");
+		expect(normalize).not.toContain("atrium: raw.images?.atrium || derivedImages.atrium");
+	});
+
+	test("upgrade overwrites images from versionedImages which includes the current atrium pin", () => {
+		const upgrade = blockAfter(source, "async function cmdUpgrade(");
+		expect(upgrade).toContain("...versionedImages(desiredVersion");
+		const versioned = blockAfter(source, "function versionedImages(");
+		expect(versioned).toContain("atrium: renderHelpers.ATRIUM_IMAGE");
+	});
+});
