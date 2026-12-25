@@ -158,6 +158,9 @@ export const BaseEnvSchema = z.object({
 	MINIKMS_TLS_CLIENT_CERT_FILE: z.string().optional(),
 	MINIKMS_TLS_CLIENT_KEY: z.string().optional(),
 	MINIKMS_TLS_CLIENT_KEY_FILE: z.string().optional(),
+	// Sidecar DPoP floor copied onto the API so Flagsmith key open can
+	// fall back to bootstrap Decrypt when the machine-session RPC is missing.
+	MINIKMS_DPOP_MODE: z.enum(["off", "monitor", "enforce"]).catch("off").default("off"),
 	// Self-hosted Flagsmith. The server key is sealed in miniKMS and referenced
 	// here as an envelope (`enc:v1:<orgId>:<scopeId>:<keyVersionId>:<ciphertext>`),
 	// never as the key itself.

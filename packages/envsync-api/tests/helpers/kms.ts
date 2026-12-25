@@ -23,6 +23,7 @@ import type {
 	CreateSessionManagedRequest,
 	CreateSessionByCertRequest,
 	CreateSessionResult,
+	IssueMachineSessionRequest,
 	SessionChallenge,
 	ValidateSessionResult,
 	TenantWrappingProvider,
@@ -76,6 +77,50 @@ export function resetMockKmsTenantWrapping() {
 
 export function getMockTenantWrapping(tenantId: string): TenantWrapState | null {
 	return tenantWrapState.get(tenantId) ?? null;
+}
+
+export function mintMockSessionJwt(claims: Record<string, unknown>): string {
+	const header = Buffer.from(JSON.stringify({ alg: "none", typ: "JWT" })).toString("base64url");
+	const payload = Buffer.from(JSON.stringify(claims)).toString("base64url");
+	return `${header}.${payload}.sig`;
+}
+
+async function decryptAes(
+	orgId: string,
+	appId: string,
+	ciphertext: string,
+	aad: string,
+	keyVersionId: string,
+): Promise<{ plaintext: string }> {
+	await beforeTenantOp(orgId, appId);
+	const stored = keyVersionStore.get(keyVersionId);
+	const wrap = appId === KMS_CONFIG_SCOPE_ID ? undefined : tenantWrapState.get(orgId);
+	const wrapping = stored?.wrapping ?? "root";
+	if (wrapping === "root" && wrap?.kek && !wrap.allowRootUnwrap) {
+		throw new Error("root-wrapped DEK is unreadable without allow_root_unwrap");
+	}
+	if (wrapping === "tenant" && !wrap?.kek) {
+		throw new Error("tenant-wrapped DEK is unreadable without tenant KEK");
+	}
+	const key = wrapping === "tenant" && wrap?.kek
+		? deriveKekKey(orgId, appId, wrap.kek)
+		: deriveTestKey(orgId, appId);
+	const combined = Buffer.from(ciphertext, "base64");
+
+	const iv = combined.subarray(0, 12);
+	const authTag = combined.subarray(12, 28);
+	const encrypted = combined.subarray(28);
+
+	const decipher = createDecipheriv("aes-256-gcm", key, iv);
+	decipher.setAAD(Buffer.from(aad, "utf-8"));
+	decipher.setAuthTag(authTag);
+
+	const decrypted = Buffer.concat([
+		decipher.update(encrypted),
+		decipher.final(),
+	]);
+
+	return { plaintext: decrypted.toString("utf-8") };
 }
 
 async function beforeTenantOp(orgId: string, scopeId: string): Promise<void> {
@@ -226,35 +271,25 @@ export const MockKMSClient = {
 		aad: string,
 		_keyVersionId: string,
 	): Promise<{ plaintext: string }> {
-		await beforeTenantOp(orgId, appId);
-		const stored = keyVersionStore.get(_keyVersionId);
-		const wrap = appId === KMS_CONFIG_SCOPE_ID ? undefined : tenantWrapState.get(orgId);
-		const wrapping = stored?.wrapping ?? "root";
-		if (wrapping === "root" && wrap?.kek && !wrap.allowRootUnwrap) {
-			throw new Error("root-wrapped DEK is unreadable without allow_root_unwrap");
+		return decryptAes(orgId, appId, ciphertext, aad, _keyVersionId);
+	},
+
+	async decryptWithSession(
+		orgId: string,
+		appId: string,
+		ciphertext: string,
+		aad: string,
+		keyVersionId: string,
+		sessionToken: string,
+	): Promise<{ plaintext: string }> {
+		if (!sessionToken) {
+			throw new AppError(
+				"miniKMS session is not available.",
+				503,
+				"MINIKMS_SESSION_UNAVAILABLE",
+			);
 		}
-		if (wrapping === "tenant" && !wrap?.kek) {
-			throw new Error("tenant-wrapped DEK is unreadable without tenant KEK");
-		}
-		const key = wrapping === "tenant" && wrap?.kek
-			? deriveKekKey(orgId, appId, wrap.kek)
-			: deriveTestKey(orgId, appId);
-		const combined = Buffer.from(ciphertext, "base64");
-
-		const iv = combined.subarray(0, 12);
-		const authTag = combined.subarray(12, 28);
-		const encrypted = combined.subarray(28);
-
-		const decipher = createDecipheriv("aes-256-gcm", key, iv);
-		decipher.setAAD(Buffer.from(aad, "utf-8"));
-		decipher.setAuthTag(authTag);
-
-		const decrypted = Buffer.concat([
-			decipher.update(encrypted),
-			decipher.final(),
-		]);
-
-		return { plaintext: decrypted.toString("utf-8") };
+		return decryptAes(orgId, appId, ciphertext, aad, keyVersionId);
 	},
 
 	async batchEncrypt(
@@ -619,6 +654,26 @@ export const MockKMSClient = {
 			sessionToken: `mock-session-${req.memberId}-${req.orgId}`,
 			expiresAt: String(Math.floor(Date.now() / 1000) + 3600),
 			scopes: [],
+		};
+	},
+
+	async issueMachineSession(req: IssueMachineSessionRequest): Promise<CreateSessionResult> {
+		if (!req.appId) {
+			throw new AppError("app_id is required", 400, "INVALID_ARGUMENT");
+		}
+		await beforeTenantOp(req.orgId, req.appId);
+		const exp = Math.floor(Date.now() / 1000) + 3600;
+		return {
+			sessionToken: mintMockSessionJwt({
+				kind: "machine",
+				org: req.orgId,
+				app: req.appId,
+				env: req.envId ?? "",
+				sub: `workload:${req.orgId}:${req.appId}`,
+				exp,
+			}),
+			expiresAt: String(exp),
+			scopes: ["vault:read"],
 		};
 	},
 

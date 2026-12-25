@@ -28,6 +28,13 @@ service SessionService {
 
   // ListSessions returns active sessions for a member.
   rpc ListSessions(ListSessionsRequest) returns (ListSessionsResponse);
+
+  // IssueMachineSession mints a workload session for the authenticated
+  // service principal. The token is bound to app_id (and env_id when set)
+  // and does not require a user DPoP proof on user-data RPCs. Only a
+  // KindService caller may issue it. Identity is taken from the session,
+  // not from the request.
+  rpc IssueMachineSession(IssueMachineSessionRequest) returns (CreateSessionResponse);
 }
 
 message IssueSessionChallengeRequest {
@@ -104,4 +111,10 @@ message SessionInfo {
   google.protobuf.Timestamp issued_at = 4;
   google.protobuf.Timestamp expires_at = 5;
   bool revoked = 6;
+}
+
+message IssueMachineSessionRequest {
+  string app_id = 1;
+  string env_id = 2;
+  repeated string scopes = 3;
 }

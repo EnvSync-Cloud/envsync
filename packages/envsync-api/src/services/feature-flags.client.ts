@@ -1,4 +1,6 @@
+import { AppError } from "@/libs/errors";
 import { KMSClient } from "@/libs/kms/client";
+import { decryptWithMachineSession } from "@/libs/kms/machine-session";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { config } from "@/utils/env";
 
@@ -136,10 +138,30 @@ export function parseKeyEnvelope(ref: string): ParsedEnvelope | null {
 	return { orgId, scopeId, keyVersionId, ciphertext };
 }
 
+function minikmsDpopMode(): "off" | "monitor" | "enforce" {
+	const mode = config.MINIKMS_DPOP_MODE;
+	return mode === "monitor" || mode === "enforce" ? mode : "off";
+}
+
+function isMachineSessionRpcMissing(error: unknown): boolean {
+	return error instanceof AppError && error.code === "MINIKMS_MACHINE_SESSION_UNAVAILABLE";
+}
+
+function allowsBootstrapFlagsmithDecrypt(): boolean {
+	const mode = minikmsDpopMode();
+	return mode === "off" || mode === "monitor";
+}
+
 /**
- * Opens the sealed Flagsmith server key through miniKMS. Any failure — a
- * missing reference, a malformed envelope, or a KMS error — resolves to null so
- * the caller fails safe to default flag values.
+ * Opens the sealed Flagsmith server key through miniKMS with a machine
+ * (workload) session. KindService bootstrap Decrypt requires user DPoP under
+ * `MINIKMS_DPOP_MODE=enforce`. A KindMachine session is bound to this envelope's
+ * scope and does not require a user proof. Tenant Decrypt still uses the
+ * inbound-proof path.
+ *
+ * When IssueMachineSession is missing (older sidecar) and DPoP is off or
+ * monitor, open the same FLAGSMITH_SERVER_KEY_REF envelope with bootstrap
+ * Decrypt. Enforce stays fail-closed. Other KMS errors do not fall back.
  */
 export class MiniKmsServerKeyProvider implements ServerKeyProvider {
 	async getKey(): Promise<string | null> {
@@ -153,8 +175,7 @@ export class MiniKmsServerKeyProvider implements ServerKeyProvider {
 			return null;
 		}
 		try {
-			const kms = await KMSClient.getInstance();
-			const result = await kms.decrypt(
+			const result = await decryptWithMachineSession(
 				envelope.orgId,
 				envelope.scopeId,
 				envelope.ciphertext,
@@ -164,6 +185,24 @@ export class MiniKmsServerKeyProvider implements ServerKeyProvider {
 			const key = result.plaintext?.trim() ?? "";
 			return key || null;
 		} catch (error) {
+			if (isMachineSessionRpcMissing(error) && allowsBootstrapFlagsmithDecrypt()) {
+				try {
+					const kms = await KMSClient.getInstance();
+					const result = await kms.decrypt(
+						envelope.orgId,
+						envelope.scopeId,
+						envelope.ciphertext,
+						FLAGSMITH_KEY_AAD,
+						envelope.keyVersionId,
+					);
+					const key = result.plaintext?.trim() ?? "";
+					return key || null;
+				} catch (fallbackError) {
+					const message = fallbackError instanceof Error ? fallbackError.message : String(fallbackError);
+					infoLogs(`Flagsmith server key could not be opened: ${message}`, LogTypes.ERROR, "FeatureFlags");
+					return null;
+				}
+			}
 			const message = error instanceof Error ? error.message : String(error);
 			// The message never contains key material — only the KMS error.
 			infoLogs(`Flagsmith server key could not be opened: ${message}`, LogTypes.ERROR, "FeatureFlags");
