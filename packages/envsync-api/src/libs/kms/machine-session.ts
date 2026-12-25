@@ -44,8 +44,16 @@ function isRetryableSessionError(error: unknown): boolean {
 	return code === 16 || code === 14;
 }
 
-export function invalidateMachineSession(orgId: string, appId: string): void {
-	cache.delete(cacheKey(orgId, appId));
+export function invalidateMachineSession(
+	orgId: string,
+	appId: string,
+	expectedToken?: string,
+): void {
+	const key = cacheKey(orgId, appId);
+	if (expectedToken !== undefined && cache.get(key) !== expectedToken) {
+		return;
+	}
+	cache.delete(key);
 }
 
 export function resetMachineSessionCacheForTests(): void {
@@ -121,8 +129,10 @@ export async function decryptWithMachineSession(
 	keyVersionId: string,
 ): Promise<DecryptResult> {
 	const client = await KMSClient.getInstance();
+	let usedToken: string | undefined;
 	const attempt = async () => {
 		const token = await getMachineSessionToken(orgId, appId);
+		usedToken = token;
 		return client.decryptWithSession(orgId, appId, ciphertext, aad, keyVersionId, token);
 	};
 	try {
@@ -133,7 +143,7 @@ export async function decryptWithMachineSession(
 		if (!isRetryableSessionError(error)) {
 			throw error;
 		}
-		invalidateMachineSession(orgId, appId);
+		invalidateMachineSession(orgId, appId, usedToken);
 		try {
 			const opened = await attempt();
 			reissueBackoffUntil.delete(cacheKey(orgId, appId));

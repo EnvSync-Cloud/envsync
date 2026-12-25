@@ -161,6 +161,82 @@ describe("machine session decrypt retry", () => {
 		expect(issues).toBe(2);
 	});
 
+	test("delayed retryable decrypt failure does not evict a newer cached machine session", async () => {
+		let issues = 0;
+		MockKMSClient.issueMachineSession = async req => {
+			issues += 1;
+			const exp = Math.floor(Date.now() / 1000) + 3600;
+			return {
+				sessionToken: mintMockSessionJwt({
+					kind: "machine",
+					org: req.orgId,
+					app: req.appId,
+					exp,
+					jti: `issue-${issues}`,
+				}),
+				expiresAt: String(exp),
+				scopes: ["vault:read"],
+			};
+		};
+
+		let firstToken: string | undefined;
+		let firstDecryptWaiting = false;
+		let releaseFirstDecrypt!: () => void;
+		const firstDecryptHold = new Promise<void>(resolve => {
+			releaseFirstDecrypt = resolve;
+		});
+		let firstDecryptEntered!: () => void;
+		const firstDecryptEnteredGate = new Promise<void>(resolve => {
+			firstDecryptEntered = resolve;
+		});
+
+		MockKMSClient.decryptWithSession = async (...args) => {
+			const sessionToken = args[5] as string;
+			if (firstToken === undefined) {
+				firstToken = sessionToken;
+			}
+			if (sessionToken === firstToken) {
+				if (!firstDecryptWaiting) {
+					firstDecryptWaiting = true;
+					firstDecryptEntered();
+					await firstDecryptHold;
+				}
+				throw Object.assign(new Error("unauthenticated"), { code: 16 });
+			}
+			return originalDecryptWithSession.call(MockKMSClient, ...args);
+		};
+
+		const sealed = await MockKMSClient.encrypt("org-1", "app-1", "plain", "aad");
+		const delayed = decryptWithMachineSession(
+			"org-1",
+			"app-1",
+			sealed.ciphertext,
+			"aad",
+			sealed.keyVersionId,
+		);
+		await firstDecryptEnteredGate;
+		expect(issues).toBe(1);
+
+		const opened = await decryptWithMachineSession(
+			"org-1",
+			"app-1",
+			sealed.ciphertext,
+			"aad",
+			sealed.keyVersionId,
+		);
+		expect(opened.plaintext).toBe("plain");
+		expect(issues).toBe(2);
+		const newer = await getMachineSessionToken("org-1", "app-1");
+		expect(issues).toBe(2);
+
+		releaseFirstDecrypt();
+		const delayedOpened = await delayed;
+		expect(delayedOpened.plaintext).toBe("plain");
+		expect(issues).toBe(2);
+		expect(await getMachineSessionToken("org-1", "app-1")).toBe(newer);
+		expect(issues).toBe(2);
+	});
+
 	test("does not reissue in a tight loop after a failed auth retry", async () => {
 		setMachineSessionReissueBackoffForTests(60_000);
 		let issues = 0;
