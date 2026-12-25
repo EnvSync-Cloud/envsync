@@ -7,7 +7,9 @@ import {
 	decryptWithMachineSession,
 	getMachineSessionToken,
 	invalidateMachineSession,
+	MachineSessionBackoffError,
 	resetMachineSessionCacheForTests,
+	setMachineSessionNowForTests,
 	setMachineSessionReissueBackoffForTests,
 } from "@/libs/kms/machine-session";
 
@@ -176,7 +178,65 @@ describe("machine session decrypt retry", () => {
 		expect(issues).toBe(2);
 		await expect(
 			decryptWithMachineSession("org-1", "app-1", sealed.ciphertext, "aad", sealed.keyVersionId),
-		).rejects.toBeInstanceOf(AppError);
+		).rejects.toBeInstanceOf(MachineSessionBackoffError);
+		expect(issues).toBe(2);
+	});
+
+	test("blocked calls during backoff do not extend the original deadline", async () => {
+		let now = 1_000_000;
+		setMachineSessionNowForTests(() => now);
+		setMachineSessionReissueBackoffForTests(1_000);
+		let issues = 0;
+		MockKMSClient.issueMachineSession = async req => {
+			issues += 1;
+			return originalIssueMachineSession.call(MockKMSClient, req);
+		};
+		MockKMSClient.decryptWithSession = async () => {
+			throw Object.assign(new Error("unauthenticated"), { code: 16 });
+		};
+		const sealed = await MockKMSClient.encrypt("org-1", "app-1", "plain", "aad");
+		await expect(
+			decryptWithMachineSession("org-1", "app-1", sealed.ciphertext, "aad", sealed.keyVersionId),
+		).rejects.toMatchObject({ code: 16 });
+		expect(issues).toBe(2);
+
+		now += 400;
+		for (let i = 0; i < 5; i++) {
+			await expect(
+				decryptWithMachineSession("org-1", "app-1", sealed.ciphertext, "aad", sealed.keyVersionId),
+			).rejects.toBeInstanceOf(MachineSessionBackoffError);
+			now += 100;
+		}
+		expect(issues).toBe(2);
+
+		now = 1_001_000;
+		MockKMSClient.decryptWithSession = originalDecryptWithSession;
+		const opened = await decryptWithMachineSession(
+			"org-1",
+			"app-1",
+			sealed.ciphertext,
+			"aad",
+			sealed.keyVersionId,
+		);
+		expect(opened.plaintext).toBe("plain");
+		expect(issues).toBe(3);
+	});
+
+	test("a mapped MINIKMS_SESSION_UNAVAILABLE from issuance is retried and starts backoff", async () => {
+		setMachineSessionReissueBackoffForTests(60_000);
+		let issues = 0;
+		MockKMSClient.issueMachineSession = async () => {
+			issues += 1;
+			throw new AppError("miniKMS session is not available.", 503, "MINIKMS_SESSION_UNAVAILABLE");
+		};
+		const sealed = await MockKMSClient.encrypt("org-1", "app-1", "plain", "aad");
+		await expect(
+			decryptWithMachineSession("org-1", "app-1", sealed.ciphertext, "aad", sealed.keyVersionId),
+		).rejects.toMatchObject({ code: "MINIKMS_SESSION_UNAVAILABLE" });
+		expect(issues).toBe(2);
+		await expect(
+			decryptWithMachineSession("org-1", "app-1", sealed.ciphertext, "aad", sealed.keyVersionId),
+		).rejects.toBeInstanceOf(MachineSessionBackoffError);
 		expect(issues).toBe(2);
 	});
 });

@@ -71,17 +71,22 @@ export function assertForwardableMetadata(metadata: grpc.Metadata): void {
 }
 
 /** Metadata for one miniKMS unary call. Copies the inbound proof when the request has one. */
-export function buildMinikmsCallMetadata(sessionToken?: string): grpc.Metadata {
+export function buildMinikmsCallMetadata(
+	sessionToken?: string,
+	omitInboundProof = false,
+): grpc.Metadata {
 	const metadata = new grpc.Metadata();
 	if (sessionToken) {
 		metadata.set("authorization", `Bearer ${sessionToken}`);
 	}
 	const proof = requestProof.getStore();
-	if (proof?.dpop !== null && proof?.dpop !== undefined) {
-		metadata.set(FORWARDED_DPOP_METADATA_KEY, proof.dpop);
-	}
-	if (proof?.accessToken) {
-		metadata.set(FORWARDED_ACCESS_TOKEN_METADATA_KEY, proof.accessToken);
+	if (!omitInboundProof) {
+		if (proof?.dpop !== null && proof?.dpop !== undefined) {
+			metadata.set(FORWARDED_DPOP_METADATA_KEY, proof.dpop);
+		}
+		if (proof?.accessToken) {
+			metadata.set(FORWARDED_ACCESS_TOKEN_METADATA_KEY, proof.accessToken);
+		}
 	}
 	if (proof?.requestId) {
 		metadata.set(FORWARDED_REQUEST_ID_METADATA_KEY, proof.requestId);
@@ -108,11 +113,12 @@ export function dispatchMinikmsUnary<TRes>(
 	timeoutMs = 10_000,
 	sessionToken?: string,
 	onMetadata?: (metadata: grpc.Metadata) => void,
+	omitInboundProof = false,
 ): Promise<TRes> {
 	return new Promise<TRes>((resolve, reject) => {
 		try {
 			const deadline = new Date(Date.now() + timeoutMs);
-			const metadata = buildMinikmsCallMetadata(sessionToken);
+			const metadata = buildMinikmsCallMetadata(sessionToken, omitInboundProof);
 			const invoke = (stub as unknown as Record<string, UnaryInvoker>)[method];
 			if (typeof invoke !== "function") {
 				reject(new Error(`miniKMS method ${method} is not available`));

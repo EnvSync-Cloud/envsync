@@ -271,27 +271,49 @@ describe("user-scoped Decrypt still enforces DPoP", () => {
 		});
 		await runWithInboundKmsProof(proof, async () => {
 			await transport.client.decrypt(ORG_ID, "app-user", "cipher", "aad-v1", "kv");
-		});
-		const userWithProof = transport.calls.filter(call => call.method === "Decrypt")[1];
-		expect(transportMetadataValue(userWithProof.metadata, "authorization")).toBe(`Bearer ${BOOTSTRAP_TOKEN}`);
-		expect(transportMetadataValue(userWithProof.metadata, FORWARDED_DPOP_METADATA_KEY)).toBe("dpop-proof-bytes");
-		expect(transportMetadataValue(userWithProof.metadata, FORWARDED_ACCESS_TOKEN_METADATA_KEY)).toBe("atrium-access-token");
+			const userWithProof = transport.calls.filter(call => call.method === "Decrypt")[1];
+			expect(transportMetadataValue(userWithProof.metadata, "authorization")).toBe(`Bearer ${BOOTSTRAP_TOKEN}`);
+			expect(transportMetadataValue(userWithProof.metadata, FORWARDED_DPOP_METADATA_KEY)).toBe("dpop-proof-bytes");
+			expect(transportMetadataValue(userWithProof.metadata, FORWARDED_ACCESS_TOKEN_METADATA_KEY)).toBe("atrium-access-token");
 
-		await transport.client.decryptWithSession(
-			ORG_ID,
-			"app-user",
-			"cipher",
-			"aad-v1",
-			"kv",
-			MACHINE_TOKEN,
-		);
-		const machineCall = transport.calls.filter(call => call.method === "Decrypt").at(-1);
-		expect(transportMetadataValue(machineCall!.metadata, "authorization")).toBe(`Bearer ${MACHINE_TOKEN}`);
+			await transport.client.decryptWithSession(
+				ORG_ID,
+				"app-user",
+				"cipher",
+				"aad-v1",
+				"kv",
+				MACHINE_TOKEN,
+			);
+			const machineCall = transport.calls.filter(call => call.method === "Decrypt").at(-1);
+			expect(transportMetadataValue(machineCall!.metadata, "authorization")).toBe(`Bearer ${MACHINE_TOKEN}`);
+			expect(machineCall!.metadata.get(FORWARDED_DPOP_METADATA_KEY)).toEqual([]);
+			expect(machineCall!.metadata.get(FORWARDED_ACCESS_TOKEN_METADATA_KEY)).toEqual([]);
+		});
 		expect(currentInboundKmsProof()).toBeUndefined();
 	});
 });
 
 describe("IssueMachineSession UNIMPLEMENTED", () => {
+	test("IssueMachineSession authorization metadata is the org bootstrap token", async () => {
+		rememberOrgBootstrapSession(ORG_ID, BOOTSTRAP_TOKEN, "serial-flagsmith");
+		const transport = createRealKmsClientWithTransport(call => {
+			if (call.method === "IssueMachineSession") {
+				return {
+					session_token: MACHINE_TOKEN,
+					expires_at: { seconds: String(Math.floor(Date.now() / 1000) + 3600) },
+					scopes: ["vault:read"],
+				};
+			}
+			return {};
+		});
+		realClients.push(transport);
+		const issued = await transport.client.issueMachineSession({ orgId: ORG_ID, appId: SCOPE_ID });
+		expect(issued.sessionToken).toBe(MACHINE_TOKEN);
+		const issueCall = transport.calls.find(call => call.method === "IssueMachineSession");
+		expect(issueCall).toBeDefined();
+		expect(transportMetadataValue(issueCall!.metadata, "authorization")).toBe(`Bearer ${BOOTSTRAP_TOKEN}`);
+	});
+
 	test("maps gRPC UNIMPLEMENTED from IssueMachineSession to MINIKMS_MACHINE_SESSION_UNAVAILABLE", async () => {
 		rememberOrgBootstrapSession(ORG_ID, BOOTSTRAP_TOKEN, "serial-flagsmith");
 		const transport = createRealKmsClientWithTransport(call => {

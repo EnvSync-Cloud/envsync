@@ -8,12 +8,32 @@ const pending = new Map<string, Promise<string>>();
 const reissueBackoffUntil = new Map<string, number>();
 
 let reissueBackoffMs = 1_000;
+let nowMs = () => Date.now();
+
+/**
+ * Thrown only by the local reissue cooldown. Same public code as a mapped
+ * miniKMS UNAUTHENTICATED/UNAVAILABLE so callers still see 503, but the
+ * decrypt retry must not treat this as a new issuance failure (that would
+ * push the deadline forward on every blocked request).
+ */
+export class MachineSessionBackoffError extends AppError {
+	constructor() {
+		super(
+			"miniKMS session is not available.",
+			503,
+			"MINIKMS_SESSION_UNAVAILABLE",
+		);
+	}
+}
 
 function cacheKey(orgId: string, appId: string): string {
 	return `${orgId}:${appId}`;
 }
 
 function isRetryableSessionError(error: unknown): boolean {
+	if (error instanceof MachineSessionBackoffError) {
+		return false;
+	}
 	if (error instanceof AppError) {
 		return error.code === "MINIKMS_SESSION_UNAVAILABLE";
 	}
@@ -33,10 +53,15 @@ export function resetMachineSessionCacheForTests(): void {
 	pending.clear();
 	reissueBackoffUntil.clear();
 	reissueBackoffMs = 1_000;
+	nowMs = () => Date.now();
 }
 
 export function setMachineSessionReissueBackoffForTests(ms: number): void {
 	reissueBackoffMs = ms;
+}
+
+export function setMachineSessionNowForTests(clock: () => number): void {
+	nowMs = clock;
 }
 
 /**
@@ -66,12 +91,8 @@ export async function getMachineSessionToken(orgId: string, appId: string): Prom
 		return inFlight;
 	}
 	const backoffUntil = reissueBackoffUntil.get(key) ?? 0;
-	if (Date.now() < backoffUntil) {
-		throw new AppError(
-			"miniKMS session is not available.",
-			503,
-			"MINIKMS_SESSION_UNAVAILABLE",
-		);
+	if (nowMs() < backoffUntil) {
+		throw new MachineSessionBackoffError();
 	}
 	const next = (async () => {
 		const client = await KMSClient.getInstance();
@@ -118,7 +139,9 @@ export async function decryptWithMachineSession(
 			reissueBackoffUntil.delete(cacheKey(orgId, appId));
 			return opened;
 		} catch (retryError) {
-			reissueBackoffUntil.set(cacheKey(orgId, appId), Date.now() + reissueBackoffMs);
+			if (!(retryError instanceof MachineSessionBackoffError)) {
+				reissueBackoffUntil.set(cacheKey(orgId, appId), nowMs() + reissueBackoffMs);
+			}
 			throw retryError;
 		}
 	}

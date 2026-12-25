@@ -665,7 +665,7 @@ export class KMSClient {
 				ciphertext,
 				aad,
 				key_version_id: keyVersionId,
-			}, sessionToken);
+			}, sessionToken, 10_000, true); // KindMachine: do not copy inbound user DPoP or access token.
 
 			return {
 				plaintext: Buffer.from(response.plaintext).toString("utf-8"),
@@ -1574,6 +1574,7 @@ export class KMSClient {
 		request: Record<string, unknown>,
 		sessionToken: string,
 		timeoutMs = 10_000,
+		omitInboundProof = false,
 	): Promise<TRes> {
 		const serviceNameMap = new Map<grpc.Client, string>([
 			[this.kmsStub, "minikms.v1.KMSService"],
@@ -1598,7 +1599,7 @@ export class KMSClient {
 				externalServiceCalls.add(1, { "peer.service": "minikms", "rpc.method": method });
 				span.addEvent("minikms.grpc.request", operation);
 				try {
-					return await dispatchMinikmsUnary<TRes>(stub, method, request, timeoutMs, sessionToken);
+					return await dispatchMinikmsUnary<TRes>(stub, method, request, timeoutMs, sessionToken, undefined, omitInboundProof);
 				} catch (error) {
 					recordGrpcFailure(span, serviceName, method, request, error);
 					throw asMinikmsSessionError(error);
