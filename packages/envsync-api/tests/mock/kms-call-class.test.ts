@@ -30,6 +30,7 @@ const callSites: { file: string; call: CallName; class: CallClass; pending?: boo
 	{ file: "services/certificate.service.ts", call: "encrypt", class: "job" },
 	{ file: "services/change_request_crypto.ts", call: "encrypt", class: "job" },
 	{ file: "services/feature-flags.client.ts", call: "machine-decrypt", class: "job" },
+	{ file: "services/feature-flags.client.ts", call: "decrypt", class: "job" },
 	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },

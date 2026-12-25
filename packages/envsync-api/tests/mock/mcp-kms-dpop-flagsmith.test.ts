@@ -2,8 +2,16 @@ import { afterEach, describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import path from "node:path";
 
-import { MockKMSClient } from "../helpers/kms";
+import * as grpc from "@grpc/grpc-js";
 
+import { MockKMSClient, mintMockSessionJwt } from "../helpers/kms";
+import {
+	createRealKmsClientWithTransport,
+	grpcStatusError,
+	metadataValue as transportMetadataValue,
+} from "../helpers/real-kms-transport";
+
+import { AppError } from "@/libs/errors";
 import {
 	buildMinikmsCallMetadata,
 	captureInboundKmsProof,
@@ -16,6 +24,7 @@ import {
 	decryptWithMachineSession,
 	resetMachineSessionCacheForTests,
 } from "@/libs/kms/machine-session";
+import { rememberOrgBootstrapSession } from "@/libs/kms/org-session";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { EntitlementService } from "@/services/entitlement.service";
 import {
@@ -32,10 +41,23 @@ const ADMIN_KEY = "test-flagsmith-admin-key";
 const SERVING_KEY = "sm2-serving-key-from-kms";
 const ORG_ID = "org-flagsmith";
 const SCOPE_ID = "flagsmith-server-key";
+const BOOTSTRAP_TOKEN = mintMockSessionJwt({
+	org: ORG_ID,
+	kind: "service",
+	exp: Math.floor(Date.now() / 1000) + 3600,
+});
+const MACHINE_TOKEN = mintMockSessionJwt({
+	kind: "machine",
+	org: ORG_ID,
+	app: SCOPE_ID,
+	exp: Math.floor(Date.now() / 1000) + 3600,
+});
 
 const originalDecrypt = MockKMSClient.decrypt;
 const originalDecryptWithSession = MockKMSClient.decryptWithSession;
 const originalIssueMachineSession = MockKMSClient.issueMachineSession;
+
+const realClients: Array<{ close: () => void }> = [];
 
 function metadataValue(metadata: ReturnType<typeof buildMinikmsCallMetadata>, key: string): string | undefined {
 	const values = metadata.get(key);
@@ -102,20 +124,19 @@ async function sealServerKey(plaintext: string): Promise<string> {
 	return `enc:v1:${ORG_ID}:${SCOPE_ID}:${keyVersionId}:${ciphertext}`;
 }
 
-function requireInboundDpopOnUserDecrypt(): void {
-	MockKMSClient.decrypt = async (orgId, appId, ciphertext, aad, keyVersionId) => {
-		const proof = currentInboundKmsProof();
-		if (!proof?.dpop) {
-			throw Object.assign(new Error("unauthenticated"), { code: 16 });
-		}
-		return originalDecrypt.call(MockKMSClient, orgId, appId, ciphertext, aad, keyVersionId);
-	};
+function rpcMissing(): AppError {
+	return new AppError(
+		"miniKMS sidecar does not support machine session issuance.",
+		503,
+		"MINIKMS_MACHINE_SESSION_UNAVAILABLE",
+	);
 }
 
 const previous = {
 	ref: config.FLAGSMITH_SERVER_KEY_REF,
 	admin: config.FLAGSMITH_ADMIN_API_KEY,
 	apiUrl: config.FLAGSMITH_API_URL,
+	dpopMode: config.MINIKMS_DPOP_MODE,
 	nodeEnv: process.env.NODE_ENV,
 };
 
@@ -127,16 +148,20 @@ afterEach(() => {
 	config.FLAGSMITH_SERVER_KEY_REF = previous.ref;
 	config.FLAGSMITH_ADMIN_API_KEY = previous.admin;
 	config.FLAGSMITH_API_URL = previous.apiUrl;
+	config.MINIKMS_DPOP_MODE = previous.dpopMode;
 	process.env.NODE_ENV = previous.nodeEnv;
 	EditionPolicyService.clearTestOverrides();
 	OrgFeatureGrantService.clearTestOverrides();
 	IdentityTraitTestOverrides.resolve = null;
 	EntitlementService.clearTestOverrides();
+	while (realClients.length > 0) {
+		realClients.pop()?.close();
+	}
 });
 
 describe("MiniKmsServerKeyProvider under MINIKMS_DPOP_MODE=enforce", () => {
 	test("opens FLAGSMITH_SERVER_KEY_REF via a machine session without inbound DPoP", async () => {
-		requireInboundDpopOnUserDecrypt();
+		config.MINIKMS_DPOP_MODE = "enforce";
 		config.FLAGSMITH_SERVER_KEY_REF = await sealServerKey(SERVING_KEY);
 		config.FLAGSMITH_ADMIN_API_KEY = ADMIN_KEY;
 		expect(buildMinikmsCallMetadata().get(FORWARDED_DPOP_METADATA_KEY)).toEqual([]);
@@ -144,12 +169,10 @@ describe("MiniKmsServerKeyProvider under MINIKMS_DPOP_MODE=enforce", () => {
 
 		const key = await new MiniKmsServerKeyProvider().getKey();
 		expect(key).toBe(SERVING_KEY);
-		await expect(
-			MockKMSClient.decrypt(ORG_ID, SCOPE_ID, "ignored", FLAGSMITH_KEY_AAD, "kv"),
-		).rejects.toMatchObject({ code: 16 });
 	});
 
 	test("does not read FLAGSMITH_ADMIN_API_KEY when Decrypt fails", async () => {
+		config.MINIKMS_DPOP_MODE = "enforce";
 		const flagsmith = startFlagsmith();
 		MockKMSClient.decryptWithSession = async () => {
 			throw Object.assign(new Error("permission denied"), { code: 7 });
@@ -170,7 +193,7 @@ describe("MiniKmsServerKeyProvider under MINIKMS_DPOP_MODE=enforce", () => {
 
 describe("MCP hosted mcp_server evaluation without inbound DPoP", () => {
 	test("evaluates Flagsmith through the machine session, not the admin API", async () => {
-		requireInboundDpopOnUserDecrypt();
+		config.MINIKMS_DPOP_MODE = "enforce";
 		const flagsmith = startFlagsmith();
 		process.env.NODE_ENV = "production";
 		EditionPolicyService.setTestOverrides({ edition: "enterprise", deployment_mode: "hosted" });
@@ -194,6 +217,7 @@ describe("MCP hosted mcp_server evaluation without inbound DPoP", () => {
 	});
 
 	test("does not fall back to FLAGSMITH_ADMIN_API_KEY when the machine session decrypt fails", async () => {
+		config.MINIKMS_DPOP_MODE = "enforce";
 		const flagsmith = startFlagsmith();
 		MockKMSClient.decryptWithSession = async () => {
 			throw new Error("kms decrypt failed");
@@ -215,37 +239,136 @@ describe("MCP hosted mcp_server evaluation without inbound DPoP", () => {
 });
 
 describe("user-scoped Decrypt still enforces DPoP", () => {
-	test("user decrypt fails without a proof and succeeds with one; machine decrypt does not need a proof", async () => {
-		requireInboundDpopOnUserDecrypt();
-		const sealed = await MockKMSClient.encrypt(ORG_ID, "app-user", "tenant-secret", "aad-v1");
+	test("user decrypt keeps bootstrap authentication and inbound proof; machine decrypt sends the machine token", async () => {
+		rememberOrgBootstrapSession(ORG_ID, BOOTSTRAP_TOKEN, "serial-flagsmith");
+		const transport = createRealKmsClientWithTransport(call => {
+			if (call.method === "Decrypt") {
+				return { plaintext: Buffer.from("tenant-secret") };
+			}
+			if (call.method === "IssueMachineSession") {
+				return {
+					session_token: MACHINE_TOKEN,
+					expires_at: { seconds: String(Math.floor(Date.now() / 1000) + 3600) },
+					scopes: ["vault:read"],
+				};
+			}
+			return {};
+		});
+		realClients.push(transport);
+
 		await expect(
-			MockKMSClient.decrypt(ORG_ID, "app-user", sealed.ciphertext, "aad-v1", sealed.keyVersionId),
-		).rejects.toMatchObject({ code: 16 });
+			transport.client.decrypt(ORG_ID, "app-user", "cipher", "aad-v1", "kv"),
+		).resolves.toEqual({ plaintext: "tenant-secret" });
+		const userWithoutProof = transport.calls.filter(call => call.method === "Decrypt");
+		expect(userWithoutProof).toHaveLength(1);
+		expect(transportMetadataValue(userWithoutProof[0].metadata, "authorization")).toBe(`Bearer ${BOOTSTRAP_TOKEN}`);
+		expect(userWithoutProof[0].metadata.get(FORWARDED_DPOP_METADATA_KEY)).toEqual([]);
+		expect(userWithoutProof[0].metadata.get(FORWARDED_ACCESS_TOKEN_METADATA_KEY)).toEqual([]);
 
 		const proof = captureInboundKmsProof({
 			dpopHeader: "dpop-proof-bytes",
 			credential: "Bearer atrium-access-token",
 		});
 		await runWithInboundKmsProof(proof, async () => {
-			const opened = await MockKMSClient.decrypt(
-				ORG_ID,
-				"app-user",
-				sealed.ciphertext,
-				"aad-v1",
-				sealed.keyVersionId,
-			);
-			expect(opened.plaintext).toBe("tenant-secret");
+			await transport.client.decrypt(ORG_ID, "app-user", "cipher", "aad-v1", "kv");
 		});
+		const userWithProof = transport.calls.filter(call => call.method === "Decrypt")[1];
+		expect(transportMetadataValue(userWithProof.metadata, "authorization")).toBe(`Bearer ${BOOTSTRAP_TOKEN}`);
+		expect(transportMetadataValue(userWithProof.metadata, FORWARDED_DPOP_METADATA_KEY)).toBe("dpop-proof-bytes");
+		expect(transportMetadataValue(userWithProof.metadata, FORWARDED_ACCESS_TOKEN_METADATA_KEY)).toBe("atrium-access-token");
 
-		const machine = await decryptWithMachineSession(
+		await transport.client.decryptWithSession(
 			ORG_ID,
 			"app-user",
-			sealed.ciphertext,
+			"cipher",
 			"aad-v1",
-			sealed.keyVersionId,
+			"kv",
+			MACHINE_TOKEN,
 		);
-		expect(machine.plaintext).toBe("tenant-secret");
+		const machineCall = transport.calls.filter(call => call.method === "Decrypt").at(-1);
+		expect(transportMetadataValue(machineCall!.metadata, "authorization")).toBe(`Bearer ${MACHINE_TOKEN}`);
 		expect(currentInboundKmsProof()).toBeUndefined();
+	});
+});
+
+describe("IssueMachineSession UNIMPLEMENTED", () => {
+	test("maps gRPC UNIMPLEMENTED from IssueMachineSession to MINIKMS_MACHINE_SESSION_UNAVAILABLE", async () => {
+		rememberOrgBootstrapSession(ORG_ID, BOOTSTRAP_TOKEN, "serial-flagsmith");
+		const transport = createRealKmsClientWithTransport(call => {
+			if (call.method === "IssueMachineSession") {
+				return grpcStatusError(grpc.status.UNIMPLEMENTED, "Method not found");
+			}
+			return {};
+		});
+		realClients.push(transport);
+		try {
+			await transport.client.issueMachineSession({ orgId: ORG_ID, appId: SCOPE_ID });
+			throw new Error("expected AppError");
+		} catch (error) {
+			expect(error).toBeInstanceOf(AppError);
+			expect((error as AppError).statusCode).toBe(503);
+			expect((error as AppError).code).toBe("MINIKMS_MACHINE_SESSION_UNAVAILABLE");
+			expect((error as AppError).message).toBe("miniKMS sidecar does not support machine session issuance.");
+		}
+		expect(transport.calls.some(call => call.method === "IssueMachineSession")).toBe(true);
+	});
+});
+
+describe("bootstrap Decrypt fallback when the machine-session RPC is missing", () => {
+	test("off + RPC missing opens the configured envelope via bootstrap Decrypt", async () => {
+		config.MINIKMS_DPOP_MODE = "off";
+		let decrypts = 0;
+		MockKMSClient.decrypt = async (...args) => {
+			decrypts += 1;
+			return originalDecrypt.call(MockKMSClient, ...args);
+		};
+		MockKMSClient.issueMachineSession = async () => {
+			throw rpcMissing();
+		};
+		config.FLAGSMITH_SERVER_KEY_REF = await sealServerKey(SERVING_KEY);
+		config.FLAGSMITH_ADMIN_API_KEY = ADMIN_KEY;
+		expect(await new MiniKmsServerKeyProvider().getKey()).toBe(SERVING_KEY);
+		expect(decrypts).toBe(1);
+	});
+
+	test("monitor + RPC missing opens the configured envelope via bootstrap Decrypt", async () => {
+		config.MINIKMS_DPOP_MODE = "monitor";
+		MockKMSClient.issueMachineSession = async () => {
+			throw rpcMissing();
+		};
+		config.FLAGSMITH_SERVER_KEY_REF = await sealServerKey(SERVING_KEY);
+		expect(await new MiniKmsServerKeyProvider().getKey()).toBe(SERVING_KEY);
+	});
+
+	test("enforce + RPC missing does not fall back to bootstrap Decrypt", async () => {
+		config.MINIKMS_DPOP_MODE = "enforce";
+		let decrypts = 0;
+		MockKMSClient.decrypt = async (...args) => {
+			decrypts += 1;
+			return originalDecrypt.call(MockKMSClient, ...args);
+		};
+		MockKMSClient.issueMachineSession = async () => {
+			throw rpcMissing();
+		};
+		config.FLAGSMITH_SERVER_KEY_REF = await sealServerKey(SERVING_KEY);
+		config.FLAGSMITH_ADMIN_API_KEY = ADMIN_KEY;
+		expect(await new MiniKmsServerKeyProvider().getKey()).toBeNull();
+		expect(decrypts).toBe(0);
+	});
+
+	test("other KMS errors do not fall back to bootstrap Decrypt", async () => {
+		config.MINIKMS_DPOP_MODE = "off";
+		let decrypts = 0;
+		MockKMSClient.decrypt = async (...args) => {
+			decrypts += 1;
+			return originalDecrypt.call(MockKMSClient, ...args);
+		};
+		MockKMSClient.decryptWithSession = async () => {
+			throw Object.assign(new Error("permission denied"), { code: 7 });
+		};
+		config.FLAGSMITH_SERVER_KEY_REF = await sealServerKey(SERVING_KEY);
+		expect(await new MiniKmsServerKeyProvider().getKey()).toBeNull();
+		expect(decrypts).toBe(0);
 	});
 });
 

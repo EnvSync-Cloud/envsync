@@ -8,6 +8,7 @@ import {
 	getMachineSessionToken,
 	invalidateMachineSession,
 	resetMachineSessionCacheForTests,
+	setMachineSessionReissueBackoffForTests,
 } from "@/libs/kms/machine-session";
 
 const originalIssueMachineSession = MockKMSClient.issueMachineSession;
@@ -155,6 +156,27 @@ describe("machine session decrypt retry", () => {
 		await getMachineSessionToken("org-1", "app-1");
 		invalidateMachineSession("org-1", "app-1");
 		await getMachineSessionToken("org-1", "app-1");
+		expect(issues).toBe(2);
+	});
+
+	test("does not reissue in a tight loop after a failed auth retry", async () => {
+		setMachineSessionReissueBackoffForTests(60_000);
+		let issues = 0;
+		MockKMSClient.issueMachineSession = async req => {
+			issues += 1;
+			return originalIssueMachineSession.call(MockKMSClient, req);
+		};
+		MockKMSClient.decryptWithSession = async () => {
+			throw Object.assign(new Error("unauthenticated"), { code: 16 });
+		};
+		const sealed = await MockKMSClient.encrypt("org-1", "app-1", "plain", "aad");
+		await expect(
+			decryptWithMachineSession("org-1", "app-1", sealed.ciphertext, "aad", sealed.keyVersionId),
+		).rejects.toMatchObject({ code: 16 });
+		expect(issues).toBe(2);
+		await expect(
+			decryptWithMachineSession("org-1", "app-1", sealed.ciphertext, "aad", sealed.keyVersionId),
+		).rejects.toBeInstanceOf(AppError);
 		expect(issues).toBe(2);
 	});
 });

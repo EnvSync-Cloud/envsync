@@ -111,7 +111,7 @@ function walkTs(dir: string, out: string[] = []): string[] {
 
 describe("fixture: forwarded-bytes-equal-inbound-header", () => {
 	test("every miniKMS RPC copies the inbound header and access token unchanged", async () => {
-		const clientSrc = readFileSync(path.join(apiRoot, "src/libs/kms/client.ts"), "utf8");
+		const clientSrc = readFileSync(path.join(apiRoot, "src/libs/kms/kms-client.ts"), "utf8");
 		const names = rpcMethodNames(clientSrc);
 		expect(names.filter(name => name === "CreateSession")).toEqual(["CreateSession", "CreateSession"]);
 		for (const method of USER_REQUEST_METHODS) {

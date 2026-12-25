@@ -4,6 +4,10 @@ import { bootstrapSessionUsable } from "@/libs/kms/org-session";
 
 const cache = new Map<string, string>();
 const pending = new Map<string, Promise<string>>();
+/** After a failed reissue+decrypt, wait before issuing again for this subject. */
+const reissueBackoffUntil = new Map<string, number>();
+
+let reissueBackoffMs = 1_000;
 
 function cacheKey(orgId: string, appId: string): string {
 	return `${orgId}:${appId}`;
@@ -27,6 +31,12 @@ export function invalidateMachineSession(orgId: string, appId: string): void {
 export function resetMachineSessionCacheForTests(): void {
 	cache.clear();
 	pending.clear();
+	reissueBackoffUntil.clear();
+	reissueBackoffMs = 1_000;
+}
+
+export function setMachineSessionReissueBackoffForTests(ms: number): void {
+	reissueBackoffMs = ms;
 }
 
 /**
@@ -54,6 +64,14 @@ export async function getMachineSessionToken(orgId: string, appId: string): Prom
 	const inFlight = pending.get(key);
 	if (inFlight) {
 		return inFlight;
+	}
+	const backoffUntil = reissueBackoffUntil.get(key) ?? 0;
+	if (Date.now() < backoffUntil) {
+		throw new AppError(
+			"miniKMS session is not available.",
+			503,
+			"MINIKMS_SESSION_UNAVAILABLE",
+		);
 	}
 	const next = (async () => {
 		const client = await KMSClient.getInstance();
@@ -87,12 +105,21 @@ export async function decryptWithMachineSession(
 		return client.decryptWithSession(orgId, appId, ciphertext, aad, keyVersionId, token);
 	};
 	try {
-		return await attempt();
+		const opened = await attempt();
+		reissueBackoffUntil.delete(cacheKey(orgId, appId));
+		return opened;
 	} catch (error) {
 		if (!isRetryableSessionError(error)) {
 			throw error;
 		}
 		invalidateMachineSession(orgId, appId);
-		return await attempt();
+		try {
+			const opened = await attempt();
+			reissueBackoffUntil.delete(cacheKey(orgId, appId));
+			return opened;
+		} catch (retryError) {
+			reissueBackoffUntil.set(cacheKey(orgId, appId), Date.now() + reissueBackoffMs);
+			throw retryError;
+		}
 	}
 }
