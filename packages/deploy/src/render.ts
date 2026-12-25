@@ -355,7 +355,7 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 }
 
 export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.26";
-export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.18";
+export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.20";
 
 /** Official Atrium registry. Deploy keeps a persisted tag; upgrade refreshes via versionedImages. */
 export const MANAGED_ATRIUM_IMAGE_PREFIXES = [
