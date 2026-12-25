@@ -198,6 +198,13 @@ export interface CreateSessionByCertRequest {
 	scopes?: string[];
 }
 
+export interface IssueMachineSessionRequest {
+	orgId: string;
+	appId: string;
+	envId?: string;
+	scopes?: string[];
+}
+
 export interface SessionChallenge {
 	nonce: Buffer;
 	expiresAt: string;
@@ -490,6 +497,10 @@ export class KMSClient {
 		return typeof (this.kmsStub as unknown as Record<string, unknown>)[name] === "function";
 	}
 
+	private hasSessionMethod(name: string): boolean {
+		return typeof (this.sessionStub as unknown as Record<string, unknown>)[name] === "function";
+	}
+
 	public supportsTenantRewrap(): boolean {
 		return this.hasKmsMethod("SetTenantWrappingKey")
 			&& this.hasKmsMethod("ClearTenantWrappingKey")
@@ -608,6 +619,44 @@ export class KMSClient {
 				aad,
 				key_version_id: keyVersionId,
 			}, orgId);
+
+			return {
+				plaintext: Buffer.from(response.plaintext).toString("utf-8"),
+			};
+		} catch (error) {
+			if (error instanceof Error) {
+				infoLogs(
+					`KMS Decrypt error: ${error.message}`,
+					LogTypes.ERROR,
+					"KMSClient",
+				);
+			}
+			throw error;
+		}
+	}
+
+	/**
+	 * Decrypt with an explicit session token (KindMachine workload).
+	 * `decrypt()` uses the org bootstrap session, which still needs user DPoP
+	 * under MINIKMS_DPOP_MODE=enforce.
+	 */
+	public async decryptWithSession(
+		orgId: string,
+		appId: string,
+		ciphertext: string,
+		aad: string,
+		keyVersionId: string,
+		sessionToken: string,
+	): Promise<DecryptResult> {
+		await KMSClient.beforeTenantOp(orgId, appId);
+		try {
+			const response = await this.rpcCallWithAuth<GrpcDecryptResponse>(this.kmsStub, "Decrypt", {
+				tenant_id: orgId,
+				scope_id: appId,
+				ciphertext,
+				aad,
+				key_version_id: keyVersionId,
+			}, sessionToken);
 
 			return {
 				plaintext: Buffer.from(response.plaintext).toString("utf-8"),
@@ -1213,6 +1262,38 @@ export class KMSClient {
 		} catch (error) {
 			if (error instanceof Error) {
 				infoLogs(`Session CreateSession error: ${error.message}`, LogTypes.ERROR, "KMSClient");
+			}
+			throw error;
+		}
+	}
+
+	/**
+	 * Mint a KindMachine workload session via the org bootstrap (KindService)
+	 * credential. Identity is taken from that session, not from this request.
+	 */
+	public async issueMachineSession(req: IssueMachineSessionRequest): Promise<CreateSessionResult> {
+		if (!this.hasSessionMethod("IssueMachineSession")) {
+			throw new AppError(
+				"miniKMS sidecar does not support machine session issuance.",
+				503,
+				"MINIKMS_MACHINE_SESSION_UNAVAILABLE",
+			);
+		}
+		await KMSClient.beforeTenantOp(req.orgId, req.appId);
+		try {
+			const response = await this.callForOrg<GrpcCreateSessionResponse>(this.sessionStub, "IssueMachineSession", {
+				app_id: req.appId,
+				env_id: req.envId ?? "",
+				scopes: req.scopes || [],
+			}, req.orgId);
+			return {
+				sessionToken: response.session_token,
+				expiresAt: response.expires_at?.seconds || "",
+				scopes: response.scopes,
+			};
+		} catch (error) {
+			if (error instanceof Error) {
+				infoLogs(`Session IssueMachineSession error: ${error.message}`, LogTypes.ERROR, "KMSClient");
 			}
 			throw error;
 		}

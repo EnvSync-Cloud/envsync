@@ -1,4 +1,4 @@
-import { KMSClient } from "@/libs/kms/client";
+import { decryptWithMachineSession } from "@/libs/kms/machine-session";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { config } from "@/utils/env";
 
@@ -137,9 +137,11 @@ export function parseKeyEnvelope(ref: string): ParsedEnvelope | null {
 }
 
 /**
- * Opens the sealed Flagsmith server key through miniKMS. Any failure — a
- * missing reference, a malformed envelope, or a KMS error — resolves to null so
- * the caller fails safe to default flag values.
+ * Opens the sealed Flagsmith server key through miniKMS with a machine
+ * (workload) session. KindService bootstrap Decrypt requires user DPoP under
+ * `MINIKMS_DPOP_MODE=enforce`. A KindMachine session is bound to this envelope's
+ * scope and does not require a user proof. Tenant Decrypt still uses the
+ * inbound-proof path.
  */
 export class MiniKmsServerKeyProvider implements ServerKeyProvider {
 	async getKey(): Promise<string | null> {
@@ -153,8 +155,7 @@ export class MiniKmsServerKeyProvider implements ServerKeyProvider {
 			return null;
 		}
 		try {
-			const kms = await KMSClient.getInstance();
-			const result = await kms.decrypt(
+			const result = await decryptWithMachineSession(
 				envelope.orgId,
 				envelope.scopeId,
 				envelope.ciphertext,

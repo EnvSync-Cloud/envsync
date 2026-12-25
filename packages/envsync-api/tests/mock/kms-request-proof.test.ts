@@ -43,6 +43,7 @@ const USER_REQUEST_METHODS = [
 	"History",
 	"InstallOrgCA",
 	"IssueLeafCert",
+	"IssueMachineSession",
 	"IssueMemberCert",
 	"IssueSessionChallenge",
 	"List",

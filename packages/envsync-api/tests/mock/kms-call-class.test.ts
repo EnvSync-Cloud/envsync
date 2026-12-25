@@ -5,7 +5,7 @@ import { describe, expect, test } from "bun:test";
 
 const apiSrc = path.join(import.meta.dir, "../../src");
 
-type CallName = "vault-session" | "encrypt" | "decrypt" | "batchEncrypt" | "batchDecrypt";
+type CallName = "vault-session" | "encrypt" | "decrypt" | "batchEncrypt" | "batchDecrypt" | "machine-decrypt";
 type CallClass = "user-request" | "job";
 
 /** One entry per call, in file-name order. A new call fails this list.
@@ -29,7 +29,7 @@ const callSites: { file: string; call: CallName; class: CallClass; pending?: boo
 	{ file: "services/app.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/certificate.service.ts", call: "encrypt", class: "job" },
 	{ file: "services/change_request_crypto.ts", call: "encrypt", class: "job" },
-	{ file: "services/feature-flags.client.ts", call: "decrypt", class: "user-request" },
+	{ file: "services/feature-flags.client.ts", call: "machine-decrypt", class: "job" },
 	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
 	{ file: "services/gpg_key.service.ts", call: "vault-session", class: "user-request" },
@@ -54,7 +54,7 @@ const callSites: { file: string; call: CallName; class: CallClass; pending?: boo
 	{ file: "services/vault_entry.service.ts", call: "vault-session", class: "user-request" },
 ];
 
-const callPattern = /getVaultSessionToken\s*\(|kms\.(encrypt|decrypt|batchEncrypt|batchDecrypt)\s*\(/g;
+const callPattern = /getVaultSessionToken\s*\(|kms\.(encrypt|decrypt|batchEncrypt|batchDecrypt)\s*\(|decryptWithMachineSession\s*\(/g;
 
 function walk(dir: string): string[] {
 	const files: string[] = [];
@@ -74,7 +74,11 @@ function callsIn(text: string): CallName[] {
 	for (const match of text.matchAll(callPattern)) {
 		const index = match.index ?? 0;
 		const before = text.slice(Math.max(0, index - 80), index);
-		if (match[0].startsWith("getVaultSessionToken") && /function\s+$/.test(before)) continue;
+		if ((match[0].startsWith("getVaultSessionToken") || match[0].startsWith("decryptWithMachineSession")) && /function\s+$/.test(before)) continue;
+		if (match[0].startsWith("decryptWithMachineSession")) {
+			found.push("machine-decrypt");
+			continue;
+		}
 		found.push((match[1] ?? "vault-session") as CallName);
 	}
 	return found;
