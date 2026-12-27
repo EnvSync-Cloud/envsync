@@ -2,13 +2,13 @@ import { useState } from "react";
 import { toast } from "sonner";
 
 import { api } from "@/api";
-import { orgAgentVaultPath } from "@/lib/app-routes";
+import { orgAgentAccessPath } from "@/lib/app-routes";
 
 import { openStepUpAuthorizeUrl, planStepUpNavigation } from "./step-up";
 
 export function StepUpNotice({
   authorizeUrl,
-  returnPath = orgAgentVaultPath(),
+  returnPath = orgAgentAccessPath(),
 }: {
   authorizeUrl: string;
   returnPath?: string;

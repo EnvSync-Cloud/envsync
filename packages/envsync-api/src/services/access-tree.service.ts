@@ -263,6 +263,20 @@ function publicIntegration(row: IntegrationRow, userStatus?: string, includeHint
 	};
 }
 
+function publicTree(
+	tree: { id: string; name: string; step_up_required: boolean; app_id: string | null; env_type_id: string | null },
+	integrations: ReturnType<typeof publicIntegration>[],
+) {
+	return {
+		id: tree.id,
+		name: tree.name,
+		step_up_required: tree.step_up_required,
+		app_id: tree.app_id,
+		env_type_id: tree.env_type_id,
+		integrations,
+	};
+}
+
 export class AccessTreeService {
 	public static async create(caller: TokenVaultCaller, body: Record<string, unknown>) {
 		await assertAccessPrincipal(caller);
@@ -273,42 +287,10 @@ export class AccessTreeService {
 		const name = clean(body.name, 80);
 		if (!name) throw new ValidationError("A tree name is required.", "ACCESS_TREE_INVALID");
 		const db = await DB.getInstance();
-		const appId = clean(body.app_id, 80);
-		const envTypeId = clean(body.env_type_id, 80);
-		if (envTypeId && !appId) {
-			throw new ValidationError(
-				"An application is required when an environment is set.",
-				"ACCESS_TREE_SCOPE_INVALID",
-			);
-		}
-		if (appId) {
-			const app = await db
-				.selectFrom("app")
-				.select("id")
-				.where("id", "=", appId)
-				.where("org_id", "=", caller.orgId)
-				.executeTakeFirst();
-			if (!app) {
-				throw new ValidationError(
-					"The application is not in this organization.",
-					"ACCESS_TREE_SCOPE_INVALID",
-				);
-			}
-		}
-		if (envTypeId && appId) {
-			const env = await db
-				.selectFrom("env_type")
-				.select(["id", "app_id"])
-				.where("id", "=", envTypeId)
-				.where("org_id", "=", caller.orgId)
-				.executeTakeFirst();
-			if (!env || env.app_id !== appId) {
-				throw new ValidationError(
-					"The environment is not in this application.",
-					"ACCESS_TREE_SCOPE_INVALID",
-				);
-			}
-		}
+		const { appId, envTypeId } = await this.assertTreeScope(caller.orgId, {
+			appId: clean(body.app_id, 80),
+			envTypeId: clean(body.env_type_id, 80),
+		});
 		const id = randomUUID();
 		const now = new Date();
 		try {
@@ -329,7 +311,10 @@ export class AccessTreeService {
 			}
 			throw error;
 		}
-		return { id, name, step_up_required: body.step_up_required === true, integrations: [] };
+		return publicTree(
+			{ id, name, step_up_required: body.step_up_required === true, app_id: appId, env_type_id: envTypeId },
+			[],
+		);
 	}
 
 	public static async list(caller: TokenVaultCaller, q?: string) {
@@ -345,12 +330,10 @@ export class AccessTreeService {
 			.execute();
 		const integrations = await this.visibleIntegrations(caller);
 		return trees
-			.map(tree => ({
-				id: tree.id,
-				name: tree.name,
-				step_up_required: tree.step_up_required,
-				integrations: integrations.filter(row => row.access_id === tree.id).map(row => row.view),
-			}))
+			.map(tree => publicTree(
+				tree,
+				integrations.filter(row => row.access_id === tree.id).map(row => row.view),
+			))
 			.filter(tree => {
 				if (!needle) return true;
 				if (tree.name.toLowerCase().includes(needle)) return true;
@@ -365,12 +348,86 @@ export class AccessTreeService {
 		await TokenVaultService.assertEnabled(caller.orgId);
 		const tree = await this.requireTree(caller.orgId, treeName);
 		const integrations = await this.visibleIntegrations(caller, tree.id);
-		return {
-			id: tree.id,
-			name: tree.name,
-			step_up_required: tree.step_up_required,
-			integrations: integrations.map(row => row.view),
-		};
+		return publicTree(tree, integrations.map(row => row.view));
+	}
+
+	public static async update(caller: TokenVaultCaller, treeName: string, body: Record<string, unknown>) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
+			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
+		}
+		if ("name" in body && clean(body.name, 80) !== treeName) {
+			throw new ValidationError("Access group name cannot be changed.", "ACCESS_TREE_NAME_IMMUTABLE");
+		}
+		const tree = await this.requireTree(caller.orgId, treeName);
+		const nextApp = "app_id" in body ? clean(body.app_id, 80) : tree.app_id;
+		const nextEnv = "env_type_id" in body ? clean(body.env_type_id, 80) : tree.env_type_id;
+		const { appId, envTypeId } = await this.assertTreeScope(caller.orgId, { appId: nextApp, envTypeId: nextEnv });
+		const stepUp = "step_up_required" in body ? body.step_up_required === true : tree.step_up_required;
+		const now = new Date();
+		const db = await DB.getInstance();
+		await db
+			.updateTable("token_vault_access")
+			.set({
+				app_id: appId,
+				env_type_id: envTypeId,
+				step_up_required: stepUp,
+				updated_at: now,
+			})
+			.where("id", "=", tree.id)
+			.execute();
+		const integrations = await this.visibleIntegrations(caller, tree.id);
+		return publicTree(
+			{ id: tree.id, name: tree.name, step_up_required: stepUp, app_id: appId, env_type_id: envTypeId },
+			integrations.map(row => row.view),
+		);
+	}
+
+	public static async remove(caller: TokenVaultCaller, treeName: string) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
+			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
+		}
+		const tree = await this.requireTree(caller.orgId, treeName);
+		const db = await DB.getInstance();
+		await db.deleteFrom("token_vault_access").where("id", "=", tree.id).execute();
+		return { removed: true };
+	}
+
+	public static async removeIntegration(caller: TokenVaultCaller, treeName: string, integrationId: string) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
+			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
+		}
+		const tree = await this.requireTree(caller.orgId, treeName);
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("token_vault_integration")
+			.select("id")
+			.where("id", "=", integrationId)
+			.where("access_id", "=", tree.id)
+			.where("org_id", "=", caller.orgId)
+			.executeTakeFirst();
+		if (!row) throw new NotFoundError("Access integration", integrationId);
+		await db.deleteFrom("token_vault_integration").where("id", "=", row.id).execute();
+		return { removed: true };
+	}
+
+	public static async liveBrokers(caller: TokenVaultCaller, accessName?: string) {
+		await assertAccessPrincipal(caller);
+		const db = await DB.getInstance();
+		let query = db
+			.selectFrom("machine_identity")
+			.select(["id", "name", "access_name", "device_key_hint", "token_expires_at", "status", "credential"])
+			.where("org_id", "=", caller.orgId)
+			.where("credential", "=", "dpop")
+			.where("status", "=", "active")
+			.where("token_expires_at", ">", new Date());
+		if (accessName) query = query.where("access_name", "=", accessName);
+		return query.orderBy("token_expires_at", "desc").execute();
 	}
 
 	public static async addIntegration(caller: TokenVaultCaller, treeName: string, body: Record<string, unknown>) {
@@ -807,6 +864,54 @@ export class AccessTreeService {
 	public static async machineScope(orgId: string, name: string): Promise<{ appId: string | null; envTypeId: string | null }> {
 		const tree = await this.requireTree(orgId, name);
 		return { appId: tree.app_id, envTypeId: tree.env_type_id };
+	}
+
+	/**
+	 * Same-org project stamp. An environment requires an application. A foreign
+	 * application or a mismatched environment is ACCESS_TREE_SCOPE_INVALID.
+	 */
+	private static async assertTreeScope(
+		orgId: string,
+		input: { appId: string | null; envTypeId: string | null },
+	): Promise<{ appId: string | null; envTypeId: string | null }> {
+		const db = await DB.getInstance();
+		const appId = input.appId;
+		const envTypeId = input.envTypeId;
+		if (envTypeId && !appId) {
+			throw new ValidationError(
+				"An application is required when an environment is set.",
+				"ACCESS_TREE_SCOPE_INVALID",
+			);
+		}
+		if (appId) {
+			const app = await db
+				.selectFrom("app")
+				.select("id")
+				.where("id", "=", appId)
+				.where("org_id", "=", orgId)
+				.executeTakeFirst();
+			if (!app) {
+				throw new ValidationError(
+					"The application is not in this organization.",
+					"ACCESS_TREE_SCOPE_INVALID",
+				);
+			}
+		}
+		if (envTypeId && appId) {
+			const env = await db
+				.selectFrom("env_type")
+				.select(["id", "app_id"])
+				.where("id", "=", envTypeId)
+				.where("org_id", "=", orgId)
+				.executeTakeFirst();
+			if (!env || env.app_id !== appId) {
+				throw new ValidationError(
+					"The environment is not in this application.",
+					"ACCESS_TREE_SCOPE_INVALID",
+				);
+			}
+		}
+		return { appId, envTypeId };
 	}
 
 	private static async requireTree(orgId: string, name: string) {

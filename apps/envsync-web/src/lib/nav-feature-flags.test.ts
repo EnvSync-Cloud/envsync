@@ -55,7 +55,7 @@ describe("isNavItemAllowedBySnapshot", () => {
     expect(isNavItemAllowedBySnapshot("preferences", admin, liveVaultOn)).toBe(true);
   });
 
-  test("hides Agent Vault when agentic_vault is live off", () => {
+  test("hides Agent Access when agentic_vault is live off", () => {
     expect(isNavItemAllowedBySnapshot("agent-vault", admin, liveVaultOff)).toBe(false);
     expect(isNavItemAllowedBySnapshot("agent-vault", admin, liveVaultOn)).toBe(true);
     expect(isNavItemAllowedBySnapshot("agent-vault", viewer, liveVaultOn)).toBe(false);

@@ -67,6 +67,9 @@ export const NAV_DOCS: Record<string, string> = {
   preferences: docsUrl("organizationSettings"),
   "agent-workspace": docsUrl("encryptionAndKms"),
   "byok-agent": docsUrl("encryptionAndKms"),
+  "agent-vault": docsUrl("encryptionAndKms"),
+  "agent-access": docsUrl("encryptionAndKms"),
+  "mcp-agents": docsUrl("encryptionAndKms"),
 
   // Project sidebar
   "project-variables": docsUrl("secretsAndVariables"),
@@ -131,6 +134,9 @@ const PATHNAME_DOCS: ReadonlyArray<{ pattern: RegExp; url: string }> = [
   { pattern: /^\/org\/webhooks$/, url: docsUrl("webhooks") },
   { pattern: /^\/org\/preferences$/, url: docsUrl("organizationSettings") },
   { pattern: /^\/org\/agent-workspace$/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/org\/agent-access/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/org\/agent-vault$/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/org\/mcp-agents$/, url: docsUrl("encryptionAndKms") },
   { pattern: /^\/agent$/, url: docsUrl("encryptionAndKms") },
   { pattern: /^\/org$/, url: docsUrl("organizationSettings") },
   { pattern: /^\/gpgkeys$/, url: docsUrl("gpgKeys") },

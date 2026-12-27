@@ -142,7 +142,10 @@ app.post(
 app.get("/access", AccessTreeController.list);
 app.get("/access/:name", AccessTreeController.get);
 app.post("/access", AccessTreeController.create);
+app.patch("/access/:name", AccessTreeController.update);
+app.delete("/access/:name", AccessTreeController.remove);
 app.post("/access/:name/integrations", AccessTreeController.addIntegration);
+app.delete("/access/:name/integrations/:id", AccessTreeController.removeIntegration);
 app.post("/access/:name/inject", AccessTreeController.inject);
 app.post("/access/:name/env", AccessTreeController.env);
 app.get("/access/:name/oauth/:integration/start", AccessTreeController.oauthStart);

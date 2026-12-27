@@ -4,7 +4,7 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { labelForSegment } from "../../lib/breadcrumbs";
-import { orgAgentAccessPath } from "../../lib/app-routes";
+import { orgAgentAccessPath, orgMcpAgentsPath } from "../../lib/app-routes";
 import { coreWebModules } from "../../modules/core-modules";
 import { getWebRoutes } from "../../modules/load-modules";
 import { SignedInDeviceRow } from "../user-settings/device-row";
@@ -64,15 +64,22 @@ describe("agent access queue", () => {
     expect(deviceHtml).not.toContain("agent_access");
   });
 
-  test("points organization settings at the agent access queue", () => {
+  test("points organization settings at the MCP agents queue", () => {
+    expect(orgMcpAgentsPath()).toBe("/org/mcp-agents");
     expect(orgAgentAccessPath()).toBe("/org/agent-access");
-    expect(labelForSegment("agent-access")).toBe("Agent access");
+    expect(labelForSegment("mcp-agents")).toBe("MCP agents");
+    expect(labelForSegment("agent-access")).toBe("Agent Access");
+    expect(getWebRoutes(coreWebModules).some((route) => route.path === "org/mcp-agents")).toBe(true);
     expect(getWebRoutes(coreWebModules).some((route) => route.path === "org/agent-access")).toBe(true);
+    expect(getWebRoutes(coreWebModules).find((route) => route.path === "org/agent-vault")?.redirectTo).toBe(
+      "/org/agent-access",
+    );
 
     const html = renderToStaticMarkup(
       createElement(MemoryRouter, null, createElement(AgentAccessSettingsLink)),
     );
     expect(html).toContain('data-testid="agent-access-settings-link"');
-    expect(html).toContain('href="/org/agent-access"');
+    expect(html).toContain('href="/org/mcp-agents"');
+    expect(html).toContain("MCP agents");
   });
 });

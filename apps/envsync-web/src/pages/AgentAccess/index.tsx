@@ -26,7 +26,7 @@ export default function AgentAccessPage() {
   useEffect(() => {
     let cancelled = false;
     void load().catch((err: unknown) => {
-      if (!cancelled) setError(err instanceof Error ? err.message : "Agent access could not be loaded");
+      if (!cancelled) setError(err instanceof Error ? err.message : "MCP agents could not be loaded");
     });
     return () => {
       cancelled = true;
@@ -35,7 +35,9 @@ export default function AgentAccessPage() {
 
   return (
     <div className="space-y-6">
-      <h1 className="text-lg font-medium text-foreground">Agent access</h1>
+      <h1 className="text-lg font-medium text-foreground" data-testid="mcp-agents-header">
+        MCP agents
+      </h1>
       {error ? <p className="text-sm text-muted-foreground">{error}</p> : null}
       <AgentAccessQueue
         items={items}
@@ -54,7 +56,7 @@ export default function AgentAccessPage() {
           void apiRequest(`/api/mcp/agent-access/${id}/approve`, { method: "POST" })
             .then(() => load())
             .catch((err: unknown) => {
-              setError(err instanceof Error ? err.message : "Agent access was not approved");
+              setError(err instanceof Error ? err.message : "MCP agent was not approved");
             });
         }}
       />

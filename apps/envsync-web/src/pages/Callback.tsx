@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { orgAgentVaultPath } from "@/lib/app-routes";
+import { orgAgentAccessPath } from "@/lib/app-routes";
 import { exchangeStepUp, exchangeWebLogin } from "@/lib/dpop-session";
 import { readLoginMethod } from "@/lib/login-auth";
 import { isStepUpCallbackState } from "@/pages/AgentVault/step-up";
@@ -38,7 +38,7 @@ const Callback = () => {
       if (stepUp) {
         setStepUpFlow(true);
         setFailed(true);
-        setMessage("Step-up did not complete. Return to Agent Vault and try again.");
+        setMessage("Step-up did not complete. Return to Agent Access and try again.");
         return;
       }
       trackLoginFailed(providerError ? "provider_rejected" : "missing_callback");
@@ -105,10 +105,10 @@ const Callback = () => {
         <p className="text-sm text-muted-foreground">{message}</p>
         {failed && (
           <Link
-            to={stepUpFlow ? orgAgentVaultPath() : "/login"}
+            to={stepUpFlow ? orgAgentAccessPath() : "/login"}
             className="text-sm text-accent-ink underline-offset-4 hover:underline"
           >
-            {stepUpFlow ? "Back to Agent Vault" : "Back to sign in"}
+            {stepUpFlow ? "Back to Agent Access" : "Back to sign in"}
           </Link>
         )}
       </div>

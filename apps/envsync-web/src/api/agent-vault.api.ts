@@ -228,6 +228,186 @@ const useDeleteMachinePolicy = ({
   });
 };
 
+export type AccessGroupIntegration = {
+  id: string;
+  name: string;
+  kind: "api_key" | "header" | "oauth";
+  host: string;
+  header_name: string | null;
+  header_prefix: string | null;
+  query_param: string | null;
+  env_name: string | null;
+  path_prefix: string | null;
+  status: string;
+};
+
+export type AccessGroupLiveBroker = {
+  id: string;
+  name: string;
+  access_name: string | null;
+  device_key_hint: string | null;
+  token_expires_at: string;
+  status: string;
+  credential: string;
+};
+
+export type AccessGroup = {
+  id: string;
+  name: string;
+  step_up_required: boolean;
+  app_id: string | null;
+  env_type_id: string | null;
+  integrations: AccessGroupIntegration[];
+  live_broker_count?: number;
+  live_brokers?: AccessGroupLiveBroker[];
+};
+
+export type CreateAccessGroupInput = {
+  name: string;
+  step_up_required?: boolean;
+  app_id?: string | null;
+  env_type_id?: string | null;
+};
+
+export type UpdateAccessGroupInput = {
+  name: string;
+  step_up_required?: boolean;
+  app_id?: string | null;
+  env_type_id?: string | null;
+};
+
+export type AddAccessGroupIntegrationInput = {
+  groupName: string;
+  name: string;
+  kind: "api_key" | "header" | "oauth";
+  host: string;
+  header_name?: string;
+  header_prefix?: string;
+  query_param?: string;
+  env_name?: string;
+  path_prefix?: string;
+  secret?: string;
+  oauth_client_secret?: string;
+  oauth_authorize_url?: string;
+  oauth_token_url?: string;
+  oauth_scopes?: string;
+  oauth_client_id?: string;
+};
+
+function accessGroupPath(name: string) {
+  return `/api/machine_vault/access-groups/${encodeURIComponent(name)}`;
+}
+
+const useAccessGroups = ({ enabled = true }: { enabled?: boolean } = {}) => {
+  return useQuery({
+    queryKey: [API_KEYS.ACCESS_GROUPS],
+    queryFn: () =>
+      apiRequest<{ access_groups: AccessGroup[] }>("/api/machine_vault/access-groups").then(
+        (body) => body.access_groups,
+      ),
+    enabled,
+    retry: 1,
+  });
+};
+
+const useAccessGroup = (name: string | null, { enabled = true }: { enabled?: boolean } = {}) => {
+  return useQuery({
+    queryKey: [API_KEYS.ACCESS_GROUP, name],
+    queryFn: () => apiRequest<AccessGroup>(accessGroupPath(name ?? "")),
+    enabled: enabled && Boolean(name),
+    retry: 1,
+  });
+};
+
+const useCreateAccessGroup = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<AccessGroup, CreateAccessGroupInput> = {}) => {
+  return useMutation({
+    mutationFn: async (input: CreateAccessGroupInput) => {
+      before?.(input);
+      return apiRequest<AccessGroup>("/api/machine_vault/access-groups", {
+        method: "POST",
+        body: JSON.stringify(input),
+      });
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
+const useUpdateAccessGroup = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<AccessGroup, UpdateAccessGroupInput> = {}) => {
+  return useMutation({
+    mutationFn: async (input: UpdateAccessGroupInput) => {
+      before?.(input);
+      const { name, ...body } = input;
+      return apiRequest<AccessGroup>(accessGroupPath(name), {
+        method: "PATCH",
+        body: JSON.stringify(body),
+      });
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
+const useDeleteAccessGroup = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<{ removed: boolean }, string> = {}) => {
+  return useMutation({
+    mutationFn: async (name: string) => {
+      before?.(name);
+      return apiRequest<{ removed: boolean }>(accessGroupPath(name), { method: "DELETE" });
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
+const useAddAccessGroupIntegration = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<AccessGroupIntegration, AddAccessGroupIntegrationInput> = {}) => {
+  return useMutation({
+    mutationFn: async (input: AddAccessGroupIntegrationInput) => {
+      before?.(input);
+      const { groupName, ...body } = input;
+      return apiRequest<AccessGroupIntegration>(`${accessGroupPath(groupName)}/integrations`, {
+        method: "POST",
+        body: JSON.stringify(body),
+      });
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
+const useDeleteAccessGroupIntegration = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<{ removed: boolean }, { groupName: string; integrationId: string }> = {}) => {
+  return useMutation({
+    mutationFn: async ({ groupName, integrationId }: { groupName: string; integrationId: string }) => {
+      before?.({ groupName, integrationId });
+      return apiRequest<{ removed: boolean }>(
+        `${accessGroupPath(groupName)}/integrations/${encodeURIComponent(integrationId)}`,
+        { method: "DELETE" },
+      );
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
 export const agentVault = {
   beginMachineVaultStepUp: useBeginMachineVaultStepUp,
   machineIdentities: useMachineIdentities,
@@ -238,4 +418,11 @@ export const agentVault = {
   revokeMachineIdentity: useRevokeMachineIdentity,
   upsertMachinePolicy: useUpsertMachinePolicy,
   deleteMachinePolicy: useDeleteMachinePolicy,
+  accessGroups: useAccessGroups,
+  accessGroup: useAccessGroup,
+  createAccessGroup: useCreateAccessGroup,
+  updateAccessGroup: useUpdateAccessGroup,
+  deleteAccessGroup: useDeleteAccessGroup,
+  addAccessGroupIntegration: useAddAccessGroupIntegration,
+  deleteAccessGroupIntegration: useDeleteAccessGroupIntegration,
 };

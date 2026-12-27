@@ -1,9 +1,10 @@
 import { useEffect, useMemo, useState } from "react";
-import { KeyRound, ShieldCheck, Trash2 } from "lucide-react";
+import { useQuery } from "@tanstack/react-query";
+import { ArrowLeft, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
-import { api } from "@/api";
-import type { MachineIdentity } from "@/api/agent-vault.api";
+import { api, sdk } from "@/api";
+import type { AccessGroup } from "@/api/agent-vault.api";
 import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -35,29 +36,61 @@ import {
   TableRow,
 } from "@/components/ui/table";
 import { useAuthContext } from "@/contexts/auth";
-import { orgAgentVaultPath } from "@/lib/app-routes";
+import { useCopy } from "@/hooks/useClipboard";
+import { orgAgentAccessPath } from "@/lib/app-routes";
 import { formatDate } from "@/lib/utils";
 
-import { PolicyEditorDialog } from "./PolicyEditorDialog";
+import { AddConnectorDialog } from "./AddConnectorDialog";
+import { CreateAccessGroupDialog } from "./CreateAccessGroupDialog";
 import { StepUpNotice } from "./StepUpNotice";
+import {
+  BROKER_AGENT_COMMAND,
+  BROKER_AGENT_PROXY_COMMAND,
+  brokerProxyCommand,
+  brokerRunCommand,
+} from "./broker-command";
 import { consumeStepUpCompleted, stepUpUrlFromError } from "./step-up";
 
 const ALL_FILTER_VALUE = "*";
+const NO_PROJECT = "__none__";
+const NO_ENV = "__none__";
 
-export const BROKER_AGENT_COMMAND = "envsync broker --access <tree> run -- <command>";
+export { BROKER_AGENT_COMMAND, BROKER_AGENT_PROXY_COMMAND };
 
-function StatusBadge({ status }: { status: string }) {
+export function BrokerLaunchCard({ groupName }: { groupName: string }) {
+  const copy = useCopy({
+    onSuccess: () => toast.success("Broker command copied"),
+  });
+  const runCommand = groupName.trim() ? brokerRunCommand(groupName) : BROKER_AGENT_COMMAND;
+  const proxyCommand = groupName.trim() ? brokerProxyCommand(groupName) : BROKER_AGENT_PROXY_COMMAND;
+
   return (
-    <Badge
-      variant="outline"
-      className={
-        status === "active"
-          ? "border-border font-normal text-accent-ink"
-          : "border-border font-normal text-muted-foreground"
-      }
-    >
-      {status === "active" ? "Active" : "Revoked"}
-    </Badge>
+    <Card className="border-border bg-card text-card-foreground" data-testid="broker-launch-card">
+      <CardHeader className="flex flex-row items-center justify-between space-y-0">
+        <CardTitle className="text-base font-medium text-foreground">Launch command</CardTitle>
+        <Button
+          size="sm"
+          variant="outline"
+          data-testid="copy-broker-proxy-command"
+          onClick={() => copy.mutate(proxyCommand)}
+        >
+          <Copy className="mr-1.5 size-3.5" />
+          Copy proxy command
+        </Button>
+      </CardHeader>
+      <CardContent className="space-y-2 text-sm">
+        <p className="text-muted-foreground">Sign in with `envsync auth login` first. No bearer secret is minted here.</p>
+        <pre className="overflow-x-auto rounded-xl border border-border bg-muted/40 p-3 font-mono text-xs">
+          {runCommand}
+        </pre>
+        <pre
+          className="overflow-x-auto rounded-xl border border-border bg-muted/40 p-3 font-mono text-xs"
+          data-testid="broker-proxy-command"
+        >
+          {proxyCommand}
+        </pre>
+      </CardContent>
+    </Card>
   );
 }
 
@@ -65,9 +98,15 @@ export const AgentVault = () => {
   const { isLoading: isAuthLoading, isAuthenticated } = useAuthContext();
   const authEnabled = !isAuthLoading && isAuthenticated;
 
-  const [policyIdentity, setPolicyIdentity] = useState<MachineIdentity | null>(null);
-  const [pendingRevoke, setPendingRevoke] = useState<MachineIdentity | null>(null);
+  const [createOpen, setCreateOpen] = useState(false);
+  const [connectorOpen, setConnectorOpen] = useState(false);
+  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [pendingDelete, setPendingDelete] = useState<AccessGroup | null>(null);
+  const [pendingRemoveIntegration, setPendingRemoveIntegration] = useState<string | null>(null);
   const [stepUpUrl, setStepUpUrl] = useState<string | null>(null);
+  const [createProjectId, setCreateProjectId] = useState<string | null>(null);
+  const [stampProjectId, setStampProjectId] = useState<string>(NO_PROJECT);
+  const [stampEnvId, setStampEnvId] = useState<string>(NO_ENV);
   const [auditIdentity, setAuditIdentity] = useState<string>(ALL_FILTER_VALUE);
   const [auditAction, setAuditAction] = useState<string>(ALL_FILTER_VALUE);
   const [auditDecision, setAuditDecision] = useState<string>(ALL_FILTER_VALUE);
@@ -78,8 +117,45 @@ export const AgentVault = () => {
     }
   }, []);
 
-  const identitiesQuery = api.agentVault.machineIdentities({ enabled: authEnabled });
-  const identities = useMemo(() => identitiesQuery.data ?? [], [identitiesQuery.data]);
+  const groupsQuery = api.agentVault.accessGroups({ enabled: authEnabled });
+  const groups = useMemo(() => groupsQuery.data ?? [], [groupsQuery.data]);
+  const selected = groups.find((group) => group.name === selectedName) ?? null;
+  const detailQuery = api.agentVault.accessGroup(selectedName, {
+    enabled: authEnabled && Boolean(selectedName),
+  });
+  const detail = detailQuery.data ?? selected;
+
+  const projectsQuery = api.applications.allApplications({ enabled: authEnabled });
+  const projects = projectsQuery.data ?? [];
+
+  const createEnvsQuery = useQuery({
+    queryKey: ["access-group-create-envs", createProjectId],
+    queryFn: async () => {
+      if (!createProjectId) return [] as { id: string; name: string }[];
+      const app = await sdk.applications.getApp(createProjectId);
+      return (app.env_types ?? []).map((envType) => ({ id: envType.id, name: envType.name }));
+    },
+    enabled: Boolean(createProjectId),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  const stampProject = stampProjectId === NO_PROJECT ? null : stampProjectId;
+  const stampEnvsQuery = useQuery({
+    queryKey: ["access-group-stamp-envs", stampProject],
+    queryFn: async () => {
+      if (!stampProject) return [] as { id: string; name: string }[];
+      const app = await sdk.applications.getApp(stampProject);
+      return (app.env_types ?? []).map((envType) => ({ id: envType.id, name: envType.name }));
+    },
+    enabled: Boolean(stampProject),
+    staleTime: 5 * 60 * 1000,
+  });
+
+  useEffect(() => {
+    if (!detail) return;
+    setStampProjectId(detail.app_id ?? NO_PROJECT);
+    setStampEnvId(detail.env_type_id ?? NO_ENV);
+  }, [detail?.id, detail?.app_id, detail?.env_type_id]);
 
   const auditFilters = {
     identity_id: auditIdentity === ALL_FILTER_VALUE ? undefined : auditIdentity,
@@ -88,6 +164,8 @@ export const AgentVault = () => {
   };
   const auditQuery = api.agentVault.machineIdentityAudit(auditFilters, { enabled: authEnabled });
   const auditEntries = useMemo(() => auditQuery.data ?? [], [auditQuery.data]);
+  const identitiesQuery = api.agentVault.machineIdentities({ enabled: authEnabled && !selectedName });
+  const identities = useMemo(() => identitiesQuery.data ?? [], [identitiesQuery.data]);
 
   const handleError = (error: unknown) => {
     const url = stepUpUrlFromError(error);
@@ -98,242 +176,499 @@ export const AgentVault = () => {
     toast.error(error instanceof Error ? error.message : "Operation failed");
   };
 
-  const revokeIdentity = api.agentVault.revokeMachineIdentity({
-    onSuccess: () => {
-      setPendingRevoke(null);
+  const refreshGroups = () => {
+    groupsQuery.refetch();
+    if (selectedName) detailQuery.refetch();
+  };
+
+  const createGroup = api.agentVault.createAccessGroup({
+    onSuccess: ({ data }) => {
+      setCreateOpen(false);
+      setCreateProjectId(null);
       setStepUpUrl(null);
-      identitiesQuery.refetch();
-      auditQuery.refetch();
-      toast.success("Machine identity revoked");
+      setSelectedName(data.name);
+      groupsQuery.refetch();
+      toast.success("Access Group created");
     },
     onError: ({ error }) => handleError(error),
   });
 
-  const isPageLoading = !authEnabled || identitiesQuery.isPending;
+  const updateGroup = api.agentVault.updateAccessGroup({
+    onSuccess: () => {
+      setStepUpUrl(null);
+      refreshGroups();
+      toast.success("Project access saved");
+    },
+    onError: ({ error }) => handleError(error),
+  });
 
-  if (identitiesQuery.error && identitiesQuery.error instanceof Error) {
+  const deleteGroup = api.agentVault.deleteAccessGroup({
+    onSuccess: () => {
+      setPendingDelete(null);
+      setSelectedName(null);
+      setStepUpUrl(null);
+      groupsQuery.refetch();
+      toast.success("Access Group deleted");
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
+  const addConnector = api.agentVault.addAccessGroupIntegration({
+    onSuccess: () => {
+      setConnectorOpen(false);
+      setStepUpUrl(null);
+      refreshGroups();
+      toast.success("Connector attached");
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
+  const removeConnector = api.agentVault.deleteAccessGroupIntegration({
+    onSuccess: () => {
+      setPendingRemoveIntegration(null);
+      refreshGroups();
+      toast.success("Connector removed");
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
+  const isPageLoading = !authEnabled || groupsQuery.isPending;
+
+  if (groupsQuery.error && groupsQuery.error instanceof Error) {
     return (
       <PageError
-        title="Failed to load machine identities"
-        message={identitiesQuery.error.message}
-        onRetry={() => identitiesQuery.refetch()}
+        title="Failed to load Access Groups"
+        message={groupsQuery.error.message}
+        onRetry={() => groupsQuery.refetch()}
       />
     );
   }
 
+  const projectName = (id: string | null) =>
+    (id && projects.find((project) => project.id === id)?.name) || id || "—";
+  const envName = (id: string | null) =>
+    (id && (stampEnvsQuery.data ?? []).find((environment) => environment.id === id)?.name) || id || "—";
+
   return (
     <PageShell
-      title="Agent Vault"
-      description="Broker agents for this organization. Each use is audited."
+      title="Agent Access"
+      description="Access Groups scope the CLI broker to named connectors and optional project keys."
       icon={ShieldCheck}
       isLoading={isPageLoading}
       stickyActions
+      actions={
+        selectedName ? (
+          <Button variant="outline" onClick={() => setSelectedName(null)} data-testid="back-to-access-groups">
+            <ArrowLeft className="mr-1.5 size-3.5" />
+            All groups
+          </Button>
+        ) : (
+          <Button onClick={() => setCreateOpen(true)} data-testid="create-access-group">
+            <Plus className="mr-1.5 size-3.5" />
+            Create Access Group
+          </Button>
+        )
+      }
     >
       {stepUpUrl ? (
         <div className="mb-4">
-          <StepUpNotice authorizeUrl={stepUpUrl} returnPath={orgAgentVaultPath()} />
+          <StepUpNotice authorizeUrl={stepUpUrl} returnPath={orgAgentAccessPath()} />
         </div>
       ) : null}
 
-      <Card className="border-border bg-card text-card-foreground">
-        <CardHeader>
-          <CardTitle className="text-base font-medium text-foreground">Identities</CardTitle>
-        </CardHeader>
-        <CardContent>
-          {identities.length === 0 ? (
-            <div className="rounded-xl border border-dashed border-border bg-card/40 py-12 text-center">
-              <ShieldCheck className="mx-auto mb-4 size-10 text-muted-foreground" />
-              <h3 className="mb-2 text-base font-medium text-foreground">No identities</h3>
-              <p className="mx-auto mb-6 max-w-md text-sm text-muted-foreground" data-testid="agent-vault-empty">
-                {`Run ${BROKER_AGENT_COMMAND} on the agent machine. The agent appears here for 15 minutes.`}
-              </p>
-            </div>
-          ) : (
-      <Table>
-        <TableHeader>
-          <TableRow>
-            <TableHead>Name</TableHead>
-            <TableHead>Kind</TableHead>
-            <TableHead>Device</TableHead>
-            <TableHead>Access tree</TableHead>
-            <TableHead>Status</TableHead>
-            <TableHead>Expires</TableHead>
-            <TableHead className="text-right">Actions</TableHead>
-          </TableRow>
-        </TableHeader>
-        <TableBody>
-          {identities.map((identity) => (
-              <TableRow key={identity.id} data-testid="machine-identity-row">
-                <TableCell className="font-medium">{identity.name}</TableCell>
-                <TableCell>{identity.kind === "ci" ? "CI job" : "Agent"}</TableCell>
-                <TableCell className="font-mono text-xs">{identity.device_key_hint || "—"}</TableCell>
-                <TableCell data-testid="agent-access-tree">{identity.access_name || "—"}</TableCell>
-                <TableCell>
-                  <StatusBadge status={identity.status} />
-                </TableCell>
-                <TableCell>{formatDate(identity.token_expires_at)}</TableCell>
-                <TableCell className="text-right">
-                  <div className="flex justify-end gap-1">
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      onClick={() => setPolicyIdentity(identity)}
-                      data-testid="manage-policies"
-                    >
-                      <ShieldCheck className="mr-1.5 size-3.5" />
-                      Policies
-                    </Button>
-                    <Button
-                      size="sm"
-                      variant="outline"
-                      disabled={identity.status !== "active"}
-                      onClick={() => setPendingRevoke(identity)}
-                      data-testid="revoke-identity"
-                    >
-                      <Trash2 className="mr-1.5 size-3.5" />
-                      Revoke
-                    </Button>
-                  </div>
-                </TableCell>
-              </TableRow>
-            ))}
-        </TableBody>
-      </Table>
-          )}
-        </CardContent>
-      </Card>
+      {detail && selectedName ? (
+        <div className="space-y-6" data-testid="access-group-detail">
+          <Card className="border-border bg-card text-card-foreground">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
+              <div>
+                <CardTitle className="text-base font-medium text-foreground" data-testid="access-group-detail-name">
+                  {detail.name}
+                </CardTitle>
+                <p className="mt-1 text-sm text-muted-foreground">
+                  {detail.integrations.length} connector{detail.integrations.length === 1 ? "" : "s"}
+                  {detail.app_id ? ` · ${projectName(detail.app_id)}` : " · no project stamp"}
+                  {detail.env_type_id ? ` / ${envName(detail.env_type_id)}` : ""}
+                </p>
+              </div>
+              <Button
+                size="sm"
+                variant="outline"
+                data-testid="delete-access-group"
+                onClick={() => setPendingDelete(detail)}
+              >
+                <Trash2 className="mr-1.5 size-3.5" />
+                Delete
+              </Button>
+            </CardHeader>
+          </Card>
 
-      <Card className="border-border bg-card text-card-foreground">
-        <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
-          <CardTitle className="flex items-center gap-2 text-base font-medium text-foreground">
-            <KeyRound className="size-4" />
-            Audit log
-          </CardTitle>
-          <div className="flex flex-wrap gap-2">
-            <Select value={auditIdentity} onValueChange={setAuditIdentity}>
-              <SelectTrigger className="w-44" data-testid="audit-identity-filter">
-                <SelectValue placeholder="Identity" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_FILTER_VALUE}>All identities</SelectItem>
-                {identities.map((identity) => (
-                  <SelectItem key={identity.id} value={identity.id}>
-                    {identity.name}
-                  </SelectItem>
-                ))}
-              </SelectContent>
-            </Select>
-            <Select value={auditAction} onValueChange={setAuditAction}>
-              <SelectTrigger className="w-44" data-testid="audit-action-filter">
-                <SelectValue placeholder="Action" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_FILTER_VALUE}>All actions</SelectItem>
-                <SelectItem value="machine_identity_inject">Inject</SelectItem>
-                <SelectItem value="machine_identity_read">Read</SelectItem>
-                <SelectItem value="machine_identity_created">Created</SelectItem>
-                <SelectItem value="machine_identity_token_rotated">Rotated</SelectItem>
-                <SelectItem value="machine_identity_revoked">Revoked</SelectItem>
-                <SelectItem value="machine_identity_policy_changed">Policy change</SelectItem>
-              </SelectContent>
-            </Select>
-            <Select value={auditDecision} onValueChange={setAuditDecision}>
-              <SelectTrigger className="w-36" data-testid="audit-decision-filter">
-                <SelectValue placeholder="Decision" />
-              </SelectTrigger>
-              <SelectContent>
-                <SelectItem value={ALL_FILTER_VALUE}>All decisions</SelectItem>
-                <SelectItem value="allow">Allow</SelectItem>
-                <SelectItem value="deny">Deny</SelectItem>
-              </SelectContent>
-            </Select>
-          </div>
-        </CardHeader>
-        <CardContent>
-        <Table>
-          <TableHeader>
-            <TableRow>
-              <TableHead>Time</TableHead>
-              <TableHead>Client ID</TableHead>
-              <TableHead>Project / Env</TableHead>
-              <TableHead>Path</TableHead>
-              <TableHead>Action</TableHead>
-              <TableHead>Decision</TableHead>
-              <TableHead>Reason</TableHead>
-            </TableRow>
-          </TableHeader>
-          <TableBody>
-            {auditEntries.length === 0 ? (
-              <TableRow>
-                <TableCell colSpan={7} className="text-muted-foreground">
-                  No audit entries yet.
-                </TableCell>
-              </TableRow>
+          <BrokerLaunchCard groupName={detail.name} />
+
+          <Card className="border-border bg-card text-card-foreground">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
+              <CardTitle className="text-base font-medium text-foreground">Connectors</CardTitle>
+              <Button size="sm" onClick={() => setConnectorOpen(true)} data-testid="add-connector">
+                <Plus className="mr-1.5 size-3.5" />
+                Attach connector
+              </Button>
+            </CardHeader>
+            <CardContent>
+              {detail.integrations.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No connectors yet. Attach a host and auth scheme.</p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Kind</TableHead>
+                      <TableHead>Host</TableHead>
+                      <TableHead>Status</TableHead>
+                      <TableHead className="text-right">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {detail.integrations.map((integration) => (
+                      <TableRow key={integration.id} data-testid="access-group-connector">
+                        <TableCell className="font-medium">{integration.name}</TableCell>
+                        <TableCell>{integration.kind}</TableCell>
+                        <TableCell className="font-mono text-xs">{integration.host}</TableCell>
+                        <TableCell>{integration.status}</TableCell>
+                        <TableCell className="text-right">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="remove-connector"
+                            onClick={() => setPendingRemoveIntegration(integration.id)}
+                          >
+                            Remove
+                          </Button>
+                        </TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-border bg-card text-card-foreground">
+            <CardHeader>
+              <CardTitle className="text-base font-medium text-foreground">Project access</CardTitle>
+            </CardHeader>
+            <CardContent className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+              <Select
+                value={stampProjectId}
+                onValueChange={(value) => {
+                  setStampProjectId(value);
+                  setStampEnvId(NO_ENV);
+                }}
+              >
+                <SelectTrigger data-testid="stamp-project">
+                  <SelectValue placeholder="No project" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
+                  {projects.map((project) => (
+                    <SelectItem key={project.id} value={project.id}>
+                      {project.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select
+                value={stampEnvId}
+                onValueChange={setStampEnvId}
+                disabled={stampProjectId === NO_PROJECT}
+              >
+                <SelectTrigger data-testid="stamp-environment">
+                  <SelectValue placeholder="No environment" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={NO_ENV}>No environment</SelectItem>
+                  {(stampEnvsQuery.data ?? []).map((environment) => (
+                    <SelectItem key={environment.id} value={environment.id}>
+                      {environment.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Button
+                data-testid="save-project-access"
+                disabled={updateGroup.isPending}
+                onClick={() =>
+                  updateGroup.mutate({
+                    name: detail.name,
+                    app_id: stampProjectId === NO_PROJECT ? null : stampProjectId,
+                    env_type_id: stampEnvId === NO_ENV ? null : stampEnvId,
+                  })
+                }
+              >
+                Save
+              </Button>
+            </CardContent>
+          </Card>
+
+          <Card className="border-border bg-card text-card-foreground">
+            <CardHeader className="flex flex-row items-center justify-between space-y-0">
+              <CardTitle className="text-base font-medium text-foreground">Live brokers</CardTitle>
+              <button
+                type="button"
+                className="text-sm text-accent-ink"
+                onClick={() => setSelectedName(null)}
+              >
+                View audit
+              </button>
+            </CardHeader>
+            <CardContent>
+              {(detail.live_brokers ?? []).length === 0 ? (
+                <p className="text-sm text-muted-foreground">
+                  No live 15-minute brokers. Run the launch command after `envsync auth login`.
+                </p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow>
+                      <TableHead>Name</TableHead>
+                      <TableHead>Device</TableHead>
+                      <TableHead>Expires</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {(detail.live_brokers ?? []).map((broker) => (
+                      <TableRow key={broker.id} data-testid="live-broker-row">
+                        <TableCell>{broker.name}</TableCell>
+                        <TableCell className="font-mono text-xs">{broker.device_key_hint || "—"}</TableCell>
+                        <TableCell>{formatDate(broker.token_expires_at)}</TableCell>
+                      </TableRow>
+                    ))}
+                  </TableBody>
+                </Table>
+              )}
+            </CardContent>
+          </Card>
+        </div>
+      ) : (
+        <Card className="border-border bg-card text-card-foreground" data-testid="access-groups-list">
+          <CardHeader>
+            <CardTitle className="text-base font-medium text-foreground">Access Groups</CardTitle>
+          </CardHeader>
+          <CardContent>
+            {groups.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-border bg-card/40 py-12 text-center">
+                <ShieldCheck className="mx-auto mb-4 size-10 text-muted-foreground" />
+                <h3 className="mb-2 text-base font-medium text-foreground">No Access Groups</h3>
+                <p className="mx-auto mb-4 max-w-md text-sm text-muted-foreground" data-testid="agent-vault-empty">
+                  Create an Access Group, attach connectors, then run the broker. Each session lasts 15 minutes.
+                </p>
+                <div className="mx-auto mb-6 max-w-xl space-y-2 text-left">
+                  <pre className="overflow-x-auto rounded-xl border border-border bg-muted/40 p-3 font-mono text-xs">
+                    {BROKER_AGENT_COMMAND}
+                  </pre>
+                  <pre className="overflow-x-auto rounded-xl border border-border bg-muted/40 p-3 font-mono text-xs">
+                    {BROKER_AGENT_PROXY_COMMAND}
+                  </pre>
+                </div>
+                <Button onClick={() => setCreateOpen(true)} data-testid="create-access-group-empty">
+                  <Plus className="mr-1.5 size-3.5" />
+                  Create Access Group
+                </Button>
+              </div>
             ) : (
-              auditEntries.map((entry) => (
-                <TableRow key={entry.id} data-testid="machine-audit-row">
-                  <TableCell>{formatDate(entry.created_at)}</TableCell>
-                  <TableCell className="font-mono text-xs">{entry.client_id}</TableCell>
-                  <TableCell>
-                    {entry.project_id || "—"}
-                    {entry.env_id ? ` / ${entry.env_id}` : ""}
-                  </TableCell>
-                  <TableCell className="font-mono text-xs">{entry.path || "—"}</TableCell>
-                  <TableCell>{entry.action.replace("machine_identity_", "")}</TableCell>
-                  <TableCell>
-                    <Badge
-                      variant="outline"
-                      className={
-                        entry.decision === "allow"
-                          ? "border-border font-normal text-accent-ink"
-                          : "border-border font-normal text-red-400"
-                      }
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Connectors</TableHead>
+                    <TableHead>Project</TableHead>
+                    <TableHead>Live brokers</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {groups.map((group) => (
+                    <TableRow
+                      key={group.id}
+                      data-testid="access-group-row"
+                      className="cursor-pointer"
+                      onClick={() => setSelectedName(group.name)}
                     >
-                      {entry.decision}
-                    </Badge>
-                  </TableCell>
-                  <TableCell className="text-xs text-muted-foreground">{entry.reason}</TableCell>
-                </TableRow>
-              ))
+                      <TableCell className="font-medium">{group.name}</TableCell>
+                      <TableCell>{group.integrations.length}</TableCell>
+                      <TableCell>
+                        {group.app_id ? projectName(group.app_id) : "—"}
+                        {group.env_type_id ? ` / ${group.env_type_id}` : ""}
+                      </TableCell>
+                      <TableCell>{group.live_broker_count ?? 0}</TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
             )}
-          </TableBody>
-        </Table>
-        </CardContent>
-      </Card>
+          </CardContent>
+        </Card>
+      )}
 
-      <PolicyEditorDialog
-        open={Boolean(policyIdentity)}
-        onOpenChange={(open) => {
-          if (!open) {
-            setPolicyIdentity(null);
-            auditQuery.refetch();
-          }
-        }}
-        identityId={policyIdentity?.id ?? null}
-        identityName={policyIdentity?.name ?? ""}
-        credential={policyIdentity?.credential}
-        accessName={policyIdentity?.access_name}
+      {!selectedName ? (
+        <Card className="border-border bg-card text-card-foreground" id="agent-access-audit">
+          <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
+            <CardTitle className="flex items-center gap-2 text-base font-medium text-foreground">
+              <KeyRound className="size-4" />
+              Audit log
+            </CardTitle>
+            <div className="flex flex-wrap gap-2">
+              <Select value={auditIdentity} onValueChange={setAuditIdentity}>
+                <SelectTrigger className="w-44" data-testid="audit-identity-filter">
+                  <SelectValue placeholder="Identity" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_FILTER_VALUE}>All identities</SelectItem>
+                  {identities.map((identity) => (
+                    <SelectItem key={identity.id} value={identity.id}>
+                      {identity.name}
+                    </SelectItem>
+                  ))}
+                </SelectContent>
+              </Select>
+              <Select value={auditAction} onValueChange={setAuditAction}>
+                <SelectTrigger className="w-44" data-testid="audit-action-filter">
+                  <SelectValue placeholder="Action" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_FILTER_VALUE}>All actions</SelectItem>
+                  <SelectItem value="machine_identity_inject">Inject</SelectItem>
+                  <SelectItem value="machine_identity_read">Read</SelectItem>
+                  <SelectItem value="machine_identity_created">Created</SelectItem>
+                  <SelectItem value="machine_identity_token_rotated">Rotated</SelectItem>
+                  <SelectItem value="machine_identity_revoked">Revoked</SelectItem>
+                  <SelectItem value="machine_identity_policy_changed">Policy change</SelectItem>
+                </SelectContent>
+              </Select>
+              <Select value={auditDecision} onValueChange={setAuditDecision}>
+                <SelectTrigger className="w-36" data-testid="audit-decision-filter">
+                  <SelectValue placeholder="Decision" />
+                </SelectTrigger>
+                <SelectContent>
+                  <SelectItem value={ALL_FILTER_VALUE}>All decisions</SelectItem>
+                  <SelectItem value="allow">Allow</SelectItem>
+                  <SelectItem value="deny">Deny</SelectItem>
+                </SelectContent>
+              </Select>
+            </div>
+          </CardHeader>
+          <CardContent>
+            <Table>
+              <TableHeader>
+                <TableRow>
+                  <TableHead>Time</TableHead>
+                  <TableHead>Client ID</TableHead>
+                  <TableHead>Project / Env</TableHead>
+                  <TableHead>Path</TableHead>
+                  <TableHead>Action</TableHead>
+                  <TableHead>Decision</TableHead>
+                  <TableHead>Reason</TableHead>
+                </TableRow>
+              </TableHeader>
+              <TableBody>
+                {auditEntries.length === 0 ? (
+                  <TableRow>
+                    <TableCell colSpan={7} className="text-muted-foreground">
+                      No audit entries yet.
+                    </TableCell>
+                  </TableRow>
+                ) : (
+                  auditEntries.map((entry) => (
+                    <TableRow key={entry.id} data-testid="machine-audit-row">
+                      <TableCell>{formatDate(entry.created_at)}</TableCell>
+                      <TableCell className="font-mono text-xs">{entry.client_id}</TableCell>
+                      <TableCell>
+                        {entry.project_id || "—"}
+                        {entry.env_id ? ` / ${entry.env_id}` : ""}
+                      </TableCell>
+                      <TableCell className="font-mono text-xs">{entry.path || "—"}</TableCell>
+                      <TableCell>{entry.action.replace("machine_identity_", "")}</TableCell>
+                      <TableCell>
+                        <Badge
+                          variant="outline"
+                          className={
+                            entry.decision === "allow"
+                              ? "border-border font-normal text-accent-ink"
+                              : "border-border font-normal text-red-400"
+                          }
+                        >
+                          {entry.decision}
+                        </Badge>
+                      </TableCell>
+                      <TableCell className="text-xs text-muted-foreground">{entry.reason}</TableCell>
+                    </TableRow>
+                  ))
+                )}
+              </TableBody>
+            </Table>
+          </CardContent>
+        </Card>
+      ) : null}
+
+      <CreateAccessGroupDialog
+        open={createOpen}
+        onOpenChange={setCreateOpen}
+        projects={projects}
+        environments={createEnvsQuery.data ?? []}
+        onProjectChange={setCreateProjectId}
+        isSubmitting={createGroup.isPending}
+        onSubmit={(form) => createGroup.mutate(form)}
       />
 
-      <AlertDialog
-        open={Boolean(pendingRevoke)}
-        onOpenChange={(open) => !open && setPendingRevoke(null)}
-      >
+      {detail ? (
+        <AddConnectorDialog
+          open={connectorOpen}
+          onOpenChange={setConnectorOpen}
+          groupName={detail.name}
+          isSubmitting={addConnector.isPending}
+          onSubmit={(input) => addConnector.mutate(input)}
+        />
+      ) : null}
+
+      <AlertDialog open={Boolean(pendingDelete)} onOpenChange={(open) => !open && setPendingDelete(null)}>
         <AlertDialogContent>
           <AlertDialogHeader>
-            <AlertDialogTitle>Revoke {pendingRevoke?.name}?</AlertDialogTitle>
+            <AlertDialogTitle>Delete {pendingDelete?.name}?</AlertDialogTitle>
             <AlertDialogDescription>
-              The identity's token stops working immediately and cannot be restored. This needs an
-              Atrium step-up re-login and is written to the audit log.
+              Connectors on this group are removed. Live brokers for this name then fail closed.
             </AlertDialogDescription>
           </AlertDialogHeader>
           <AlertDialogFooter>
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
-              onClick={() => pendingRevoke && revokeIdentity.mutate(pendingRevoke.id)}
-              data-testid="confirm-revoke"
+              data-testid="confirm-delete-access-group"
+              onClick={() => pendingDelete && deleteGroup.mutate(pendingDelete.name)}
             >
-              Revoke identity
+              Delete group
+            </AlertDialogAction>
+          </AlertDialogFooter>
+        </AlertDialogContent>
+      </AlertDialog>
+
+      <AlertDialog
+        open={Boolean(pendingRemoveIntegration)}
+        onOpenChange={(open) => !open && setPendingRemoveIntegration(null)}
+      >
+        <AlertDialogContent>
+          <AlertDialogHeader>
+            <AlertDialogTitle>Remove this connector?</AlertDialogTitle>
+            <AlertDialogDescription>
+              Injects to this host on the group will no longer match.
+            </AlertDialogDescription>
+          </AlertDialogHeader>
+          <AlertDialogFooter>
+            <AlertDialogCancel>Cancel</AlertDialogCancel>
+            <AlertDialogAction
+              data-testid="confirm-remove-connector"
+              onClick={() =>
+                detail &&
+                pendingRemoveIntegration &&
+                removeConnector.mutate({ groupName: detail.name, integrationId: pendingRemoveIntegration })
+              }
+            >
+              Remove
             </AlertDialogAction>
           </AlertDialogFooter>
         </AlertDialogContent>
