@@ -108,7 +108,7 @@ export class AccessTreeController {
 
 	public static readonly remove = async (c: Context) => {
 		assertVaultScope(c);
-		return c.json(await AccessTreeService.remove(callerFrom(c), c.req.param("name")));
+		return c.json(await AccessTreeService.remove(callerFrom(c), c.req.param("name"), c.req.query("id")));
 	};
 
 	public static readonly removeIntegration = async (c: Context) => {

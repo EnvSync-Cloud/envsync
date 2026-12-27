@@ -375,7 +375,7 @@ export class AgentVaultController {
 		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
 		try {
-			return c.json(await AccessTreeService.remove(caller, c.req.param("name")));
+			return c.json(await AccessTreeService.remove(caller, c.req.param("name"), c.req.query("id")));
 		} catch (error) {
 			const mapped = await stepUpResponse(c, error);
 			if (mapped) return mapped;

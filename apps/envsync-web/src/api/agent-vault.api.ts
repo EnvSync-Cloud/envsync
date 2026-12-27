@@ -276,6 +276,11 @@ export type UpdateAccessGroupInput = {
   env_type_id?: string | null;
 };
 
+export type DeleteAccessGroupInput = {
+  name: string;
+  id: string;
+};
+
 export type AddAccessGroupIntegrationInput = {
   groupName: string;
   name: string;
@@ -294,8 +299,11 @@ export type AddAccessGroupIntegrationInput = {
   oauth_client_id?: string;
 };
 
-function accessGroupPath(name: string) {
-  return `/api/machine_vault/access-groups/${encodeURIComponent(name)}`;
+function accessGroupPath(name: string, query?: { id?: string }) {
+  const path = `/api/machine_vault/access-groups/${encodeURIComponent(name)}`;
+  const id = query?.id?.trim();
+  if (!id) return path;
+  return `${path}?${new URLSearchParams({ id }).toString()}`;
 }
 
 const useAccessGroups = ({ enabled = true }: { enabled?: boolean } = {}) => {
@@ -360,11 +368,13 @@ const useDeleteAccessGroup = ({
   before,
   onSuccess,
   onError,
-}: MutationOptions<{ removed: boolean }, string> = {}) => {
+}: MutationOptions<{ removed: boolean }, DeleteAccessGroupInput> = {}) => {
   return useMutation({
-    mutationFn: async (name: string) => {
-      before?.(name);
-      return apiRequest<{ removed: boolean }>(accessGroupPath(name), { method: "DELETE" });
+    mutationFn: async (input: DeleteAccessGroupInput) => {
+      before?.(input);
+      return apiRequest<{ removed: boolean }>(accessGroupPath(input.name, { id: input.id }), {
+        method: "DELETE",
+      });
     },
     onSuccess: (data, variables) => onSuccess?.({ data, variables }),
     onError: (error, variables) => onError?.({ error, variables }),

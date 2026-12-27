@@ -278,6 +278,136 @@ describe.serial("access groups dashboard aliases", () => {
 		expect(coerced.status).toBe(400);
 	});
 
+	test("matching id deletes a group", async () => {
+		const created = await testRequest("/api/machine_vault/access-groups", {
+			method: "POST",
+			token: webToken,
+			body: { name: "Id Match Group" },
+		});
+		expect(created.status).toBe(201);
+		const createdBody = await created.json<{ id: string; name: string }>();
+
+		const deleted = await testRequest(groupPath("Id Match Group"), {
+			method: "DELETE",
+			token: webToken,
+			query: { id: createdBody.id },
+		});
+		expect(deleted.status).toBe(200);
+		expect((await deleted.json()).removed).toBe(true);
+
+		const missing = await testRequest(groupPath("Id Match Group"), { token: webToken });
+		expect(missing.status).toBe(404);
+
+		const replay = await testRequest(groupPath("Id Match Group"), {
+			method: "DELETE",
+			token: webToken,
+			query: { id: createdBody.id },
+		});
+		expect(replay.status).toBe(404);
+	});
+
+	test("stale id after delete and recreate leaves the replacement intact", async () => {
+		const first = await testRequest("/api/machine_vault/access-groups", {
+			method: "POST",
+			token: webToken,
+			body: { name: "Stale Id Group" },
+		});
+		expect(first.status).toBe(201);
+		const firstBody = await first.json<{ id: string }>();
+
+		const removed = await testRequest(groupPath("Stale Id Group"), {
+			method: "DELETE",
+			token: webToken,
+			query: { id: firstBody.id },
+		});
+		expect(removed.status).toBe(200);
+
+		const replacement = await testRequest("/api/machine_vault/access-groups", {
+			method: "POST",
+			token: webToken,
+			body: { name: "Stale Id Group" },
+		});
+		expect(replacement.status).toBe(201);
+		const replacementBody = await replacement.json<{ id: string }>();
+		expect(replacementBody.id).not.toBe(firstBody.id);
+
+		const connector = await testRequest(groupPath("Stale Id Group", "/integrations"), {
+			method: "POST",
+			token: webToken,
+			body: {
+				name: "Replacement Host",
+				kind: "header",
+				host: "api.replacement.test",
+				header_name: "X-Api-Key",
+				secret: SECRET,
+			},
+		});
+		expect(connector.status).toBe(201);
+
+		const stale = await testRequest(groupPath("Stale Id Group"), {
+			method: "DELETE",
+			token: webToken,
+			query: { id: firstBody.id },
+		});
+		expect(stale.status).toBe(409);
+		expect((await stale.json()).code).toBe("ACCESS_TREE_CHANGED");
+
+		const kept = await testRequest(groupPath("Stale Id Group"), { token: webToken });
+		expect(kept.status).toBe(200);
+		const keptBody = await kept.json<{ id: string; integrations: Array<{ host: string }> }>();
+		expect(keptBody.id).toBe(replacementBody.id);
+		expect(keptBody.integrations.map((item) => item.host)).toEqual(["api.replacement.test"]);
+	});
+
+	test("delete without an id keeps name-only behaviour on dashboard and CLI", async () => {
+		const dashboard = await testRequest("/api/machine_vault/access-groups", {
+			method: "POST",
+			token: webToken,
+			body: { name: "Legacy Dashboard Group" },
+		});
+		expect(dashboard.status).toBe(201);
+
+		const dashboardDeleted = await testRequest(groupPath("Legacy Dashboard Group"), {
+			method: "DELETE",
+			token: webToken,
+		});
+		expect(dashboardDeleted.status).toBe(200);
+		const dashboardMissing = await testRequest(groupPath("Legacy Dashboard Group"), { token: webToken });
+		expect(dashboardMissing.status).toBe(404);
+
+		const cli = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: vaultToken,
+			body: { name: "Legacy CLI Group" },
+		});
+		expect(cli.status).toBe(201);
+		const cliBody = await cli.json<{ id: string }>();
+
+		const cliMatched = await testRequest(`/api/token_vault/access/${encodeURIComponent("Legacy CLI Group")}`, {
+			method: "DELETE",
+			token: vaultToken,
+			query: { id: cliBody.id },
+		});
+		expect(cliMatched.status).toBe(200);
+
+		const cliAgain = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: vaultToken,
+			body: { name: "Legacy CLI Group" },
+		});
+		expect(cliAgain.status).toBe(201);
+
+		const cliLegacy = await testRequest(`/api/token_vault/access/${encodeURIComponent("Legacy CLI Group")}`, {
+			method: "DELETE",
+			token: vaultToken,
+		});
+		expect(cliLegacy.status).toBe(200);
+		const cliMissing = await testRequest(`/api/token_vault/access/${encodeURIComponent("Legacy CLI Group")}`, {
+			token: vaultToken,
+		});
+		expect(cliMissing.status).toBe(404);
+	});
+
 	test("rejects reserved group names on dashboard and CLI creates", async () => {
 		const dashboard = await testRequest("/api/machine_vault/access-groups", {
 			method: "POST",

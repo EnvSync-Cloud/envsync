@@ -1,7 +1,7 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
 import { assertSafeProviderUrl, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
-import { ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
+import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
 import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
@@ -394,16 +394,41 @@ export class AccessTreeService {
 		return publicTree(saved, integrations.map(row => row.view));
 	}
 
-	public static async remove(caller: TokenVaultCaller, treeName: string) {
+	public static async remove(caller: TokenVaultCaller, treeName: string, expectedId?: string | null) {
 		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
 		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
 			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
 		}
-		const tree = await this.requireTree(caller.orgId, treeName);
 		const db = await DB.getInstance();
-		await db.deleteFrom("token_vault_access").where("id", "=", tree.id).execute();
-		return { removed: true };
+		const confirmedId = typeof expectedId === "string" ? expectedId.trim() : "";
+		if (!confirmedId) {
+			const tree = await this.requireTree(caller.orgId, treeName);
+			await db.deleteFrom("token_vault_access").where("id", "=", tree.id).execute();
+			return { removed: true };
+		}
+		const result = await db
+			.deleteFrom("token_vault_access")
+			.where("org_id", "=", caller.orgId)
+			.where("name", "=", treeName)
+			.where("id", "=", confirmedId)
+			.executeTakeFirst();
+		if (Number(result?.numDeletedRows ?? 0) > 0) {
+			return { removed: true };
+		}
+		const current = await db
+			.selectFrom("token_vault_access")
+			.select("id")
+			.where("org_id", "=", caller.orgId)
+			.where("name", "=", treeName)
+			.executeTakeFirst();
+		if (current) {
+			throw new ConflictError(
+				"This Access Group was replaced. Refresh the list and try again.",
+				"ACCESS_TREE_CHANGED",
+			);
+		}
+		throw new NotFoundError("Access tree", treeName);
 	}
 
 	public static async removeIntegration(caller: TokenVaultCaller, treeName: string, integrationId: string) {

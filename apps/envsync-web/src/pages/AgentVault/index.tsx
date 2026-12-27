@@ -668,7 +668,9 @@ export const AgentVault = () => {
             <AlertDialogCancel>Cancel</AlertDialogCancel>
             <AlertDialogAction
               data-testid="confirm-delete-access-group"
-              onClick={() => pendingDelete && deleteGroup.mutate(pendingDelete.name)}
+              onClick={() =>
+                pendingDelete && deleteGroup.mutate({ name: pendingDelete.name, id: pendingDelete.id })
+              }
             >
               Delete group
             </AlertDialogAction>

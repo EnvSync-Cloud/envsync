@@ -79,6 +79,19 @@ export const updateAccessGroupRequestSchema = z
 	})
 	.openapi({ ref: "UpdateAccessGroupRequest" });
 
+export const deleteAccessGroupQuerySchema = z
+	.object({
+		id: z
+			.string()
+			.trim()
+			.max(80)
+			.optional()
+			.openapi({
+				description: "Confirmed Access Group id. When set, delete is refused if the name now points at a different row.",
+			}),
+	})
+	.openapi({ ref: "DeleteAccessGroupQuery" });
+
 export const addAccessGroupIntegrationRequestSchema = z
 	.object({
 		name: z.string().min(1).max(80).openapi({ example: "Firecrawl" }),

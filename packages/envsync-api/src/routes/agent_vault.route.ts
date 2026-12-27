@@ -10,6 +10,7 @@ import {
 	addAccessGroupIntegrationRequestSchema,
 	createAccessGroupRequestSchema,
 	createMachineIdentityRequestSchema,
+	deleteAccessGroupQuerySchema,
 	machineAuditQuerySchema,
 	machineIdentityPolicyRequestSchema,
 	openBrokerSessionRequestSchema,
@@ -229,10 +230,16 @@ app.delete(
 	describeRoute({
 		operationId: "deleteAccessGroup",
 		summary: "Delete an Access Group",
-		description: "Cascades connectors. Live brokers for this name then fail closed.",
+		description:
+			"Cascades connectors. Live brokers for this name then fail closed. Optional ?id= refuses the delete when the name now points at a different group.",
 		tags: ["Agent Access"],
-		responses: { 200: { description: "Access Group removed" } },
+		responses: {
+			200: { description: "Access Group removed" },
+			404: { description: "Access Group not found" },
+			409: { description: "ACCESS_TREE_CHANGED: confirmed id does not match the group at this name" },
+		},
 	}),
+	zValidator("query", deleteAccessGroupQuerySchema),
 	AgentVaultController.deleteAccessGroup,
 );
 
