@@ -256,12 +256,18 @@ export async function seedE2EOrg(): Promise<E2ESeed> {
 	for (const roleDef of DEFAULT_ROLES) {
 		const id = uuidv4();
 		const { key, ...values } = roleDef;
+		const admin = Boolean(values.is_admin || values.is_master);
+		const manager = values.name.trim().toLowerCase() === "manager";
 		await db
 			.insertInto("org_role")
 			.values({
 				id,
 				...values,
 				org_id: orgId,
+				// Same grants RoleService.createRole applies. Column defaults are false,
+				// so a seeded Org Admin otherwise cannot toggle or configure Token Vault.
+				toggle_token_vault: admin,
+				configure_token_vault: admin || manager,
 				created_at: new Date(),
 				updated_at: new Date(),
 			})

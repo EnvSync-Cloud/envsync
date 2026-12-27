@@ -55,7 +55,15 @@ const optionalStampId = z.union([z.string().max(80), z.null()]).optional();
 
 export const createAccessGroupRequestSchema = z
 	.object({
-		name: z.string().min(1).max(80).openapi({ example: "Research Group" }),
+		name: z
+			.string()
+			.min(1)
+			.max(80)
+			.refine(value => {
+				const trimmed = value.trim();
+				return trimmed !== "." && trimmed !== "..";
+			}, { message: "Access group name is reserved." })
+			.openapi({ example: "Research Group" }),
 		step_up_required: z.boolean().optional().openapi({ example: false }),
 		app_id: optionalStampId.openapi({ example: null, description: "Optional same-org project id." }),
 		env_type_id: optionalStampId.openapi({ example: null, description: "Optional environment id. Requires app_id." }),

@@ -1,12 +1,17 @@
-import { beforeAll, describe, expect, test } from "bun:test";
+import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 
 import { testRequest } from "../../helpers/request";
 import { checkServiceHealth, seedE2EOrg, type E2ESeed } from "../helpers/real-auth";
 
 let seed: E2ESeed;
 let webToken = "";
+let previousTokenVault: string | undefined;
 
 beforeAll(async () => {
+	// Same process gate the mock Access Groups suite turns on. Unset stays off
+	// in CI, so PUT /settings returns TOKEN_VAULT_DISABLED (403) before org enable.
+	previousTokenVault = process.env.TOKEN_VAULT;
+	process.env.TOKEN_VAULT = "on";
 	await checkServiceHealth();
 	seed = await seedE2EOrg();
 	webToken = seed.masterUser.token;
@@ -16,8 +21,14 @@ beforeAll(async () => {
 		body: { enabled: true },
 	});
 	if (enabled.status !== 200) {
-		throw new Error(`token vault enable failed status=${enabled.status}`);
+		const body = await enabled.json<{ code?: string }>();
+		throw new Error(`token vault enable failed status=${enabled.status} code=${body.code ?? ""}`);
 	}
+});
+
+afterAll(() => {
+	if (previousTokenVault === undefined) delete process.env.TOKEN_VAULT;
+	else process.env.TOKEN_VAULT = previousTokenVault;
 });
 
 describe("access groups dashboard aliases e2e", () => {

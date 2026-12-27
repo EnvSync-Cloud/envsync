@@ -253,5 +253,45 @@ describe.serial("access groups dashboard aliases", () => {
 			body: { name: "Renamed Group" },
 		});
 		expect((await renamed.json()).code).toBe("ACCESS_TREE_NAME_IMMUTABLE");
+
+		const stepUp = await testRequest(groupPath("Stamp Group"), {
+			method: "PATCH",
+			token: webToken,
+			body: { step_up_required: true },
+		});
+		expect((await stepUp.json()).step_up_required).toBe(true);
+
+		const stampOnly = await testRequest(groupPath("Stamp Group"), {
+			method: "PATCH",
+			token: webToken,
+			body: { app_id: app.id, env_type_id: env.id },
+		});
+		const stampOnlyBody = await stampOnly.json();
+		expect(stampOnlyBody.app_id).toBe(app.id);
+		expect(stampOnlyBody.step_up_required).toBe(true);
+
+		const coerced = await testRequest(`/api/token_vault/access/${encodeURIComponent("Stamp Group")}`, {
+			method: "PATCH",
+			token: vaultToken,
+			body: { step_up_required: "true" },
+		});
+		expect(coerced.status).toBe(400);
+	});
+
+	test("rejects reserved group names on dashboard and CLI creates", async () => {
+		const dashboard = await testRequest("/api/machine_vault/access-groups", {
+			method: "POST",
+			token: webToken,
+			body: { name: ".." },
+		});
+		expect(dashboard.status).toBe(400);
+
+		const cli = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: vaultToken,
+			body: { name: "." },
+		});
+		expect(cli.status).toBe(422);
+		expect((await cli.json()).code).toBe("ACCESS_TREE_INVALID");
 	});
 });

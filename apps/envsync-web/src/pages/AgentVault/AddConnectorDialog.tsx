@@ -103,7 +103,7 @@ export function AddConnectorDialog({
 
   return (
     <Dialog open={open} onOpenChange={handleOpen}>
-      <DialogContent className="max-w-lg" data-testid="add-connector-dialog">
+      <DialogContent className="max-h-[85vh] max-w-lg overflow-y-auto" data-testid="add-connector-dialog">
         <DialogHeader>
           <DialogTitle>Attach connector</DialogTitle>
           <DialogDescription>

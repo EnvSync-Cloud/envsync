@@ -73,6 +73,7 @@ mock.module("@/api", () => ({
       accessGroup: () => ({
         data: pageState.groups[0] ?? null,
         isPending: false,
+        isError: false,
         refetch: () => undefined,
       }),
       createAccessGroup: () => ({ mutate: () => undefined, isPending: false }),
@@ -130,6 +131,7 @@ describe.serial("agent vault page", () => {
     expect(html).toContain("Access Groups");
     expect(html).toContain("Research Group");
     expect(html).toContain("Coding Agent Group");
+    expect(html).toContain('data-testid="access-group-open"');
     expect(html).toContain("Create Access Group");
     expect(html).not.toContain("Create identity");
     expect(html).not.toContain("create-machine-identity");
@@ -160,13 +162,21 @@ describe.serial("agent vault page", () => {
       createElement(QueryClientProvider, { client }, createElement(BrokerLaunchCard, { groupName: "Research Group" })),
     );
     const encode = (value: string) =>
-      value.replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+      value
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#x27;");
     expect(html).toContain(encode(brokerRunCommand("Research Group")));
     expect(html).toContain(encode(brokerProxyCommand("Research Group")));
-    expect(html).toContain("--access &quot;Research Group&quot;");
+    expect(html).toContain("--access &#x27;Research Group&#x27;");
     expect(html).toContain("--proxy localhost:13337");
     expect(html).toContain('data-testid="copy-broker-proxy-command"');
     expect(quoteBrokerAccess("research-tooling")).toBe("research-tooling");
+    expect(quoteBrokerAccess("$(reboot)")).toBe("'$(reboot)'");
+    expect(quoteBrokerAccess("`id`")).toBe("'`id`'");
+    expect(quoteBrokerAccess("O'Brien Group")).toBe(`'O'\\''Brien Group'`);
   });
 
   test("policy copy allows a broker tree until a policy narrows it", () => {

@@ -286,6 +286,9 @@ export class AccessTreeService {
 		}
 		const name = clean(body.name, 80);
 		if (!name) throw new ValidationError("A tree name is required.", "ACCESS_TREE_INVALID");
+		if (name === "." || name === "..") {
+			throw new ValidationError("Access group name is reserved.", "ACCESS_TREE_INVALID");
+		}
 		const db = await DB.getInstance();
 		const { appId, envTypeId } = await this.assertTreeScope(caller.orgId, {
 			appId: clean(body.app_id, 80),
@@ -361,27 +364,34 @@ export class AccessTreeService {
 			throw new ValidationError("Access group name cannot be changed.", "ACCESS_TREE_NAME_IMMUTABLE");
 		}
 		const tree = await this.requireTree(caller.orgId, treeName);
-		const nextApp = "app_id" in body ? clean(body.app_id, 80) : tree.app_id;
-		const nextEnv = "env_type_id" in body ? clean(body.env_type_id, 80) : tree.env_type_id;
-		const { appId, envTypeId } = await this.assertTreeScope(caller.orgId, { appId: nextApp, envTypeId: nextEnv });
-		const stepUp = "step_up_required" in body ? body.step_up_required === true : tree.step_up_required;
 		const now = new Date();
+		const patch: {
+			app_id?: string | null;
+			env_type_id?: string | null;
+			step_up_required?: boolean;
+			updated_at: Date;
+		} = { updated_at: now };
+		if ("app_id" in body || "env_type_id" in body) {
+			const nextApp = "app_id" in body ? clean(body.app_id, 80) : tree.app_id;
+			const nextEnv = "env_type_id" in body ? clean(body.env_type_id, 80) : tree.env_type_id;
+			const { appId, envTypeId } = await this.assertTreeScope(caller.orgId, {
+				appId: nextApp,
+				envTypeId: nextEnv,
+			});
+			if ("app_id" in body) patch.app_id = appId;
+			if ("env_type_id" in body) patch.env_type_id = envTypeId;
+		}
+		if ("step_up_required" in body) {
+			if (typeof body.step_up_required !== "boolean") {
+				throw new ValidationError("step_up_required must be a boolean.", "ACCESS_TREE_INVALID");
+			}
+			patch.step_up_required = body.step_up_required;
+		}
 		const db = await DB.getInstance();
-		await db
-			.updateTable("token_vault_access")
-			.set({
-				app_id: appId,
-				env_type_id: envTypeId,
-				step_up_required: stepUp,
-				updated_at: now,
-			})
-			.where("id", "=", tree.id)
-			.execute();
-		const integrations = await this.visibleIntegrations(caller, tree.id);
-		return publicTree(
-			{ id: tree.id, name: tree.name, step_up_required: stepUp, app_id: appId, env_type_id: envTypeId },
-			integrations.map(row => row.view),
-		);
+		await db.updateTable("token_vault_access").set(patch).where("id", "=", tree.id).execute();
+		const saved = await this.requireTree(caller.orgId, treeName);
+		const integrations = await this.visibleIntegrations(caller, saved.id);
+		return publicTree(saved, integrations.map(row => row.view));
 	}
 
 	public static async remove(caller: TokenVaultCaller, treeName: string) {

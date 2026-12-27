@@ -9,7 +9,8 @@ export function quoteBrokerAccess(name: string): string {
   const trimmed = name.trim();
   if (!trimmed) return "<group-name>";
   if (/^[A-Za-z0-9._-]+$/.test(trimmed)) return trimmed;
-  return `"${trimmed.replace(/\\/g, "\\\\").replace(/"/g, '\\"')}"`;
+  // POSIX single quotes keep $(), backticks, and double quotes literal.
+  return `'${trimmed.replace(/'/g, `'\\''`)}'`;
 }
 
 export function brokerRunCommand(groupName: string): string {

@@ -420,7 +420,22 @@ export const AgentVault = () => {
               </button>
             </CardHeader>
             <CardContent>
-              {(detail.live_brokers ?? []).length === 0 ? (
+              {detailQuery.isPending ? (
+                <p className="text-sm text-muted-foreground">Loading live brokers…</p>
+              ) : detailQuery.isError ? (
+                <div className="space-y-2">
+                  <p className="text-sm text-muted-foreground">Could not load live brokers.</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="outline"
+                    data-testid="retry-live-brokers"
+                    onClick={() => detailQuery.refetch()}
+                  >
+                    Retry
+                  </Button>
+                </div>
+              ) : (detailQuery.data?.live_brokers ?? []).length === 0 ? (
                 <p className="text-sm text-muted-foreground">
                   No live 15-minute brokers. Run the launch command after `envsync auth login`.
                 </p>
@@ -434,7 +449,7 @@ export const AgentVault = () => {
                     </TableRow>
                   </TableHeader>
                   <TableBody>
-                    {(detail.live_brokers ?? []).map((broker) => (
+                    {(detailQuery.data?.live_brokers ?? []).map((broker) => (
                       <TableRow key={broker.id} data-testid="live-broker-row">
                         <TableCell>{broker.name}</TableCell>
                         <TableCell className="font-mono text-xs">{broker.device_key_hint || "—"}</TableCell>
@@ -491,7 +506,19 @@ export const AgentVault = () => {
                       className="cursor-pointer"
                       onClick={() => setSelectedName(group.name)}
                     >
-                      <TableCell className="font-medium">{group.name}</TableCell>
+                      <TableCell className="font-medium">
+                        <button
+                          type="button"
+                          className="text-left font-medium underline-offset-2 hover:underline"
+                          data-testid="access-group-open"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedName(group.name);
+                          }}
+                        >
+                          {group.name}
+                        </button>
+                      </TableCell>
                       <TableCell>{group.integrations.length}</TableCell>
                       <TableCell>
                         {group.app_id ? projectName(group.app_id) : "—"}
@@ -607,19 +634,21 @@ export const AgentVault = () => {
         </Card>
       ) : null}
 
-      <CreateAccessGroupDialog
-        open={createOpen}
-        onOpenChange={setCreateOpen}
-        projects={projects}
-        environments={createEnvsQuery.data ?? []}
-        onProjectChange={setCreateProjectId}
-        isSubmitting={createGroup.isPending}
-        onSubmit={(form) => createGroup.mutate(form)}
-      />
+      {createOpen ? (
+        <CreateAccessGroupDialog
+          open
+          onOpenChange={setCreateOpen}
+          projects={projects}
+          environments={createEnvsQuery.data ?? []}
+          onProjectChange={setCreateProjectId}
+          isSubmitting={createGroup.isPending}
+          onSubmit={(form) => createGroup.mutate(form)}
+        />
+      ) : null}
 
-      {detail ? (
+      {detail && connectorOpen ? (
         <AddConnectorDialog
-          open={connectorOpen}
+          open
           onOpenChange={setConnectorOpen}
           groupName={detail.name}
           isSubmitting={addConnector.isPending}

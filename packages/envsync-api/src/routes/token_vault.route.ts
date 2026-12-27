@@ -1,5 +1,6 @@
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
+import { validator as zValidator } from "hono-openapi/zod";
 
 import { AccessTreeController } from "@/controllers/access-tree.controller";
 import { AgentVaultController } from "@/controllers/agent_vault.controller";
@@ -8,6 +9,7 @@ import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { flagGuard } from "@/middlewares/flag.middleware";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
+import { updateAccessGroupRequestSchema } from "@/validators/agent_vault.validator";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
 import { mcpTransportMethodNotAllowed } from "@/services/mcp/streamable-http";
 import { atriumTokenVaultAlias } from "@/services/mcp/token-vault-alias";
@@ -142,7 +144,7 @@ app.post(
 app.get("/access", AccessTreeController.list);
 app.get("/access/:name", AccessTreeController.get);
 app.post("/access", AccessTreeController.create);
-app.patch("/access/:name", AccessTreeController.update);
+app.patch("/access/:name", zValidator("json", updateAccessGroupRequestSchema), AccessTreeController.update);
 app.delete("/access/:name", AccessTreeController.remove);
 app.post("/access/:name/integrations", AccessTreeController.addIntegration);
 app.delete("/access/:name/integrations/:id", AccessTreeController.removeIntegration);
