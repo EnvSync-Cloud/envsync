@@ -221,6 +221,64 @@ describe("dynamic and rotation egress allowlist", () => {
 		expect((await metadata.json<{ code: string }>()).code).toBe("EGRESS_HOST_BLOCKED");
 	});
 
+	test("egress allowlist add accepts a live step_up_elevation without the JWT claim", async () => {
+		const deviceJkt = "cut3-egress-device-jkt";
+		const denied = await testRequest("/api/dynamic_secret/egress_allowlist", {
+			method: "POST",
+			surface: "management",
+			token: await signTestJwt(seed.masterUser.authServiceId, { cnf: { jkt: deviceJkt } }),
+			body: { host: "db.live-elevation.internal" },
+		});
+		expect(denied.status).toBe(403);
+		expect((await denied.json<{ code: string }>()).code).toBe("STEP_UP_REQUIRED");
+
+		const db = await getDB();
+		await db
+			.insertInto("step_up_elevation")
+			.values({
+				id: crypto.randomUUID(),
+				user_id: seed.masterUser.id,
+				org_id: seed.org.id,
+				directory_user_id: seed.masterUser.authServiceId,
+				session_key: deviceJkt,
+				elevated_until: new Date(Date.now() + 5 * 60 * 1000),
+				created_at: new Date(),
+			})
+			.execute();
+
+		const added = await testRequest("/api/dynamic_secret/egress_allowlist", {
+			method: "POST",
+			surface: "management",
+			token: await signTestJwt(seed.masterUser.authServiceId, { cnf: { jkt: deviceJkt } }),
+			body: { host: "db.live-elevation.internal" },
+		});
+		expect(added.status).toBe(201);
+		expect((await added.json<{ host: string }>()).host).toBe("db.live-elevation.internal");
+	});
+
+	test("vault access policy HTTP PATCH updates a row", async () => {
+		const created = await VaultPolicyService.createPolicy({
+			org_id: seed.org.id,
+			subject: seed.masterUser.id,
+			action: "issue",
+			resource: "engine-http-1",
+		});
+		const patched = await testRequest(`/api/dynamic_secret/policies/${created.id}`, {
+			method: "PATCH",
+			surface: "management",
+			token: await elevatedToken(false),
+			body: { action: "use", effect: "deny" },
+		});
+		expect(patched.status).toBe(200);
+		expect(await patched.json()).toMatchObject({
+			id: created.id,
+			subject: seed.masterUser.id,
+			action: "use",
+			resource: "engine-http-1",
+			effect: "deny",
+		});
+	});
+
 	test("the egress migration grandfathers stored engine and rotation hosts", async () => {
 		const db = await getDB();
 		await db

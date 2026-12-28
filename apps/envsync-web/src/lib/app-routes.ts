@@ -45,6 +45,9 @@ export const orgIntegrationsPath = () => "/organisation/integrations";
 export const orgOidcPath = () => "/organisation/oidc";
 export const orgLogForwardingPath = () => "/organisation/log-forwarding";
 export const orgDynamicSecretsPath = () => "/organisation/dynamic-secrets";
+export const orgEgressAllowlistPath = () => "/organisation/egress-allowlist";
+export const orgVaultAccessPoliciesPath = () => "/organisation/vault-access-policies";
+export const orgAcmePath = () => "/organisation/acme";
 export const apiKeysPath = () => "/apikeys";
 
 export const PALETTE_ORG_LINKS = [

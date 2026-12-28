@@ -26,11 +26,16 @@ export class AcmeService {
 			newNonce: `${base}/new-nonce`,
 			newAccount: `${base}/new-account`,
 			newOrder: `${base}/new-order`,
-			revokeCert: `${base}/revoke-cert`,
 			meta: {
 				website: "https://envsync.cloud",
 				caaIdentities: ["envsync.internal"],
 				externalAccountRequired: true,
+				// Internal ACME for `*.internal` / org-slug names. Orders start
+				// `ready` with no RFC 8555 challenges. revokeCert is omitted
+				// because this server has no /revoke-cert route.
+				envsyncInternalNamesSkipChallenges: true,
+				envsyncInternalNamesSkipChallengesNote:
+					"Orders for *.internal and names containing the organization slug skip RFC 8555 challenges and start ready.",
 			},
 		};
 	}

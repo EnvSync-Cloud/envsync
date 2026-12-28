@@ -2,13 +2,15 @@ import { useState } from "react";
 import type { LogForwardingResponse } from "@envsync-cloud/envsync-ts-sdk";
 import { CreateLogForwardingRequest } from "@envsync-cloud/envsync-ts-sdk";
 import { toast } from "sonner";
-import { Plus, RefreshCw, ScrollText, Trash2 } from "lucide-react";
+import { Plus, RefreshCw, ScrollText, Send, Trash2 } from "lucide-react";
 
 import { isEnterpriseUiEnabled } from "../api/client";
 import {
   useCreateLogForwardingConfig,
   useDeleteLogForwardingConfig,
   useLogForwardingConfigs,
+  useTestLogForwardingConfig,
+  useUpdateLogForwardingConfig,
 } from "../api/ee-workloads";
 import { EnterpriseDeleteDialog } from "../components/EnterpriseDeleteDialog";
 import { EnterprisePageFrame } from "../components/EnterprisePageFrame";
@@ -16,6 +18,7 @@ import { Badge } from "@shell/components/ui/badge";
 import { Button } from "@shell/components/ui/button";
 import { Input } from "@shell/components/ui/input";
 import { Label } from "@shell/components/ui/label";
+import { Switch } from "@shell/components/ui/switch";
 import {
   Sheet,
   SheetContent,
@@ -35,6 +38,8 @@ export default function OrgLogForwarding() {
   const enabled = isEnterpriseUiEnabled();
   const { data: configs = [], isLoading, isError, error, refetch, isFetching } = useLogForwardingConfigs();
   const createConfig = useCreateLogForwardingConfig();
+  const updateConfig = useUpdateLogForwardingConfig();
+  const testConfig = useTestLogForwardingConfig();
   const deleteConfig = useDeleteLogForwardingConfig();
 
   const [sheetOpen, setSheetOpen] = useState(false);
@@ -170,7 +175,7 @@ export default function OrgLogForwarding() {
           configs.map((item) => (
             <article
               key={item.id}
-              className="flex items-center justify-between rounded-xl border border-border bg-card/60 p-4"
+              className="flex flex-col gap-3 rounded-xl border border-border bg-card/60 p-4 md:flex-row md:items-center md:justify-between"
               data-testid={`log-forwarding-${item.id}`}
             >
               <div>
@@ -180,9 +185,42 @@ export default function OrgLogForwarding() {
                   <Badge variant="outline">{item.enabled ? "Enabled" : "Disabled"}</Badge>
                 </div>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(item)}>
-                <Trash2 className="size-4" />
-              </Button>
+              <div className="flex items-center gap-2">
+                <Switch
+                  checked={item.enabled}
+                  data-testid={`log-forwarding-enabled-${item.id}`}
+                  onCheckedChange={(next) =>
+                    updateConfig.mutate(
+                      { id: item.id, enabled: next },
+                      {
+                        onSuccess: () => toast.success(next ? "Destination enabled." : "Destination disabled."),
+                        onError: (err) => toast.error(err instanceof Error ? err.message : "Update failed."),
+                      },
+                    )
+                  }
+                />
+                <Button
+                  variant="outline"
+                  size="sm"
+                  data-testid={`log-forwarding-test-${item.id}`}
+                  disabled={testConfig.isPending}
+                  onClick={() =>
+                    testConfig.mutate(item.id, {
+                      onSuccess: (result) => {
+                        if (result.ok) toast.success("Test event accepted.");
+                        else toast.error(result.error || "Destination rejected the test event.");
+                      },
+                      onError: (err) => toast.error(err instanceof Error ? err.message : "Test send failed."),
+                    })
+                  }
+                >
+                  <Send className="size-4" />
+                  Send test
+                </Button>
+                <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(item)}>
+                  <Trash2 className="size-4" />
+                </Button>
+              </div>
             </article>
           ))
         )}

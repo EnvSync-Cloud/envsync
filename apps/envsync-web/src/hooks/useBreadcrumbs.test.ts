@@ -15,6 +15,9 @@ describe("breadcrumb labels", () => {
     expect(labelForSegment("access")).toBe("Access");
     expect(labelForSegment("approvals")).toBe("Approvals");
     expect(labelForSegment("environments")).toBe("Environments");
+    expect(labelForSegment("egress-allowlist")).toBe("Egress allowlist");
+    expect(labelForSegment("vault-access-policies")).toBe("Vault access policies");
+    expect(labelForSegment("acme")).toBe("Internal ACME");
   });
 
   test("treats project ids as detail segments", () => {

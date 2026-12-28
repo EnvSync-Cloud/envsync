@@ -1,6 +1,6 @@
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 
-import { enterpriseErrorMessage, isEnterpriseUiEnabled } from "./client";
+import { isEnterpriseUiEnabled, toEnterpriseApiError } from "./client";
 
 export function useEnterpriseQuery<T>(
   queryKey: readonly unknown[],
@@ -13,7 +13,7 @@ export function useEnterpriseQuery<T>(
       try {
         return await queryFn();
       } catch (error) {
-        throw new Error(enterpriseErrorMessage(error));
+        throw toEnterpriseApiError(error);
       }
     },
     enabled: isEnterpriseUiEnabled() && enabled,
@@ -30,7 +30,7 @@ export function useEnterpriseMutation<TVariables, TData>(
       try {
         return await mutationFn(variables);
       } catch (error) {
-        throw new Error(enterpriseErrorMessage(error));
+        throw toEnterpriseApiError(error);
       }
     },
     onSuccess: async (_data, variables) => {

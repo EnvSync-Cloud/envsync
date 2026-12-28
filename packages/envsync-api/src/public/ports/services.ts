@@ -16,4 +16,5 @@ export type { HostedGrantPatch } from "@/services/hosted-entitlement";
 export { OrgService } from "@/services/org.service";
 export { RoleService } from "@/services/role.service";
 export { SecretService } from "@/services/secret.service";
+export { StepUpService } from "@/services/step-up.service";
 export { UserService } from "@/services/user.service";

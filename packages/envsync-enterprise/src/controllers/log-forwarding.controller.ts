@@ -76,4 +76,42 @@ export class LogForwardingController {
 
         return c.json({ message: "Log forwarding config deleted successfully" }, 200);
     };
+
+    public static readonly updateConfig = async (c: Context) => {
+        await assertEntitled("log_forwarding");
+        const org_id = c.get("org_id");
+        const user_id = c.get("user_id");
+        const id = c.req.param("id");
+        const { name, enabled } = await c.req.json();
+
+        const updated = await LogForwardingService.updateConfig({
+            id,
+            org_id,
+            name,
+            enabled,
+        });
+
+        await AuditLogService.notifyAuditSystem({
+            action: "log_forwarding_updated",
+            org_id,
+            user_id,
+            details: { log_forwarding_id: id, name: updated.name, enabled: updated.enabled },
+            message: `Log forwarding config ${updated.name} updated.`,
+        });
+
+        return c.json(updated, 200);
+    };
+
+    public static readonly testSend = async (c: Context) => {
+        await assertEntitled("log_forwarding");
+        const org_id = c.get("org_id");
+        const user_id = c.get("user_id");
+        const id = c.req.param("id");
+
+        const result = await LogForwardingService.testSend({ id, org_id, user_id });
+        if (!result.ok) {
+            return c.json(result, 502);
+        }
+        return c.json(result, 200);
+    };
 }

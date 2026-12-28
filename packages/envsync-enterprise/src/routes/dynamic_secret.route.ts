@@ -19,6 +19,7 @@ import {
 	revokeLeaseResponseSchema,
 	cleanupResponseSchema,
 	createVaultPolicyRequestSchema,
+	updateVaultPolicyRequestSchema,
 	vaultPolicyResponseSchema,
 	vaultPoliciesResponseSchema,
 	vaultPolicyIdParamSchema,
@@ -508,6 +509,47 @@ app.post(
 	zValidator("json", createVaultPolicyRequestSchema),
 	requirePermission("can_manage_apps", "org"),
 	DynamicSecretController.createPolicy,
+);
+
+app.patch(
+	"/policies/:policyId",
+	describeRoute({
+		operationId: "updateVaultAccessPolicy",
+		summary: "Update Vault Access Policy",
+		description:
+			"Update a deny-by-default vault access policy for dynamic-secret engines. Distinct from Agent Vault machine-identity policies.",
+		tags: ["Dynamic Secrets"],
+		responses: {
+			200: {
+				description: "Policy updated successfully",
+				content: {
+					"application/json": {
+						schema: resolver(vaultPolicyResponseSchema),
+					},
+				},
+			},
+			422: {
+				description: "Validation error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+			500: {
+				description: "Internal server error",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	zValidator("param", vaultPolicyIdParamSchema),
+	zValidator("json", updateVaultPolicyRequestSchema),
+	requirePermission("can_manage_apps", "org"),
+	DynamicSecretController.updatePolicy,
 );
 
 app.delete(

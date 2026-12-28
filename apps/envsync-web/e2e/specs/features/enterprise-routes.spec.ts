@@ -38,6 +38,18 @@ test.describe("enterprise dashboard routes", () => {
 				heading: /^Dynamic secrets$/,
 			},
 			{
+				path: "/organisation/egress-allowlist",
+				heading: /^Egress allowlist$/,
+			},
+			{
+				path: "/organisation/vault-access-policies",
+				heading: /^Vault access policies$/,
+			},
+			{
+				path: "/organisation/acme",
+				heading: /^Internal ACME$/,
+			},
+			{
 				path: "/organisation/keys",
 				heading: /^Key management$/,
 			},

@@ -5,16 +5,52 @@ import { ForbiddenError } from "envsync-api/ports/errors";
 import { DynamicSecretService } from "../services/dynamic_secret.service";
 import { EgressAllowlistService } from "../services/egress.service";
 import { VaultPolicyService } from "../services/vault-policy.service";
-import { AuditLogService } from "envsync-api/ports/services";
+import { AuditLogService, StepUpService } from "envsync-api/ports/services";
 
-/** Atrium step-up claim: `elevated_until` seconds since the epoch. */
-function elevatedUntilOf(c: Context): Date | null {
+function text(value: unknown): string {
+	return typeof value === "string" ? value : "";
+}
+
+function confirmationThumbprint(payload: Record<string, unknown> | null | undefined): string {
+	const cnf = payload?.cnf;
+	if (!cnf || typeof cnf !== "object") return "";
+	const jkt = (cnf as { jkt?: unknown }).jkt;
+	return typeof jkt === "string" ? jkt : "";
+}
+
+/**
+ * Live elevation for egress add: JWT `elevated_until` **or** a live
+ * `step_up_elevation` row (Atrium rc.25 does not emit the claim).
+ */
+async function elevatedUntilOf(c: Context): Promise<Date | null> {
 	const payload = c.get("verified_jwt");
-	if (payload && typeof payload === "object" && !Array.isArray(payload)) {
-		const claim = (payload as Record<string, unknown>).elevated_until;
-		if (typeof claim === "number") return new Date(claim * 1000);
+	const claims =
+		payload && typeof payload === "object" && !Array.isArray(payload)
+			? (payload as Record<string, unknown>)
+			: null;
+	let elevatedUntil: Date | null = null;
+	if (claims && typeof claims.elevated_until === "number" && Number.isFinite(claims.elevated_until)) {
+		elevatedUntil = new Date(claims.elevated_until * 1000);
 	}
-	return null;
+	const userId = text(c.get("user_id"));
+	const directoryUserId = text(c.get("directory_user_id"));
+	const orgId = text(c.get("org_id"));
+	let sessionKey = text(c.get("dpop_jkt"));
+	if (!sessionKey && claims) sessionKey = confirmationThumbprint(claims);
+	if (!(elevatedUntil && elevatedUntil.getTime() > Date.now()) && userId && directoryUserId && orgId) {
+		try {
+			elevatedUntil = await StepUpService.liveElevation({
+				userId,
+				orgId,
+				directoryUserId,
+				sessionKey,
+			});
+		} catch (error) {
+			if (!(error instanceof ForbiddenError) || error.code !== "STEP_UP_REQUIRED") throw error;
+			elevatedUntil = null;
+		}
+	}
+	return elevatedUntil;
 }
 
 export class DynamicSecretController {
@@ -205,6 +241,33 @@ export class DynamicSecretController {
 		return c.json(policy, 201);
 	};
 
+	public static readonly updatePolicy = async (c: Context) => {
+		await assertEntitled("dynamic_secrets");
+		const org_id = c.get("org_id");
+		const user_id = c.get("user_id");
+		const policy_id = c.req.param("policyId");
+		const { subject, action, resource, effect } = await c.req.json();
+
+		const policy = await VaultPolicyService.updatePolicy({
+			id: policy_id,
+			org_id,
+			subject,
+			action,
+			resource,
+			effect,
+		});
+
+		await AuditLogService.notifyAuditSystem({
+			action: "vault_policy_updated",
+			org_id,
+			user_id,
+			details: { policy_id: policy.id, subject: policy.subject, action: policy.action, resource: policy.resource, effect: policy.effect },
+			message: `Vault access policy updated (${policy.action} on ${policy.resource}).`,
+		});
+
+		return c.json(policy);
+	};
+
 	public static readonly deletePolicy = async (c: Context) => {
 		await assertEntitled("dynamic_secrets");
 		const org_id = c.get("org_id");
@@ -242,7 +305,7 @@ export class DynamicSecretController {
 
 		try {
 			const added = await EgressAllowlistService.addHost(
-				{ orgId: org_id, elevatedUntil: elevatedUntilOf(c) },
+				{ orgId: org_id, elevatedUntil: await elevatedUntilOf(c) },
 				String(host ?? ""),
 				user_id,
 			);
