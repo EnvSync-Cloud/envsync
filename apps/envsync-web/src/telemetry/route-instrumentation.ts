@@ -1,6 +1,7 @@
 import { useEffect, useRef } from "react";
 import { useLocation } from "react-router-dom";
 import { capturePostHogEvent } from "./posthog";
+import { redactOAuthCallbackHref, redactOAuthCallbackSearch } from "./redact-url";
 import { getTracer } from "./tracing";
 
 export function RouteChangeTracker(): null {
@@ -9,7 +10,7 @@ export function RouteChangeTracker(): null {
 
   useEffect(() => {
     capturePostHogEvent("$pageview", {
-      $current_url: window.location.href,
+      $current_url: redactOAuthCallbackHref(window.location.href),
       route_to: location.pathname,
     });
   }, []);
@@ -22,12 +23,12 @@ export function RouteChangeTracker(): null {
       attributes: {
         "route.from": prevPath.current,
         "route.to": location.pathname,
-        "route.search": location.search,
+        "route.search": redactOAuthCallbackSearch(location.search),
       },
     });
     span.end();
     capturePostHogEvent("$pageview", {
-      $current_url: window.location.href,
+      $current_url: redactOAuthCallbackHref(window.location.href),
       route_from: prevPath.current,
       route_to: location.pathname,
     });

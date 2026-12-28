@@ -364,10 +364,20 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 			if (provided(body, "oauth_authorize_url") || provided(body, "oauth_token_url") || provided(body, "oauth_scopes")) {
 				throw overrideInvalid();
 			}
-			if (!mcpUrl) {
+			if (!preset.endpoint) {
 				throw new ValidationError("An MCP URL is required.", "ACCESS_MCP_URL_INVALID");
 			}
-			const url = await assertSafeMcpUrl(mcpUrl, "mcp_url");
+			const presetUrl = await assertSafeMcpUrl(preset.endpoint, "mcp_url");
+			let url = presetUrl;
+			if (provided(body, "mcp_url")) {
+				if (!mcpUrl) {
+					throw new ValidationError("An MCP URL is required.", "ACCESS_MCP_URL_INVALID");
+				}
+				url = await assertSafeMcpUrl(mcpUrl, "mcp_url");
+				if (url.origin !== presetUrl.origin) {
+					throw overrideInvalid();
+				}
+			}
 			const urlHost = hostOf(url.hostname);
 			if (host && hostOf(host) !== urlHost) {
 				throw overrideInvalid("Host must match the MCP URL host.");

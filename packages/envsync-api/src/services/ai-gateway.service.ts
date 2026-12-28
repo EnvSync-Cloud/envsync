@@ -443,8 +443,12 @@ export class AiGatewayService {
 		await requireManage(caller);
 		const row = await this.getRow(orgId, id);
 		const db = await DB.getInstance();
-		await db.deleteFrom("ai_gateway_price").where("gateway_id", "=", id).execute();
-		await db.deleteFrom("ai_gateway").where("id", "=", id).execute();
+		// Prices and the gateway row must commit together. A prices-only write
+		// leaves a connected-looking gateway that BYOK and the proxy refuse.
+		await db.transaction().execute(async trx => {
+			await trx.deleteFrom("ai_gateway_price").where("gateway_id", "=", id).execute();
+			await trx.deleteFrom("ai_gateway").where("id", "=", id).execute();
+		});
 		await AuditLogService.notifyAuditSystem({
 			action: "ai_gateway_deleted",
 			org_id: orgId,

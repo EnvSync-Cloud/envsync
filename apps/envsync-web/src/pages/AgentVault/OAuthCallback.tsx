@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useLayoutEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
 import { apiRequest } from "@/api/base";
@@ -10,7 +10,7 @@ export default function ConnectorOAuthCallback() {
   const [message, setMessage] = useState("Finishing connector authorization...");
   const [failed, setFailed] = useState(false);
 
-  useEffect(() => {
+  useLayoutEffect(() => {
     const params = new URLSearchParams(window.location.search);
     const code = params.get("code");
     const state = params.get("state");

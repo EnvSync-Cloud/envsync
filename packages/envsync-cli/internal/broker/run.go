@@ -23,7 +23,10 @@ func ChildEnv(base []string, values map[string]string, proxyURL, caFile string, 
 		mcpConfigEnv:           {},
 	}
 	if proxyURL != "" {
-		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
+		for _, name := range []string{
+			"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "NO_PROXY",
+			"http_proxy", "https_proxy", "all_proxy", "no_proxy",
+		} {
 			skip[name] = struct{}{}
 		}
 	}
@@ -50,13 +53,16 @@ func ChildEnv(base []string, values map[string]string, proxyURL, caFile string, 
 		out = append(out, name+"="+value)
 	}
 	if proxyURL != "" {
+		const loopbackNoProxy = "127.0.0.1,localhost,::1"
 		out = append(out,
 			"HTTP_PROXY="+proxyURL,
 			"HTTPS_PROXY="+proxyURL,
 			"ALL_PROXY="+proxyURL,
+			"NO_PROXY="+loopbackNoProxy,
 			"http_proxy="+proxyURL,
 			"https_proxy="+proxyURL,
 			"all_proxy="+proxyURL,
+			"no_proxy="+loopbackNoProxy,
 		)
 	}
 	if caFile != "" {
