@@ -26,6 +26,7 @@ mock.module("@envsync-cloud/envsync-ts-sdk", () => {
 import { ApiRequestError } from "@/api/base";
 import {
   AI_CHAT_COMPLETIONS_PATH,
+  AI_POLICIES_PATH,
   AI_USAGE_PATH,
   AI_USAGE_RECORDS_PATH,
   agentPostDenial,
@@ -36,6 +37,7 @@ import {
   orgGatewayFromApi,
   pickOpenConversationId,
   pickRetainedConversationId,
+  policyFromApi,
   readAgentSse,
   streamConversationMessage,
   usageRecordFromApi,
@@ -137,6 +139,53 @@ describe("byok agent stream client", () => {
       base_url: null,
     });
     expect(JSON.stringify(gateway).includes(secret)).toBe(false);
+  });
+
+  test("policy mapping keeps public fields and drops key material", () => {
+    expect(AI_POLICIES_PATH).toBe("/api/ai/policies");
+    const secret = "sk-sentinel-policy-key";
+    const policy = policyFromApi({
+      id: "pol-1",
+      org_id: "org-1",
+      gateway_id: "gw-1",
+      name: "Engineering budget",
+      description: "Cap spend",
+      enabled: true,
+      source_scope: "roles",
+      source_ids: ["role-1"],
+      allowed_models: ["gpt-4o-mini"],
+      group_budget_limit: "40.000000",
+      individual_budget_limit: 10,
+      budget_reset_days: 30,
+      group_token_limit: "50000",
+      individual_token_limit: 5000,
+      token_reset_days: 1,
+      pii_redaction_enabled: true,
+      pii_redaction_mode: "block",
+      prompt_capture_enabled: true,
+      prompt_capture_retention_days: 7,
+      created_at: "2026-12-28T00:00:00.000Z",
+      updated_at: "2026-12-28T00:00:00.000Z",
+      provider_key: secret,
+      key: secret,
+      token: secret,
+    });
+    expect(policy).toMatchObject({
+      id: "pol-1",
+      gateway_id: "gw-1",
+      name: "Engineering budget",
+      enabled: true,
+      source_scope: "roles",
+      source_ids: ["role-1"],
+      group_budget_limit: "40.000000",
+      individual_budget_limit: "10",
+      group_token_limit: 50000,
+      individual_token_limit: 5000,
+      pii_redaction_mode: "block",
+      prompt_capture_retention_days: 7,
+    });
+    expect(JSON.stringify(policy).includes(secret)).toBe(false);
+    expect(policyFromApi({ id: "x" })).toBeNull();
   });
 
   test("eof without a terminal event fails the stream", async () => {

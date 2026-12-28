@@ -30,12 +30,15 @@ import { MemoryRouter } from "react-router-dom";
 
 import {
   AI_CHAT_COMPLETIONS_PATH,
+  AI_POLICIES_PATH,
   AI_USAGE_PATH,
   AI_USAGE_RECORDS_PATH,
   connectGatewayBody,
   orgGatewayFromApi,
+  policyFromApi,
   usageRecordFromApi,
   usageReportFromApi,
+  type AiGatewayPolicy,
 } from "@/api/byok-agent.api";
 import { coreWebModules } from "@/modules/core-modules";
 import { getWebNavItems, getWebRoutes } from "@/modules/load-modules";
@@ -67,8 +70,11 @@ import {
 import {
   accessLogStatusLabel,
   accessLogTone,
+  draftFromPolicy,
+  emptyPolicyDraft,
   filterPolicies,
-  policiesFromGateways,
+  policyWriteFromDraft,
+  routePoliciesFromApi,
 } from "@/pages/AiProviders/ai-providers-policy";
 import {
   buildTrafficPlane,
@@ -96,6 +102,33 @@ function renderAt(path: string, node: ReactNode) {
 
 function renderProviders(model: AiProvidersModel, selectedNodeId?: string | null) {
   return renderAt("/org/ai-providers", createElement(AiProvidersView, { model, selectedNodeId }));
+}
+
+function samplePolicy(overrides: Partial<AiGatewayPolicy> = {}): AiGatewayPolicy {
+  return {
+    id: "pol-1",
+    org_id: "org-1",
+    gateway_id: "gw-1",
+    name: "Engineering budget",
+    description: "Cap engineering spend",
+    enabled: true,
+    source_scope: "all",
+    source_ids: [],
+    allowed_models: ["gpt-4o-mini"],
+    group_budget_limit: "40",
+    individual_budget_limit: "10",
+    budget_reset_days: 30,
+    group_token_limit: 50_000,
+    individual_token_limit: 5_000,
+    token_reset_days: 1,
+    pii_redaction_enabled: true,
+    pii_redaction_mode: "redact",
+    prompt_capture_enabled: true,
+    prompt_capture_retention_days: 30,
+    created_at: "2026-12-28T00:00:00.000Z",
+    updated_at: "2026-12-28T00:00:00.000Z",
+    ...overrides,
+  };
 }
 
 function listedModel(overrides: Partial<AiProvidersModel> = {}): AiProvidersModel {
@@ -157,13 +190,16 @@ describe("AI Providers settings", () => {
   });
 
   test("hides create, edit, and delete from members who cannot manage", () => {
-    const html = renderProviders(listedModel({ canManage: false }));
+    const html = renderProviders(listedModel({ canManage: false, policies: [samplePolicy()] }));
     expect(html).toContain("OpenAI");
     expect(html).toContain("only");
     expect(html.includes('data-testid="ai-providers-connect-sheet"')).toBe(false);
     expect(html.includes('data-testid="ai-providers-connect-key"')).toBe(false);
     expect(html.includes('data-testid="ai-providers-edit-gw-1"')).toBe(false);
     expect(html.includes('data-testid="ai-providers-delete-gw-1"')).toBe(false);
+    expect(html.includes('data-testid="ai-providers-add-policy"')).toBe(false);
+    expect(html.includes('data-testid="ai-providers-policy-edit-pol-1"')).toBe(false);
+    expect(html.includes('data-testid="ai-providers-policy-delete-pol-1"')).toBe(false);
   });
 
   test("managers can edit the cap, rotate a key, and delete", () => {
@@ -612,6 +648,17 @@ describe("AI Providers settings", () => {
     expect(highlightedHtml).toContain('data-testid="plane-readout"');
     expect(highlightedHtml).toContain('data-testid="plane-edge-edge-source-users-route-gw-1"');
     expect(highlightedHtml).toContain('aria-pressed="true"');
+
+    const withPolicies = buildTrafficPlane({
+      gateways: listedModel().gateways,
+      policies: [samplePolicy()],
+    });
+    expect(withPolicies.routes[0]?.id).toBe("route-pol-1");
+    expect(withPolicies.routes[0]?.label).toBe("Engineering budget");
+    expect(withPolicies.edges.some((edge) => edge.from === "source-users" && edge.to === "route-pol-1")).toBe(true);
+    const policyHtml = renderProviders(listedModel({ policies: [samplePolicy()] }));
+    expect(policyHtml).toContain('data-testid="plane-node-route-pol-1"');
+    expect(policyHtml.includes('data-testid="plane-node-route-gw-1"')).toBe(false);
   });
 
   test("access log empty state and spend-cap denial styling", () => {
@@ -635,14 +682,86 @@ describe("AI Providers settings", () => {
     };
     expect(accessLogStatusLabel(denied)).toBe("Daily spend cap exceeded");
     expect(accessLogTone(denied)).toBe("denied");
-    const html = renderProviders(listedModel({ records: [denied] }));
+    const html = renderProviders(listedModel({ records: [denied], policies: [samplePolicy()] }));
     expect(html).toContain('data-testid="ai-providers-usage-row-u-deny"');
     expect(html).toContain("Daily spend cap exceeded");
     expect(html).toContain('data-tone="denied"');
-    expect(html).toContain('data-testid="ai-providers-policy-gw-1"');
+    expect(html).toContain('data-testid="ai-providers-policy-pol-1"');
     expect(html).toContain("Search by name or description");
-    const policies = policiesFromGateways(listedModel().gateways, [denied]);
-    expect(filterPolicies(policies, "openai")).toHaveLength(1);
+    expect(html).toContain("PII redact");
+    expect(html).toContain("Prompt capture 30d");
+    expect(html).toContain("50k tokens");
+    expect(html.includes("not stored")).toBe(false);
+    const policies = routePoliciesFromApi({
+      policies: [samplePolicy()],
+      gateways: listedModel().gateways,
+      records: [denied],
+    });
+    expect(filterPolicies(policies, "engineering")).toHaveLength(1);
     expect(filterPolicies(policies, "missing")).toHaveLength(0);
+
+    expect(accessLogStatusLabel({ status: "denied", decision_reason: "budget_limit_exceeded" })).toBe("Budget limit exceeded");
+    expect(accessLogStatusLabel({ status: "denied", decision_reason: "token_limit_exceeded" })).toBe("Token limit exceeded");
+    expect(accessLogStatusLabel({ status: "denied", decision_reason: "pii_detected" })).toBe("PII blocked");
+    expect(accessLogStatusLabel({ status: "denied", decision_reason: "model_not_allowed" })).toBe("Model not allowed");
+    expect(accessLogTone({ status: "denied", decision_reason: "budget_limit_exceeded" })).toBe("denied");
+    expect(accessLogTone({ status: "denied", decision_reason: "pii_detected" })).toBe("denied");
+
+    const budgetDenied = { ...denied, id: "u-budget", decision_reason: "budget_limit_exceeded" };
+    const tokenDenied = { ...denied, id: "u-token", decision_reason: "token_limit_exceeded" };
+    const piiDenied = { ...denied, id: "u-pii", decision_reason: "pii_detected" };
+    const deniedHtml = renderProviders(listedModel({
+      policies: [samplePolicy()],
+      records: [budgetDenied, tokenDenied, piiDenied],
+    }));
+    expect(deniedHtml).toContain("Budget limit exceeded");
+    expect(deniedHtml).toContain("Token limit exceeded");
+    expect(deniedHtml).toContain("PII blocked");
+  });
+
+  test("policy draft maps to a write body and drops key material from API rows", () => {
+    expect(AI_POLICIES_PATH).toBe("/api/ai/policies");
+    const draft = emptyPolicyDraft(listedModel().gateways[0]);
+    expect(policyWriteFromDraft(draft)).toEqual({ ok: false, error: "Enter a policy name." });
+    const named = { ...draft, name: "Eng cap", groupBudget: "40", individualTokens: "5000", models: "gpt-4o-mini" };
+    const written = policyWriteFromDraft(named);
+    expect(written.ok).toBe(true);
+    if (written.ok === false) throw new Error("expected write body");
+    expect(written.body.gateway_id).toBe("gw-1");
+    expect(written.body.group_budget_limit).toBe(40);
+    expect(written.body.individual_token_limit).toBe(5000);
+    expect(written.body.allowed_models).toEqual(["gpt-4o-mini"]);
+    expect(written.body.pii_redaction_enabled).toBe(false);
+    expect(policyWriteFromDraft({ ...named, sourceScope: "roles", sourceIds: [] })).toEqual({
+      ok: false,
+      error: "Select at least one role or agent for this source.",
+    });
+
+    const fromStored = draftFromPolicy(samplePolicy(), listedModel().gateways[0]);
+    expect(fromStored.name).toBe("Engineering budget");
+    expect(fromStored.piiRedactionEnabled).toBe(true);
+    const saved = policyWriteFromDraft(fromStored);
+    expect(saved.ok).toBe(true);
+
+    const unconstrained = draftFromPolicy(
+      samplePolicy({ allowed_models: [] }),
+      listedModel().gateways[0],
+    );
+    expect(unconstrained.models).toBe("");
+    const unconstrainedWrite = policyWriteFromDraft({ ...unconstrained, name: "Open models" });
+    expect(unconstrainedWrite.ok).toBe(true);
+    if (unconstrainedWrite.ok === false) throw new Error("expected write body");
+    expect(unconstrainedWrite.body.allowed_models).toEqual([]);
+
+    const secret = "sk-sentinel-policy-key";
+    const mapped = policyFromApi({
+      ...samplePolicy(),
+      provider_key: secret,
+      key: secret,
+      token: secret,
+    });
+    expect(mapped?.id).toBe("pol-1");
+    expect(mapped?.enabled).toBe(true);
+    expect(JSON.stringify(mapped).includes(secret)).toBe(false);
   });
 });

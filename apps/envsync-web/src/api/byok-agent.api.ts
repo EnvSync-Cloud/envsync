@@ -14,6 +14,7 @@ export const AI_GATEWAYS_PATH = "/api/ai/gateways";
 export const AI_GATEWAY_PROVIDERS_PATH = "/api/ai/gateways/providers";
 export const AI_USAGE_PATH = "/api/ai/usage";
 export const AI_USAGE_RECORDS_PATH = "/api/ai/usage/records";
+export const AI_POLICIES_PATH = "/api/ai/policies";
 export const AI_CHAT_COMPLETIONS_PATH = "/api/ai/v1/chat/completions";
 export const BYOK_PROBE_PATH = "/api/ai/agent/probe";
 export const BYOK_CONTEXT_PATH = "/api/ai/agent/context";
@@ -339,6 +340,173 @@ export async function listAiUsageRecords(): Promise<AiUsageRecord[]> {
   return (body?.records ?? []).flatMap((item) => {
     const record = usageRecordFromApi(item);
     return record ? [record] : [];
+  });
+}
+
+export type AiPolicySourceScope = "all" | "roles" | "agents";
+export type AiPiiRedactionMode = "redact" | "block";
+
+export type AiGatewayPolicy = {
+  id: string;
+  org_id: string;
+  gateway_id: string;
+  name: string;
+  description: string | null;
+  enabled: boolean;
+  source_scope: AiPolicySourceScope;
+  source_ids: string[];
+  allowed_models: string[];
+  group_budget_limit: string | null;
+  individual_budget_limit: string | null;
+  budget_reset_days: number;
+  group_token_limit: number | null;
+  individual_token_limit: number | null;
+  token_reset_days: number;
+  pii_redaction_enabled: boolean;
+  pii_redaction_mode: AiPiiRedactionMode;
+  prompt_capture_enabled: boolean;
+  prompt_capture_retention_days: number;
+  created_at: string | null;
+  updated_at: string | null;
+};
+
+export type AiPolicyWriteBody = {
+  gateway_id?: string;
+  name?: string;
+  description?: string | null;
+  enabled?: boolean;
+  source_scope?: AiPolicySourceScope;
+  source_ids?: string[];
+  allowed_models?: string[];
+  group_budget_limit?: number | null;
+  individual_budget_limit?: number | null;
+  budget_reset_days?: number;
+  group_token_limit?: number | null;
+  individual_token_limit?: number | null;
+  token_reset_days?: number;
+  pii_redaction_enabled?: boolean;
+  pii_redaction_mode?: AiPiiRedactionMode;
+  prompt_capture_enabled?: boolean;
+  prompt_capture_retention_days?: number;
+};
+
+export type AiPromptCapture = {
+  id: string;
+  policy_id: string | null;
+  gateway_id: string | null;
+  identity_id: string | null;
+  model: string;
+  prompt_text: string;
+  response_summary: string | null;
+  created_at: string | null;
+  expires_at: string | null;
+};
+
+function asStringList(value: unknown): string[] {
+  if (!Array.isArray(value)) return [];
+  return value.filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+function asNullableLimit(value: unknown): number | null {
+  if (value === null || value === undefined || value === "") return null;
+  const n = Number(value);
+  return Number.isFinite(n) ? n : null;
+}
+
+function asResetDays(value: unknown, fallback: number): number {
+  const n = Number(value);
+  return Number.isInteger(n) && n >= 1 ? n : fallback;
+}
+
+/** Public policy fields only. Key material is dropped even if a payload includes it. */
+export function policyFromApi(value: unknown): AiGatewayPolicy | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.gateway_id !== "string" || typeof row.name !== "string") {
+    return null;
+  }
+  const scope = row.source_scope;
+  const sourceScope: AiPolicySourceScope = scope === "roles" || scope === "agents" ? scope : "all";
+  const mode = row.pii_redaction_mode === "block" ? "block" : "redact";
+  return {
+    id: row.id,
+    org_id: typeof row.org_id === "string" ? row.org_id : "",
+    gateway_id: row.gateway_id,
+    name: row.name,
+    description: typeof row.description === "string" ? row.description : null,
+    enabled: row.enabled === true,
+    source_scope: sourceScope,
+    source_ids: asStringList(row.source_ids),
+    allowed_models: asStringList(row.allowed_models),
+    group_budget_limit: row.group_budget_limit == null ? null : String(row.group_budget_limit),
+    individual_budget_limit: row.individual_budget_limit == null ? null : String(row.individual_budget_limit),
+    budget_reset_days: asResetDays(row.budget_reset_days, 30),
+    group_token_limit: asNullableLimit(row.group_token_limit),
+    individual_token_limit: asNullableLimit(row.individual_token_limit),
+    token_reset_days: asResetDays(row.token_reset_days, 1),
+    pii_redaction_enabled: row.pii_redaction_enabled === true,
+    pii_redaction_mode: mode,
+    prompt_capture_enabled: row.prompt_capture_enabled === true,
+    prompt_capture_retention_days: asResetDays(row.prompt_capture_retention_days, 30),
+    created_at: typeof row.created_at === "string" ? row.created_at : null,
+    updated_at: typeof row.updated_at === "string" ? row.updated_at : null,
+  };
+}
+
+export async function listPolicies(gatewayId?: string): Promise<AiGatewayPolicy[]> {
+  const query = gatewayId ? `?gateway_id=${encodeURIComponent(gatewayId)}` : "";
+  const body = await apiRequest<{ policies?: unknown[] }>(`${AI_POLICIES_PATH}${query}`);
+  return (body?.policies ?? []).flatMap((item) => {
+    const policy = policyFromApi(item);
+    return policy ? [policy] : [];
+  });
+}
+
+export async function createPolicy(body: AiPolicyWriteBody & { gateway_id: string; name: string }) {
+  return apiRequest<{ policy?: unknown }>(AI_POLICIES_PATH, {
+    method: "POST",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function updatePolicy(id: string, body: AiPolicyWriteBody) {
+  return apiRequest<{ policy?: unknown }>(`${AI_POLICIES_PATH}/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(body),
+  });
+}
+
+export async function deletePolicy(id: string) {
+  const response = await apiFetch(`${AI_POLICIES_PATH}/${id}`, { method: "DELETE" });
+  if (!response.ok && response.status !== 204) {
+    const payload = await response.json().catch(() => null);
+    const record = payload && typeof payload === "object" ? (payload as { error?: string; code?: string }) : {};
+    throw new ApiRequestError(record.error || "Request failed", response.status, record.code || "", payload);
+  }
+}
+
+function captureFromApi(value: unknown): AiPromptCapture | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string") return null;
+  return {
+    id: row.id,
+    policy_id: typeof row.policy_id === "string" ? row.policy_id : null,
+    gateway_id: typeof row.gateway_id === "string" ? row.gateway_id : null,
+    identity_id: typeof row.identity_id === "string" ? row.identity_id : null,
+    model: typeof row.model === "string" ? row.model : "",
+    prompt_text: typeof row.prompt_text === "string" ? row.prompt_text : "",
+    response_summary: typeof row.response_summary === "string" ? row.response_summary : null,
+    created_at: typeof row.created_at === "string" ? row.created_at : null,
+    expires_at: typeof row.expires_at === "string" ? row.expires_at : null,
+  };
+}
+
+export async function listPolicyCaptures(policyId: string): Promise<AiPromptCapture[]> {
+  const body = await apiRequest<{ captures?: unknown[] }>(`${AI_POLICIES_PATH}/${policyId}/captures`);
+  return (body?.captures ?? []).flatMap((item) => {
+    const capture = captureFromApi(item);
+    return capture ? [capture] : [];
   });
 }
 
