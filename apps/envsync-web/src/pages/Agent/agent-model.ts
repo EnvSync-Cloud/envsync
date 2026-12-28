@@ -277,6 +277,60 @@ export function streamEventApplies(operationId: number, currentOperationId: numb
   return operationId === currentOperationId;
 }
 
+/** Drop the previous thread immediately so a switch cannot paint the wrong messages. */
+export function beginThreadSwitch(
+  model: AgentWorkspaceModel,
+  conversationId: string,
+): AgentWorkspaceModel {
+  return {
+    ...model,
+    state: model.probeOk ? "loading" : model.state,
+    conversationId,
+    messages: [],
+    openReply: null,
+    openTools: [],
+    statusDetail: null,
+    authorizeUrl: null,
+    contextState: null,
+  };
+}
+
+export function applyLoadedThread(
+  model: AgentWorkspaceModel,
+  input: {
+    conversationId: string;
+    messages: AgentMessage[];
+    pinnedProjectId: string | null;
+    gatewayId?: string | null;
+  },
+): AgentWorkspaceModel {
+  return {
+    ...model,
+    state: model.probeOk ? "empty" : model.state,
+    conversationId: input.conversationId,
+    messages: input.messages,
+    pinnedProjectId: input.pinnedProjectId,
+    selectedGatewayId: typeof input.gatewayId === "string" ? input.gatewayId : model.selectedGatewayId,
+    openReply: null,
+    openTools: [],
+    contextState: null,
+  };
+}
+
+/** Clear the open thread while POST /conversations is in flight. */
+export function beginNewThread(model: AgentWorkspaceModel): AgentWorkspaceModel {
+  return {
+    ...model,
+    state: model.probeOk ? "loading" : model.state,
+    messages: [],
+    openReply: null,
+    openTools: [],
+    statusDetail: null,
+    authorizeUrl: null,
+    contextState: null,
+  };
+}
+
 export type PinWriteResult =
   | { ok: true; projectId: string | null; error?: undefined }
   | { ok: false; projectId: string | null; error: unknown };

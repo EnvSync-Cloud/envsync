@@ -15,6 +15,9 @@ import {
 } from "@/api/byok-agent.api";
 import {
   applyAgentStreamEvent,
+  applyLoadedThread,
+  beginNewThread,
+  beginThreadSwitch,
   clearConnectKey,
   composerEnabled,
   ConversationPinQueue,
@@ -404,29 +407,26 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
         model
           ? undefined
           : (conversationId) => {
+              if (conversationId === liveRef.current.conversationId) return;
               const operationId = beginOperation();
-              setLive((prev) => ({ ...prev, state: "loading", conversationId }));
+              setLive((prev) => clearConnectKey(beginThreadSwitch(prev, conversationId)));
               void getConversation(conversationId)
                 .then((detail) => {
                   if (!streamEventApplies(operationId, operationRef.current)) return;
                   const pinned = detail.conversation?.project_id ?? null;
                   pinQueueRef.current.reset(conversationId, pinned);
                   setLive((prev) =>
-                    clearConnectKey({
-                      ...prev,
-                      state: "empty",
-                      probeOk: true,
-                      conversationId,
-                      messages: messagesFromApi(detail.messages),
-                      pinnedProjectId: pinned,
-                      selectedGatewayId:
-                        typeof detail.conversation?.gateway_id === "string"
-                          ? detail.conversation.gateway_id
-                          : prev.selectedGatewayId,
-                      openReply: null,
-                      openTools: [],
-                      contextState: null,
-                    }),
+                    clearConnectKey(
+                      applyLoadedThread(prev, {
+                        conversationId,
+                        messages: messagesFromApi(detail.messages),
+                        pinnedProjectId: pinned,
+                        gatewayId:
+                          typeof detail.conversation?.gateway_id === "string"
+                            ? detail.conversation.gateway_id
+                            : null,
+                      }),
+                    ),
                   );
                 })
                 .catch(() => {
@@ -447,6 +447,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
               const gatewayId = liveRef.current.selectedGatewayId;
               if (!gatewayId) return;
               const operationId = beginOperation();
+              setLive((prev) => clearConnectKey(beginNewThread(prev)));
               void createConversation({ gateway_id: gatewayId })
                 .then((created) => {
                   if (!streamEventApplies(operationId, operationRef.current)) return;
@@ -456,8 +457,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
                   setLive((prev) =>
                     clearConnectKey({
                       ...prev,
-                      state: "empty",
-                      probeOk: true,
+                      state: prev.probeOk ? "empty" : prev.state,
                       conversationId: id,
                       messages: [],
                       pinnedProjectId: created.conversation.project_id ?? null,
