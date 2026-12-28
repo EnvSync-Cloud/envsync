@@ -332,12 +332,100 @@ func TestMcpRuntimeCrossOriginRedirectFailsClosed(t *testing.T) {
 func TestMcpRuntimeRejectsPrivateUpstream(t *testing.T) {
 	SetAllowLoopbackUpstreamForTests(false)
 	t.Cleanup(func() { SetAllowLoopbackUpstreamForTests(false) })
-	_, err := StartMcpRuntime(context.Background(), []McpConnector{{
-		ID:  "bad",
-		URL: "https://127.0.0.1/mcp",
+	cases := []string{
+		"https://127.0.0.1/mcp",
+		"https://192.0.0.170/mcp",
+		"https://[2002:7f00:1::]/mcp",
+		"https://[64:ff9b::7f00:1]/mcp",
+		"https://[::169.254.169.254]/mcp",
+	}
+	for _, raw := range cases {
+		_, err := StartMcpRuntime(context.Background(), []McpConnector{{
+			ID:  "bad",
+			URL: raw,
+		}})
+		if err == nil {
+			t.Fatalf("unsafe upstream was accepted: %s", raw)
+		}
+	}
+}
+
+func TestMcpRuntimeSSEKeepsQueryAuthOnAdvertisedEndpoint(t *testing.T) {
+	withLoopbackMCP(t)
+	const querySecret = "sse-query-secret-91ab"
+	var gotQuery url.Values
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet {
+			flusher, ok := w.(http.Flusher)
+			if !ok {
+				t.Error("upstream is not flushable")
+				return
+			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.WriteHeader(http.StatusOK)
+			_, _ = io.WriteString(w, "event: endpoint\ndata: /messages?session=abc\n\n")
+			flusher.Flush()
+			<-r.Context().Done()
+			return
+		}
+		gotQuery = r.URL.Query()
+		w.Header().Set("Content-Type", "application/json")
+		_, _ = w.Write([]byte(`{"posted":true}`))
+	}))
+	defer upstream.Close()
+
+	runtime, err := StartMcpRuntime(context.Background(), []McpConnector{{
+		ID:        "sse-query",
+		Name:      "SSE Query",
+		URL:       upstream.URL + "/sse",
+		Transport: "sse",
+		Query:     map[string]string{"api_key": querySecret},
 	}})
-	if err == nil {
-		t.Fatal("loopback upstream was accepted")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	entry := readMcpConfig(t, runtime.ConfigPath()).McpServers["SSE Query"]
+	token := strings.TrimPrefix(entry.Headers["Authorization"], "Bearer ")
+
+	req, err := http.NewRequest(http.MethodGet, entry.URL, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+token)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer res.Body.Close()
+	text, err := readSSEEvent(res.Body, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endpoint := ""
+	for _, line := range strings.Split(text, "\n") {
+		if strings.HasPrefix(line, "data:") {
+			endpoint = strings.TrimSpace(strings.TrimPrefix(line, "data:"))
+		}
+	}
+	post, err := http.NewRequest(http.MethodPost, endpoint, strings.NewReader(`{}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	post.Header.Set("Authorization", "Bearer "+token)
+	posted, err := http.DefaultClient.Do(post)
+	if err != nil {
+		t.Fatal(err)
+	}
+	posted.Body.Close()
+	if posted.StatusCode != http.StatusOK {
+		t.Fatalf("advertised post status = %d", posted.StatusCode)
+	}
+	if gotQuery.Get("api_key") != querySecret {
+		t.Fatalf("advertised query = %v, missing api_key", gotQuery)
+	}
+	if gotQuery.Get("session") != "abc" {
+		t.Fatalf("advertised query = %v, missing session", gotQuery)
 	}
 }
 
@@ -380,6 +468,25 @@ func TestChildEnvSetsMcpConfigAndDropsParent(t *testing.T) {
 	}
 	if !strings.Contains(joined, "FIRECRAWL_API_KEY=fc-api") {
 		t.Fatal("missing API env")
+	}
+}
+
+func TestChildEnvSetsLoopbackNoProxyWhenProxyIsOn(t *testing.T) {
+	env := ChildEnv(
+		[]string{"PATH=/usr/bin", "NO_PROXY=evil.example", "no_proxy=evil.example"},
+		map[string]string{"FIRECRAWL_API_KEY": "fc-api"},
+		"http://127.0.0.1:9",
+		"",
+	)
+	joined := strings.Join(env, "\n")
+	if strings.Contains(joined, "evil.example") {
+		t.Fatal("parent NO_PROXY leaked")
+	}
+	if !strings.Contains(joined, "NO_PROXY=127.0.0.1,localhost,::1") {
+		t.Fatal("missing loopback NO_PROXY")
+	}
+	if !strings.Contains(joined, "no_proxy=127.0.0.1,localhost,::1") {
+		t.Fatal("missing loopback no_proxy")
 	}
 }
 

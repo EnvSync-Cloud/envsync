@@ -125,6 +125,7 @@ describe.serial("connector catalog and MCP connectors", () => {
 	afterEach(() => {
 		setConnectorCatalogVersionForTests(null);
 		overrideConnectorPresetForTests("firecrawl", null);
+		setProviderHostResolverForTests(async () => ["93.184.216.34"]);
 	});
 
 	test("dashboard and CLI catalogs match and list every preset", async () => {
@@ -395,6 +396,48 @@ describe.serial("connector catalog and MCP connectors", () => {
 		expect(envBody.mcp.find((item: { url: string }) => item.url === "https://mcp.linear.app/mcp").headers.Authorization)
 			.toBe(`Bearer ${MCP_SECRET}`);
 		expect(leak(envBody.mcp.map((item: { name: string }) => item.name), MCP_SECRET)).toBe(false);
+	});
+
+	test("a blocked MCP URL does not drop API keys from env()", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: vaultToken,
+			body: { name: "Mixed Env Group" },
+		});
+		expect(created.status).toBe(201);
+		const api = await testRequest(cliPath("Mixed Env Group", "/integrations"), {
+			method: "POST",
+			token: vaultToken,
+			body: { catalog_id: "firecrawl", secret: SECRET },
+		});
+		expect(api.status).toBe(201);
+		const mcp = await testRequest(cliPath("Mixed Env Group", "/integrations"), {
+			method: "POST",
+			token: vaultToken,
+			body: {
+				name: "Later Blocked MCP",
+				kind: "mcp",
+				mcp_url: "https://mcp.example.com/mcp",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				secret: MCP_SECRET,
+			},
+		});
+		expect(mcp.status).toBe(201);
+
+		setProviderHostResolverForTests(async hostname => {
+			if (hostname === "mcp.example.com") return ["127.0.0.1"];
+			return ["93.184.216.34"];
+		});
+		const env = await testRequest(cliPath("Mixed Env Group", "/env"), {
+			method: "POST",
+			token: vaultToken,
+		});
+		const envBody = await env.json();
+		expect(env.status).toBe(200);
+		expect(envBody.env.FIRECRAWL_API_KEY).toBe(SECRET);
+		expect(envBody.mcp).toEqual([]);
+		expect(leak(envBody, MCP_SECRET)).toBe(false);
 	});
 
 	test("catalog snapshots stay put after a version bump and reject invalid overrides", async () => {

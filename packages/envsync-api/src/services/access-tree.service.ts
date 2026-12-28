@@ -693,7 +693,11 @@ export class AccessTreeService {
 		for (const row of selected) {
 			if (row.kind === "mcp") {
 				if (machine) continue;
-				mcp.push(await this.mcpMaterial(caller, row));
+				try {
+					mcp.push(await this.mcpMaterial(caller, row));
+				} catch {
+					// A blocked or invalid MCP URL must not drop API keys on the same tree.
+				}
 				continue;
 			}
 			if (!row.env_name) continue;
