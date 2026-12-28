@@ -46,4 +46,19 @@ describe("parseConnectorLogoUrl", () => {
 		expect(() => parseConnectorLogoUrl("%6Aavascript:alert(1)")).toThrow();
 		expect(() => parseConnectorLogoUrl("https%3A%2F%2Fuser%3Apass%40evil.example/x")).toThrow();
 	});
+
+	test("keeps encoded URL delimiters and literal plus in the path", () => {
+		expect(parseConnectorLogoUrl("https://cdn.example.com/logo%3Fv2.svg")).toBe(
+			"https://cdn.example.com/logo%3Fv2.svg",
+		);
+		expect(parseConnectorLogoUrl("https://cdn.example.com/logo%23v2.svg")).toBe(
+			"https://cdn.example.com/logo%23v2.svg",
+		);
+		expect(parseConnectorLogoUrl("https://cdn.example.com/logo%26v2.svg")).toBe(
+			"https://cdn.example.com/logo%26v2.svg",
+		);
+		expect(parseConnectorLogoUrl("https://cdn.example.com/foo+bar.svg")).toBe(
+			"https://cdn.example.com/foo+bar.svg",
+		);
+	});
 });

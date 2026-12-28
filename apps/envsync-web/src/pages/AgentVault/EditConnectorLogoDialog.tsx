@@ -32,14 +32,18 @@ export function EditConnectorLogoDialog({
   onSave,
 }: EditConnectorLogoDialogProps) {
   const [value, setValue] = useState(logoUrl ?? "");
+  const [initial, setInitial] = useState(logoUrl ?? "");
   useEffect(() => {
-    if (open) setValue(logoUrl ?? "");
+    if (open) {
+      setValue(logoUrl ?? "");
+      setInitial(logoUrl ?? "");
+    }
   }, [open, logoUrl]);
 
   const parsed = parseConnectorLogoUrlInput(value);
   const previewUrl = parsed.ok ? parsed.value : null;
   const logoError = connectorLogoParseError(parsed);
-  const canSave = parsed.ok && !isSubmitting;
+  const canSave = parsed.ok && !isSubmitting && (parsed.value ?? "") !== initial;
 
   return (
     <Dialog open={open} onOpenChange={onOpenChange}>

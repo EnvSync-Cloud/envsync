@@ -74,6 +74,7 @@ type StoredSecret = {
 	refresh_token?: string;
 	expires_at?: number;
 	oauth_client_id?: string;
+	oauth_client_secret?: string;
 };
 
 function isOAuthIntegration(row: Pick<IntegrationRow, "oauth_authorize_url" | "oauth_token_url">) {
@@ -132,6 +133,10 @@ function isUniqueViolation(error: unknown) {
 
 function vaultKeyFor(integrationId: string, userId?: string) {
 	return userId ? `access:${integrationId}:${userId}` : `access:${integrationId}`;
+}
+
+function dcrClientSecretKey(integrationId: string, stateId: string) {
+	return `access:${integrationId}:dcr:${stateId}`;
 }
 
 function assertElevated(caller: TokenVaultCaller, required: boolean) {
@@ -291,6 +296,26 @@ async function requireClientSecret(caller: TokenVaultCaller, key: string | null)
 	const secret = stored.secret ?? "";
 	if (!secret) throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
 	return secret;
+}
+
+/**
+ * Confidential DCR secrets live on the pending state, then on the user grant.
+ * Shared Slack-style app secrets stay on the integration vault key.
+ */
+async function resolveOAuthClientSecret(
+	caller: TokenVaultCaller,
+	row: IntegrationRow,
+	oauthConfig: ConnectorOAuthConfig,
+	stored?: StoredSecret | null,
+	pending?: { id: string; oauth_client_id: string | null } | null,
+): Promise<string> {
+	if (oauthConfig.token_auth === "none") return "";
+	if (stored?.oauth_client_secret) return stored.oauth_client_secret;
+	if (pending?.oauth_client_id) {
+		const dcr = await readSecret(caller, dcrClientSecretKey(row.id, pending.id));
+		if (dcr?.secret) return dcr.secret;
+	}
+	return requireClientSecret(caller, row.vault_key);
 }
 
 /** A consume update that matched nothing. Map the row back to the same 403 the pre-check uses. */
@@ -543,8 +568,17 @@ export class AccessTreeService {
 			.where("org_id", "=", caller.orgId)
 			.executeTakeFirst();
 		if (!row) throw new NotFoundError("Access integration", integrationId);
+		const grant = isOAuthIntegration(row)
+			? await db
+				.selectFrom("token_vault_user_credential")
+				.select(["status"])
+				.where("integration_id", "=", row.id)
+				.where("user_id", "=", caller.userId)
+				.executeTakeFirst()
+			: null;
+		const userStatus = isOAuthIntegration(row) ? grant?.status ?? "pending_auth" : undefined;
 		if (!Object.prototype.hasOwnProperty.call(body, "logo_url")) {
-			return publicIntegration(row);
+			return publicIntegration(row, userStatus);
 		}
 		const logoUrl = parseConnectorLogoUrl(body.logo_url);
 		const now = new Date();
@@ -554,7 +588,7 @@ export class AccessTreeService {
 			.where("id", "=", row.id)
 			.execute();
 		const updated = await db.selectFrom("token_vault_integration").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow();
-		return publicIntegration(updated);
+		return publicIntegration(updated, userStatus);
 	}
 
 	public static async removeIntegration(caller: TokenVaultCaller, treeName: string, integrationId: string) {
@@ -870,11 +904,12 @@ export class AccessTreeService {
 				throw new ValidationError("The OAuth redirect URI is not valid.", "ACCESS_OAUTH_REDIRECT_INVALID");
 			}
 			const registered = await this.registerOAuthClient(
-				caller,
-				row,
 				oauthConfig,
 				redirectUri ?? pending.redirect_uri ?? "",
 			);
+			if (registered.clientSecret) {
+				await writeSecret(caller, dcrClientSecretKey(row.id, pending.id), { secret: registered.clientSecret });
+			}
 			pending = await this.patchOAuthState(pending.id, {
 				redirect_uri: redirectUri ?? pending.redirect_uri,
 				oauth_client_id: registered.clientId,
@@ -943,7 +978,7 @@ export class AccessTreeService {
 		let clientSecret = "";
 		if (oauthConfig.token_auth !== "none") {
 			// A missing secret must not burn the state or send a request with an empty secret.
-			clientSecret = await requireClientSecret(caller, row.vault_key);
+			clientSecret = await resolveOAuthClientSecret(caller, row, oauthConfig, null, pending);
 		}
 		// Single use: the state is burned before any outbound request goes out.
 		const now = new Date();
@@ -992,6 +1027,7 @@ export class AccessTreeService {
 			refresh_token: token.refresh_token,
 			expires_at: expiresAtFromExpiresIn(token.expires_in),
 			oauth_client_id: clientId || undefined,
+			oauth_client_secret: pending.oauth_client_id && clientSecret ? clientSecret : undefined,
 		};
 		await writeSecret(caller, key, grantPayload);
 		const recordedAt = new Date();
@@ -1111,11 +1147,9 @@ export class AccessTreeService {
 	}
 
 	private static async registerOAuthClient(
-		caller: TokenVaultCaller,
-		row: IntegrationRow,
 		oauthConfig: ConnectorOAuthConfig,
 		redirectUri: string,
-	): Promise<{ clientId: string }> {
+	): Promise<{ clientId: string; clientSecret: string }> {
 		const endpoint = oauthConfig.registration_endpoint;
 		if (!endpoint) {
 			throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
@@ -1146,20 +1180,11 @@ export class AccessTreeService {
 		if (!clientId) {
 			throw new ValidationError("The provider did not return a token.", "ACCESS_OAUTH_FAILED");
 		}
-		const issuedSecret = typeof record?.client_secret === "string" ? record.client_secret : "";
-		if (issuedSecret && oauthConfig.token_auth !== "none") {
-			const key = row.vault_key ?? vaultKeyFor(row.id);
-			await writeSecret(caller, key, { secret: issuedSecret });
-			if (!row.vault_key) {
-				const db = await DB.getInstance();
-				await db
-					.updateTable("token_vault_integration")
-					.set({ vault_key: key, updated_at: new Date() })
-					.where("id", "=", row.id)
-					.execute();
-			}
-		}
-		return { clientId };
+		const issuedSecret = typeof record?.client_secret === "string" ? record.client_secret.trim() : "";
+		return {
+			clientId,
+			clientSecret: issuedSecret && oauthConfig.token_auth !== "none" ? issuedSecret : "",
+		};
 	}
 
 	private static async markGrantNeedsReauth(integrationId: string, userId: string) {
@@ -1246,7 +1271,7 @@ export class AccessTreeService {
 		if (oauthConfig.resource) params.set("resource", oauthConfig.resource);
 		if (oauthConfig.token_auth !== "none") {
 			try {
-				params.set("client_secret", await requireClientSecret(caller, row.vault_key));
+				params.set("client_secret", await resolveOAuthClientSecret(caller, row, oauthConfig, stored));
 			} catch {
 				const raced = await this.latestGrantSecret(caller, grant.vault_key, presentedRefresh);
 				if (raced) return raced;
@@ -1289,6 +1314,7 @@ export class AccessTreeService {
 			refresh_token: token.refresh_token ?? stored.refresh_token,
 			expires_at: expiresAtFromExpiresIn(token.expires_in) ?? stored.expires_at,
 			oauth_client_id: stored.oauth_client_id || row.oauth_client_id || undefined,
+			oauth_client_secret: stored.oauth_client_secret,
 		};
 		await writeSecret(caller, grant.vault_key, next);
 		return next.access_token ?? null;
