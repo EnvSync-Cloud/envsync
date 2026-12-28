@@ -24,7 +24,13 @@ mock.module("@envsync-cloud/envsync-ts-sdk", () => {
 });
 
 import { ApiRequestError } from "@/api/base";
-import { agentPostDenial, conversationIdForGateway, readAgentSse, streamConversationMessage } from "@/api/byok-agent.api";
+import {
+  agentPostDenial,
+  conversationIdForGateway,
+  orgGatewayFromApi,
+  readAgentSse,
+  streamConversationMessage,
+} from "@/api/byok-agent.api";
 import type { AgentStreamEvent } from "@/pages/Agent/agent-model";
 
 const ENDED = "The reply stream ended before it finished.";
@@ -63,6 +69,29 @@ describe("byok agent stream client", () => {
     expect(conversationIdForGateway(conversations, "gw-b")).toBe("newer-other");
     expect(conversationIdForGateway(conversations, "gw-missing")).toBe(null);
     expect(conversationIdForGateway([{ id: "detached", gateway_id: null }], "gw-a")).toBe(null);
+  });
+
+  test("gateway list mapping keeps key_hint and drops key material", () => {
+    const secret = "sk-sentinel-gateway-list-key";
+    const gateway = orgGatewayFromApi({
+      id: "gw-1",
+      name: "OpenAI",
+      provider: "openai",
+      allowed_models: ["gpt-4o-mini", "gpt-4o"],
+      daily_spend_cap: "25.000000",
+      key_hint: "only",
+      provider_key: secret,
+      key: secret,
+    });
+    expect(gateway).toEqual({
+      id: "gw-1",
+      name: "OpenAI",
+      provider: "openai",
+      allowed_models: ["gpt-4o-mini", "gpt-4o"],
+      daily_spend_cap: "25.000000",
+      key_hint: "only",
+    });
+    expect(JSON.stringify(gateway).includes(secret)).toBe(false);
   });
 
   test("eof without a terminal event fails the stream", async () => {

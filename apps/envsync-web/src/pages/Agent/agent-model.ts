@@ -19,6 +19,12 @@ export type AgentProjectCard = {
   name: string;
 };
 
+export type AgentThreadCard = {
+  id: string;
+  title: string;
+  gateway_id: string | null;
+};
+
 export type AgentContextState = "loading" | "empty" | "error-with-retry" | "pinned" | "list";
 
 export type AgentToolProject = {
@@ -59,6 +65,8 @@ export type AgentWorkspaceModel = {
   gateways: AgentGatewayCard[];
   projects: AgentProjectCard[];
   messages: AgentMessage[];
+  /** Member threads from GET /api/ai/agent/conversations. Newest first. */
+  conversations: AgentThreadCard[];
   /** Null when no reply is in flight. An empty string is an open bubble waiting for tokens. */
   openReply: string | null;
   /** Tool cards for the turn that has not been stored yet. */
@@ -100,6 +108,7 @@ export function initialAgentModel(): AgentWorkspaceModel {
     gateways: [],
     projects: [],
     messages: [],
+    conversations: [],
     openReply: null,
     openTools: [],
     pinnedProjectId: null,

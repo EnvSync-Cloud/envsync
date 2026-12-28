@@ -1,7 +1,6 @@
 import { describe, expect, mock, test } from "bun:test";
 
-// The generated SDK ships as dist/, which this worktree does not build.
-// Homepage and nav renders only need the constructor to exist; queries stay disabled.
+// The generated SDK ships as dist/. PageShell imports the constructor; queries stay disabled.
 mock.module("@envsync-cloud/envsync-ts-sdk", () => {
   const cache = new Map<string, unknown>();
   return new Proxy(
@@ -31,10 +30,9 @@ import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
 import { AI_GATEWAYS_PATH, connectGatewayBody } from "@/api/byok-agent.api";
-import { ContextNav } from "@/components/shell/ContextNav";
+import { AGENT_ACCESS_NAV_ITEMS } from "@/lib/shell-context";
 import { coreWebModules } from "@/modules/core-modules";
-import { getWebRoutes } from "@/modules/load-modules";
-import Dashboard from "@/pages/Dashboard";
+import { getWebNavItems, getWebRoutes } from "@/modules/load-modules";
 import {
   appendStreamToken,
   applyAgentStreamEvent,
@@ -114,7 +112,7 @@ function expectRegions(html: string, state: string, disabled: boolean) {
 }
 
 describe("agent workspace", () => {
-  test("connect sheet does not echo the key", () => {
+  test("threads never render the connect sheet or a provider key", () => {
     const dirty = {
       ...modelFromProbe(409, { code: "no_key", can_manage: true, gateways: [], projects: [] }),
       keyDraft: SENTINEL,
@@ -133,52 +131,46 @@ describe("agent workspace", () => {
     const cleared = clearConnectKey(dirty);
     expect(cleared.keyDraft).toBe("");
     const html = renderWorkspace(cleared);
-    const key = html.match(/<input[^>]*data-testid="agent-connect-key"[^>]*>/)?.[0] ?? "";
-    expect(key).toContain('data-testid="agent-connect-key"');
-    expect(key).toContain('value=""');
-    expect(key.includes(SENTINEL)).toBe(false);
     expect(html.includes(SENTINEL)).toBe(false);
-    expect(html).toContain('data-testid="agent-connect-sheet"');
+    expect(html.includes('data-testid="agent-connect-sheet"')).toBe(false);
+    expect(html.includes('data-testid="agent-connect-key"')).toBe(false);
+    expect(html).toContain('data-testid="agent-connect-provider"');
+    expect(html).toContain('href="/org/ai-providers"');
+    expect(html).toContain("Connect AI provider");
   });
 
   test("workspace states", () => {
     const routes = getWebRoutes(coreWebModules);
     expect(routes.some((route) => route.id === "byok-agent" && route.path === "agent")).toBe(true);
+    expect(routes.some((route) => route.id === "ai-gateway" && route.path === "org/ai-providers")).toBe(true);
     expect(routes.some((route) => route.id === "org-agent-workspace" && route.path === "org/agent-workspace")).toBe(true);
 
-    const home = renderAt("/", createElement(Dashboard));
-    expect(home.includes('data-testid="agent-workspace"')).toBe(false);
-    expect(home.includes("Checking the connected model.")).toBe(false);
-    expect(home).toContain("Create Project");
+    const items = getWebNavItems(coreWebModules);
+    expect(AGENT_ACCESS_NAV_ITEMS.map((item) => item.id)).toEqual([
+      "agent-vault",
+      "mcp-agents",
+      "byok-agent",
+      "ai-gateway",
+      "agent-workspace",
+    ]);
+    expect(AGENT_ACCESS_NAV_ITEMS.map((item) => item.href)).toEqual([
+      "/org/agent-access",
+      "/org/mcp-agents",
+      "/agent",
+      "/org/ai-providers",
+      "/org/agent-workspace",
+    ]);
+    expect(items.find((item) => item.id === "byok-agent")?.name).toBe("Threads");
+    expect(items.find((item) => item.id === "ai-gateway")?.name).toBe("AI Providers");
+    expect(items.find((item) => item.id === "ai-gateway")?.href).toBe("/org/ai-providers");
 
     const agent = renderAt("/agent", createElement(AgentPage));
     expectRegions(agent, "loading", true);
     expect(agent).toContain("Checking the connected model.");
     expect(agent).toContain('data-testid="agent-workspace"');
-
-    const nav = renderAt(
-      "/agent",
-      createElement(ContextNav, {
-        expanded: true,
-        product: "agent-access",
-        appId: null,
-        allowedScopes: ["byok-agent", "agent-workspace"],
-      }),
-    );
-    expect(nav).toContain('data-testid="shell-nav-byok-agent"');
-    expect(nav).toContain('data-testid="shell-nav-agent-workspace"');
-
-    const organizationNav = renderAt(
-      "/org/access",
-      createElement(ContextNav, {
-        expanded: true,
-        product: "organization",
-        appId: null,
-        allowedScopes: ["byok-agent", "agent-workspace", "users"],
-      }),
-    );
-    expect(organizationNav).not.toContain('data-testid="shell-nav-byok-agent"');
-    expect(organizationNav).not.toContain('data-testid="shell-nav-agent-workspace"');
+    expect(agent).toContain("Threads");
+    expect(agent).toContain('data-testid="agent-thread-list"');
+    expect(agent.includes('data-testid="agent-connect-sheet"')).toBe(false);
 
     const loading = renderWorkspace(initialAgentModel());
     expectRegions(loading, "loading", true);
@@ -197,6 +189,9 @@ describe("agent workspace", () => {
     expect(readyHtml).toContain("Selected automatically");
     expect(readyHtml).toContain("Billing");
     expect(readyHtml).toContain('data-testid="agent-send"');
+    expect(readyHtml).toContain('data-testid="agent-thread-list"');
+    expect(readyHtml).toContain("No threads yet.");
+    expect(readyHtml.includes('data-testid="agent-connect-sheet"')).toBe(false);
 
     const choice = modelFromProbe(200, {
       code: "select_gateway",
@@ -239,8 +234,11 @@ describe("agent workspace", () => {
     expectRegions(manager, "no-key", true);
     expect(manager).toContain("No provider key is connected.");
     expect(manager.includes("Ask an admin to connect a model.")).toBe(false);
-    expect(manager).toContain('data-testid="agent-connect-key"');
-    expect(manager).toContain('value=""');
+    expect(manager).toContain("Connect AI provider");
+    expect(manager).toContain('data-testid="agent-connect-provider"');
+    expect(manager).toContain('href="/org/ai-providers"');
+    expect(manager.includes('data-testid="agent-connect-key"')).toBe(false);
+    expect(manager.includes('data-testid="agent-connect-sheet"')).toBe(false);
 
     const invalid = renderWorkspace(modelFromProbe(422, { code: "invalid_key", can_manage: true }));
     expectRegions(invalid, "invalid-key", true);
@@ -544,6 +542,50 @@ describe("agent workspace", () => {
     expect(settled.includes('data-status="running"')).toBe(false);
     expect(settled.includes(CARD_SECRET)).toBe(false);
     expect(settled.includes(SENTINEL)).toBe(false);
+  });
+
+  test("lists member threads and keeps the selected thread's messages", () => {
+    const ready = {
+      ...modelFromProbe(200, {
+        code: "ok",
+        ok: true,
+        can_manage: true,
+        gateway: { id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" },
+        gateways: [{ id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" }],
+        projects: [{ id: "proj-1", name: "Billing" }],
+      }),
+      conversations: [
+        { id: "c-1", title: "Rotate keys", gateway_id: "gw-1" },
+        { id: "c-2", title: "Spend cap", gateway_id: "gw-1" },
+      ],
+      conversationId: "c-1",
+      messages: [
+        { id: "m-1", role: "user" as const, content: "Hello from thread one", status: "complete" as const },
+      ],
+    };
+    const html = renderWorkspace(ready);
+    expect(html).toContain('data-testid="agent-thread-list"');
+    expect(html).toContain('data-testid="agent-thread-c-1"');
+    expect(html).toContain('data-testid="agent-thread-c-2"');
+    expect(html).toContain('data-selected="true"');
+    expect(html).toContain("Rotate keys");
+    expect(html).toContain("Spend cap");
+    expect(html).toContain("Hello from thread one");
+    expect(html).toContain('data-testid="agent-new-thread"');
+    expect(html.includes('data-testid="agent-connect-sheet"')).toBe(false);
+    expect(html.includes(SENTINEL)).toBe(false);
+
+    const other = renderWorkspace({
+      ...ready,
+      conversationId: "c-2",
+      messages: [
+        { id: "m-2", role: "user" as const, content: "Hello from thread two", status: "complete" as const },
+      ],
+    });
+    expect(other).toContain("Hello from thread two");
+    expect(other.includes("Hello from thread one")).toBe(false);
+    expect(other).toContain("Rotate keys");
+    expect(other).toContain("Spend cap");
   });
 
   test("pin writes are serialized and stay on their conversation", async () => {

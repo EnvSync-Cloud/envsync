@@ -1,13 +1,15 @@
 import { Fragment, useCallback, useEffect, useRef, useState, type FormEvent } from "react";
+import { Link } from "react-router-dom";
 
 import { ApiRequestError } from "@/api/base";
 import { PageShell } from "@/components/PageShell";
+import { orgAiProvidersPath } from "@/lib/app-routes";
 import {
   agentPostDenial,
-  connectGateway,
-  connectGatewayBody,
   createConversation,
+  getConversation,
   loadWorkspace,
+  messagesFromApi,
   pinConversationProject,
   streamConversationMessage,
 } from "@/api/byok-agent.api";
@@ -34,26 +36,24 @@ type AgentWorkspaceProps = {
 
 function AgentWorkspaceView({
   model,
-  onKeyDraft,
-  onField,
-  onConnect,
   onRetry,
   onSelectGateway,
+  onSelectThread,
+  onNewThread,
   onSend,
   onPin,
 }: {
   model: AgentWorkspaceModel;
-  onKeyDraft?: (value: string) => void;
-  onField?: (field: "connectName" | "connectProvider" | "connectModel" | "connectSpend", value: string) => void;
-  onConnect?: (event: FormEvent<HTMLFormElement>) => void;
   onRetry?: () => void;
   onSelectGateway?: (gatewayId: string) => void;
+  onSelectThread?: (conversationId: string) => void;
+  onNewThread?: () => void;
   onSend?: (event: FormEvent<HTMLFormElement>) => void;
   onPin?: (projectId: string) => void;
 }) {
   const canManage = model.state === "permission" ? false : model.canManage;
   const enabled = composerEnabled(model);
-  const showConnect = model.state === "no-key" && canManage;
+  const canNewThread = model.probeOk && !model.awaitingChoice && Boolean(model.selectedGatewayId) && model.openReply === null;
   const oneGateway = model.gateways.length === 1;
   const contextState = resolveContextState(model);
   const showProjects = contextState === "list" || contextState === "pinned";
@@ -63,8 +63,47 @@ function AgentWorkspaceView({
       data-testid="agent-workspace"
       data-state={model.state}
       data-streaming={model.openReply !== null ? "true" : "false"}
-      className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_17rem]"
+      className="grid gap-4 lg:grid-cols-[15rem_minmax(0,1fr)_17rem]"
     >
+      <aside
+        data-testid="agent-thread-list"
+        className="space-y-3 rounded-xl border border-border bg-card p-4"
+      >
+        <div className="flex items-center justify-between gap-2">
+          <h2 className="text-sm font-medium text-foreground">Threads</h2>
+          <button
+            type="button"
+            data-testid="agent-new-thread"
+            disabled={!canNewThread}
+            className="rounded-md border border-border px-2 py-1 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+            onClick={onNewThread}
+          >
+            New thread
+          </button>
+        </div>
+        {model.conversations.length === 0 ? (
+          <p className="text-xs text-muted-foreground">No threads yet.</p>
+        ) : (
+          <ul className="space-y-1">
+            {model.conversations.map((thread) => {
+              const selected = thread.id === model.conversationId;
+              return (
+                <li key={thread.id}>
+                  <button
+                    type="button"
+                    data-testid={`agent-thread-${thread.id}`}
+                    data-selected={selected ? "true" : "false"}
+                    className="w-full rounded-md border border-border px-2 py-1.5 text-left text-sm text-foreground"
+                    onClick={() => onSelectThread?.(thread.id)}
+                  >
+                    {thread.title}
+                  </button>
+                </li>
+              );
+            })}
+          </ul>
+        )}
+      </aside>
       <section className="min-w-0 space-y-3 rounded-xl border border-border bg-card p-4">
         <div data-testid="agent-thread" className="min-h-36 space-y-2">
           <h2 className="text-sm font-medium text-foreground">Thread</h2>
@@ -78,6 +117,15 @@ function AgentWorkspaceView({
             >
               Continue sign-in
             </a>
+          ) : null}
+          {model.state === "no-key" && canManage ? (
+            <Link
+              data-testid="agent-connect-provider"
+              to={orgAiProvidersPath()}
+              className="inline-block text-sm text-foreground underline"
+            >
+              Connect AI provider
+            </Link>
           ) : null}
           {model.state === "no-key" && !canManage ? (
             <p className="text-sm text-muted-foreground">Ask an admin to connect a model.</p>
@@ -157,74 +205,6 @@ function AgentWorkspaceView({
             Send
           </button>
         </form>
-
-        {showConnect ? (
-          <form
-            data-testid="agent-connect-sheet"
-            className="space-y-3 rounded-lg border border-border p-3"
-            onSubmit={(event) => {
-              event.preventDefault();
-              onConnect?.(event);
-            }}
-          >
-            <h3 className="text-sm font-medium text-foreground">Connect a model</h3>
-            <label className="block text-xs text-muted-foreground">
-              Name
-              <input
-                name="name"
-                value={model.connectName}
-                onChange={(event) => onField?.("connectName", event.currentTarget.value)}
-                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
-              />
-            </label>
-            <label className="block text-xs text-muted-foreground">
-              Provider
-              <input
-                name="provider"
-                value={model.connectProvider}
-                onChange={(event) => onField?.("connectProvider", event.currentTarget.value)}
-                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
-              />
-            </label>
-            <label className="block text-xs text-muted-foreground">
-              Model
-              <input
-                name="model"
-                value={model.connectModel}
-                onChange={(event) => onField?.("connectModel", event.currentTarget.value)}
-                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
-              />
-            </label>
-            <label className="block text-xs text-muted-foreground">
-              Daily spend cap
-              <input
-                name="daily_spend_cap"
-                value={model.connectSpend}
-                onChange={(event) => onField?.("connectSpend", event.currentTarget.value)}
-                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
-              />
-            </label>
-            <label className="block text-xs text-muted-foreground">
-              Provider key
-              <input
-                data-testid="agent-connect-key"
-                name="provider_key"
-                type="password"
-                autoComplete="off"
-                spellCheck={false}
-                value={model.keyDraft}
-                onChange={(event) => onKeyDraft?.(event.currentTarget.value)}
-                className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
-              />
-            </label>
-            <button
-              type="submit"
-              className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background"
-            >
-              Connect
-            </button>
-          </form>
-        ) : null}
       </section>
 
       <aside
@@ -359,40 +339,6 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
     });
   };
 
-  const onConnect = (event: FormEvent<HTMLFormElement>) => {
-    const operationId = beginOperation();
-    const form = new FormData(event.currentTarget);
-    const providerKey = String(form.get("provider_key") ?? "");
-    const request = connectGatewayBody({
-      name: String(form.get("name") ?? current.connectName),
-      provider: String(form.get("provider") ?? current.connectProvider),
-      model: String(form.get("model") ?? current.connectModel),
-      daily_spend_cap: String(form.get("daily_spend_cap") ?? current.connectSpend),
-      provider_key: providerKey,
-    });
-    setLive((prev) => clearConnectKey(prev));
-    void connectGateway(request)
-      .then(() => {
-        if (!streamEventApplies(operationId, operationRef.current)) return null;
-        return loadWorkspace();
-      })
-      .then((next) => {
-        if (!next || !streamEventApplies(operationId, operationRef.current)) return;
-        publishLoaded(next);
-      })
-      .catch(() => {
-        if (!streamEventApplies(operationId, operationRef.current)) return;
-        setLive((prev) =>
-          clearConnectKey({
-            ...prev,
-            state: "error-with-retry",
-            probeOk: false,
-            awaitingChoice: false,
-          }),
-        );
-      });
-  };
-
   const publish = (next: AgentWorkspaceModel) => {
     liveRef.current = next;
     setLive(next);
@@ -440,32 +386,95 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   return (
     <AgentWorkspaceView
       model={current}
-      onKeyDraft={
-        model
-          ? undefined
-          : (value) => {
-              setLive((prev) => ({ ...prev, keyDraft: value }));
-            }
-      }
-      onField={
-        model
-          ? undefined
-          : (field, value) => {
-              setLive((prev) => ({ ...prev, [field]: value }));
-            }
-      }
-      onConnect={model ? undefined : onConnect}
       onRetry={model ? undefined : refresh}
       onSelectGateway={
         model
           ? undefined
           : (gatewayId) => {
+              setLive((prev) => ({
+                ...prev,
+                selectedGatewayId: gatewayId,
+                awaitingChoice: false,
+                probeOk: true,
+                state: prev.state === "no-key" || prev.state === "permission" ? prev.state : "empty",
+              }));
+            }
+      }
+      onSelectThread={
+        model
+          ? undefined
+          : (conversationId) => {
               const operationId = beginOperation();
-              setLive((prev) => ({ ...prev, state: "loading", selectedGatewayId: gatewayId }));
-              void loadWorkspace(gatewayId).then((next) => {
-                if (!streamEventApplies(operationId, operationRef.current)) return;
-                publishLoaded(next);
-              });
+              setLive((prev) => ({ ...prev, state: "loading", conversationId }));
+              void getConversation(conversationId)
+                .then((detail) => {
+                  if (!streamEventApplies(operationId, operationRef.current)) return;
+                  const pinned = detail.conversation?.project_id ?? null;
+                  pinQueueRef.current.reset(conversationId, pinned);
+                  setLive((prev) =>
+                    clearConnectKey({
+                      ...prev,
+                      state: "empty",
+                      probeOk: true,
+                      conversationId,
+                      messages: messagesFromApi(detail.messages),
+                      pinnedProjectId: pinned,
+                      selectedGatewayId:
+                        typeof detail.conversation?.gateway_id === "string"
+                          ? detail.conversation.gateway_id
+                          : prev.selectedGatewayId,
+                      openReply: null,
+                      openTools: [],
+                      contextState: null,
+                    }),
+                  );
+                })
+                .catch(() => {
+                  if (!streamEventApplies(operationId, operationRef.current)) return;
+                  setLive((prev) => ({
+                    ...prev,
+                    state: "error-with-retry",
+                    probeOk: false,
+                    contextState: "error-with-retry",
+                  }));
+                });
+            }
+      }
+      onNewThread={
+        model
+          ? undefined
+          : () => {
+              const gatewayId = liveRef.current.selectedGatewayId;
+              if (!gatewayId) return;
+              const operationId = beginOperation();
+              void createConversation({ gateway_id: gatewayId })
+                .then((created) => {
+                  if (!streamEventApplies(operationId, operationRef.current)) return;
+                  const id = created.conversation.id;
+                  const title = created.conversation.title?.trim() || "New conversation";
+                  pinQueueRef.current.reset(id, created.conversation.project_id ?? null);
+                  setLive((prev) =>
+                    clearConnectKey({
+                      ...prev,
+                      state: "empty",
+                      probeOk: true,
+                      conversationId: id,
+                      messages: [],
+                      pinnedProjectId: created.conversation.project_id ?? null,
+                      conversations: [
+                        { id, title, gateway_id: created.conversation.gateway_id ?? gatewayId },
+                        ...prev.conversations.filter((thread) => thread.id !== id),
+                      ],
+                      openReply: null,
+                      openTools: [],
+                      contextState: null,
+                    }),
+                  );
+                })
+                .catch(() => {
+                  if (!streamEventApplies(operationId, operationRef.current)) return;
+                  setLive((prev) => ({ ...prev, state: "error-with-retry", probeOk: false }));
+                });
             }
       }
       onSend={
@@ -520,8 +529,8 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
 export default function AgentPage() {
   return (
     <PageShell
-      title="Agent"
-      description="Connect a model and work in the member workspace."
+      title="Threads"
+      description="Chat with a connected model in your own threads."
     >
       <AgentWorkspace />
     </PageShell>
