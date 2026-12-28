@@ -78,16 +78,16 @@ const MODEL_LIMIT = 200;
 
 const PROVIDER_DEFAULT_BASE: Record<string, string> = {
 	openai: "https://api.openai.com/v1",
-	anthropic: "https://api.anthropic.com",
 	mistral: "https://api.mistral.ai/v1",
-	cohere: "https://api.cohere.ai/v2",
-	google: "https://generativelanguage.googleapis.com/v1beta",
 	openrouter: "https://openrouter.ai/api/v1",
 	vercel: "https://ai-gateway.vercel.sh/v1",
 };
 
-/** Catalog ids that need an operator-supplied https base URL (no public preset). */
+/** Catalog ids that need an operator-supplied OpenAI-compatible https base URL. */
 const PROVIDER_CUSTOM_BASE = [
+	"anthropic",
+	"google",
+	"cohere",
 	"bedrock",
 	"vertex",
 	"cloudflare",

@@ -330,48 +330,67 @@ export const usePointInTimeRollback = (kind: PitDataKind = "variables") => {
 	};
 };
 
-export const useVariableRollback = () => {
+export function variableRollbackApi(kind: PitDataKind) {
+	if (kind === "secrets") {
+		return {
+			rollbackToPit: (key: string, body: RollbackToPitRequest) =>
+				sdk.secretsRollback.rollbackSecretVariableToPitId(key, body),
+			rollbackToTimestamp: (key: string, body: RollbackToTimestampRequest) =>
+				sdk.secretsRollback.rollbackSecretVariableToTimestamp(key, body),
+		};
+	}
+	return {
+		rollbackToPit: (key: string, body: RollbackToPitRequest) =>
+			sdk.environmentVariablesRollback.rollbackVariableToPitId(key, body),
+		rollbackToTimestamp: (key: string, body: RollbackToTimestampRequest) =>
+			sdk.environmentVariablesRollback.rollbackVariableToTimestamp(key, body),
+	};
+}
+
+export const useVariableRollback = (kind: PitDataKind = "variables") => {
 	const queryClient = useQueryClient();
+	const itemLabel = getPitItemLabel(kind);
+	const api = variableRollbackApi(kind);
 
 	const rollbackVariableToPit = useMutation({
 		mutationFn: async (params: { key: string } & RollbackToPitRequest) => {
 			const { key, ...rollbackParams } = params;
-			return sdk.environmentVariablesRollback.rollbackVariableToPitId(key, rollbackParams);
+			return api.rollbackToPit(key, rollbackParams);
 		},
 		onSuccess: async (_data, variables) => {
 			await queryClient.invalidateQueries({
-				queryKey: ["variable-timeline", "variables", variables.app_id, variables.env_type_id, variables.key],
+				queryKey: ["variable-timeline", kind, variables.app_id, variables.env_type_id, variables.key],
 			});
 			await queryClient.invalidateQueries({
 				queryKey: ["project-environments", variables.app_id],
 			});
 
-			toast.success(`Successfully rolled back variable "${variables.key}"`);
+			toast.success(`Successfully rolled back ${itemLabel} "${variables.key}"`);
 		},
 		onError: (error) => {
 			console.error("Failed to rollback variable:", error);
-			toast.error("Failed to rollback variable");
+			toast.error(`Failed to rollback ${itemLabel}`);
 		},
 	});
 
 	const rollbackVariableToTimestamp = useMutation({
 		mutationFn: async (params: { key: string } & RollbackToTimestampRequest) => {
 			const { key, ...rollbackParams } = params;
-			return sdk.environmentVariablesRollback.rollbackVariableToTimestamp(key, rollbackParams);
+			return api.rollbackToTimestamp(key, rollbackParams);
 		},
 		onSuccess: async (_data, variables) => {
 			await queryClient.invalidateQueries({
-				queryKey: ["variable-timeline", "variables", variables.app_id, variables.env_type_id, variables.key],
+				queryKey: ["variable-timeline", kind, variables.app_id, variables.env_type_id, variables.key],
 			});
 			await queryClient.invalidateQueries({
 				queryKey: ["project-environments", variables.app_id],
 			});
 
-			toast.success(`Successfully rolled back variable "${variables.key}"`);
+			toast.success(`Successfully rolled back ${itemLabel} "${variables.key}"`);
 		},
 		onError: (error) => {
 			console.error("Failed to rollback variable:", error);
-			toast.error("Failed to rollback variable");
+			toast.error(`Failed to rollback ${itemLabel}`);
 		},
 	});
 

@@ -451,7 +451,9 @@ describe.serial("token vault", () => {
 		for (const phrase of ["echo", "captur", "display", "variables", "files", "logs", "pass-through only", "reference", "piped", "not a value"]) {
 			expect(lowered.includes(phrase)).toBe(true);
 		}
-		expect(text.includes("envsync token-vault exec --ref <reference_id> --env <ENV_NAME> -- <command>")).toBe(true);
+		expect(text.includes("token_vault_exec")).toBe(true);
+		expect(text.includes("envsync broker --access")).toBe(true);
+		expect(text.includes("envsync token-vault exec")).toBe(false);
 		assertAbsent(resourceBody, fixture);
 
 		process.env.TOKEN_VAULT_PARENT_MARKER = "parent-only";

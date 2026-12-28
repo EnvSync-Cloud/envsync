@@ -51,11 +51,16 @@ export const CONNECTOR_CATEGORY_FILTERS = [
   "CRM & Support",
 ] as const;
 
-function authBadge(scheme: ConnectorCatalogEntry["auth_scheme"]) {
-  if (scheme === "oauth") return "OAuth";
-  if (scheme === "none") return "No auth";
-  if (scheme === "bearer") return "Bearer";
-  if (scheme === "query") return "Query";
+export function connectorAuthLabel(entry: ConnectorCatalogEntry): string {
+  if (entry.auth_scheme === "oauth") {
+    return entry.oauth_requires_client ? "OAuth app required" : "OAuth";
+  }
+  if (entry.auth_scheme === "none") return "No auth";
+  if (entry.tags?.includes("pat")) return "PAT";
+  if (entry.kind === "api" || entry.auth_scheme === "bearer" || entry.auth_scheme === "header") {
+    return "API key";
+  }
+  if (entry.auth_scheme === "query") return "Query";
   return "Header";
 }
 
@@ -317,9 +322,9 @@ export function AddConnectorDialog({
               ? `Choose a pre-built connector for ${groupName}, or attach a custom API or remote MCP server.`
               : preset?.auth_scheme === "oauth"
                 ? connectorNeedsOAuthClient(preset)
-                  ? "Enter the OAuth app credentials from the provider. Users authorize after attach."
-                  : "No app credentials are required. Users authorize after attach."
-                : "The secret stays in the vault and is never shown again."}
+                  ? "This connector needs an OAuth app you create at the provider. Enter that app's client id and secret. Users authorize after attach."
+                  : "No operator OAuth app is required. Users authorize after attach."
+                : "Paste an API key or PAT. The secret stays in the vault and is never shown again."}
           </DialogDescription>
         </DialogHeader>
 
@@ -377,7 +382,7 @@ export function AddConnectorDialog({
                     <div className="flex flex-wrap items-center gap-1.5">
                       <span className="font-medium text-foreground">{item.name}</span>
                       <Badge variant="secondary">{item.kind === "mcp" ? "MCP" : "API"}</Badge>
-                      <Badge variant="outline">{authBadge(item.auth_scheme)}</Badge>
+                      <Badge variant="outline">{connectorAuthLabel(item)}</Badge>
                     </div>
                     <div className="mt-1 text-xs text-muted-foreground">{item.category}</div>
                   </div>
@@ -406,7 +411,7 @@ export function AddConnectorDialog({
                   <div className="flex flex-wrap items-center gap-1.5">
                     <span className="font-medium text-foreground">{preset.name}</span>
                     <Badge variant="secondary">{preset.kind === "mcp" ? "MCP" : "API"}</Badge>
-                    <Badge variant="outline">{authBadge(preset.auth_scheme)}</Badge>
+                    <Badge variant="outline">{connectorAuthLabel(preset)}</Badge>
                   </div>
                   <div className="mt-1 text-xs text-muted-foreground">{preset.category}</div>
                 </div>

@@ -733,11 +733,15 @@ describe("AI gateway", () => {
 		const body = await listed.json<{ providers: Array<{ provider: string; base_url: string }> }>();
 		const byId = Object.fromEntries(body.providers.map(row => [row.provider, row.base_url]));
 		expect(byId.openai).toBe("https://api.openai.com/v1");
-		expect(byId.anthropic).toBe("https://api.anthropic.com");
+		expect(byId.anthropic).toBe("");
+		expect(byId.google).toBe("");
+		expect(byId.cohere).toBe("");
 		expect(byId.openrouter).toBe("https://openrouter.ai/api/v1");
 		expect(byId.vercel).toBe("https://ai-gateway.vercel.sh/v1");
+		expect(byId.mistral).toBe("https://api.mistral.ai/v1");
 		expect(byId.ollama).toBe("");
 		expect(byId.bedrock).toBe("");
+		expect(byId.vertex).toBe("");
 
 		const missingUrl = await createGateway({
 			...GATEWAY_BODY,
@@ -746,6 +750,14 @@ describe("AI gateway", () => {
 			base_url: "",
 		});
 		expect(missingUrl.status).toBe(422);
+
+		const missingAnthropicUrl = await createGateway({
+			...GATEWAY_BODY,
+			name: "Anthropic Missing URL",
+			provider: "anthropic",
+			base_url: "",
+		});
+		expect(missingAnthropicUrl.status).toBe(422);
 
 		const { base_url: _ignored, ...withoutUrl } = GATEWAY_BODY;
 		const openrouter = await createGateway({

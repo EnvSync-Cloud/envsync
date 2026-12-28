@@ -4,7 +4,6 @@ import "zod-openapi/extend";
 const engineTypeEnum = z.enum([
 	"postgres",
 	"mysql",
-	"mongodb",
 	"aws-iam",
 ]);
 

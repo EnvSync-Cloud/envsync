@@ -4,9 +4,11 @@ import { ApiRequestError, apiRequest } from "@/api/base";
 import {
   connectGateway,
   connectGatewayBody,
+  connectProbeWarning,
   createPolicy,
   deleteGateway,
   deletePolicy,
+  gatewayIdFromCreate,
   getAgentContext,
   getAiUsage,
   listAiUsageRecords,
@@ -14,6 +16,7 @@ import {
   listGatewayProviders,
   listOrgGateways,
   listPolicies,
+  probeByokAgent,
   updateGateway,
   updatePolicy,
   type AiPolicyWriteBody,
@@ -603,9 +606,17 @@ export function AiProvidersPage() {
     const gen = ++loadGen.current;
     setModel((prev) => clearProviderKey({ ...prev, formError: null }));
     void connectGateway(request)
-      .then(() => loadProviders())
-      .then((next) => {
-        applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+      .then(async (created) => {
+        const next = await loadProviders();
+        const gatewayId = gatewayIdFromCreate(created);
+        const probed = gatewayId ? await probeByokAgent(gatewayId) : null;
+        return { next, probeWarning: probed ? connectProbeWarning(probed) : null };
+      })
+      .then(({ next, probeWarning }) => {
+        if (!applyLoadIfCurrent(gen, loadGen.current, next, setModel)) return;
+        if (probeWarning) {
+          setModel((prev) => ({ ...prev, formError: probeWarning }));
+        }
       })
       .catch((error: unknown) => {
         setModel((prev) =>

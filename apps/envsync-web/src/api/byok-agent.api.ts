@@ -71,6 +71,27 @@ export async function connectGateway(body: ConnectGatewayBody) {
   });
 }
 
+export function gatewayIdFromCreate(value: unknown): string | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  const nested = row.gateway;
+  if (nested && typeof nested === "object" && !Array.isArray(nested)) {
+    const id = (nested as Record<string, unknown>).id;
+    if (typeof id === "string" && id.trim()) return id;
+  }
+  if (typeof row.id === "string" && row.id.trim()) return row.id;
+  return null;
+}
+
+export function connectProbeWarning(probed: Pick<AgentWorkspaceModel, "probeOk" | "state">): string | null {
+  if (probed.probeOk) return null;
+  if (probed.state === "permission" || probed.state === "no-key" || probed.state === "empty") return null;
+  if (probed.state === "invalid-key") {
+    return "The upstream rejected this key. The gateway is saved. EnvSync still calls OpenAI-compatible chat completions on that URL.";
+  }
+  return "The OpenAI-compatible connection probe failed. The gateway is saved. Confirm the URL serves GET /models and POST /chat/completions.";
+}
+
 export type OrgAiGatewayPrice = {
   model: string;
   input_per_million: string;

@@ -277,7 +277,9 @@ describe("token vault contract", () => {
 		expect(isTokenVaultEnvName("TOKEN VAULT")).toBe(false);
 		expect(isTokenVaultEnvName("")).toBe(false);
 
-		expect(TOKEN_VAULT_RESOURCE_TEXT).toContain("envsync token-vault exec --ref");
+		expect(TOKEN_VAULT_RESOURCE_TEXT).toContain("token_vault_exec");
+		expect(TOKEN_VAULT_RESOURCE_TEXT).toContain("envsync broker --access");
+		expect(TOKEN_VAULT_RESOURCE_TEXT).not.toContain("envsync token-vault exec");
 		expect(TOKEN_VAULT_RESOURCE_TEXT).toContain("Do not echo resolved values.");
 		expect(TOKEN_VAULT_SCOPE_DENIED_MESSAGE).toContain("Token Vault access");
 	});
