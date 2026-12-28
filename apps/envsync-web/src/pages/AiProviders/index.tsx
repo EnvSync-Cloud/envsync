@@ -71,7 +71,7 @@ type AiProvidersViewProps = {
   onStartEdit?: (gateway: OrgAiGateway) => void;
   onCancelEdit?: () => void;
   onSaveEdit?: (event: FormEvent<HTMLFormElement>) => void;
-  onSavePolicy?: (input: { id: string | null; body: AiPolicyWriteBody & { gateway_id: string; name: string } }) => void;
+  onSavePolicy?: (input: { id: string | null; body: AiPolicyWriteBody & { gateway_id: string; name: string } }) => boolean | Promise<boolean | string | null> | string | null;
   onTogglePolicy?: (id: string, enabled: boolean) => void;
   onDeletePolicy?: (id: string) => void;
   onDelete?: (id: string) => void;
@@ -653,36 +653,59 @@ export function AiProvidersPage() {
       });
   };
 
-  const reloadAfterPolicy = (gen: number) =>
-    loadProviders()
-      .then((next) => {
-        applyLoadIfCurrent(gen, loadGen.current, next, setModel);
-      })
-      .catch((error: unknown) => {
-        setModel((prev) =>
-          failedProviderMutation(
-            prev,
-            error instanceof Error ? error.message : "The policy could not be saved.",
-          ),
-        );
-      });
+  const reloadAfterPolicy = async (gen: number) => {
+    try {
+      const next = await loadProviders();
+      applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+    } catch (error: unknown) {
+      setModel((prev) =>
+        failedProviderMutation(
+          prev,
+          error instanceof Error ? error.message : "The policy could not be saved.",
+        ),
+      );
+      throw error;
+    }
+  };
 
-  const onSavePolicy = (input: { id: string | null; body: AiPolicyWriteBody & { gateway_id: string; name: string } }) => {
-    const gen = ++loadGen.current;
-    const request = input.id
-      ? updatePolicy(input.id, input.body)
-      : createPolicy(input.body);
-    void request.then(() => reloadAfterPolicy(gen));
+  const onSavePolicy = async (input: { id: string | null; body: AiPolicyWriteBody & { gateway_id: string; name: string } }) => {
+    try {
+      const gen = ++loadGen.current;
+      if (input.id) await updatePolicy(input.id, input.body);
+      else await createPolicy(input.body);
+      await reloadAfterPolicy(gen);
+      return null;
+    } catch (error: unknown) {
+      return error instanceof Error ? error.message : "The policy could not be saved.";
+    }
   };
 
   const onTogglePolicy = (id: string, enabled: boolean) => {
     const gen = ++loadGen.current;
-    void updatePolicy(id, { enabled }).then(() => reloadAfterPolicy(gen));
+    void updatePolicy(id, { enabled })
+      .then(() => reloadAfterPolicy(gen))
+      .catch((error: unknown) => {
+        setModel((prev) =>
+          failedProviderMutation(
+            prev,
+            error instanceof Error ? error.message : "The policy could not be updated.",
+          ),
+        );
+      });
   };
 
   const onDeletePolicy = (id: string) => {
     const gen = ++loadGen.current;
-    void deletePolicy(id).then(() => reloadAfterPolicy(gen));
+    void deletePolicy(id)
+      .then(() => reloadAfterPolicy(gen))
+      .catch((error: unknown) => {
+        setModel((prev) =>
+          failedProviderMutation(
+            prev,
+            error instanceof Error ? error.message : "The policy could not be deleted.",
+          ),
+        );
+      });
   };
 
   return (

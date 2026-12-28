@@ -20,7 +20,7 @@ function fullyDecode(raw: string) {
 	let current = raw;
 	for (let i = 0; i < 4; i++) {
 		try {
-			const next = decodeURIComponent(current.replace(/\+/g, " "));
+			const next = decodeURIComponent(current);
 			if (next === current) return current;
 			current = next;
 		} catch {
@@ -50,21 +50,21 @@ export function parseConnectorLogoUrl(value: unknown): string | null {
 	if (hasControlOrWhitespace(decoded) || decoded.length > CONNECTOR_LOGO_MAX_LENGTH) logoInvalid();
 
 	const lowered = decoded.toLowerCase();
-	if (lowered.startsWith("//")) logoInvalid();
+	if (trimmed.startsWith("//") || lowered.startsWith("//")) logoInvalid();
 	for (const scheme of BLOCKED_SCHEMES) {
-		if (lowered.startsWith(scheme)) logoInvalid();
+		if (trimmed.toLowerCase().startsWith(scheme) || lowered.startsWith(scheme)) logoInvalid();
 	}
 
-	if (BUNDLED_CONNECTOR_LOGO.test(decoded)) return decoded;
+	if (BUNDLED_CONNECTOR_LOGO.test(trimmed)) return trimmed;
 
 	let url: URL;
 	try {
-		url = new URL(decoded);
+		url = new URL(trimmed);
 	} catch {
 		logoInvalid();
 	}
 	if (url.protocol !== "https:") logoInvalid();
 	if (url.username || url.password) logoInvalid();
-	if (url.href.length > CONNECTOR_LOGO_MAX_LENGTH) logoInvalid();
-	return url.toString();
+	if (trimmed.length > CONNECTOR_LOGO_MAX_LENGTH) logoInvalid();
+	return trimmed;
 }

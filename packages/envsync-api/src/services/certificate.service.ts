@@ -312,7 +312,9 @@ export class CertificateService {
 						csrPem,
 					);
 					memberCertPem = result.certPem;
-					memberKeyPem = result.keyPem.trim() ? result.keyPem : callerHeldKeyPem;
+					// A CSR-issued cert is bound to this process's key. Ignore any
+					// non-empty keyPem from miniKMS; it cannot match the CSR public key.
+					memberKeyPem = callerHeldKeyPem || result.keyPem.trim();
 					memberSerialHex = result.serialHex;
 				},
 			},

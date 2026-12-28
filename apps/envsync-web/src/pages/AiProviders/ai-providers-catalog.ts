@@ -47,7 +47,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     label: "Amazon Bedrock",
     group: "ai-providers",
     defaultBaseUrl: "",
-    placeholderBaseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com",
+    placeholderBaseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
     defaultModel: "anthropic.claude-3-5-sonnet-20241022-v2:0",
     logoUrl: LOGO("bedrock"),
     requiresCustomUrl: true,
@@ -57,7 +57,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     label: "Google Vertex AI",
     group: "ai-providers",
     defaultBaseUrl: "",
-    placeholderBaseUrl: "https://us-central1-aiplatform.googleapis.com/v1",
+    placeholderBaseUrl: "https://us-central1-aiplatform.googleapis.com/v1/projects/PROJECT_ID/locations/us-central1/endpoints/openapi",
     defaultModel: "gemini-1.5-flash",
     logoUrl: LOGO("vertex"),
     requiresCustomUrl: true,
@@ -117,7 +117,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     label: "Cloudflare AI Gateway",
     group: "ai-gateways",
     defaultBaseUrl: "",
-    placeholderBaseUrl: "https://gateway.ai.cloudflare.com/v1/account/gateway",
+    placeholderBaseUrl: "https://gateway.ai.cloudflare.com/v1/account/gateway/compat",
     defaultModel: "@cf/meta/llama-3.1-8b-instruct",
     logoUrl: LOGO("cloudflare"),
     requiresCustomUrl: true,
@@ -253,7 +253,7 @@ export function needsCompletedBaseUrl(provider: string, baseUrl: string): boolea
 export function catalogHint(provider: string): string {
   const entry = catalogEntry(provider);
   if (entry.requiresCustomUrl) {
-    return "This provider needs an https upstream URL. Private hosts must be allowlisted.";
+    return "OpenAI-compatible https /v1 (or vendor compat path). Private hosts must be allowlisted.";
   }
   return `Default upstream ${entry.defaultBaseUrl}`;
 }

@@ -269,7 +269,7 @@ export function gatewayPatchFromEdit(input: {
     if (unpriced.length > 0) {
       const rates = parsePriceRates(input.input_per_million ?? "", input.output_per_million ?? "");
       if (!rates) {
-        return { ok: false, error: "Configure pricing for newly added models before saving." };
+        return { ok: false, error: "Configure input/output prices on the provider Edit form before adding a model." };
       }
       if (ratesAreZero(rates)) {
         return { ok: false, error: "Newly added models need a real rate so usage counts toward the spend cap." };

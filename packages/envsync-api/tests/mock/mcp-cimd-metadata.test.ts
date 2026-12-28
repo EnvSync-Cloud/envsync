@@ -50,11 +50,16 @@ describe("cimd metadata sanitizers", () => {
 		expect(sanitizeLogoUri("  vbscript:alert(1)")).toBeNull();
 		expect(sanitizeLogoUri("http://mcp-client.example/logo.png")).toBeNull();
 		expect(sanitizeLogoUri("https://127.0.0.1/logo.png")).toBeNull();
+		expect(sanitizeLogoUri("https://[::ffff:127.0.0.1]/logo.png")).toBeNull();
+		expect(sanitizeLogoUri("https://[::ffff:7f00:1]/logo.png")).toBeNull();
 		expect(sanitizeLogoUri("https://192.168.1.9/logo.png")).toBeNull();
+		expect(sanitizeLogoUri("https://[::ffff:c0a8:109]/logo.png")).toBeNull();
 		expect(sanitizeLogoUri("https://10.0.0.8/logo.png")).toBeNull();
+		expect(sanitizeLogoUri("https://[::ffff:10.0.0.8]/x")).toBeNull();
 		expect(sanitizeLogoUri("https://100.64.0.1/logo.png")).toBeNull();
 		expect(sanitizeLogoUri("https://localhost/logo.png")).toBeNull();
 		expect(sanitizeClientUri("https://mcp-client.example/app")).toBe("https://mcp-client.example/app");
+		expect(sanitizeClientUri("https://[::ffff:10.0.0.1]/x")).toBeNull();
 		expect(sanitizeClientUri("http://mcp-client.example/app")).toBeNull();
 		expect(sanitizeClientUri("vbscript:alert(1)")).toBeNull();
 		expect(sanitizeClientUri("VBScript:MsgBox(1)")).toBeNull();

@@ -45,7 +45,7 @@ app.get(
 	describeRoute({
 		operationId: "listAiProviders",
 		summary: "List AI Providers",
-		description: "Provider catalog with default base URLs for the gateway create flow.",
+		description: "Provider catalog for the gateway create flow. A non-empty base_url is the default upstream; an empty base_url means the operator must supply an https URL.",
 		tags: ["AI Gateway"],
 	}),
 	AiController.listProviders,

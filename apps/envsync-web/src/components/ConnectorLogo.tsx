@@ -48,6 +48,7 @@ export function ConnectorLogo({ name, logoUrl, size = "md", className }: Connect
           height={px}
           loading="lazy"
           decoding="async"
+          referrerPolicy="no-referrer"
           className="size-full object-contain p-0.5"
           onError={() => setImageFailed(true)}
         />

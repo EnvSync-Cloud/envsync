@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Plus, Search } from "lucide-react";
 
-import type { AiGatewayPolicy, OrgAiGateway } from "@/api/byok-agent.api";
+import type { OrgAiGateway } from "@/api/byok-agent.api";
 import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -43,7 +43,7 @@ import type { AiProvidersModel } from "@/pages/AiProviders/ai-providers-model";
 type PolicySectionProps = {
   model: AiProvidersModel;
   write: boolean;
-  onSavePolicy?: (input: { id: string | null; body: Extract<ReturnType<typeof policyWriteFromDraft>, { ok: true }>["body"] }) => void;
+  onSavePolicy?: (input: { id: string | null; body: Extract<ReturnType<typeof policyWriteFromDraft>, { ok: true }>["body"] }) => boolean | Promise<boolean | string | null> | string | null;
   onTogglePolicy?: (id: string, enabled: boolean) => void;
   onDeletePolicy?: (id: string) => void;
 };
@@ -280,6 +280,7 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
   const [tab, setTab] = useState("policy");
   const [draft, setDraft] = useState<PolicyDraft>(emptyPolicyDraft(model.gateways[0]));
   const [draftError, setDraftError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const policies = useMemo(
     () => filterPolicies(
@@ -298,6 +299,7 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
   const openCreate = (gateway?: OrgAiGateway) => {
     setDraft(emptyPolicyDraft(gateway ?? model.gateways[0]));
     setDraftError(null);
+    setSaving(false);
     setTab("policy");
     setOpen(true);
   };
@@ -406,10 +408,13 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
             </TabsList>
             <TabsContent value="policy" className="space-y-3">
               <label className="block text-xs text-muted-foreground">
-                Name
+                Policy name
                 <input
                   value={draft.name}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, name: event.currentTarget.value }))}
+                  onChange={(event) => {
+                    const { value } = event.currentTarget;
+                    setDraft((prev) => ({ ...prev, name: value }));
+                  }}
                   className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                 />
               </label>
@@ -417,7 +422,10 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                 Description
                 <textarea
                   value={draft.description}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, description: event.currentTarget.value }))}
+                  onChange={(event) => {
+                    const { value } = event.currentTarget;
+                    setDraft((prev) => ({ ...prev, description: value }));
+                  }}
                   placeholder="Optional"
                   className="mt-1 min-h-[4rem] w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                 />
@@ -436,7 +444,8 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   <select
                     value={draft.sourceScope}
                     onChange={(event) => {
-                      const sourceScope = event.currentTarget.value as PolicyDraft["sourceScope"];
+                      const { value } = event.currentTarget;
+                      const sourceScope = value as PolicyDraft["sourceScope"];
                       setDraft((prev) => ({ ...prev, sourceScope, sourceIds: [] }));
                     }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
@@ -455,10 +464,11 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   <select
                     value={draft.gatewayId}
                     onChange={(event) => {
-                      const gateway = model.gateways.find((row) => row.id === event.currentTarget.value);
+                      const { value } = event.currentTarget;
+                      const gateway = model.gateways.find((row) => row.id === value);
                       setDraft((prev) => ({
                         ...prev,
-                        gatewayId: event.currentTarget.value,
+                        gatewayId: value,
                         models: prev.models || gateway?.allowed_models.join(", ") || "",
                       }));
                     }}
@@ -485,7 +495,10 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   Group budget limit
                   <input
                     value={draft.groupBudget}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, groupBudget: event.currentTarget.value }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({ ...prev, groupBudget: value }));
+                    }}
                     placeholder="Unlimited"
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   />
@@ -494,7 +507,10 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   Individual budget limit
                   <input
                     value={draft.individualBudget}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, individualBudget: event.currentTarget.value }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({ ...prev, individualBudget: value }));
+                    }}
                     placeholder="Unlimited"
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   />
@@ -503,7 +519,10 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   Budget resets every
                   <select
                     value={String(draft.budgetResetDays)}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, budgetResetDays: Number(event.currentTarget.value) }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({ ...prev, budgetResetDays: Number(value) }));
+                    }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   >
                     {RESET_DAY_OPTIONS.map((days) => (
@@ -517,7 +536,10 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   Group token limit
                   <input
                     value={draft.groupTokens}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, groupTokens: event.currentTarget.value }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({ ...prev, groupTokens: value }));
+                    }}
                     placeholder="Unlimited"
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   />
@@ -526,7 +548,10 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   Individual token limit
                   <input
                     value={draft.individualTokens}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, individualTokens: event.currentTarget.value }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({ ...prev, individualTokens: value }));
+                    }}
                     placeholder="Unlimited"
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   />
@@ -535,7 +560,10 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   Token resets every
                   <select
                     value={String(draft.tokenResetDays)}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, tokenResetDays: Number(event.currentTarget.value) }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({ ...prev, tokenResetDays: Number(value) }));
+                    }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   >
                     {RESET_DAY_OPTIONS.map((days) => (
@@ -550,7 +578,10 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                 Model allowlist
                 <input
                   value={draft.models}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, models: event.currentTarget.value }))}
+                  onChange={(event) => {
+                    const { value } = event.currentTarget;
+                    setDraft((prev) => ({ ...prev, models: value }));
+                  }}
                   placeholder="Comma-separated models"
                   className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                 />
@@ -610,18 +641,31 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
             <button
               type="button"
               data-testid="ai-providers-policy-save"
-              disabled={!canSave}
+              disabled={!canSave || saving}
               title={canSave ? "Save this policy" : "Connect a provider first."}
               className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
               onClick={() => {
-                if (!canSave) return;
+                if (!canSave || saving) return;
                 const result = policyWriteFromDraft(draft);
                 if (result.ok === false) {
                   setDraftError(result.error);
                   return;
                 }
-                onSavePolicy?.({ id: draft.id, body: result.body });
-                setOpen(false);
+                setSaving(true);
+                setDraftError(null);
+                void Promise.resolve(onSavePolicy?.({ id: draft.id, body: result.body })).then((outcome) => {
+                  if (outcome === false) {
+                    setDraftError("The policy could not be saved.");
+                    return;
+                  }
+                  if (typeof outcome === "string" && outcome) {
+                    setDraftError(outcome);
+                    return;
+                  }
+                  setOpen(false);
+                }).finally(() => {
+                  setSaving(false);
+                });
               }}
             >
               Save

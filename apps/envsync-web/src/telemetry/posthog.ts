@@ -3,6 +3,7 @@ import { POSTHOG_BROWSER_INIT, rewritePosthogRequestUrl } from "envsync-analytic
 
 import { allowsProductAnalytics, readConsentChoice } from "@/components/consent/consent-cookie";
 import { runtimeConfig } from "@/utils/runtime-config";
+import { redactOAuthCallbackHref } from "./redact-url";
 
 let active = false;
 let optedOutThisPage = false;
@@ -54,7 +55,7 @@ function captureCurrentPageview(): void {
   const location = globalThis.window?.location;
   if (!location?.href || location.pathname == null) return;
   capturePostHogEvent("$pageview", {
-    $current_url: location.href,
+    $current_url: redactOAuthCallbackHref(location.href),
     route_to: location.pathname,
   });
 }

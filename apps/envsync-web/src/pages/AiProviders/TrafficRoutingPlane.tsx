@@ -85,6 +85,13 @@ export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNod
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedNodeId]);
 
+  useEffect(() => {
+    if (selectedNodeId !== undefined) return;
+    if (internalSelected && !allPlaneNodes(graph).some((node) => node.id === internalSelected)) {
+      setInternalSelected(null);
+    }
+  }, [graph, internalSelected, selectedNodeId]);
+
   const readout = planeReadout(graph, selected, gateways, policies);
 
   return (
@@ -96,7 +103,7 @@ export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNod
         <div>
           <h2 className="text-sm font-medium text-foreground">Traffic routing plane</h2>
           <p className="text-xs text-muted-foreground">
-            Sources enter the model proxy, then leave to a connected provider.
+            Inventory of sources and connected providers — not a grant map.
           </p>
         </div>
         <button
@@ -115,14 +122,16 @@ export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNod
         <div>
           <div className="overflow-x-auto rounded-lg border border-border bg-background">
           <div
-            className="relative min-w-[900px]"
-            style={{ height }}
+            className="relative"
+            style={{ width: WIDTH, height }}
             onClick={() => {
               if (selectedNodeId === undefined) setInternalSelected(null);
             }}
           >
             <svg
-              className="absolute inset-0 h-full w-full"
+              className="absolute inset-0"
+              width={WIDTH}
+              height={height}
               viewBox={`0 0 ${WIDTH} ${height}`}
               role="img"
               aria-label="Traffic routing from sources through the model proxy to providers"
@@ -158,7 +167,7 @@ export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNod
               <p
                 key={label}
                 className="pointer-events-none absolute top-2 text-[10px] uppercase tracking-wide text-muted-foreground"
-                style={{ left: `${[COL_X.source, COL_X.route, COL_X.target][index] / WIDTH * 100}%`, transform: "translateX(-50%)" }}
+                style={{ left: [COL_X.source, COL_X.route, COL_X.target][index], transform: "translateX(-50%)" }}
               >
                 {label}
               </p>
@@ -184,7 +193,7 @@ export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNod
                     dimmed ? "opacity-30" : "opacity-100",
                   )}
                   style={{
-                    left: `${(point.x / WIDTH) * 100}%`,
+                    left: point.x,
                     top: point.y,
                     transform: "translate(-50%, -50%)",
                   }}

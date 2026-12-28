@@ -23,6 +23,16 @@ function visible(...ids: string[]) {
 }
 
 describe("resolveTourSteps", () => {
+  test("describes AI Providers rather than usage-only copy", () => {
+    const step = PRODUCT_TOUR_STEPS.find((entry) => entry.id === "ai-gateway");
+    expect(step?.title).toBe("AI Providers");
+    expect(step?.body).toContain("connect organization model keys");
+    expect(step?.selectors).toEqual([
+      '[data-tour="tour-ai-gateway"]',
+      '[data-testid="shell-nav-ai-gateway"]',
+    ]);
+  });
+
   test("keeps every step the org has and every step anchored on screen", () => {
     const steps = resolveTourSteps(PRODUCT_TOUR_STEPS, availability(), visible(
       "projects",
