@@ -819,6 +819,7 @@ export class KMSClient {
 		memberEmail: string,
 		orgId: string,
 		role: string,
+		csrPem?: string,
 	): Promise<IssueMemberCertResult> {
 		await KMSClient.beforeTenantOp(orgId, "");
 		try {
@@ -827,6 +828,7 @@ export class KMSClient {
 				member_email: memberEmail,
 				org_id: orgId,
 				role,
+				...(csrPem?.trim() ? { csr_pem: csrPem } : {}),
 			}, orgId);
 			return {
 				certPem: response.cert_pem,
