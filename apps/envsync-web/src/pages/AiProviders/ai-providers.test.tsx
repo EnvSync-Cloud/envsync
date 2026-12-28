@@ -71,6 +71,7 @@ import {
 } from "@/pages/AiProviders/ai-providers-policy";
 import {
   buildTrafficPlane,
+  compactCapLabel,
   highlightedPlaneIds,
   planeReadout,
   togglePlaneSelection,
@@ -272,7 +273,7 @@ describe("AI Providers settings", () => {
       model: "gpt-4o-mini, gpt-4o",
       daily_spend_cap: "25.000000",
       provider_key: "",
-    })).toEqual({ ok: false, error: "Configure pricing for newly added models before saving." });
+    })).toEqual({ ok: false, error: "Configure input/output prices on the provider Edit form before adding a model." });
     expect(gatewayPatchFromEdit({
       gateway,
       model: "gpt-4o-mini, gpt-4o",
@@ -349,12 +350,12 @@ describe("AI Providers settings", () => {
     const html = renderProviders({
       ...listedModel(),
       edit: editFormFor(gateway),
-      formError: "Configure pricing for newly added models before saving.",
+      formError: "Configure input/output prices on the provider Edit form before adding a model.",
     });
     expect(html).toContain('data-testid="ai-providers-edit-input-price-gw-1"');
     expect(html).toContain('data-testid="ai-providers-edit-output-price-gw-1"');
     expect(html).toContain('data-testid="ai-providers-form-error"');
-    expect(html).toContain("Configure pricing for newly added models before saving.");
+    expect(html).toContain("Configure input/output prices on the provider Edit form before adding a model.");
     expect(html).toContain('data-testid="ai-providers-second-gateway-warning"');
     expect(html).toContain("Chat completions clients that do not name a gateway will stop routing if another provider is added.");
   });
@@ -572,6 +573,15 @@ describe("AI Providers settings", () => {
     });
     expect(withConnectors.targets.some((node) => node.id === "target-connector-mcp-1")).toBe(true);
     expect(withConnectors.edges.some((edge) => edge.from === "source-agents" && edge.to === "target-connector-mcp-1")).toBe(true);
+    const github = withConnectors.targets.find((node) => node.id === "target-connector-mcp-1");
+    expect(github?.routeIds).toEqual(["mcp-1"]);
+    expect(withConnectors.sources.find((node) => node.id === "source-agents")?.routeIds).toContain("mcp-1");
+    const agentHighlight = highlightedPlaneIds(withConnectors, "source-agents");
+    expect(agentHighlight.nodes.has("target-connector-mcp-1")).toBe(true);
+    expect(compactCapLabel("0.001")).toBe("<$0.01/d cap");
+    expect(compactCapLabel("25.000000")).toBe("$25/d cap");
+    expect(catalogEntry("bedrock").placeholderBaseUrl).toContain("/openai/v1");
+    expect(catalogEntry("cloudflare").placeholderBaseUrl).toContain("/compat");
     expect(togglePlaneSelection("route-gw-1", "route-gw-1")).toBe(null);
     expect(togglePlaneSelection(null, "route-gw-1")).toBe("route-gw-1");
 

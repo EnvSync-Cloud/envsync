@@ -49,6 +49,7 @@ export function compactCapLabel(cap: string | null): string {
   if (cap == null || cap.trim() === "") return "No cap";
   const value = Number(cap);
   if (!Number.isFinite(value)) return "Cap set";
+  if (value > 0 && value < 0.01) return "<$0.01/d cap";
   const shown = Number.isInteger(value) ? String(value) : value.toFixed(2).replace(/\.?0+$/, "");
   return `$${shown}/d cap`;
 }
@@ -59,8 +60,12 @@ export function gatewayPlaneStatus(gateway: OrgAiGateway): PlaneStatus {
   return "active";
 }
 
-function countLabel(count: number | null): string | undefined {
-  return count == null ? undefined : String(count);
+function countLabel(count: number | null): string {
+  return count == null ? "unknown" : String(count);
+}
+
+function countStatus(count: number | null): PlaneStatus {
+  return count == null ? "warning" : "active";
 }
 
 const EMPTY_ROUTE_ID = "route-empty";
@@ -70,30 +75,32 @@ export function buildTrafficPlane(input: {
   live?: RoutingLiveCounts;
 }): TrafficPlaneGraph {
   const live = input.live ?? emptyLiveCounts();
+  const connectorIds = live.connectors.map((connector) => connector.id);
+  const gatewayIds = input.gateways.map((gateway) => gateway.id);
   const sources: PlaneNode[] = [
     {
       id: "source-users",
       kind: "source",
       label: "Users / Org roles",
       sublabel: countLabel(live.roleCount),
-      status: "active",
-      routeIds: input.gateways.map((gateway) => gateway.id),
+      status: countStatus(live.roleCount),
+      routeIds: gatewayIds,
     },
     {
       id: "source-agents",
       kind: "source",
       label: "MCP Agents",
       sublabel: countLabel(live.agentCount),
-      status: "active",
-      routeIds: input.gateways.map((gateway) => gateway.id),
+      status: countStatus(live.agentCount),
+      routeIds: [...gatewayIds, ...connectorIds],
     },
     {
       id: "source-threads",
       kind: "source",
       label: "EnvSync Threads",
       sublabel: countLabel(live.threadCount),
-      status: "active",
-      routeIds: input.gateways.map((gateway) => gateway.id),
+      status: countStatus(live.threadCount),
+      routeIds: gatewayIds,
     },
   ];
 
@@ -134,7 +141,7 @@ export function buildTrafficPlane(input: {
       sublabel: "MCP connector",
       status: "active",
       logoUrl: connector.logoUrl,
-      routeIds: ["mcp-connector"],
+      routeIds: [connector.id],
     });
   }
 
@@ -174,7 +181,7 @@ export function buildTrafficPlane(input: {
         id: `edge-${agentSource.id}-${target.id}`,
         from: agentSource.id,
         to: target.id,
-        routeIds: ["mcp-connector"],
+        routeIds: [target.routeIds[0] ?? target.id],
       });
     }
   }

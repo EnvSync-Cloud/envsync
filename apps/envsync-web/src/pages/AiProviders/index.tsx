@@ -66,7 +66,7 @@ type AiProvidersViewProps = {
   onStartEdit?: (gateway: OrgAiGateway) => void;
   onCancelEdit?: () => void;
   onSaveEdit?: (event: FormEvent<HTMLFormElement>) => void;
-  onSavePolicy?: (input: { id: string; name: string; model: string; daily_spend_cap: string }) => void;
+  onSavePolicy?: (input: { id: string; name: string; model: string; daily_spend_cap: string }) => boolean | Promise<boolean | string | null> | string | null;
   onDelete?: (id: string) => void;
   onRetry?: () => void;
   selectedNodeId?: string | null;
@@ -599,14 +599,10 @@ export function AiProvidersPage() {
       });
   };
 
-  const onSavePolicy = (input: { id: string; name: string; model: string; daily_spend_cap: string }) => {
+  const onSavePolicy = async (input: { id: string; name: string; model: string; daily_spend_cap: string }) => {
     const gateway = model.gateways.find((row) => row.id === input.id);
     if (!gateway) {
-      setModel((prev) => ({
-        ...prev,
-        formError: "Connect a provider first. Policies are derived from connected providers.",
-      }));
-      return;
+      return "Connect a provider first. Policies are derived from connected providers.";
     }
     const result = gatewayPatchFromEdit({
       gateway,
@@ -615,22 +611,19 @@ export function AiProvidersPage() {
       provider_key: "",
     });
     if (result.ok === false) {
-      setModel((prev) => ({ ...prev, formError: result.error }));
-      return;
+      return result.error;
     }
     const patch = { ...result.patch };
     if (input.name.trim() && input.name.trim() !== gateway.name) patch.name = input.name.trim();
-    if (Object.keys(patch).length === 0) return;
+    if (Object.keys(patch).length === 0) return null;
     const gen = ++loadGen.current;
-    void runGatewayUpdate({ id: input.id, patch, update: updateGateway }).then((outcome) => {
-      if (outcome.ok === false) {
-        setModel((prev) => failedProviderMutation(prev, outcome.message));
-        return;
-      }
-      return loadProviders().then((next) => {
-        applyLoadIfCurrent(gen, loadGen.current, next, setModel);
-      });
-    });
+    const outcome = await runGatewayUpdate({ id: input.id, patch, update: updateGateway });
+    if (outcome.ok === false) {
+      return outcome.message;
+    }
+    const next = await loadProviders();
+    applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+    return null;
   };
 
   return (

@@ -46,7 +46,7 @@ type PolicySaveInput = {
 type PolicySectionProps = {
   model: AiProvidersModel;
   write: boolean;
-  onSavePolicy?: (input: PolicySaveInput) => void;
+  onSavePolicy?: (input: PolicySaveInput) => boolean | Promise<boolean | string | null> | string | null;
 };
 
 function toneClass(tone: ReturnType<typeof accessLogTone>) {
@@ -195,6 +195,8 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
     model: "",
     daily_spend_cap: "",
   });
+  const [saveError, setSaveError] = useState<string | null>(null);
+  const [saving, setSaving] = useState(false);
 
   const policies = useMemo(
     () => filterPolicies(policiesFromGateways(model.gateways, model.records), query),
@@ -211,6 +213,7 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
       model: selected?.allowed_models.join(", ") ?? "",
       daily_spend_cap: selected?.daily_spend_cap ?? "",
     });
+    setSaveError(null);
     setTab("policy");
     setOpen(true);
   };
@@ -283,7 +286,7 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
-            <DialogTitle>Create policy</DialogTitle>
+            <DialogTitle>Edit route policy</DialogTitle>
             <DialogDescription>{POLICY_PERSISTENCE_NOTE}</DialogDescription>
           </DialogHeader>
           <Tabs value={tab} onValueChange={setTab}>
@@ -294,18 +297,27 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
             </TabsList>
             <TabsContent value="policy" className="space-y-3">
               <label className="block text-xs text-muted-foreground">
-                Name
+                Gateway name
                 <input
                   value={draft.name}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, name: event.currentTarget.value }))}
+                  onChange={(event) => {
+                    const { value } = event.currentTarget;
+                    setDraft((prev) => ({ ...prev, name: value }));
+                  }}
                   className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                 />
+                <span className="mt-1 block text-[11px] text-muted-foreground">
+                  This is the x-envsync-gateway value callers send.
+                </span>
               </label>
               <label className="block text-xs text-muted-foreground">
                 Description
                 <textarea
                   value={draft.description}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, description: event.currentTarget.value }))}
+                  onChange={(event) => {
+                    const { value } = event.currentTarget;
+                    setDraft((prev) => ({ ...prev, description: value }));
+                  }}
                   placeholder="Not stored yet"
                   className="mt-1 min-h-[4rem] w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                 />
@@ -315,7 +327,10 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
                   Source
                   <select
                     value={draft.source}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, source: event.currentTarget.value }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({ ...prev, source: value }));
+                    }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   >
                     <option value="organization">Organization</option>
@@ -336,13 +351,14 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
                   <select
                     value={draft.id}
                     onChange={(event) => {
-                      const gateway = model.gateways.find((row) => row.id === event.currentTarget.value);
+                      const { value } = event.currentTarget;
+                      const gateway = model.gateways.find((row) => row.id === value);
                       setDraft((prev) => ({
                         ...prev,
-                        id: event.currentTarget.value,
+                        id: value,
                         name: gateway?.name ?? prev.name,
                         model: gateway?.allowed_models.join(", ") ?? prev.model,
-                        daily_spend_cap: gateway?.daily_spend_cap ?? prev.daily_spend_cap,
+                        daily_spend_cap: gateway?.daily_spend_cap ?? "",
                       }));
                     }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
@@ -362,7 +378,10 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
                 Daily spend cap
                 <input
                   value={draft.daily_spend_cap}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, daily_spend_cap: event.currentTarget.value }))}
+                  onChange={(event) => {
+                    const { value } = event.currentTarget;
+                    setDraft((prev) => ({ ...prev, daily_spend_cap: value }));
+                  }}
                   className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                 />
               </label>
@@ -380,7 +399,10 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
                 Model allowlist
                 <input
                   value={draft.model}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, model: event.currentTarget.value }))}
+                  onChange={(event) => {
+                    const { value } = event.currentTarget;
+                    setDraft((prev) => ({ ...prev, model: value }));
+                  }}
                   className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                 />
               </label>
@@ -388,22 +410,40 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
               <p className="text-xs text-muted-foreground">PII redaction is not stored yet.</p>
             </TabsContent>
           </Tabs>
+          {saveError ? (
+            <p className="text-xs text-destructive" data-testid="ai-providers-policy-error">
+              {saveError}
+            </p>
+          ) : null}
           <DialogFooter>
             <button
               type="button"
               data-testid="ai-providers-policy-save"
-              disabled={!canSave}
+              disabled={!canSave || saving}
               title={canSave ? POLICY_PERSISTENCE_NOTE : "Connect a provider first. Policies are derived from connected providers."}
               className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
               onClick={() => {
-                if (!canSave) return;
-                onSavePolicy?.({
+                if (!canSave || saving) return;
+                setSaving(true);
+                setSaveError(null);
+                void Promise.resolve(onSavePolicy?.({
                   id: draft.id,
                   name: draft.name,
                   model: draft.model,
                   daily_spend_cap: draft.daily_spend_cap,
+                })).then((result) => {
+                  if (result === false) {
+                    setSaveError("Could not save this route policy.");
+                    return;
+                  }
+                  if (typeof result === "string" && result) {
+                    setSaveError(result);
+                    return;
+                  }
+                  setOpen(false);
+                }).finally(() => {
+                  setSaving(false);
                 });
-                setOpen(false);
               }}
             >
               Save
