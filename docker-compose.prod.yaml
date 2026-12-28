@@ -3,12 +3,87 @@
 services:
   envsync_api:
     image: ghcr.io/envsync-cloud/envsync-api:latest
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     env_file: [.env]
     restart: unless-stopped
     ports:
       - "${PORT:-4000}:4000"
     environment:
       NODE_ENV: production
+      DATABASE_HOST: postgres
+      REDIS_URL: redis://redis:6379
+      S3_ENDPOINT: http://rustfs:9000
+      S3_BUCKET_URL: http://rustfs:9000
+      OPENFGA_API_URL: http://openfga:8090
+      ATRIUM_INTERNAL_URL: http://atrium:8080
+      MINIKMS_GRPC_ADDR: minikms:50051
+      MINIKMS_TLS_ENABLED: "true"
+      MINIKMS_TLS_INSECURE: "false"
+      MINIKMS_TLS_CA_CERT_FILE: /run/secrets/minikms-grpc-ca-cert
+      MINIKMS_TLS_CLIENT_CERT_FILE: /run/secrets/minikms-grpc-client-cert
+      MINIKMS_TLS_CLIENT_KEY_FILE: /run/secrets/minikms-grpc-client-key
+      OTEL_EXPORTER_OTLP_ENDPOINT: http://otel-agent:4318
+      # Shared with envsync_mcp. Empty keeps the built-in defaults. Set values are added to them.
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      # Open registration. Unset defaults on. false turns it off. Both services read it.
+      MCP_DCR_ENABLED: ${MCP_DCR_ENABLED:-true}
+      MCP_DCR_REDIRECT_ALLOWLIST: ${MCP_DCR_REDIRECT_ALLOWLIST:-}
+      MCP_DCR_RATE_LIMIT_MAX: ${MCP_DCR_RATE_LIMIT_MAX:-10}
+      MCP_DCR_RATE_LIMIT_WINDOW_MS: ${MCP_DCR_RATE_LIMIT_WINDOW_MS:-60000}
+    volumes:
+      - ${MINIKMS_GRPC_CA_CERT_PATH:?Set MINIKMS_GRPC_CA_CERT_PATH to the miniKMS gRPC CA certificate}:/run/secrets/minikms-grpc-ca-cert:ro
+      - ${MINIKMS_GRPC_CLIENT_CERT_PATH:?Set MINIKMS_GRPC_CLIENT_CERT_PATH to the miniKMS gRPC client certificate}:/run/secrets/minikms-grpc-client-cert:ro
+      - ${MINIKMS_GRPC_CLIENT_KEY_PATH:?Set MINIKMS_GRPC_CLIENT_KEY_PATH to the miniKMS gRPC client key}:/run/secrets/minikms-grpc-client-key:ro
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      rustfs:
+        condition: service_started
+      openfga:
+        condition: service_started
+      atrium-seed:
+        condition: service_completed_successfully
+      minikms:
+        condition: service_started
+      clickstack:
+        condition: service_started
+    networks: [envsync_network]
+
+  # MCP root host. Same image as the API, different entrypoint.
+  # Traefik (or another proxy) should send mcp.<domain> here. The API service
+  # keeps /api/mcp and /api/token_vault/mcp unless MCP_API_ALIASES=false.
+  envsync_mcp:
+    image: ghcr.io/envsync-cloud/envsync-api:latest
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
+    command: ["bun", "run", "src/entrypoint.mcp.ts"]
+    env_file: [.env]
+    restart: unless-stopped
+    ports:
+      - "${MCP_PUBLISH_PORT:-4001}:4000"
+    environment:
+      NODE_ENV: production
+      PORT: "4000"
+      OTEL_SERVICE_NAME: envsync-mcp
+      # Discovery for this process only. Leave these unset on the API service.
+      MCP_PUBLIC_BASE_URL: ${MCP_PUBLIC_BASE_URL:-http://localhost:4001}
+      MCP_RESOURCE_PATH: /
+      MCP_TOKEN_VAULT_RESOURCE_PATH: /token_vault
+      # Same value as envsync_api. Empty keeps the built-in defaults. Set values are added to them.
+      MCP_ALLOWED_ORIGINS: ${MCP_ALLOWED_ORIGINS:-}
+      MCP_DCR_ENABLED: ${MCP_DCR_ENABLED:-true}
+      MCP_DCR_REDIRECT_ALLOWLIST: ${MCP_DCR_REDIRECT_ALLOWLIST:-}
+      MCP_DCR_RATE_LIMIT_MAX: ${MCP_DCR_RATE_LIMIT_MAX:-10}
+      MCP_DCR_RATE_LIMIT_WINDOW_MS: ${MCP_DCR_RATE_LIMIT_WINDOW_MS:-60000}
       DATABASE_HOST: postgres
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://rustfs:9000
@@ -45,6 +120,11 @@ services:
 
   envsync_init:
     image: ghcr.io/envsync-cloud/envsync-api:latest
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     command: ["bun", "run", "scripts/prod-init.ts"]
     env_file: [.env]
     environment:
@@ -84,6 +164,11 @@ services:
 
   postgres:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
@@ -101,6 +186,11 @@ services:
 
   redis:
     image: redis:7.4.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
@@ -113,7 +203,12 @@ services:
     networks: [envsync_network]
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: registry.envsync.cloud/rustfs/rustfs:1.0.7
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       RUSTFS_DATA_DIR: /data
@@ -126,6 +221,11 @@ services:
 
   atrium_db:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       POSTGRES_USER: atrium
@@ -142,7 +242,12 @@ services:
     networks: [envsync_network]
 
   atrium:
-    image: ${ATRIUM_IMAGE:-ghcr.io/bravo68web/atrium:0.2.0-rc.17}
+    image: ${ATRIUM_IMAGE:-ghcr.io/envsync-cloud/atrium:0.2.0-rc.28}
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     ports:
       - "${ATRIUM_PORT:-8080}:8080"
@@ -158,6 +263,11 @@ services:
 
   atrium-seed:
     image: curlimages/curl:8.10.1
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: "no"
     volumes:
       - ${ATRIUM_CLIENTS_PATH:?Set ATRIUM_CLIENTS_PATH to an Atrium clients file}:/clients.json:ro
@@ -186,6 +296,11 @@ services:
 
   openfga_db:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       POSTGRES_USER: openfga
@@ -203,6 +318,11 @@ services:
 
   openfga_migrate:
     image: openfga/openfga:v1.12.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     command: migrate
     environment:
       OPENFGA_DATASTORE_ENGINE: postgres
@@ -215,6 +335,11 @@ services:
 
   openfga:
     image: openfga/openfga:v1.12.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     command: run
     environment:
@@ -231,6 +356,11 @@ services:
 
   minikms_db:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     environment:
       POSTGRES_USER: ${MINIKMS_DB_USER:-postgres}
@@ -248,6 +378,11 @@ services:
 
   minikms_migrate:
     image: postgres:17.12
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     command: ["sh", "-c", "psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/001_initial_schema.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/002_vault_storage.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/003_escrow_recovery.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/004_multi_replica_ha.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/005_leaf_cert_type.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/006_env_ca.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/007_pending_org_ca.sql && psql -v ON_ERROR_STOP=1 -h minikms_db -U ${MINIKMS_DB_USER:-postgres} -d minikms -f /migrations/008_org_bootstrap_grants.sql"]
     environment:
       PGPASSWORD: ${MINIKMS_DB_PASSWORD:?MINIKMS_DB_PASSWORD is required}
@@ -260,7 +395,12 @@ services:
     restart: "no"
 
   minikms:
-    image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.9
+    image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.20
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     entrypoint: ["/bin/sh", "-c"]
     command:
@@ -272,6 +412,9 @@ services:
       MINIKMS_ROOT_CA_KEY_FILE: /tmp/minikms-root-ca-key
       MINIKMS_DB_URL: postgres://${MINIKMS_DB_USER:-postgres}:${MINIKMS_DB_PASSWORD:?MINIKMS_DB_PASSWORD is required}@minikms_db:5432/minikms?sslmode=disable
       MINIKMS_REDIS_URL: redis://redis:6379
+      MINIKMS_RATE_LIMIT_PER_SECOND: "200"
+      MINIKMS_RATE_LIMIT_BURST: "200"
+      MINIKMS_HYBRID_KEM_MODE: ${MINIKMS_HYBRID_KEM_MODE:-off}
       # 0.2.0-rc.4 refreshes the org admin session on CreateOrgCA.
       # TLS stays on because MINIKMS_TLS_ENABLED is true.
       MINIKMS_ALLOW_INSECURE: "true"
@@ -296,7 +439,12 @@ services:
     networks: [envsync_network]
 
   clickstack:
-    image: clickhouse/clickstack-all-in-one:latest
+    image: registry.envsync.cloud/clickhouse/clickstack-all-in-one:2.49.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     ports:
       - "${CLICKSTACK_PORT:-8800}:8080"
@@ -310,6 +458,11 @@ services:
 
   otel-agent:
     image: otel/opentelemetry-collector-contrib:0.111.0
+    logging:
+      driver: json-file
+      options:
+        max-size: "10m"
+        max-file: "3"
     restart: unless-stopped
     command: ["--config=/etc/otel-agent.yaml"]
     volumes:

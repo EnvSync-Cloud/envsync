@@ -22,6 +22,8 @@ type GpgKeyRepository interface {
 	Verify(ctx context.Context, req requests.VerifySignatureRequest) (responses.GpgVerifyResponse, error)
 	Rotate(ctx context.Context, id string, payload map[string]any) (responses.GpgKeyResponse, error)
 	ExtendExpiry(ctx context.Context, id string, expiresInDays int) (responses.GpgKeyResponse, error)
+	Import(ctx context.Context, req requests.ImportGpgKeyRequest) (responses.GpgKeyResponse, error)
+	UpdateTrust(ctx context.Context, id, level string) (responses.GpgKeyResponse, error)
 }
 
 type gpgKeyRepo struct {
@@ -181,6 +183,31 @@ func (r *gpgKeyRepo) Rotate(ctx context.Context, id string, payload map[string]a
 		return responses.GpgKeyResponse{}, fmt.Errorf("rotate gpg key failed: %s", resp.String())
 	}
 	return result, nil
+}
+
+func (r *gpgKeyRepo) Import(ctx context.Context, req requests.ImportGpgKeyRequest) (responses.GpgKeyResponse, error) {
+	key, err := r.client.GpgKeys.ImportGpgKey(ctx, &sdk.ImportGpgKeyRequest{
+		Name:              req.Name,
+		ArmoredPublicKey:  req.ArmoredPublicKey,
+		ArmoredPrivateKey: req.ArmoredPrivateKey,
+		Passphrase:        req.Passphrase,
+	})
+	if err != nil {
+		return responses.GpgKeyResponse{}, err
+	}
+	return sdkGpgKeyToResponse(key), nil
+}
+
+func (r *gpgKeyRepo) UpdateTrust(ctx context.Context, id, level string) (responses.GpgKeyResponse, error) {
+	trust, err := sdk.NewUpdateTrustLevelRequestTrustLevelFromString(level)
+	if err != nil {
+		return responses.GpgKeyResponse{}, err
+	}
+	key, err := r.client.GpgKeys.UpdateGpgKeyTrustLevel(ctx, id, &sdk.UpdateTrustLevelRequest{TrustLevel: trust})
+	if err != nil {
+		return responses.GpgKeyResponse{}, err
+	}
+	return sdkGpgKeyDetailToResponse(key), nil
 }
 
 func (r *gpgKeyRepo) ExtendExpiry(ctx context.Context, id string, expiresInDays int) (responses.GpgKeyResponse, error) {

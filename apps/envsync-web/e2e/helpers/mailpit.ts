@@ -15,9 +15,16 @@ export interface InviteLink {
 	recipient: string;
 }
 
+export interface SignupOtpMail {
+	code: string;
+	messageId: string;
+	recipient: string;
+}
+
 export interface MailpitAdapter {
 	listMessages(): Promise<InboxMessageRef[]>;
 	waitForInviteLink(recipient: string, kind?: InviteLink["kind"]): Promise<InviteLink>;
+	waitForSignupOtp(recipient: string): Promise<SignupOtpMail>;
 }
 
 const INVITE_PATTERNS = {
@@ -171,6 +178,50 @@ export class LocalMailpitAdapter implements MailpitAdapter {
 		throw new Error(
 			`Timed out waiting for ${kind ?? "invite"} email for ${recipient}. Inbox snapshot: ${snapshotPath}`,
 		);
+	}
+
+	async waitForSignupOtp(recipient: string): Promise<SignupOtpMail> {
+		const config = getUiHarnessConfig();
+		const startedAt = Date.now();
+		let lastInboxPayload: unknown = null;
+		const codePattern = /\b(\d{6})\b/;
+
+		while (Date.now() - startedAt < config.mailpitPollTimeoutMs) {
+			const inboxPayload = await fetchJson<Record<string, unknown>>(`${config.mailpitUrl}/api/v1/messages`);
+			lastInboxPayload = inboxPayload;
+			const messages = Array.isArray(inboxPayload.messages) ? inboxPayload.messages : [];
+
+			for (const message of messages) {
+				if (!recipientMatches(message as Record<string, unknown>, recipient)) {
+					continue;
+				}
+				const subject = String(
+					(message as Record<string, unknown>).Subject ??
+					(message as Record<string, unknown>).subject ??
+					"",
+				);
+				if (subject && !/envsync code/i.test(subject)) {
+					continue;
+				}
+				const messageId = String(
+					(message as Record<string, unknown>).ID ??
+					(message as Record<string, unknown>).id ??
+					(message as Record<string, unknown>).MessageID,
+				);
+				if (!messageId) continue;
+				const detail = await fetchMessageDetail(messageId);
+				const haystack = collectStrings(detail).join("\n");
+				const match = haystack.match(codePattern);
+				if (match?.[1]) {
+					return { code: match[1], messageId, recipient };
+				}
+			}
+
+			await new Promise(resolve => setTimeout(resolve, config.mailpitPollIntervalMs));
+		}
+
+		const snapshotPath = await writeInboxSnapshot(recipient, lastInboxPayload);
+		throw new Error(`Timed out waiting for signup OTP for ${recipient}. Inbox snapshot: ${snapshotPath}`);
 	}
 }
 

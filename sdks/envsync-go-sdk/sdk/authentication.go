@@ -12,8 +12,371 @@ type CreateOrganizationRequest struct {
 	Name string `json:"name" url:"-"`
 }
 
+type LogoutCliRequest struct {
+	// Directory refresh token to revoke. Access token is taken from Authorization.
+	RefreshToken *string `json:"refresh_token,omitempty" url:"-"`
+}
+
 type SwitchOrgRequest struct {
 	OrgId string `json:"org_id" url:"-"`
+}
+
+type ApproveSessionDeviceResponse struct {
+	Id             string `json:"id" url:"id"`
+	approvalStatus string
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *ApproveSessionDeviceResponse) GetId() string {
+	if a == nil {
+		return ""
+	}
+	return a.Id
+}
+
+func (a *ApproveSessionDeviceResponse) ApprovalStatus() string {
+	return a.approvalStatus
+}
+
+func (a *ApproveSessionDeviceResponse) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *ApproveSessionDeviceResponse) UnmarshalJSON(data []byte) error {
+	type embed ApproveSessionDeviceResponse
+	var unmarshaler = struct {
+		embed
+		ApprovalStatus string `json:"approval_status"`
+	}{
+		embed: embed(*a),
+	}
+	if err := json.Unmarshal(data, &unmarshaler); err != nil {
+		return err
+	}
+	*a = ApproveSessionDeviceResponse(unmarshaler.embed)
+	if unmarshaler.ApprovalStatus != "active" {
+		return fmt.Errorf("unexpected value for literal on type %T; expected %v got %v", a, "active", unmarshaler.ApprovalStatus)
+	}
+	a.approvalStatus = unmarshaler.ApprovalStatus
+	extraProperties, err := internal.ExtractExtraProperties(data, *a, "approval_status")
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *ApproveSessionDeviceResponse) MarshalJSON() ([]byte, error) {
+	type embed ApproveSessionDeviceResponse
+	var marshaler = struct {
+		embed
+		ApprovalStatus string `json:"approval_status"`
+	}{
+		embed:          embed(*a),
+		ApprovalStatus: "active",
+	}
+	return json.Marshal(marshaler)
+}
+
+func (a *ApproveSessionDeviceResponse) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type LogoutCliResponse struct {
+	Revoked          bool `json:"revoked" url:"revoked"`
+	DirectoryRevoked bool `json:"directory_revoked" url:"directory_revoked"`
+	DeviceRevoked    bool `json:"device_revoked" url:"device_revoked"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (l *LogoutCliResponse) GetRevoked() bool {
+	if l == nil {
+		return false
+	}
+	return l.Revoked
+}
+
+func (l *LogoutCliResponse) GetDirectoryRevoked() bool {
+	if l == nil {
+		return false
+	}
+	return l.DirectoryRevoked
+}
+
+func (l *LogoutCliResponse) GetDeviceRevoked() bool {
+	if l == nil {
+		return false
+	}
+	return l.DeviceRevoked
+}
+
+func (l *LogoutCliResponse) GetExtraProperties() map[string]interface{} {
+	return l.extraProperties
+}
+
+func (l *LogoutCliResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler LogoutCliResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*l = LogoutCliResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *l)
+	if err != nil {
+		return err
+	}
+	l.extraProperties = extraProperties
+	l.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (l *LogoutCliResponse) String() string {
+	if len(l.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(l.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(l); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", l)
+}
+
+type RevokeSessionDeviceResponse struct {
+	Id      string `json:"id" url:"id"`
+	Current bool   `json:"current" url:"current"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (r *RevokeSessionDeviceResponse) GetId() string {
+	if r == nil {
+		return ""
+	}
+	return r.Id
+}
+
+func (r *RevokeSessionDeviceResponse) GetCurrent() bool {
+	if r == nil {
+		return false
+	}
+	return r.Current
+}
+
+func (r *RevokeSessionDeviceResponse) GetExtraProperties() map[string]interface{} {
+	return r.extraProperties
+}
+
+func (r *RevokeSessionDeviceResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler RevokeSessionDeviceResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*r = RevokeSessionDeviceResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *r)
+	if err != nil {
+		return err
+	}
+	r.extraProperties = extraProperties
+	r.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (r *RevokeSessionDeviceResponse) String() string {
+	if len(r.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(r.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(r); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", r)
+}
+
+type SessionDevice struct {
+	Id             string                       `json:"id" url:"id"`
+	Label          string                       `json:"label" url:"label"`
+	ClientId       string                       `json:"client_id" url:"client_id"`
+	CreatedAt      string                       `json:"created_at" url:"created_at"`
+	LastUsedAt     string                       `json:"last_used_at" url:"last_used_at"`
+	Current        bool                         `json:"current" url:"current"`
+	ApprovalStatus *SessionDeviceApprovalStatus `json:"approval_status,omitempty" url:"approval_status,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (s *SessionDevice) GetId() string {
+	if s == nil {
+		return ""
+	}
+	return s.Id
+}
+
+func (s *SessionDevice) GetLabel() string {
+	if s == nil {
+		return ""
+	}
+	return s.Label
+}
+
+func (s *SessionDevice) GetClientId() string {
+	if s == nil {
+		return ""
+	}
+	return s.ClientId
+}
+
+func (s *SessionDevice) GetCreatedAt() string {
+	if s == nil {
+		return ""
+	}
+	return s.CreatedAt
+}
+
+func (s *SessionDevice) GetLastUsedAt() string {
+	if s == nil {
+		return ""
+	}
+	return s.LastUsedAt
+}
+
+func (s *SessionDevice) GetCurrent() bool {
+	if s == nil {
+		return false
+	}
+	return s.Current
+}
+
+func (s *SessionDevice) GetApprovalStatus() *SessionDeviceApprovalStatus {
+	if s == nil {
+		return nil
+	}
+	return s.ApprovalStatus
+}
+
+func (s *SessionDevice) GetExtraProperties() map[string]interface{} {
+	return s.extraProperties
+}
+
+func (s *SessionDevice) UnmarshalJSON(data []byte) error {
+	type unmarshaler SessionDevice
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*s = SessionDevice(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *s)
+	if err != nil {
+		return err
+	}
+	s.extraProperties = extraProperties
+	s.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (s *SessionDevice) String() string {
+	if len(s.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(s.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(s); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", s)
+}
+
+type SessionDeviceApprovalStatus string
+
+const (
+	SessionDeviceApprovalStatusActive  SessionDeviceApprovalStatus = "active"
+	SessionDeviceApprovalStatusPending SessionDeviceApprovalStatus = "pending"
+)
+
+func NewSessionDeviceApprovalStatusFromString(s string) (SessionDeviceApprovalStatus, error) {
+	switch s {
+	case "active":
+		return SessionDeviceApprovalStatusActive, nil
+	case "pending":
+		return SessionDeviceApprovalStatusPending, nil
+	}
+	var t SessionDeviceApprovalStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (s SessionDeviceApprovalStatus) Ptr() *SessionDeviceApprovalStatus {
+	return &s
+}
+
+type SessionDeviceList struct {
+	Devices        []*SessionDevice `json:"devices" url:"devices"`
+	DeviceApproval *bool            `json:"device_approval,omitempty" url:"device_approval,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (s *SessionDeviceList) GetDevices() []*SessionDevice {
+	if s == nil {
+		return nil
+	}
+	return s.Devices
+}
+
+func (s *SessionDeviceList) GetDeviceApproval() *bool {
+	if s == nil {
+		return nil
+	}
+	return s.DeviceApproval
+}
+
+func (s *SessionDeviceList) GetExtraProperties() map[string]interface{} {
+	return s.extraProperties
+}
+
+func (s *SessionDeviceList) UnmarshalJSON(data []byte) error {
+	type unmarshaler SessionDeviceList
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*s = SessionDeviceList(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *s)
+	if err != nil {
+		return err
+	}
+	s.extraProperties = extraProperties
+	s.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (s *SessionDeviceList) String() string {
+	if len(s.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(s.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(s); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", s)
 }
 
 type WhoAmIResponse struct {

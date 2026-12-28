@@ -3,11 +3,17 @@ import { OrgSettingsLoadingPage } from "./loading";
 import { OrgSettingsErrorPage } from "./error";
 import { OrgSettingsHeader } from "@/components/org-settings/OrgSettingsHeader";
 import { OrgInfoCard } from "@/components/org-settings//OrgInfoCard";
+import { CliDeviceApprovalCard } from "@/components/org-settings/CliDeviceApprovalCard";
 import { DangerZoneCard } from "@/components/org-settings//DangerZoneCard";
 import { DeleteOrgModal } from "@/components/org-settings//DeleteOrgModal";
 import { useAuthContext } from "@/contexts/auth";
 import { useOrgSettings } from "@/hooks/useOrgSettings";
+import { AgentAccessSettingsLink } from "@/components/org-settings/agent-access-queue";
+import { PreferencesSettingsLink } from "@/components/token-vault/preferences-card";
 import { getSettingsSections } from "@/modules/load-modules";
+import { isFeatureFlagEnabled } from "@/lib/feature-flags";
+import { hasAvailablePreferenceSections } from "@/lib/preference-sections";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
 import { runtimeConfig } from "@/utils/runtime-config";
 
 export const OrgSettings = () => {
@@ -46,6 +52,7 @@ export const OrgSettings = () => {
     isDeleting,
   } = useOrgSettings();
   const { allowedScopes, user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const sessionPlan = user?.plan ?? "developer";
   const enterpriseSections = getSettingsSections().filter((section) =>
     allowedScopes.includes(section.scopeId),
@@ -80,6 +87,10 @@ export const OrgSettings = () => {
         logoPreview={logoPreview}
       />
 
+      <CliDeviceApprovalCard
+        enabled={orgData?.metadata?.cli_devices_require_approval === true}
+      />
+
       <DangerZoneCard
         onDeleteClick={handleOpenDeleteModal}
         isDeleting={isDeleting}
@@ -102,6 +113,8 @@ export const OrgSettings = () => {
               Request Plus+
             </a>
           ) : null}
+          {hasAvailablePreferenceSections(user, flags) ? <PreferencesSettingsLink /> : null}
+          {isFeatureFlagEnabled("mcp_server", flags, user) ? <AgentAccessSettingsLink /> : null}
         </div>
         {showEnterpriseCard ? (
           <nav className="space-y-1">

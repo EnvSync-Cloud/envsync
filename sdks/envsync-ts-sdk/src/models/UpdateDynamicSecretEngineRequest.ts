@@ -15,6 +15,11 @@ export type UpdateDynamicSecretEngineRequest = {
         creation_statements?: Array<string>;
         default_ttl_seconds?: number;
         max_ttl_seconds?: number;
+        /**
+         * Plaintext only when this is explicitly false.
+         */
+        ssl?: boolean;
+        ca_pem?: string;
     };
     enabled?: boolean;
 };

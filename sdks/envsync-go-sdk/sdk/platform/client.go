@@ -42,7 +42,7 @@ func (c *Client) ProvisionPlatformOrganization(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/platform/organizations"
 	headers := internal.MergeHeaders(

@@ -6,8 +6,36 @@ import { deleteDirectoryUser } from "@/helpers/identity";
 import { runSaga } from "@/helpers/saga";
 import { DB } from "@/libs/db";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
+import {
+	ensureAtriumOrgForTenant,
+	retireAtriumOrgForTenant,
+} from "@/services/atrium-org-link.service";
 import { AuthorizationService } from "@/services/authorization.service";
 import { UserService } from "@/services/user.service";
+import { config } from "@/utils/env";
+
+export function orgMetadataEnabled(metadata: object | null | undefined, key: string) {
+	if (!metadata || Array.isArray(metadata)) return false;
+	return (metadata as Record<string, unknown>)[key] === true;
+}
+
+/** Legacy env+org pair. CLI device approval uses `cliDevicesRequireApproval`. */
+export function enforceBetaDevice(metadata: object | null | undefined) {
+	return config.ENFORCE_BETA_DEVICE === true && orgMetadataEnabled(metadata, "enforce_beta_device");
+}
+
+/**
+ * CLI device approval is an organization setting.
+ * `ENFORCE_BETA_DEVICE` is not required for the gate.
+ */
+export function cliDevicesRequireApproval(metadata: object | null | undefined) {
+	return orgMetadataEnabled(metadata, "cli_devices_require_approval");
+}
+
+/** Tenant flag `agent DCR registration`. Unset and false keep registration closed. */
+export function agentDcrRegistrationEnabled(metadata: object | null | undefined) {
+	return orgMetadataEnabled(metadata, "agent_dcr_registration");
+}
 
 export class OrgService {
 	public static createOrg = async (data: {
@@ -32,6 +60,7 @@ export class OrgService {
 			.returning("id")
 			.executeTakeFirstOrThrow();
 
+		await ensureAtriumOrgForTenant(id);
 		return id;
 	};
 
@@ -71,6 +100,9 @@ export class OrgService {
 			.executeTakeFirstOrThrow();
 
 		await invalidateCache(CacheKeys.org(id));
+		if (data.name !== undefined || data.slug !== undefined || data.logo_url !== undefined) {
+			await ensureAtriumOrgForTenant(id);
+		}
 	};
 
 	public static checkIfSlugExists = async (slug: string) => {
@@ -87,6 +119,9 @@ export class OrgService {
 	};
 
 	public static deleteOrg = async (id: string) => {
+		const { HostedEntitlementService } = await import("@/services/hosted-entitlement");
+		await HostedEntitlementService.removeIdentity(id);
+		await retireAtriumOrgForTenant(id);
 		const db = await DB.getInstance();
 		const [users, teams, apps, envTypes, certs, gpgKeys, orphanedAuthServiceIds] = await Promise.all([
 			db.selectFrom("users").select(["id", "auth_service_id"]).where("org_id", "=", id).execute(),

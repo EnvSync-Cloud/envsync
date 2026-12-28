@@ -28,6 +28,8 @@ function collectKeys(body: Record<string, unknown>, paramKey?: string): string[]
 
 const WRITE_METHODS = new Set(["PUT", "PATCH", "DELETE"]);
 const RESOURCE_PREFIX = /^\/api\/(?:env|secret)(?=\/|$)/;
+/** Machine identities call the AI gateway directly (Cut 14 Dec, Item 3). */
+const AI_GATEWAY_COMPLETIONS = /^\/api\/ai\/v1\/chat\/completions$/;
 const WRITE_TAILS = [/^\/single(?:\/|$)/, /^\/batch(?:\/|$)/, /^\/rollback(?:\/|$)/, /^\/delete(?:\/|$)/];
 const KEYLESS_READ_TAILS = [/^\/history(?:\/|$)/, /^\/pit(?:\/|$)/, /^\/timestamp(?:\/|$)/, /^\/diff(?:\/|$)/];
 const ALLOWED_TAILS = [
@@ -68,6 +70,7 @@ export function classifyServiceTokenOp(method: string, path: string) {
 }
 
 export function isServiceTokenAllowedPath(path: string): boolean {
+	if (AI_GATEWAY_COMPLETIONS.test(path.split("?")[0] || "")) return true;
 	return classifyServiceTokenOp("GET", path).permission !== "unknown";
 }
 

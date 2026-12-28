@@ -8,7 +8,6 @@ import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardDescription, CardHeader, CardTitle } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
-import { runtimeConfig } from "@/utils/runtime-config";
 
 function getErrorMessage(error: unknown) {
   if (typeof error === "object" && error && "body" in error) {
@@ -71,7 +70,6 @@ const AcceptUserInvitePage = () => {
       generated_certificate_bundle?: {
         root_ca_pem: string;
         member_cert_pem: string;
-        member_key_pem: string;
       };
     } | undefined
   )?.generated_certificate_bundle;
@@ -230,7 +228,7 @@ const AcceptUserInvitePage = () => {
                 </div>
                 <h2 className="text-2xl font-semibold text-foreground">Welcome to the team</h2>
                 <p className="mt-2 text-sm text-muted-foreground">
-                  Your account is ready. Sign in to start working.
+                  Your account is ready. You are not signed in yet. Sign in to start working.
                 </p>
               </div>
 
@@ -243,7 +241,6 @@ const AcceptUserInvitePage = () => {
                     [
                       ["Root CA PEM", generatedBundle.root_ca_pem, "envsync-root-ca.pem"],
                       ["Member Certificate PEM", generatedBundle.member_cert_pem, "envsync-member-cert.pem"],
-                      ["Private Key PEM", generatedBundle.member_key_pem, "envsync-member-key.pem"],
                     ] as const
                   ).map(([label, value, filename]) => (
                     <div key={label} className="space-y-2">
@@ -271,10 +268,10 @@ const AcceptUserInvitePage = () => {
               <Button
                 className="w-full"
                 onClick={() => {
-                  window.location.href = runtimeConfig.appBaseUrl || "/";
+                  window.location.href = "/login";
                 }}
               >
-                Go to dashboard
+                Sign in
               </Button>
             </CardContent>
           </Card>

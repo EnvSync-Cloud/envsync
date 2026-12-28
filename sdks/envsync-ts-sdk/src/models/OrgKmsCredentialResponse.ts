@@ -8,6 +8,7 @@ export type OrgKmsCredentialResponse = {
     key: string;
     description: string | null;
     configured: boolean;
+    revision: number;
     created_at: string;
     updated_at: string;
 };

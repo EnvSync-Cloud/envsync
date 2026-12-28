@@ -1,9 +1,27 @@
-import { Database, Fingerprint, KeyRound, Link2, LockKeyhole, ScrollText, Workflow } from "lucide-react";
+import {
+  Database,
+  FileKey,
+  Fingerprint,
+  Globe,
+  KeyRound,
+  Link2,
+  LockKeyhole,
+  RotateCw,
+  ScrollText,
+  Shield,
+  Workflow,
+} from "lucide-react";
 
 import type { WebModule } from "./types";
 
 const isOrgAdmin = (user: { role: { is_admin: boolean; is_master: boolean } }) =>
   user.role.is_admin || user.role.is_master;
+
+function planAllowsCertificates(user: { plan_limits?: Record<string, unknown> }) {
+  const limits = user.plan_limits;
+  if (!limits) return true;
+  return limits.certificates !== false;
+}
 
 /**
  * Canonical enterprise dashboard modules (D10 / Phase 5b–5c).
@@ -19,12 +37,14 @@ export const enterpriseWebModules: WebModule[] = [
         layout: "root",
         path: "projects/:appId/integrations",
         loadComponent: () => import("./pages/ProjectIntegrations"),
+        requiredFlag: "project_integrations",
       },
       {
         id: "applications-integrations-provider",
         layout: "root",
         path: "projects/:appId/integrations/:provider",
         loadComponent: () => import("./pages/ProjectIntegrationProvider"),
+        requiredFlag: "project_integrations",
       },
       {
         id: "organisation-integrations",
@@ -61,7 +81,8 @@ export const enterpriseWebModules: WebModule[] = [
     scopeRules: {
       "applications-integrations": user =>
         (user.role.can_edit || user.role.is_admin || user.role.is_master)
-        && Boolean(user.features?.includes("integrations")),
+        && Boolean(user.features?.includes("integrations"))
+        && Boolean(user.features?.includes("project_integrations")),
       "organisation-integrations": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("integrations")),
       "organisation-sync": user =>
@@ -203,25 +224,37 @@ export const enterpriseWebModules: WebModule[] = [
     requiredFeature: "rotation",
     routes: [
       {
+        id: "organisation-rotation",
+        layout: "root",
+        path: "projects/rotation",
+        loadComponent: () => import("./pages/OrgRotation"),
+      },
+      {
         id: "applications-rotation",
         layout: "root",
         path: "projects/:appId/settings/rotation",
-        loadComponent: () => import("./pages/ProjectRotation"),
+        redirectTo: "/projects/rotation",
       },
     ],
-    navGroups: [],
+    navGroups: [
+      {
+        label: "Secret operations",
+        items: [
+          {
+            id: "organisation-rotation",
+            name: "Rotation",
+            href: "/projects/rotation",
+            icon: RotateCw,
+          },
+        ],
+      },
+    ],
     scopeRules: {
+      "organisation-rotation": user =>
+        isOrgAdmin(user) && Boolean(user.features?.includes("rotation")),
       "applications-rotation": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("rotation")),
     },
-    projectSettingsTabs: [
-      {
-        id: "rotation",
-        label: "Rotation",
-        scopeId: "applications-rotation",
-        href: (appId) => `/projects/${appId}/settings/rotation`,
-      },
-    ],
   },
   {
     name: "enterprise-dynamic-secrets",
@@ -230,25 +263,60 @@ export const enterpriseWebModules: WebModule[] = [
       {
         id: "organisation-dynamic-secrets",
         layout: "root",
-        path: "organisation/dynamic-secrets",
+        path: "projects/dynamic-secrets",
         loadComponent: () => import("./pages/OrgDynamicSecrets"),
+      },
+      {
+        id: "organisation-dynamic-secrets-legacy",
+        layout: "root",
+        path: "organisation/dynamic-secrets",
+        redirectTo: "/projects/dynamic-secrets",
       },
       {
         id: "applications-dynamic-secrets",
         layout: "root",
         path: "projects/:appId/settings/dynamic-secrets",
-        loadComponent: () => import("./pages/ProjectDynamicSecrets"),
+        redirectTo: "/projects/dynamic-secrets",
+      },
+      {
+        id: "organisation-egress-allowlist",
+        layout: "root",
+        path: "organisation/egress-allowlist",
+        loadComponent: () => import("./pages/OrgEgressAllowlist"),
+      },
+      {
+        id: "organisation-vault-access-policies",
+        layout: "root",
+        path: "organisation/vault-access-policies",
+        loadComponent: () => import("./pages/OrgVaultAccessPolicies"),
       },
     ],
     navGroups: [
       {
-        label: "Enterprise",
+        label: "Secret operations",
         items: [
           {
             id: "organisation-dynamic-secrets",
             name: "Dynamic secrets",
-            href: "/organisation/dynamic-secrets",
+            href: "/projects/dynamic-secrets",
             icon: Database,
+          },
+        ],
+      },
+      {
+        label: "Enterprise",
+        items: [
+          {
+            id: "organisation-egress-allowlist",
+            name: "Egress allowlist",
+            href: "/organisation/egress-allowlist",
+            icon: Globe,
+          },
+          {
+            id: "organisation-vault-access-policies",
+            name: "Vault access policies",
+            href: "/organisation/vault-access-policies",
+            icon: Shield,
           },
         ],
       },
@@ -256,23 +324,27 @@ export const enterpriseWebModules: WebModule[] = [
     scopeRules: {
       "organisation-dynamic-secrets": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
+      "organisation-dynamic-secrets-legacy": user =>
+        isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
+      "organisation-egress-allowlist": user =>
+        isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
+      "organisation-vault-access-policies": user =>
+        isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
       "applications-dynamic-secrets": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
     },
     settingsSections: [
       {
-        id: "dynamic-secrets",
-        label: "Dynamic secrets",
-        href: "/organisation/dynamic-secrets",
-        scopeId: "organisation-dynamic-secrets",
+        id: "egress-allowlist",
+        label: "Egress allowlist",
+        href: "/organisation/egress-allowlist",
+        scopeId: "organisation-egress-allowlist",
       },
-    ],
-    projectSettingsTabs: [
       {
-        id: "dynamic-secrets",
-        label: "Dynamic secrets",
-        scopeId: "applications-dynamic-secrets",
-        href: (appId) => `/projects/${appId}/settings/dynamic-secrets`,
+        id: "vault-access-policies",
+        label: "Vault access policies",
+        href: "/organisation/vault-access-policies",
+        scopeId: "organisation-vault-access-policies",
       },
     ],
   },
@@ -306,6 +378,36 @@ export const enterpriseWebModules: WebModule[] = [
     },
     settingsSections: [
       { id: "keys", label: "Key management", href: "/organisation/keys", scopeId: "organisation-keys" },
+    ],
+  },
+  {
+    name: "enterprise-acme",
+    routes: [
+      {
+        id: "organisation-acme",
+        layout: "root",
+        path: "organisation/acme",
+        loadComponent: () => import("./pages/OrgAcmeEab"),
+      },
+    ],
+    navGroups: [
+      {
+        label: "Enterprise",
+        items: [
+          {
+            id: "organisation-acme",
+            name: "Internal ACME",
+            href: "/organisation/acme",
+            icon: FileKey,
+          },
+        ],
+      },
+    ],
+    scopeRules: {
+      "organisation-acme": user => isOrgAdmin(user) && planAllowsCertificates(user),
+    },
+    settingsSections: [
+      { id: "acme", label: "Internal ACME", href: "/organisation/acme", scopeId: "organisation-acme" },
     ],
   },
 ];

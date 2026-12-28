@@ -421,7 +421,7 @@ describe("CMK grant gate", () => {
 			body: { source: "aws-kms", key_ref: "arn:aws:kms:us-east-1:123:key/x" },
 		});
 		expect(denied.status).toBe(403);
-		expect(await denied.json()).toMatchObject({ code: "ORG_FEATURE_MISSING" });
+		expect(await denied.json()).toMatchObject({ code: "FEATURE_FLAG_DISABLED" });
 
 		const kms = await KMSClient.getInstance();
 		const enc = await kms.encrypt(seed.org.id, "app-1", "plain", "aad");

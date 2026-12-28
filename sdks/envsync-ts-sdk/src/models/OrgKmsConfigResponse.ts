@@ -14,6 +14,7 @@ export type OrgKmsConfigResponse = {
     last_verified_at: string | null;
     last_error: string | null;
     implicit: boolean;
+    revision: number;
     credentials?: Array<OrgKmsCredentialResponse>;
 };
 export namespace OrgKmsConfigResponse {

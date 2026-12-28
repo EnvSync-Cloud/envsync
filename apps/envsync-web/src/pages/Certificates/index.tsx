@@ -16,6 +16,8 @@ import { api } from "@/api";
 import { useCopy } from "@/hooks/useClipboard";
 import { PageShell } from "@/components/PageShell";
 import { runtimeConfig } from "@/utils/runtime-config";
+import { EnterpriseCaPanel } from "./EnterpriseCaPanel";
+import { shouldShowEnterpriseCertificateControls } from "./enterprise-controls";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
@@ -44,6 +46,7 @@ const Certificates = () => {
     onError: () => toast.error("Could not copy CRL URL"),
   });
   const crlUrl = `${runtimeConfig.apiBaseUrl.replace(/\/$/, "")}/api/certificate/crl`;
+  const showEnterpriseCa = shouldShowEnterpriseCertificateControls(runtimeConfig.dashboardVariant);
 
   // Init CA dialog
   const [isInitCAOpen, setIsInitCAOpen] = useState(false);
@@ -520,6 +523,7 @@ const Certificates = () => {
           )}
         </CardContent>
       </Card>
+      {showEnterpriseCa ? <div className="mt-4"><EnterpriseCaPanel /></div> : null}
       </TabsContent>
 
       <TabsContent value="issue" className="mt-0">
@@ -591,7 +595,7 @@ const Certificates = () => {
                       </td>
                       <td className="py-3 px-4">
                         <div className="flex justify-end gap-1">
-                          {cert.status === "active" && cert.cert_type === "leaf" && (
+                          {showEnterpriseCa && cert.status === "active" && cert.cert_type === "leaf" && (
                             <Button
                               variant="ghost"
                               size="sm"

@@ -1,3 +1,6 @@
+import * as openid from "openid-client";
+
+import { managementToken } from "@/helpers/atrium-management";
 import { config } from "@/utils/env";
 
 const internalBase = () => config.ATRIUM_INTERNAL_URL.replace(/\/$/, "");
@@ -48,8 +51,6 @@ interface AtriumUser {
 	has_password?: boolean;
 }
 
-let managementTokenCache: { accessToken: string; expiresAt: number } | null = null;
-
 function ensureNonEmptyName(value: string, fallback: string): string {
 	const trimmed = String(value ?? "").trim();
 	return trimmed.length > 0 ? trimmed.slice(0, 255) : fallback;
@@ -65,34 +66,6 @@ function mapUser(user: AtriumUser): DirectoryUserRecord {
 		enabled: user.disabled !== true,
 		hasPassword: user.has_password === true,
 	};
-}
-
-async function managementToken(): Promise<string> {
-	if (managementTokenCache && managementTokenCache.expiresAt > Date.now() + 30_000) {
-		return managementTokenCache.accessToken;
-	}
-
-	const body = new URLSearchParams({
-		grant_type: "client_credentials",
-		client_id: config.ATRIUM_MANAGEMENT_CLIENT_ID,
-		client_secret: config.ATRIUM_MANAGEMENT_CLIENT_SECRET,
-		scope: "management",
-	});
-	const res = await fetch(`${internalBase()}/oauth/token`, {
-		method: "POST",
-		headers: { "Content-Type": "application/x-www-form-urlencoded" },
-		body,
-		signal: AbortSignal.timeout(10_000),
-	});
-	if (!res.ok) {
-		throw new Error(`Atrium management token request failed: ${res.status} ${await res.text()}`);
-	}
-	const data = (await res.json()) as { access_token: string; expires_in: number };
-	managementTokenCache = {
-		accessToken: data.access_token,
-		expiresAt: Date.now() + data.expires_in * 1000,
-	};
-	return data.access_token;
 }
 
 async function managementFetch(path: string, options: RequestInit = {}) {
@@ -255,6 +228,18 @@ export async function disableDirectoryMfa(userId: string) {
 	}
 }
 
+export class AtriumHTTPError extends Error {
+	readonly status: number;
+	readonly body: string;
+
+	constructor(operation: string, status: number, body: string) {
+		super(`${operation} failed: ${status} ${body}`);
+		this.name = "AtriumHTTPError";
+		this.status = status;
+		this.body = body;
+	}
+}
+
 async function tokenRequest(body: URLSearchParams, dpopProof?: string): Promise<IdentityTokenSet> {
 	const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
 	if (dpopProof) headers.DPoP = dpopProof;
@@ -265,7 +250,7 @@ async function tokenRequest(body: URLSearchParams, dpopProof?: string): Promise<
 		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) {
-		throw new Error(`Atrium token request failed: ${res.status} ${await res.text()}`);
+		throw new AtriumHTTPError("Atrium token request", res.status, await res.text());
 	}
 	return (await res.json()) as IdentityTokenSet;
 }
@@ -286,17 +271,30 @@ export async function exchangeAuthorizationCode(
 	}), dpopProof);
 }
 
-export async function revokeDirectoryToken(token: string, hint: "access_token" | "refresh_token" = "refresh_token") {
-	const body = new URLSearchParams({
+export type DirectoryOAuthClient = {
+	clientId: string;
+	clientSecret?: string;
+};
+
+export async function revokeDirectoryToken(
+	token: string,
+	hint: "access_token" | "refresh_token" = "refresh_token",
+	client?: DirectoryOAuthClient,
+) {
+	const clientId = client?.clientId ?? config.ATRIUM_WEB_CLIENT_ID;
+	const clientSecret = client ? client.clientSecret : config.ATRIUM_WEB_CLIENT_SECRET;
+	const params = new URLSearchParams({
 		token,
 		token_type_hint: hint,
-		client_id: config.ATRIUM_WEB_CLIENT_ID,
-		client_secret: config.ATRIUM_WEB_CLIENT_SECRET,
+		client_id: clientId,
 	});
+	if (clientSecret) {
+		params.set("client_secret", clientSecret);
+	}
 	const res = await fetch(`${internalBase()}/oauth/revoke`, {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
-		body,
+		body: params,
 		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) {
@@ -323,6 +321,7 @@ export async function passwordGrantLogin(
 	password: string,
 	clientId = config.ATRIUM_E2E_CLIENT_ID || config.ATRIUM_WEB_CLIENT_ID,
 	clientSecret?: string,
+	dpopProof?: string,
 ): Promise<IdentityTokenSet> {
 	const body = new URLSearchParams({
 		grant_type: "password",
@@ -332,5 +331,65 @@ export async function passwordGrantLogin(
 		scope: "openid email profile",
 	});
 	if (clientSecret) body.set("client_secret", clientSecret);
-	return tokenRequest(body);
+	return tokenRequest(body, dpopProof);
 }
+
+export type CliDeviceAuthorization = {
+	device_code: string;
+	user_code: string;
+	verification_uri: string;
+	verification_uri_complete: string;
+	expires_in: number;
+	interval: number;
+	client_id: string;
+	token_endpoint: string;
+};
+
+/**
+ * Device-code step-up for the registered `envsync-cli` client.
+ * That client has no redirect URI and only the device-code grant, so a browser
+ * authorization-code callback cannot be bound to the CLI DPoP key.
+ * Scope is step-up only; the long-lived CLI login is a separate grant.
+ */
+async function startCliDeviceAuthorizationWithScope(scope: string): Promise<CliDeviceAuthorization> {
+	const clientId = config.ATRIUM_CLI_CLIENT_ID;
+	const authConfig = await openid.discovery(
+		new URL(`${getIdentityIssuer()}/.well-known/openid-configuration`),
+		clientId,
+		{ client_id: clientId, redirect_uris: [] },
+		openid.None(),
+		{ execute: [openid.allowInsecureRequests] },
+	);
+	const started = await openid.initiateDeviceAuthorization(authConfig, { scope });
+	const tokenEndpoint = authConfig.serverMetadata().token_endpoint;
+	const verification = started.verification_uri_complete || started.verification_uri;
+	if (!started.device_code || !verification || !tokenEndpoint) {
+		throw new Error("device authorization was incomplete");
+	}
+	return {
+		device_code: started.device_code,
+		user_code: started.user_code ?? "",
+		verification_uri: started.verification_uri ?? verification,
+		verification_uri_complete: verification,
+		expires_in: started.expires_in ?? 600,
+		interval: started.interval ?? 5,
+		client_id: clientId,
+		token_endpoint: tokenEndpoint,
+	};
+}
+
+export async function startCliDeviceAuthorization(): Promise<CliDeviceAuthorization> {
+	return startCliDeviceAuthorizationWithScope("openid email profile token_vault");
+}
+
+/**
+ * Device-code step-up for the registered `envsync-cli` client.
+ * That client has no redirect URI and only the device-code grant, so a browser
+ * authorization-code callback cannot be bound to the CLI DPoP key.
+ * Scope is step-up only; the long-lived CLI login is a separate grant.
+ */
+export async function startCliStepUpDeviceAuthorization(): Promise<CliDeviceAuthorization> {
+	return startCliDeviceAuthorizationWithScope("openid email profile step_up");
+}
+
+export { approveDeviceGrant } from "@/helpers/atrium-device-grant";

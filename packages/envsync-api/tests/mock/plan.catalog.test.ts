@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 
+import { CONTROL_FLAGS, isControlFlag } from "@/services/entitlement.types";
 import { applyOverlay, eeFeaturesForPlan, isPlanId, limitsForPlan } from "@/services/plan.catalog";
 
 describe("plan catalog", () => {
@@ -33,6 +34,16 @@ describe("plan catalog", () => {
 		expect(limits.max_projects).toBeNull();
 		expect(limits.certificates).toBe(true);
 		expect(eeFeaturesForPlan("enterprise")).toContain("kms");
+	});
+
+	test("control flags including agent_chat stay off every plan", () => {
+		expect(CONTROL_FLAGS).toContain("agent_chat");
+		expect(isControlFlag("agent_chat")).toBe(true);
+		for (const plan of ["developer", "plus", "enterprise"] as const) {
+			for (const flag of CONTROL_FLAGS) {
+				expect(eeFeaturesForPlan(plan)).not.toContain(flag);
+			}
+		}
 	});
 
 	test("overlay flips plan booleans and unions EE flags without raising caps", () => {

@@ -13,6 +13,7 @@ import { getVaultSessionToken } from "@/libs/kms/session-manager";
 import { runSaga } from "@/helpers/saga";
 import { generateKeyPair, wrapManagedPrivateKey, unwrapManagedPrivateKey } from "@/helpers/key-store";
 import { AuthorizationService } from "@/services/authorization.service";
+import { assertMemberVaultScope, isVaultScopeDenied } from "@/services/vault-scope.service";
 import { EnvTypeService } from "@/services/env_type.service";
 import { appCreateNeedsByokPlan } from "@/services/app-create-policy";
 import { PlanLimitService } from "@/services/plan_limit.service";
@@ -441,6 +442,7 @@ export class AppService {
 		org_id: string;
 		user_id: string;
 	}) => {
+		await assertMemberVaultScope(user_id, org_id, app_id);
 		const fastCount = (await AppService.getEnvCountsByOrg({ org_id, app_id })).get(app_id) ?? 0;
 		if (fastCount > 0) {
 			return fastCount;
@@ -467,6 +469,7 @@ export class AppService {
 			);
 			return counts.reduce((sum, c) => sum + c, 0);
 		} catch (err) {
+			if (isVaultScopeDenied(err)) throw err;
 			infoLogs(
 				`Failed to fetch env count for app ${app_id}: ${err instanceof Error ? err.message : err}`,
 				LogTypes.ERROR,
@@ -485,6 +488,7 @@ export class AppService {
 		org_id: string;
 		user_id: string;
 	}) => {
+		await assertMemberVaultScope(user_id, org_id, app_id);
 		const fastCount = (await AppService.getSecretCountsByOrg({ org_id, app_id })).get(app_id) ?? 0;
 		if (fastCount > 0) {
 			return fastCount;
@@ -511,6 +515,7 @@ export class AppService {
 			);
 			return counts.reduce((sum, c) => sum + c, 0);
 		} catch (err) {
+			if (isVaultScopeDenied(err)) throw err;
 			infoLogs(
 				`Failed to fetch secret count for app ${app_id}: ${err instanceof Error ? err.message : err}`,
 				LogTypes.ERROR,

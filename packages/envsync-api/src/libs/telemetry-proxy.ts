@@ -20,6 +20,7 @@ const HOP_BY_HOP = new Set([
 const ALLOWED_METHODS = new Set(["GET", "POST", "PUT", "PATCH", "HEAD", "OPTIONS"]);
 const MAX_BODY_BYTES = 2 * 1024 * 1024;
 const OBS_PATHS = new Set(["/v1/traces", "/v1/logs", "/v1/metrics"]);
+export const TELEMETRY_UPSTREAM_TIMEOUT_MS = 5_000;
 
 export function posthogIngestOrigin(host = config.POSTHOG_HOST): string {
 	return host.replace(/\/$/, "") || "https://us.i.posthog.com";
@@ -104,12 +105,31 @@ export async function forwardTelemetryRequest(input: {
 	});
 
 	const url = `${input.target.origin}${input.target.urlPath}${input.search}`;
-	return fetch(url, {
-		method: input.method,
-		headers: outbound,
-		body: input.method === "GET" || input.method === "HEAD" ? undefined : input.body,
-		redirect: "manual",
-	});
+	try {
+		return await fetch(url, {
+			method: input.method,
+			headers: outbound,
+			body: input.method === "GET" || input.method === "HEAD" ? undefined : input.body,
+			redirect: "manual",
+			signal: AbortSignal.timeout(TELEMETRY_UPSTREAM_TIMEOUT_MS),
+		});
+	} catch (error) {
+		const timedOut = isUpstreamTimeout(error);
+		return Response.json(
+			{ error: timedOut ? "telemetry upstream timeout" : "telemetry upstream unavailable" },
+			{ status: 502 },
+		);
+	}
+}
+
+function isUpstreamTimeout(error: unknown): boolean {
+	let current: unknown = error;
+	for (let depth = 0; depth < 3 && current && typeof current === "object"; depth += 1) {
+		const name = "name" in current ? (current as { name?: unknown }).name : undefined;
+		if (name === "TimeoutError" || name === "AbortError") return true;
+		current = "cause" in current ? (current as { cause?: unknown }).cause : undefined;
+	}
+	return false;
 }
 
 const TELEMETRY_CORS_HEADERS = {

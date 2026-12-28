@@ -2,8 +2,13 @@ package services
 
 import (
 	"context"
+	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
+
+	core "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/core"
 
 	sessionauth "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/auth"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config"
@@ -19,7 +24,8 @@ type AuthService interface {
 	PollForToken(ctx context.Context, credentials *domain.LoginCredentials) (*domain.AccessToken, error)
 	SaveToken(token *domain.AccessToken, credentials *domain.LoginCredentials) error
 	Whoami(ctx context.Context) (*domain.UserInfo, error)
-	Logout() error
+	SwitchOrg(orgID string) error
+	Logout(ctx context.Context) error
 }
 
 type auth struct {
@@ -79,10 +85,16 @@ func (s *auth) PollForToken(ctx context.Context, credentials *domain.LoginCreden
 		if err == nil {
 			return token, nil
 		}
-
-		// If it's not an authentication pending error, return the error
-		// In a real implementation, you'd check for specific error types
-		time.Sleep(interval)
+		if errors.Is(err, repository.ErrAuthorizationPending) {
+			time.Sleep(interval)
+			continue
+		}
+		if errors.Is(err, repository.ErrSlowDown) {
+			interval *= 2
+			time.Sleep(interval)
+			continue
+		}
+		return nil, err
 	}
 
 	return nil, fmt.Errorf("authentication timeout: user did not complete login within %d seconds", credentials.ExpiresIn)
@@ -90,10 +102,16 @@ func (s *auth) PollForToken(ctx context.Context, credentials *domain.LoginCreden
 
 // SaveToken persists the access token and the token endpoint details needed
 // for later refresh grants to configuration
+func IsDeviceApprovalPending(err error) bool {
+	return errors.Is(err, repository.ErrDeviceApprovalPending)
+}
+
 func (s *auth) SaveToken(token *domain.AccessToken, credentials *domain.LoginCredentials) error {
 	cfg := config.New()
-	if err := repository.RegisterDeviceSession(context.Background(), cfg.BackendURL, token.Token); err != nil {
-		return fmt.Errorf("failed to register device session: %w", err)
+	regErr := repository.RegisterDeviceSession(context.Background(), cfg.BackendURL, token.Token)
+	pending := IsDeviceApprovalPending(regErr)
+	if regErr != nil && !pending {
+		return fmt.Errorf("failed to register device session: %w", regErr)
 	}
 
 	cfg.AuthConfig.AccessToken = token.Token
@@ -102,9 +120,13 @@ func (s *auth) SaveToken(token *domain.AccessToken, credentials *domain.LoginCre
 	cfg.AuthConfig.ClientID = credentials.ClientId
 	cfg.AuthConfig.TokenURL = credentials.TokenUrl
 	cfg.AuthConfig.DeviceRegistrationPending = false
+	cfg.AuthConfig.DeviceApprovalPending = pending
 
 	if err := cfg.WriteConfigFile(); err != nil {
 		return fmt.Errorf("failed to save refresh/access token: %w", err)
+	}
+	if pending {
+		return repository.ErrDeviceApprovalPending
 	}
 
 	return nil
@@ -124,21 +146,66 @@ func (s *auth) Whoami(ctx context.Context) (result *domain.UserInfo, err error) 
 	return userInfo, nil
 }
 
-// Logout clears the stored credentials from configuration. The refresh token
-// goes too: leaving it behind would let a later refresh resurrect the session.
-func (s *auth) Logout() error {
-	// TODO: Refactor this implementation to use a dedicated logout repository
-	// which hits logout endpoint
+// SwitchOrg persists the selected organization for subsequent bearer requests.
+func (s *auth) SwitchOrg(orgID string) error {
+	cfg := config.New()
+	cfg.AuthConfig.OrgID = orgID
+	if err := cfg.WriteConfigFile(); err != nil {
+		return fmt.Errorf("failed to persist selected organization: %w", err)
+	}
+	return nil
+}
+
+// Logout revokes the directory session on the server when one exists, then
+// always clears the local DPoP key and stored credentials. Local cleanup runs
+// even when the server call fails. HTTP 400/401 mean there is no OAuth
+// session to revoke (API key only, already signed out) and are not failures.
+func (s *auth) Logout(ctx context.Context) (err error) {
+	ctx, end := telemetry.StartSpan(ctx, "svc.auth.logout")
+	defer end(&err)
+
+	cfg, readErr := config.ReadConfigFile()
+	if readErr != nil {
+		cfg = config.DefaultConfig()
+	}
+
+	var serverErr error
+	if hasDirectorySession(cfg.AuthConfig) {
+		serverErr = s.repo.LogoutCliSession(ctx, cfg.AuthConfig.AccessToken, cfg.AuthConfig.RefreshToken)
+		if directorySessionAbsent(serverErr) {
+			serverErr = nil
+		}
+	}
 
 	if path, err := sessionauth.KeyPath(); err == nil {
 		_ = sessionauth.DeleteKey(path)
 	}
-	cfg := config.New()
 	cfg.AuthConfig = config.AuthConfig{}
-
-	if err := cfg.WriteConfigFile(); err != nil {
-		return fmt.Errorf("failed to clear auth config: %w", err)
+	if writeErr := cfg.WriteConfigFile(); writeErr != nil && serverErr == nil {
+		return fmt.Errorf("failed to clear auth config: %w", writeErr)
 	}
-
+	if serverErr != nil {
+		return fmt.Errorf("server logout failed; local session cleared: %w", serverErr)
+	}
 	return nil
+}
+
+func hasDirectorySession(auth config.AuthConfig) bool {
+	return strings.TrimSpace(auth.AccessToken) != "" || strings.TrimSpace(auth.RefreshToken) != ""
+}
+
+func directorySessionAbsent(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *core.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return false
+	}
+	switch apiErr.StatusCode {
+	case http.StatusBadRequest, http.StatusUnauthorized:
+		return true
+	default:
+		return false
+	}
 }

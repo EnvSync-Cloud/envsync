@@ -98,7 +98,7 @@ export default function Dashboard() {
       {/* 2-column grid: Projects + Recent Activity */}
       <div className="grid grid-cols-1 gap-0 @768px:grid-cols-2 border border-border rounded-xl overflow-hidden">
         {/* Column 1: Projects */}
-        <div className="border-b @768px:border-b-0 @768px:border-r border-border">
+        <div data-tour="tour-projects" className="border-b @768px:border-b-0 @768px:border-r border-border">
           <div className="flex items-center justify-between px-4 py-3 border-b border-border">
             <div className="flex items-center gap-2">
               <Database className="size-4 text-muted-foreground" />

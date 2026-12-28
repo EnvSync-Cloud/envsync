@@ -18,8 +18,17 @@ export enum API_KEYS {
   ALL_CERTIFICATES = "certificates/all",
   APP_GRANTS = "permissions/app/grants",
   APP_EFFECTIVE_ACCESS = "permissions/app/effective-access",
+  ENV_TYPE_GRANTS = "permissions/env-type/grants",
   CHANGE_REQUESTS = "change-requests/all",
   ALL_SERVICE_TOKENS = "service-tokens/all",
+  FEATURE_FLAGS = "feature-flags",
+  PRODUCT_TOUR = "product-tour",
+  MACHINE_IDENTITIES = "machine-identities/all",
+  MACHINE_IDENTITY_POLICIES = "machine-identity-policies",
+  MACHINE_IDENTITY_AUDIT = "machine-identity-audit",
+  ACCESS_GROUPS = "access-groups/all",
+  ACCESS_GROUP = "access-groups/one",
+  CONNECTOR_CATALOG = "connector-catalog",
 }
 
 export const SCOPES = getRegisteredScopeIds();
@@ -333,7 +342,8 @@ export const WEBHOOK_EVENT_CATEGORIES = [
           { value: "user_role_updated", label: "User Role Updated" },
           { value: "user_updated", label: "User Updated" },
           { value: "password_update_requested", label: "Password Update Requested" },
-          { value: "session_device_revoked", label: "Device Signed Out" }
+          { value: "session_device_revoked", label: "Device Signed Out" },
+          { value: "session_device_approved", label: "Device Approved" }
         ]
       },
       {
@@ -360,7 +370,8 @@ export const WEBHOOK_EVENT_CATEGORIES = [
       { value: "user_role_updated", label: "User Role Updated" },
       { value: "user_updated", label: "User Updated" },
       { value: "password_update_requested", label: "Password Update Requested" },
-      { value: "session_device_revoked", label: "Device Signed Out" }
+      { value: "session_device_revoked", label: "Device Signed Out" },
+      { value: "session_device_approved", label: "Device Approved" }
     ]
   },
   {
@@ -682,3 +693,5 @@ export const WEBHOOK_EVENT_CATEGORIES = [
     ]
   }
 ];
+
+export const WEBHOOK_EVENTS = WEBHOOK_EVENT_CATEGORIES.flatMap((category) => category.events);

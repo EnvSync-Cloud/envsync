@@ -25,13 +25,16 @@ export class OrgController {
 	public static readonly updateOrg = async (c: Context) => {
 		const org_id = c.get("org_id");
 
-		const { logo_url, contact_email, website, name, slug } = await c.req.json();
+		const { logo_url, contact_email, website, name, slug, cli_devices_require_approval } = await c.req.json();
 
 		const org = await OrgService.getOrg(org_id);
 		const metadata = typeof org.metadata === "object" && org.metadata !== null ? { ...org.metadata } : {};
 
 		if (contact_email !== undefined) {
 			metadata.contact_email = contact_email;
+		}
+		if (cli_devices_require_approval !== undefined) {
+			metadata.cli_devices_require_approval = cli_devices_require_approval;
 		}
 
 		const updatedData = {
@@ -61,6 +64,7 @@ export class OrgController {
 			details: {
 				logo_url,
 				contact_email,
+				cli_devices_require_approval,
 				website,
 				name,
 				slug,

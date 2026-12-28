@@ -24,6 +24,9 @@ type AccessRepository interface {
 	RevokeAppAccess(ctx context.Context, appID, subjectID, subjectType, relation string) error
 	ListAppGrants(ctx context.Context, appID string) ([]AppGrantResponse, error)
 	EffectiveAppAccess(ctx context.Context, appID string) ([]EffectiveAccessResponse, error)
+	GrantEnvTypeAccess(ctx context.Context, envTypeID, subjectID, subjectType, relation string) error
+	RevokeEnvTypeAccess(ctx context.Context, envTypeID, subjectID, subjectType, relation string) error
+	ListEnvTypeGrants(ctx context.Context, envTypeID string) ([]AppGrantResponse, error)
 }
 
 type accessRepo struct{}
@@ -79,6 +82,57 @@ func (r *accessRepo) ListAppGrants(ctx context.Context, appID string) ([]AppGran
 	}
 	if resp.IsStatusFailure() {
 		return nil, fmt.Errorf("list app grants failed: %s", resp.String())
+	}
+	return result, nil
+}
+
+func (r *accessRepo) GrantEnvTypeAccess(ctx context.Context, envTypeID, subjectID, subjectType, relation string) error {
+	client := createHTTPClient()
+	resp, err := client.R().
+		SetContext(ctx).
+		SetBody(map[string]string{
+			"subject_id":   subjectID,
+			"subject_type": subjectType,
+			"relation":     relation,
+		}).
+		Post(fmt.Sprintf("/api/permission/env_type/%s/grant", envTypeID))
+	if err != nil {
+		return err
+	}
+	if resp.IsStatusFailure() {
+		return fmt.Errorf("grant env access failed: %s", resp.String())
+	}
+	return nil
+}
+
+func (r *accessRepo) RevokeEnvTypeAccess(ctx context.Context, envTypeID, subjectID, subjectType, relation string) error {
+	client := createHTTPClient()
+	resp, err := client.R().
+		SetContext(ctx).
+		SetBody(map[string]string{
+			"subject_id":   subjectID,
+			"subject_type": subjectType,
+			"relation":     relation,
+		}).
+		Post(fmt.Sprintf("/api/permission/env_type/%s/revoke", envTypeID))
+	if err != nil {
+		return err
+	}
+	if resp.IsStatusFailure() {
+		return fmt.Errorf("revoke env access failed: %s", resp.String())
+	}
+	return nil
+}
+
+func (r *accessRepo) ListEnvTypeGrants(ctx context.Context, envTypeID string) ([]AppGrantResponse, error) {
+	client := createHTTPClient()
+	var result []AppGrantResponse
+	resp, err := client.R().SetContext(ctx).SetResult(&result).Get(fmt.Sprintf("/api/permission/env_type/%s/grants", envTypeID))
+	if err != nil {
+		return nil, err
+	}
+	if resp.IsStatusFailure() {
+		return nil, fmt.Errorf("list env grants failed: %s", resp.String())
 	}
 	return result, nil
 }

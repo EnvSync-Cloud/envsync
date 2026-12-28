@@ -4,17 +4,18 @@ import { Scalar } from "@scalar/hono-api-reference";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { cors } from "hono/cors";
+import { registerApiErrorHandler } from "@/app/error-handler";
 import { logger } from "hono/logger";
 import { poweredBy } from "hono/powered-by";
 import { prettyJSON } from "hono/pretty-json";
-import { generateSpecs } from "hono-openapi";
+import { generateSpecs, uniqueSymbol } from "hono-openapi";
 import {
 	disambiguateOpenApiOperationIds,
+	requireDocumentedRequestBodies,
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
 
-import { AppError, isNoResultError } from "@/libs/errors";
-import log, { LogTypes, apiResponseLogger } from "@/libs/logger";
+import { apiResponseLogger } from "@/libs/logger";
 import { getTracer } from "@/libs/telemetry";
 import { httpRequestDuration } from "@/libs/telemetry/metrics";
 import { analyticsContextMiddleware } from "@/middlewares/analytics.middleware";
@@ -27,9 +28,11 @@ import {
 	tryRegisterEnterpriseManageModules,
 } from "@/modules/load-modules";
 import { createApiRoutes } from "@/routes";
+import oauthDiscoveryRoutes from "@/routes/oauth-discovery.route";
 import { obsProxyRouter, posthogProxyRouter } from "@/routes/telemetry-proxy.route";
 import { expandBrowserOrigins } from "@/libs/browser-origins";
 import { evaluateReadiness } from "@/libs/readiness";
+import { mcpOriginMiddleware } from "@/services/mcp/cors";
 import { config } from "@/utils/env";
 import { version } from "package.json";
 
@@ -57,14 +60,39 @@ function enterpriseManageOpenApiTags() {
 	}));
 }
 
-function isHttpException(err: unknown): err is { getResponse: () => Response } {
-	if (typeof err !== "object" || err === null) return false;
-	const candidate = err as { getResponse?: unknown; status?: unknown };
-	return typeof candidate.getResponse === "function" && typeof candidate.status === "number";
+const COMPOSED_HANDLER = "__COMPOSED_HANDLER";
+
+/**
+ * Hono wraps each handler when a mounted sub-app sets its own onError.
+ * That wrapper drops the symbol describeRoute stored on the original handler,
+ * so generateSpecs skips the route. Copy the symbol back before building the document.
+ */
+function restoreWrappedOpenApiHandlers(app: Hono): void {
+	for (const route of app.routes) {
+		const wrapped = route.handler as unknown as Record<string | symbol, unknown>;
+		let current: unknown = wrapped[COMPOSED_HANDLER];
+		const seen = new Set<unknown>();
+		while (typeof current === "function" && !seen.has(current)) {
+			seen.add(current);
+			const next = (current as unknown as Record<string, unknown>)[COMPOSED_HANDLER];
+			if (typeof next !== "function") break;
+			current = next;
+		}
+		if (
+			typeof current === "function" &&
+			uniqueSymbol in current &&
+			!(uniqueSymbol in wrapped)
+		) {
+			wrapped[uniqueSymbol] = (current as Record<symbol, unknown>)[uniqueSymbol];
+		}
+	}
 }
 
 export async function createApiApp(surface: ApiSurface) {
 	const app = new Hono();
+	registerApiErrorHandler(app);
+	// Before the product CORS middleware so alias preflight and 403s are ours.
+	app.use(mcpOriginMiddleware("api"));
 	const isManagement = surface === "management";
 	// Product path is always /api/v1/manage/{module}/... (core process when EE enabled;
 	// surface "management" is tests/OpenAPI codegen only — no second process in prod).
@@ -98,32 +126,6 @@ export async function createApiApp(surface: ApiSurface) {
 		"",
 		"Bearer-token clients can optionally send the `X-EnvSync-Org-Id` header to select an active organization for that request. Cookie sessions continue to use `envsync_active_membership`, and API-key requests ignore this header.",
 	].join("\n");
-
-	app.onError((err, c) => {
-		if (isHttpException(err)) {
-			return err.getResponse();
-		}
-
-		if (err instanceof AppError) {
-			return c.json({ error: err.message, code: err.code }, err.statusCode as ContentfulStatusCode);
-		}
-
-		if (isNoResultError(err)) {
-			return c.json({ error: "Resource not found", code: "NOT_FOUND" }, 404);
-		}
-
-		if (err instanceof SyntaxError || err.message?.includes("JSON Parse error")) {
-			return c.json({ error: "Invalid JSON in request body", code: "BAD_REQUEST" }, 400);
-		}
-
-		if ((err as { code?: string }).code === "23503") {
-			const detail = (err as { detail?: string; message?: string }).detail ?? err.message;
-			return c.json({ error: `Foreign key constraint violation: ${detail}`, code: "VALIDATION_ERROR" }, 422);
-		}
-
-		log(`Unhandled error: ${err.message}`, LogTypes.ERROR, "GlobalErrorHandler");
-		return c.json({ error: "Internal server error" }, 500);
-	});
 
 	app.use(async (ctx, next) => {
 		const tracer = getTracer();
@@ -243,6 +245,9 @@ export async function createApiApp(surface: ApiSurface) {
 				"X-EnvSync-Org-Id",
 				"X-EnvSync-Client",
 				"X-EnvSync-Platform-Token",
+				"X-EnvSync-Setup-Token",
+				"X-EnvSync-Onboard-Nonce",
+				"X-EnvSync-Onboard-Poll",
 				"DPoP",
 			],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
@@ -276,12 +281,19 @@ export async function createApiApp(surface: ApiSurface) {
 				"/api/system/status",
 				"/api/setup/status",
 				"/api/setup/org",
+				"/api/setup/first-visit",
 				"/api/platform/organizations",
 			];
 	const publicSamlAllow = manageMounted
 		? ["/api/saml/metadata", "/api/saml/acs", "/api/saml/sso"]
 		: [];
-	app.use("/api/*", enterpriseLicenseLockMiddleware([...coreAllow, ...manageAllow, ...publicSamlAllow]));
+	// Public ACME protocol only. Authenticated EAB management stays locked
+	// with the rest of `/api/v1/manage/acme`.
+	const publicAcmeAllow = manageMounted ? ["/api/acme"] : [];
+	app.use(
+		"/api/*",
+		enterpriseLicenseLockMiddleware([...coreAllow, ...manageAllow, ...publicSamlAllow, ...publicAcmeAllow]),
+	);
 
 	app.use(logger());
 	app.use(prettyJSON());
@@ -320,6 +332,7 @@ export async function createApiApp(surface: ApiSurface) {
 
 	// Core product at /api/* (skipped on dedicated management process).
 	if (!isManagement) {
+		app.route("/", oauthDiscoveryRoutes);
 		app.route("/api", await createApiRoutes("core"));
 	}
 	// Single manage product path (core + optional second process).
@@ -329,6 +342,8 @@ export async function createApiApp(surface: ApiSurface) {
 		app.route("/api/saml", publicSamlRouter);
 		app.route("/api/acme", publicAcmeRouter);
 	}
+
+	restoreWrappedOpenApiHandlers(app);
 
 	const openApiDocumentation = {
 		info: {
@@ -381,7 +396,7 @@ export async function createApiApp(surface: ApiSurface) {
 		const raw = (await generateSpecs(app, {
 			documentation: openApiDocumentation,
 		})) as OpenApiDocument;
-		return c.json(disambiguateOpenApiOperationIds(raw));
+		return c.json(requireDocumentedRequestBodies(disambiguateOpenApiOperationIds(raw)));
 	});
 
 	app.get(

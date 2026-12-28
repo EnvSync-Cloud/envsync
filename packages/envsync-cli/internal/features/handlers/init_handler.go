@@ -2,9 +2,12 @@ package handlers
 
 import (
 	"context"
+	"errors"
+	"os"
 
 	inituc "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/init"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/formatters"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/spinner"
 	"github.com/urfave/cli/v3"
 )
 
@@ -23,25 +26,22 @@ func NewInitHandler(initUseCase inituc.InitUseCase, formatter *formatters.InitFo
 func (h *InitHandler) Init(ctx context.Context, cmd *cli.Command) error {
 	appID := cmd.String("app-id")
 	envTypeID := cmd.String("env-type-id")
-
-	if cmd.Bool("json") {
-		if appID == "" || envTypeID == "" {
-			return h.formatter.FormatError(cmd.Writer, "app-id and env-type-id are required when using JSON output")
+	jsonOut := cmd.Bool("json")
+	if (jsonOut || !spinner.IsTerminal(os.Stdin)) && (appID == "" || envTypeID == "") {
+		err := errors.New("app-id and env-type-id are required; provide --app-id and --env-type-id")
+		if jsonOut {
+			return h.formatter.FormatJSONError(cmd.Writer, err)
 		}
-	}
-
-	if cmd.Bool("json") {
-		jsonOutput := map[string]any{
-			"path":        "envsyncrc.toml",
-			"app-id":      appID,
-			"env-type-id": envTypeID,
-		}
-		return h.formatter.FormatJSON(cmd.Writer, jsonOutput)
+		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
 	}
 
 	result, err := h.initUseCase.ExecuteWithOptions(ctx, cmd.String("config"), appID, envTypeID)
 	if err != nil {
 		return h.formatUseCaseError(cmd, err)
+	}
+
+	if jsonOut {
+		return h.formatter.FormatJSON(cmd.Writer, result)
 	}
 
 	return h.formatter.FormatSuccess(cmd.Writer, "Configuration written to "+result.Path)

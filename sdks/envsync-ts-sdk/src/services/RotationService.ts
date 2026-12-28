@@ -8,6 +8,7 @@ import type { RevokeOldCredentialResponse } from '../models/RevokeOldCredentialR
 import type { RotationPoliciesResponse } from '../models/RotationPoliciesResponse';
 import type { RotationPolicyResponse } from '../models/RotationPolicyResponse';
 import type { RotationStatesResponse } from '../models/RotationStatesResponse';
+import type { RotationVersionsResponse } from '../models/RotationVersionsResponse';
 import type { TriggerRotationResponse } from '../models/TriggerRotationResponse';
 import type { UpdateRotationPolicyRequest } from '../models/UpdateRotationPolicyRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -173,6 +174,28 @@ export class RotationService {
         return this.httpRequest.request({
             method: 'GET',
             url: '/api/v1/manage/rotation/{id}/states',
+            path: {
+                'id': id,
+            },
+            errors: {
+                404: `Not found`,
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Get Rotation Versions
+     * List the credential versions created by rotations for a policy (metadata only, no values)
+     * @param id
+     * @returns RotationVersionsResponse Rotation versions retrieved successfully
+     * @throws ApiError
+     */
+    public getRotationVersions(
+        id: string,
+    ): CancelablePromise<RotationVersionsResponse> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/v1/manage/rotation/{id}/versions',
             path: {
                 'id': id,
             },

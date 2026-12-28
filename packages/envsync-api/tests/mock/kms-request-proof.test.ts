@@ -43,6 +43,7 @@ const USER_REQUEST_METHODS = [
 	"History",
 	"InstallOrgCA",
 	"IssueLeafCert",
+	"IssueMachineSession",
 	"IssueMemberCert",
 	"IssueSessionChallenge",
 	"List",
@@ -110,7 +111,7 @@ function walkTs(dir: string, out: string[] = []): string[] {
 
 describe("fixture: forwarded-bytes-equal-inbound-header", () => {
 	test("every miniKMS RPC copies the inbound header and access token unchanged", async () => {
-		const clientSrc = readFileSync(path.join(apiRoot, "src/libs/kms/client.ts"), "utf8");
+		const clientSrc = readFileSync(path.join(apiRoot, "src/libs/kms/kms-client.ts"), "utf8");
 		const names = rpcMethodNames(clientSrc);
 		expect(names.filter(name => name === "CreateSession")).toEqual(["CreateSession", "CreateSession"]);
 		for (const method of USER_REQUEST_METHODS) {
@@ -120,7 +121,9 @@ describe("fixture: forwarded-bytes-equal-inbound-header", () => {
 		expect(clientSrc.match(/await dispatchMinikmsUnary/g)?.length).toBe(2);
 		expect(clientSrc).not.toContain("new grpc.Metadata");
 		expect(clientSrc).toContain("dispatchMinikmsUnary<TRes>(stub, method, request, timeoutMs, undefined, onMetadata)");
-		expect(clientSrc).toContain("dispatchMinikmsUnary<TRes>(stub, method, request, timeoutMs, sessionToken)");
+		expect(clientSrc).toContain("dispatchMinikmsUnary<TRes>(stub, method, request, timeoutMs, sessionToken, undefined, omitInboundProof)");
+		expect(clientSrc).toContain("sessionToken, 10_000, true");
+		expect(clientSrc.match(/omitInboundProof/g)?.length).toBe(2);
 
 		const captured = captureInboundKmsProof({
 			dpopHeader: ORIGINAL_PROOF,
@@ -180,6 +183,28 @@ describe("fixture: forwarded-bytes-equal-inbound-header", () => {
 			expect(calls[0].metadata.get(FORWARDED_ACCESS_TOKEN_METADATA_KEY)).toEqual([]);
 			expect(metadataValue(calls[0].metadata, "authorization")).toBe("Bearer job-session");
 		}
+	});
+
+	test("omitInboundProof skips DPoP and access token and still sends the session token", async () => {
+		const captured = captureInboundKmsProof({
+			dpopHeader: ORIGINAL_PROOF,
+			credential: AUTHORIZATION,
+		});
+		await runWithInboundKmsProof(captured, async () => {
+			const { stub, calls } = recordingStub();
+			await dispatchMinikmsUnary(stub, "Decrypt", { org_id: "org-1" }, 1000, "machine-session", undefined, true);
+			expect(calls).toHaveLength(1);
+			expect(metadataValue(calls[0].metadata, "authorization")).toBe("Bearer machine-session");
+			expect(calls[0].metadata.get(FORWARDED_DPOP_METADATA_KEY)).toEqual([]);
+			expect(calls[0].metadata.get(FORWARDED_ACCESS_TOKEN_METADATA_KEY)).toEqual([]);
+			expect(metadataValue(calls[0].metadata, FORWARDED_REQUEST_ID_METADATA_KEY)).toBe(captured.requestId);
+
+			const { stub: vaultStub, calls: vaultCalls } = recordingStub();
+			await dispatchMinikmsUnary(vaultStub, "Read", { org_id: "org-1" }, 1000, "vault-session-token");
+			expect(metadataValue(vaultCalls[0].metadata, FORWARDED_DPOP_METADATA_KEY)).toBe(ORIGINAL_PROOF);
+			expect(metadataValue(vaultCalls[0].metadata, FORWARDED_ACCESS_TOKEN_METADATA_KEY)).toBe(ORIGINAL_TOKEN);
+			expect(metadataValue(vaultCalls[0].metadata, "authorization")).toBe("Bearer vault-session-token");
+		});
 	});
 
 	test("preserves a second inbound value and does not keep it after the request", async () => {

@@ -7,13 +7,13 @@ import { useAuthContext } from "@/contexts/auth";
 import { PageShell } from "@/components/PageShell";
 import { PageError } from "@/components/ui/page-error";
 import { Button } from "@/components/ui/button";
-import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
 import { Badge } from "@/components/ui/badge";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
-import { Tabs, TabsList, TabsTrigger } from "@/components/ui/tabs";
+import { Dialog, DialogContent, DialogHeader, DialogTitle } from "@/components/ui/dialog";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Sheet, SheetContent, SheetFooter, SheetHeader, SheetTitle } from "@/components/ui/sheet";
 
@@ -74,7 +74,6 @@ const Teams = () => {
   const [memberUserId, setMemberUserId] = useState("");
   const [teamRoleId, setTeamRoleId] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
-  const [activeTab, setActiveTab] = useState<"teams" | "detail">("teams");
 
   const selectedRoleName = useMemo(() => {
     if (!selectedTeam?.role_id) return "No team role";
@@ -157,20 +156,7 @@ const Teams = () => {
             </Button>
           ) : null
         }
-        secondaryNav={
-          <Tabs value={activeTab} onValueChange={(value) => setActiveTab(value as "teams" | "detail")}>
-            <TabsList className="h-auto bg-transparent p-0">
-              <TabsTrigger data-testid="teams-tab-directory" value="teams" className="rounded-xl data-[state=active]:bg-accent data-[state=active]:text-foreground">
-                Teams Directory
-              </TabsTrigger>
-              <TabsTrigger data-testid="teams-tab-detail" value="detail" className="rounded-xl data-[state=active]:bg-accent data-[state=active]:text-foreground">
-                Team Details
-              </TabsTrigger>
-            </TabsList>
-          </Tabs>
-        }
       >
-      {activeTab === "teams" ? (
         <Card data-testid="teams-directory-list" className="border-border bg-card/70">
           <CardHeader>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
@@ -217,10 +203,7 @@ const Teams = () => {
                     key={team.id}
                     data-testid={`teams-row-${team.id}`}
                     className={`cursor-pointer border-border ${selectedTeamId === team.id ? "bg-card" : "hover:bg-card/60"}`}
-                    onClick={() => {
-                      setSelectedTeamId(team.id);
-                      setActiveTab("detail");
-                    }}
+                    onClick={() => setSelectedTeamId(team.id)}
                   >
                     <TableCell className="font-medium text-foreground">
                       <div className="flex items-center gap-2">
@@ -249,37 +232,35 @@ const Teams = () => {
             </Table>
           </CardContent>
         </Card>
-      ) : (
-        <Card data-testid="teams-detail-panel" className="border-border bg-card/70">
-          <CardHeader className="flex flex-row items-start justify-between">
-            <div>
-              <CardTitle className="text-foreground">
-                {selectedTeam ? selectedTeam.name : "Select a team"}
-              </CardTitle>
-              <p className="mt-1 text-sm text-muted-foreground">
-                {selectedTeam
-                  ? "Members inherit the team role and any app access granted to this team."
-                  : "Pick a team from the directory to manage membership and the shared role."}
-              </p>
+        <Dialog open={Boolean(selectedTeamId)} onOpenChange={(open) => { if (!open) setSelectedTeamId(null); }}>
+          <DialogContent className="max-h-[85vh] overflow-y-auto border-border bg-card sm:max-w-3xl" data-testid="teams-detail-panel">
+          <DialogHeader className="pr-8">
+            <DialogTitle className="text-foreground">
+              {selectedTeam ? selectedTeam.name : "Team"}
+            </DialogTitle>
+            <p className="text-sm text-muted-foreground">
+              {selectedTeam
+                ? "Members inherit the team role and any app access granted to this team."
+                : "Pick a team from the directory to manage membership and the shared role."}
+            </p>
+          </DialogHeader>
+          {selectedTeam && canManage && (
+            <div className="flex gap-2">
+              <Button variant="outline" className="border-border text-foreground" onClick={openEdit}>
+                <Pencil className="mr-2 size-4" />
+                Edit
+              </Button>
+              <Button
+                variant="outline"
+                className="border-red-700 text-red-300 hover:bg-red-950"
+                onClick={() => deleteTeam.mutate(selectedTeam.id)}
+              >
+                <Trash2 className="mr-2 size-4" />
+                Delete
+              </Button>
             </div>
-            {selectedTeam && canManage && (
-              <div className="flex gap-2">
-                <Button variant="outline" className="border-border text-foreground" onClick={openEdit}>
-                  <Pencil className="mr-2 size-4" />
-                  Edit
-                </Button>
-                <Button
-                  variant="outline"
-                  className="border-red-700 text-red-300 hover:bg-red-950"
-                  onClick={() => deleteTeam.mutate(selectedTeam.id)}
-                >
-                  <Trash2 className="mr-2 size-4" />
-                  Delete
-                </Button>
-              </div>
-            )}
-          </CardHeader>
-          <CardContent className="space-y-6">
+          )}
+          <div className="space-y-6">
             {selectedTeam ? (
               <>
                 <div className="grid gap-4 md:grid-cols-2">
@@ -405,14 +386,10 @@ const Teams = () => {
                   </Table>
                 </div>
               </>
-            ) : (
-              <div data-testid="teams-empty-detail" className="rounded-lg border border-dashed border-border bg-card/50 p-8 text-center text-muted-foreground">
-                Pick a team from the directory to manage membership, shared roles, and inherited access.
-              </div>
-            )}
-          </CardContent>
-        </Card>
-      )}
+            ) : null}
+          </div>
+          </DialogContent>
+        </Dialog>
 
       <Sheet open={editorOpen} onOpenChange={setEditorOpen}>
         <SheetContent side="right" className="border-border bg-card sm:max-w-xl">

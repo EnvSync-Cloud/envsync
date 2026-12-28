@@ -53,6 +53,8 @@ describe("feature docs mapping", () => {
     expect(docsUrlForPathname("/projects/app_1/secrets")).toContain("secret-encryption--storage");
     expect(docsUrlForPathname("/projects/app_1/pit/secrets")).toContain("point-in-time-history");
     expect(docsUrlForPathname("/projects/app_1/settings/service-tokens")).toContain("service-tokens");
+    expect(docsUrlForPathname("/projects/rotation")).toContain("secret-rotation");
+    expect(docsUrlForPathname("/projects/dynamic-secrets")).toContain("dynamic-secrets");
     expect(docsUrlForPathname("/projects/app_1/settings/rotation")).toContain("secret-rotation");
     expect(docsUrlForPathname("/projects/app_1/integrations")).toContain("provider-integrations");
     expect(docsUrlForPathname("/apikeys")).toContain("api-keys");

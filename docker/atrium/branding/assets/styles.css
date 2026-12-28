@@ -266,6 +266,8 @@ a.ghost.forgot {
   font-size: 14px;
 }
 .scopes li span { color: var(--muted); display: block; font-size: 12.5px; }
+.scope-choice { display: flex; align-items: flex-start; gap: 10px; }
+.scope-choice input { margin-top: 3px; }
 .dot {
   width: 8px;
   height: 8px;

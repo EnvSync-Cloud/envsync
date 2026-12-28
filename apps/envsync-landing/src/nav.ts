@@ -9,13 +9,16 @@ export type NavLink = {
 export type NavGroup = {
   id: string;
   label: string;
+  href?: string;
   items: NavLink[];
 };
 
 export const productNav: NavGroup = {
   id: "product",
   label: "Product",
+  href: "/products",
   items: [
+    { label: "All products", href: "/products" },
     { label: "Environments & secrets", href: "/product/secrets" },
     { label: "Certificates", href: "/product/certificates" },
     { label: "Access & SSO", href: "/product/access" },
@@ -53,5 +56,6 @@ export const standaloneNav: NavLink[] = [
 ];
 
 export function pathInGroup(pathname: string, group: NavGroup) {
+  if (group.href && (pathname === group.href || pathname.startsWith(`${group.href}/`))) return true;
   return group.items.some((item) => !item.external && (pathname === item.href || pathname.startsWith(`${item.href}/`)));
 }

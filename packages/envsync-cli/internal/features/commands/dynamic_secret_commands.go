@@ -43,7 +43,7 @@ func dsCreateEngineCommand(handler *handlers.DynamicSecretHandler) *cli.Command 
 			},
 			&cli.StringFlag{
 				Name:  "engine",
-				Usage: "Engine type (postgres|mysql|aws-iam|azure-sp)",
+				Usage: "Engine type (postgres|mysql)",
 			},
 			&cli.StringFlag{
 				Name:  "config",

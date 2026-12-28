@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/constants"
@@ -25,10 +26,16 @@ type AuthConfig struct {
 	// again for the refresh grant.
 	ClientID string `json:"client_id"`
 	TokenURL string `json:"token_url"`
+	// OrgID is the organization selected by `envsync auth switch`. Bearer
+	// requests send it as X-EnvSync-Org-Id.
+	OrgID string `json:"org_id,omitempty"`
 	// DeviceRegistrationPending is true when refreshed credentials were stored
 	// before the device row was recorded. The next command records the device
 	// before using that access token.
 	DeviceRegistrationPending bool `json:"device_registration_pending,omitempty"`
+	// DeviceApprovalPending is true when the device row exists and is waiting.
+	// It is not a registration retry.
+	DeviceApprovalPending bool `json:"device_approval_pending,omitempty"`
 }
 
 type OTELConfig struct {
@@ -54,6 +61,11 @@ var (
 	// -X github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config.backendURL=...
 	backendURL = constants.BackendURL
 )
+
+// LinkerBackendURL is the API origin compiled into this binary.
+func LinkerBackendURL() string {
+	return strings.TrimRight(strings.TrimSpace(backendURL), "/")
+}
 
 func New() AppConfig {
 	cfg, err := NewWithError()

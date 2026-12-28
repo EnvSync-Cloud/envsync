@@ -41,7 +41,7 @@ func (c *Client) GetRotationPolicies(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/rotation"
 	queryParams, err := internal.QueryValues(request)
@@ -93,7 +93,7 @@ func (c *Client) CreateRotationPolicy(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/rotation"
 	headers := internal.MergeHeaders(
@@ -155,7 +155,7 @@ func (c *Client) GetRotationPolicy(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/rotation/%v",
@@ -208,7 +208,7 @@ func (c *Client) DeleteRotationPolicy(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/rotation/%v",
@@ -267,7 +267,7 @@ func (c *Client) UpdateRotationPolicy(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/rotation/%v",
@@ -327,7 +327,7 @@ func (c *Client) TriggerRotation(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/rotation/%v/rotate",
@@ -390,7 +390,7 @@ func (c *Client) GetRotationStates(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/rotation/%v/states",
@@ -433,6 +433,59 @@ func (c *Client) GetRotationStates(
 	return response, nil
 }
 
+// List the credential versions created by rotations for a policy (metadata only, no values)
+func (c *Client) GetRotationVersions(
+	ctx context.Context,
+	id string,
+	opts ...option.RequestOption,
+) (sdk.RotationVersionsResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/v1/manage/rotation/%v/versions",
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+		500: func(apiError *core.APIError) error {
+			return &sdk.InternalServerError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response sdk.RotationVersionsResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodGet,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 // Revoke old credentials that have passed their dual-credential window
 func (c *Client) RevokeExpiredCredentials(
 	ctx context.Context,
@@ -442,7 +495,7 @@ func (c *Client) RevokeExpiredCredentials(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/v1/manage/rotation/revoke-expired"
 	headers := internal.MergeHeaders(

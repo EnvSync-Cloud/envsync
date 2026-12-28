@@ -64,8 +64,23 @@ type AuthResult struct {
 }
 
 type UserInfo struct {
-	UserId string
-	Email  string
-	Org    string
-	Role   string
+	UserId      string
+	Email       string
+	Org         string
+	OrgID       string
+	Role        string
+	Memberships []OrgMembership
+}
+
+type OrgMembership struct {
+	UserID    string `json:"user_id"`
+	OrgID     string `json:"org_id"`
+	OrgName   string `json:"org_name"`
+	OrgSlug   string `json:"org_slug"`
+	RoleID    string `json:"role_id"`
+	RoleName  string `json:"role_name"`
+	IsAdmin   bool   `json:"is_admin"`
+	IsMaster  bool   `json:"is_master"`
+	IsActive  bool   `json:"is_active"`
+	IsCurrent bool   `json:"is_current"`
 }

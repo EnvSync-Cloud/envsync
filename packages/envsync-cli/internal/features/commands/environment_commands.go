@@ -13,6 +13,8 @@ func EnvironmentCommands(handlers *handlers.EnvironmentHandler) *cli.Command {
 		Commands: []*cli.Command{
 			SwitchEnvironmentCommand(handlers),
 			GetAllEnvironmentsCommand(handlers),
+			CreateEnvironmentCommand(handlers),
+			UpdateEnvironmentCommand(handlers),
 			DeleteEnvironmentCommand(handlers),
 		},
 	}
@@ -45,6 +47,37 @@ func GetAllEnvironmentsCommand(handlers *handlers.EnvironmentHandler) *cli.Comma
 				Name:  "app-id",
 				Usage: "ID of the application to list environments for (defaults to app_name or app_id in ./envsyncrc.toml)",
 			},
+		},
+	}
+}
+
+func CreateEnvironmentCommand(handlers *handlers.EnvironmentHandler) *cli.Command {
+	return &cli.Command{
+		Name:    "create",
+		Aliases: []string{"new"},
+		Usage:   "Create an environment for an application",
+		Action:  handlers.CreateEnvironment,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "name", Usage: "Environment name", Required: true},
+			&cli.StringFlag{Name: "app-id", Usage: "Application ID", Required: true},
+			&cli.StringFlag{Name: "color", Usage: "Optional color"},
+			&cli.BoolFlag{Name: "default", Usage: "Mark as the default environment"},
+			&cli.BoolFlag{Name: "protected", Usage: "Require change requests for writes"},
+		},
+	}
+}
+
+func UpdateEnvironmentCommand(handlers *handlers.EnvironmentHandler) *cli.Command {
+	return &cli.Command{
+		Name:   "update",
+		Usage:  "Update an environment name and flags",
+		Action: handlers.UpdateEnvironment,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "id", Usage: "Environment ID", Required: true},
+			&cli.StringFlag{Name: "name", Usage: "Environment name", Required: true},
+			&cli.StringFlag{Name: "color", Usage: "Optional color"},
+			&cli.BoolFlag{Name: "default", Usage: "Mark as the default environment"},
+			&cli.BoolFlag{Name: "protected", Usage: "Require change requests for writes"},
 		},
 	}
 }

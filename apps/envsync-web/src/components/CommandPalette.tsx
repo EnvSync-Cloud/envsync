@@ -12,6 +12,8 @@ import {
 } from "@/components/ui/command";
 import { navGroups, API_KEYS } from "@/constants";
 import { useAuthContext } from "@/contexts/auth";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
+import { allowedAgentAccessItemIds, filterNavItemsByLiveFlags } from "@/lib/nav-feature-flags";
 import { sdk } from "@/api/base";
 import {
   PALETTE_ORG_LINKS,
@@ -20,8 +22,9 @@ import {
   orgAccessPath,
   projectCreatePath,
 } from "@/lib/app-routes";
-import { PRODUCTS, productHomeHref } from "@/lib/shell-context";
+import { productHomeHref, visibleProducts } from "@/lib/shell-context";
 import {
+  Bot,
   Building2,
   Database,
   Plus,
@@ -30,14 +33,13 @@ import {
   KeyRound,
   Users,
   Shield,
-  ShieldCheck,
   Clock,
   Trash2,
 } from "lucide-react";
 
 const PRODUCT_ICONS = {
   secrets: KeyRound,
-  certificates: ShieldCheck,
+  "agent-access": Bot,
   organization: Building2,
 } as const;
 
@@ -87,6 +89,7 @@ export function CommandPalette() {
   const [search, setSearch] = useState("");
   const navigate = useNavigate();
   const { allowedScopes, user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const orgId = user?.org?.id;
   const [recentItems, setRecentItems] = useState<RecentItem[]>([]);
 
@@ -123,9 +126,19 @@ export function CommandPalette() {
   }, []);
 
   const authorizedNavItems = useMemo(
-    () => navGroups.flatMap((group) => group.items).filter((item) => allowedScopes.includes(item.id)),
-    [allowedScopes]
+    () =>
+      filterNavItemsByLiveFlags(
+        navGroups.flatMap((group) => group.items).filter((item) => allowedScopes.includes(item.id)),
+        user,
+        flags,
+      ),
+    [allowedScopes, flags, user],
   );
+  const agentIds = useMemo(
+    () => allowedAgentAccessItemIds(allowedScopes, user, flags),
+    [allowedScopes, flags, user],
+  );
+  const switcherProducts = useMemo(() => visibleProducts(agentIds), [agentIds]);
 
   const { data: projects = [] } = useQuery<
     Array<{ id: string; name: string; description?: string }>
@@ -495,14 +508,14 @@ export function CommandPalette() {
                 <Shield className="mr-2 size-4" />
                 <span>Manage Roles</span>
               </CommandItem>
-              {PRODUCTS.map((product) => {
+              {switcherProducts.map((product) => {
                 const Icon = PRODUCT_ICONS[product.id];
                 return (
                   <CommandItem
                     key={product.id}
                     onSelect={() =>
                       runAction(() =>
-                        navigate(productHomeHref(product.id, projects.map((project) => project.id), orgId)),
+                        navigate(productHomeHref(product.id, projects.map((project) => project.id), orgId, agentIds)),
                       )
                     }
                     value={`switch-product-${product.id}`}

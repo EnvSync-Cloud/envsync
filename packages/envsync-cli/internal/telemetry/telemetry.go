@@ -26,6 +26,11 @@ import (
 
 var version = "dev"
 
+// Version is the CLI version injected at build time via ldflags.
+func Version() string {
+	return version
+}
+
 const tracerName = "envsync-cli"
 
 func Init(ctx context.Context) (shutdown func(context.Context) error, lp *sdklog.LoggerProvider, err error) {

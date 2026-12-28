@@ -1,10 +1,13 @@
 import { describe, expect, test } from "bun:test";
 
+import { AppError } from "@/libs/errors";
 import {
+	asMinikmsSessionError,
 	bootstrapSessionFromMetadata,
 	bootstrapSessionUsable,
 	peekOrgBootstrapSession,
 	rememberOrgBootstrapSession,
+	requireUsableOrgSession,
 } from "@/libs/kms/org-session";
 
 function metadata(values: Record<string, string>) {
@@ -49,7 +52,20 @@ describe("miniKMS org bootstrap session", () => {
 		expect(bootstrapSessionUsable(fresh)).toBe(true);
 		expect(bootstrapSessionUsable("not-a-jwt")).toBe(true);
 		const orgId = "org-bootstrap-session-expired";
-		expect(rememberOrgBootstrapSession(orgId, expired, "serial")).toBe(true);
-		expect(peekOrgBootstrapSession(orgId)).toBeUndefined();
+		expect(rememberOrgBootstrapSession(orgId, fresh, "serial-live")).toBe(true);
+		expect(rememberOrgBootstrapSession(orgId, expired, "serial")).toBe(false);
+		expect(peekOrgBootstrapSession(orgId)?.token).toBe(fresh);
+		expect(() => requireUsableOrgSession(undefined)).toThrow(AppError);
+		try {
+			requireUsableOrgSession(undefined);
+		} catch (error) {
+			expect(error).toBeInstanceOf(AppError);
+			expect((error as AppError).statusCode).toBe(503);
+			expect((error as AppError).code).toBe("MINIKMS_SESSION_UNAVAILABLE");
+		}
+		const unavailable = asMinikmsSessionError(Object.assign(new Error("16 UNAUTHENTICATED: unauthenticated"), { code: 16 }));
+		expect(unavailable).toBeInstanceOf(AppError);
+		expect((unavailable as AppError).code).toBe("MINIKMS_SESSION_UNAVAILABLE");
+		expect(asMinikmsSessionError(new Error("other"))).toBeInstanceOf(Error);
 	});
 });

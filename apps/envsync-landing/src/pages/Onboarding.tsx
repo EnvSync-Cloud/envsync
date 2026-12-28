@@ -175,7 +175,7 @@ const Onboarding = () => {
                     2. Create your organization and first project.
                   </div>
                   <div className="border border-border bg-muted p-3 text-muted-foreground">
-                    3. Sync your first environment using the CLI.
+                    3. Push your first environment with the CLI.
                   </div>
                 </div>
               </div>

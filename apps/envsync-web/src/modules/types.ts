@@ -39,6 +39,9 @@ export interface WebRouteDefinition {
   loadComponent?: () => Promise<{ default: ComponentType }>;
   redirectTo?: string;
   requiredFeature?: string;
+  requiredFlag?: string;
+  /** Allow the route when any of these flags is on. Empty closes the route. */
+  requiredAnyFlags?: string[];
 }
 
 export type ScopeRule = (user: WhoAmIResponse) => boolean;

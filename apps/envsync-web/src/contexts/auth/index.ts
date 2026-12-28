@@ -14,6 +14,7 @@ export interface IAuthContext {
   isCreatingOrganization: boolean;
   switchOrg: (orgId: string) => Promise<void>;
   createOrganization: (name: string) => Promise<void>;
+  reloadSession: () => Promise<void>;
 }
 
 const FALLBACK_AUTH_CONTEXT: IAuthContext = {
@@ -29,6 +30,7 @@ const FALLBACK_AUTH_CONTEXT: IAuthContext = {
   isCreatingOrganization: false,
   switchOrg: async () => undefined,
   createOrganization: async () => undefined,
+  reloadSession: async () => undefined,
 };
 
 let hasWarnedMissingProvider = false;

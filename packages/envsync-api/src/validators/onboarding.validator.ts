@@ -6,7 +6,6 @@ import "zod-openapi/extend";
 const generatedCertificateBundleSchema = z.object({
 	root_ca_pem: z.string().openapi({ example: "-----BEGIN CERTIFICATE-----..." }),
 	member_cert_pem: z.string().openapi({ example: "-----BEGIN CERTIFICATE-----..." }),
-	member_key_pem: z.string().openapi({ example: "-----BEGIN PRIVATE KEY-----..." }), // gitleaks:allow
 	member_certificate_id: z.string().openapi({ example: "CERT_ID" }),
 	member_serial_hex: z.string().openapi({ example: "01AB" }),
 	is_system_generated: z.boolean().openapi({ example: true }),
@@ -29,7 +28,20 @@ export const acceptOrgInviteRequestBodySchema = z
 		org_data: z.object({
 			name: z.string().openapi({ example: "My Organization" }),
 			size: z.string().openapi({ example: "small" }),
-			website: z.string().url().openapi({ example: "https://example.com" }),
+			website: z
+				.string()
+				.max(200)
+				.optional()
+				.refine(value => {
+					if (!value) return true;
+					try {
+						const parsed = new URL(value);
+						return parsed.protocol === "http:" || parsed.protocol === "https:";
+					} catch {
+						return false;
+					}
+				}, "Website must be an http(s) URL")
+				.openapi({ example: "https://example.com" }),
 		}),
 		user_data: z.object({
 			full_name: z.string().min(1, "Full name is required").openapi({ example: "John Doe" }),

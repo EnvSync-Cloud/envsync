@@ -347,11 +347,109 @@ func (r *RotationStateResponse) String() string {
 
 type RotationStatesResponse = []*RotationStateResponse
 
+type RotationVersionResponse struct {
+	Version   float64                       `json:"version" url:"version"`
+	CreatedAt string                        `json:"created_at" url:"created_at"`
+	Actor     string                        `json:"actor" url:"actor"`
+	Status    RotationVersionResponseStatus `json:"status" url:"status"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (r *RotationVersionResponse) GetVersion() float64 {
+	if r == nil {
+		return 0
+	}
+	return r.Version
+}
+
+func (r *RotationVersionResponse) GetCreatedAt() string {
+	if r == nil {
+		return ""
+	}
+	return r.CreatedAt
+}
+
+func (r *RotationVersionResponse) GetActor() string {
+	if r == nil {
+		return ""
+	}
+	return r.Actor
+}
+
+func (r *RotationVersionResponse) GetStatus() RotationVersionResponseStatus {
+	if r == nil {
+		return ""
+	}
+	return r.Status
+}
+
+func (r *RotationVersionResponse) GetExtraProperties() map[string]interface{} {
+	return r.extraProperties
+}
+
+func (r *RotationVersionResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler RotationVersionResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*r = RotationVersionResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *r)
+	if err != nil {
+		return err
+	}
+	r.extraProperties = extraProperties
+	r.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (r *RotationVersionResponse) String() string {
+	if len(r.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(r.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(r); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", r)
+}
+
+type RotationVersionResponseStatus string
+
+const (
+	RotationVersionResponseStatusActive  RotationVersionResponseStatus = "active"
+	RotationVersionResponseStatusRevoked RotationVersionResponseStatus = "revoked"
+	RotationVersionResponseStatusExpired RotationVersionResponseStatus = "expired"
+)
+
+func NewRotationVersionResponseStatusFromString(s string) (RotationVersionResponseStatus, error) {
+	switch s {
+	case "active":
+		return RotationVersionResponseStatusActive, nil
+	case "revoked":
+		return RotationVersionResponseStatusRevoked, nil
+	case "expired":
+		return RotationVersionResponseStatusExpired, nil
+	}
+	var t RotationVersionResponseStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (r RotationVersionResponseStatus) Ptr() *RotationVersionResponseStatus {
+	return &r
+}
+
+type RotationVersionsResponse = []*RotationVersionResponse
+
 type TriggerRotationResponse struct {
-	Message                string `json:"message" url:"message"`
-	RotationStateId        string `json:"rotation_state_id" url:"rotation_state_id"`
-	NewCredentialStored    bool   `json:"new_credential_stored" url:"new_credential_stored"`
-	OldCredentialExpiresAt string `json:"old_credential_expires_at" url:"old_credential_expires_at"`
+	Message                string  `json:"message" url:"message"`
+	RotationStateId        string  `json:"rotation_state_id" url:"rotation_state_id"`
+	Version                float64 `json:"version" url:"version"`
+	NewCredentialStored    bool    `json:"new_credential_stored" url:"new_credential_stored"`
+	OldCredentialExpiresAt string  `json:"old_credential_expires_at" url:"old_credential_expires_at"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -369,6 +467,13 @@ func (t *TriggerRotationResponse) GetRotationStateId() string {
 		return ""
 	}
 	return t.RotationStateId
+}
+
+func (t *TriggerRotationResponse) GetVersion() float64 {
+	if t == nil {
+		return 0
+	}
+	return t.Version
 }
 
 func (t *TriggerRotationResponse) GetNewCredentialStored() bool {

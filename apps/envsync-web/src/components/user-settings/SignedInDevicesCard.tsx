@@ -1,8 +1,7 @@
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { MonitorSmartphone } from "lucide-react";
 
 import { apiRequest, isReloginError, redirectToLogin } from "@/api";
-import { Button } from "@/components/ui/button";
 import {
   Card,
   CardContent,
@@ -13,33 +12,31 @@ import {
 import { useAuthContext } from "@/contexts/auth";
 import { deleteDeviceKey } from "@/lib/dpop-session";
 
-type SessionDevice = {
-  id: string;
-  label: string;
-  client_id: string;
-  created_at: string;
-  last_used_at: string;
-  current: boolean;
-};
-
-function formatWhen(value: string) {
-  const date = new Date(value);
-  if (Number.isNaN(date.getTime())) return value;
-  return date.toLocaleString();
-}
+import {
+  beginDeviceAction,
+  endDeviceAction,
+  type DeviceAction,
+  type SessionDeviceListBody,
+  type SessionDeviceView,
+} from "./device-approval";
+import { SignedInDeviceRow } from "./device-row";
 
 export function SignedInDevicesCard() {
   const { user } = useAuthContext();
-  const [devices, setDevices] = useState<SessionDevice[] | null>(null);
+  const [devices, setDevices] = useState<SessionDeviceView[] | null>(null);
+  const [deviceApproval, setDeviceApproval] = useState(false);
   const [error, setError] = useState<string | null>(null);
-  const [pendingId, setPendingId] = useState<string | null>(null);
+  const [pending, setPending] = useState<Record<string, DeviceAction>>({});
+  const inFlight = useRef(new Set<string>());
 
   useEffect(() => {
     if (user && user.auth_type !== "jwt") return;
     let cancelled = false;
-    void apiRequest<{ devices: SessionDevice[] }>("/api/auth/sessions")
+    void apiRequest<SessionDeviceListBody>("/api/auth/sessions")
       .then((body) => {
-        if (!cancelled) setDevices(body.devices);
+        if (cancelled) return;
+        setDevices(body.devices);
+        setDeviceApproval(body.device_approval === true);
       })
       .catch(async (cause: unknown) => {
         if (cancelled) return;
@@ -59,38 +56,71 @@ export function SignedInDevicesCard() {
     };
   }, [user]);
 
-  const revoke = async (device: SessionDevice) => {
-    setPendingId(device.id);
+  const runDeviceAction = async (
+    device: SessionDeviceView,
+    action: DeviceAction,
+    work: () => Promise<void>,
+    fallback: string,
+  ) => {
+    if (inFlight.current.has(device.id)) return;
+    inFlight.current.add(device.id);
+    setPending((current) => beginDeviceAction(current, device.id, action) ?? current);
     setError(null);
     try {
-      const result = await apiRequest<{ id: string; current: boolean }>(
-        `/api/auth/sessions/${device.id}`,
-        {
-          method: "DELETE",
-        },
-      );
-      if (result.current || device.current) {
-        await deleteDeviceKey();
-        window.location.assign("/login");
-        return;
-      }
-      setDevices(
-        (current) => current?.filter((item) => item.id !== device.id) ?? [],
-      );
+      await work();
     } catch (cause) {
       if (isReloginError(cause)) {
         await redirectToLogin(cause);
         return;
       }
-      setError(
-        cause instanceof Error
-          ? cause.message
-          : "Could not sign out that device.",
-      );
+      setError(cause instanceof Error ? cause.message : fallback);
     } finally {
-      setPendingId(null);
+      inFlight.current.delete(device.id);
+      setPending((current) => endDeviceAction(current, device.id));
     }
   };
+
+  const approve = (device: SessionDeviceView) =>
+    runDeviceAction(
+      device,
+      "approve",
+      async () => {
+        await apiRequest<{ id: string; approval_status: "active" }>(
+          `/api/auth/sessions/${device.id}/approve`,
+          { method: "POST" },
+        );
+        setDevices(
+          (current) =>
+            current?.map((item) =>
+              item.id === device.id ? { ...item, approval_status: "active" } : item,
+            ) ?? [],
+        );
+      },
+      "Could not approve that device.",
+    );
+
+  const revoke = (device: SessionDeviceView) =>
+    runDeviceAction(
+      device,
+      "revoke",
+      async () => {
+        const result = await apiRequest<{ id: string; current: boolean }>(
+          `/api/auth/sessions/${device.id}`,
+          {
+            method: "DELETE",
+          },
+        );
+        if (result.current || device.current) {
+          await deleteDeviceKey();
+          window.location.assign("/login");
+          return;
+        }
+        setDevices(
+          (current) => current?.filter((item) => item.id !== device.id) ?? [],
+        );
+      },
+      "Could not sign out that device.",
+    );
 
   if (user && user.auth_type !== "jwt") return null;
 
@@ -121,35 +151,14 @@ export function SignedInDevicesCard() {
           </p>
         )}
         {devices?.map((device) => (
-          <div
+          <SignedInDeviceRow
             key={device.id}
-            className="flex items-center justify-between gap-4 rounded-lg border border-border px-3 py-3"
-          >
-            <div className="min-w-0">
-              <div className="flex items-center gap-2">
-                <h4 className="truncate font-medium text-foreground">
-                  {device.label}
-                </h4>
-                {device.current && (
-                  <span className="rounded-md border border-border px-1.5 py-0.5 text-[11px] text-accent-ink">
-                    This device
-                  </span>
-                )}
-              </div>
-              <p className="text-sm text-muted-foreground">
-                Last used {formatWhen(device.last_used_at)}
-              </p>
-            </div>
-            <Button
-              type="button"
-              variant="outline"
-              data-testid="revoke-device"
-              disabled={pendingId === device.id}
-              onClick={() => void revoke(device)}
-            >
-              {pendingId === device.id ? "Signing out…" : "Sign out"}
-            </Button>
-          </div>
+            device={device}
+            deviceApproval={deviceApproval}
+            pendingAction={pending[device.id] ?? null}
+            onApprove={() => void approve(device)}
+            onRevoke={() => void revoke(device)}
+          />
         ))}
         {error && <p className="text-sm text-destructive">{error}</p>}
       </CardContent>

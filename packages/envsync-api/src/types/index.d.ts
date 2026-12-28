@@ -84,7 +84,8 @@ type UserAuditActions =
 	| "mfa_enrollment_started"
 	| "mfa_enabled"
 	| "mfa_disabled"
-	| "session_device_revoked";
+	| "session_device_revoked"
+	| "session_device_approved";
 
 type ApiKeyAuditActions =
 	| "apikeys_viewed"
@@ -188,7 +189,21 @@ type DynamicSecretAuditActions =
 	| "dynamic_secret_engine_updated"
 	| "dynamic_secret_engine_deleted"
 	| "dynamic_secret_lease_created"
-	| "dynamic_secret_lease_revoked";
+	| "dynamic_secret_lease_used"
+	| "dynamic_secret_lease_expired"
+	| "dynamic_secret_access_denied"
+	| "dynamic_secret_lease_revoked"
+	| "egress_host_added"
+	| "egress_host_removed";
+
+type VaultPolicyAuditActions =
+	| "vault_policy_created"
+	| "vault_policy_updated"
+	| "vault_policy_deleted";
+
+type LogForwardingAuditActions =
+	| "log_forwarding_updated"
+	| "log_forwarding_tested";
 
 type EnterpriseAuditActions =
 	| "enterprise_provider_connection_created"
@@ -201,15 +216,43 @@ type EnterpriseAuditActions =
 	| "enterprise_env_mapping_updated"
 	| "enterprise_sync_run_created";
 
+type TokenVaultAuditActions =
+	| "token_vault_toggled"
+	| "token_vault_approval_policy_updated"
+	| "token_vault_attachment_changed"
+	| "token_vault_collection_stored"
+	| "token_vault_request_authorized";
+
+type AgentVaultAuditActions =
+	| "machine_identity_created"
+	| "machine_identity_token_rotated"
+	| "machine_identity_revoked"
+	| "machine_identity_policy_changed"
+	| "machine_identity_read"
+	| "machine_identity_inject";
+
+type AiGatewayAuditActions =
+	| "ai_gateway_created"
+	| "ai_gateway_updated"
+	| "ai_gateway_deleted"
+	| "ai_gateway_allowlist_host_added"
+	| "ai_gateway_allowlist_host_removed"
+	| "ai_gateway_policy_created"
+	| "ai_gateway_policy_updated"
+	| "ai_gateway_policy_deleted";
+
 type KmsAuditActions =
 	| "kms_source_changed"
 	| "kms_credential_created"
+	| "kms_credential_edited"
 	| "kms_verify"
 	| "kms_unavailable"
 	| "kms_kek_rotated"
 	| "kms_dek_rewrap_enqueued"
 	| "kms_detach_enqueued"
-	| "kms_break_glass_detach";
+	| "kms_break_glass_detach"
+	| "kms_config_edited"
+	| "kms_edit_rolled_back";
 
 type AuditActions =
 	| AppAuditActions
@@ -235,4 +278,9 @@ type AuditActions =
 	| SamlAuditActions
 	| RotationAuditActions
 	| DynamicSecretAuditActions
-	| KmsAuditActions;
+	| VaultPolicyAuditActions
+	| LogForwardingAuditActions
+	| KmsAuditActions
+	| TokenVaultAuditActions
+	| AgentVaultAuditActions
+	| AiGatewayAuditActions;

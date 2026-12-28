@@ -21,6 +21,38 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
+  changes:
+    name: Change scope
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    outputs:
+      landing_only: ${{ steps.scope.outputs.landing_only }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Detect a landing-only pull request
+        id: scope
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+        run: |
+          set -euo pipefail
+          files="$(git diff --name-only "${BASE_SHA}" HEAD)"
+          landing_only=true
+          if [ -z "${files}" ]; then
+            landing_only=false
+          fi
+          while IFS= read -r file; do
+            [ -z "${file}" ] && continue
+            case "${file}" in
+              apps/envsync-landing/*) ;;
+              *) landing_only=false ;;
+            esac
+          done < <(printf '%s\n' "${files}")
+          echo "landing_only=${landing_only}" >> "${GITHUB_OUTPUT}"
+          echo "landing_only=${landing_only}"
+          printf '%s\n' "${files}"
+
   secret-scan:
     name: Secret scan
     if: github.event_name != 'push'
@@ -77,20 +109,6 @@ jobs:
     name: Mock Tests
     if: github.event_name != 'push'
     runs-on: ubuntu-latest
-    services:
-      postgres:
-        image: postgres:17
-        env:
-          POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: envsync_test
-        ports:
-          - 5432:5432
-        options: >-
-          --health-cmd "pg_isready -U postgres"
-          --health-interval 10s
-          --health-timeout 5s
-          --health-retries 5
     env:
       DATABASE_HOST: localhost
       DATABASE_PORT: 5432
@@ -100,6 +118,30 @@ jobs:
       CACHE_ENV: development
     steps:
       - uses: actions/checkout@v4
+      - name: Log in to the private registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.WHARF_REGISTRY }}
+          username: ${{ secrets.WHARF_USERNAME }}
+          password: ${{ secrets.WHARF_PASSWORD }}
+      - name: Start Postgres service
+        env:
+          WHARF_REGISTRY: ${{ secrets.WHARF_REGISTRY }}
+        run: |
+          docker run -d --name postgres \
+            -p 5432:5432 \
+            -e POSTGRES_USER=postgres \
+            -e POSTGRES_PASSWORD=postgres \
+            -e POSTGRES_DB=envsync_test \
+            "${WHARF_REGISTRY}/postgres:17.12"
+          for i in $(seq 1 30); do
+            if docker exec postgres pg_isready -U postgres >/dev/null 2>&1; then
+              exit 0
+            fi
+            sleep 2
+          done
+          docker logs postgres
+          exit 1
       - name: Setup Bun Runtime
         uses: oven-sh/setup-bun@v2
       - run: bun i
@@ -126,7 +168,8 @@ jobs:
 
   test-e2e:
     name: E2E Tests
-    if: github.event_name != 'push'
+    needs: changes
+    if: github.event_name != 'push' && !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.landing_only != 'true')
     runs-on: ubuntu-latest
     env:
       ENVSYNC_EDITION: enterprise
@@ -152,12 +195,20 @@ jobs:
 
           curl --silent --fail "$ENVSYNC_LICENSE_SERVER_URL/health" > /dev/null
 
+      - name: Log in to the private registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.WHARF_REGISTRY }}
+          username: ${{ secrets.WHARF_USERNAME }}
+          password: ${{ secrets.WHARF_PASSWORD }}
+
       - name: Run E2E tests
         run: bun run test:e2e
 
   ui-e2e:
     name: UI E2E Tests
-    if: github.event_name != 'push'
+    needs: changes
+    if: github.event_name != 'push' && !cancelled() && (needs.changes.result == 'skipped' || needs.changes.outputs.landing_only != 'true')
     # ubuntu-latest is 26.04. Playwright 1.59.1 has no Chromium build for it.
     runs-on: ubuntu-24.04
     timeout-minutes: 45
@@ -184,6 +235,13 @@ jobs:
 
       - name: Build TypeScript SDK
         run: bun run --filter @envsync-cloud/envsync-ts-sdk build
+
+      - name: Log in to the private registry
+        uses: docker/login-action@v3
+        with:
+          registry: ${{ secrets.WHARF_REGISTRY }}
+          username: ${{ secrets.WHARF_USERNAME }}
+          password: ${{ secrets.WHARF_PASSWORD }}
 
       - name: Prepare E2E environment
         run: |

@@ -38,7 +38,7 @@ const deployConfigSchema = z.object({
 		web: z.string().default("ghcr.io/envsync-cloud/envsync-web-oss-static:stable"),
 		enterprise_web: z.string().default("ghcr.io/envsync-cloud/envsync-web-static:stable"),
 		landing: z.string().default("ghcr.io/envsync-cloud/envsync-landing-static:stable"),
-		atrium: z.string().default("ghcr.io/bravo68web/atrium:0.2.0-rc.17"),
+		atrium: z.string().default("ghcr.io/envsync-cloud/atrium:0.2.0-rc.28"),
 		clickstack: z.string().default("ghcr.io/envsync-cloud/clickstack:stable"),
 		otel_agent: z.string().default("otel/opentelemetry-collector-contrib:latest"),
 	}).default({}),
@@ -234,6 +234,7 @@ function buildRuntimeEnv(config: DeployConfig, edition: DeployEdition) {
 		// Landing is Hosted-only (program plan D3 / Phase 1).
 		ENVSYNC_LANDING_ENABLED: "false",
 		ENVSYNC_SINGLE_ORG_MODE: "true",
+		ENFORCE_BETA_DEVICE: "false",
 		// max_orgs: entitlement claims (Phase 4+); no product ENVSYNC_MAX_ORGS (Phase 7)
 		ENVSYNC_LICENSE_ENFORCEMENT: String(enterprise),
 		ENVSYNC_LICENSE_MODE: enterprise ? "certificate" : "none",

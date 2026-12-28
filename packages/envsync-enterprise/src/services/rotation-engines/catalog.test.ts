@@ -15,9 +15,13 @@ import { AzureSpEngine as DynamicAzureSpEngine } from "../dynamic-secret-engines
 describe("rotation engine catalog", () => {
 	test("exposes only implemented engines", () => {
 		expect(listRotationEngineTypes().sort()).toEqual(["aws-iam", "mongodb", "mysql", "postgres"]);
+		expect(getRotationEngine("mongodb").engineType).toBe("mongodb");
 		expect(() => getRotationEngine("sendgrid")).toThrow("Unknown rotation engine type");
 		expect(() => getRotationEngine("azure-sp")).toThrow("Unknown rotation engine type");
 		expect(() => getRotationEngine("aws-mysql")).toThrow("Unknown rotation engine type");
+		expect(() => getRotationEngine("gcp-mysql")).toThrow("Unknown rotation engine type");
+		expect(() => getRotationEngine("gcp-postgres")).toThrow("Unknown rotation engine type");
+		expect(() => getRotationEngine("gcp-sqlserver")).toThrow("Unknown rotation engine type");
 	});
 
 	test("stub engines refuse to mint credentials", async () => {

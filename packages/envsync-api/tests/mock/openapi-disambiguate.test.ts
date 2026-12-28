@@ -6,6 +6,7 @@ import { createApiApp } from "@/app/factory";
 import {
 	disambiguateOpenApiOperationIds,
 	findDuplicateOperationIds,
+	requireDocumentedRequestBodies,
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
 import {
@@ -42,6 +43,54 @@ describe("OpenAPI operationId disambiguation", () => {
 		expect(findDuplicateOperationIds(doc).size).toBe(0);
 	});
 
+	test("requireDocumentedRequestBodies marks only the account routes that reject a missing body", () => {
+		const doc: OpenApiDocument = {
+			paths: {
+				"/api/user/me/password": {
+					post: {
+						operationId: "setOwnPassword",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+				"/api/user/me/mfa/confirm": {
+					post: {
+						operationId: "confirmMfa",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+				"/api/user/me/mfa/disable": {
+					post: {
+						operationId: "disableMfa",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+				"/api/user/{id}": {
+					patch: {
+						operationId: "updateUser",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+			},
+		};
+		requireDocumentedRequestBodies(doc);
+		expect(doc.paths!["/api/user/me/password"]!.post).toMatchObject({
+			requestBody: { required: true },
+		});
+		expect(doc.paths!["/api/user/me/mfa/confirm"]!.post).toMatchObject({
+			requestBody: { required: true },
+		});
+		expect(doc.paths!["/api/user/me/mfa/disable"]!.post).toMatchObject({
+			requestBody: { required: true },
+		});
+		expect(doc.paths!["/api/user/{id}"]!.patch).toMatchObject({
+			requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+		});
+		expect(
+			(doc.paths!["/api/user/{id}"]!.patch as { requestBody?: { required?: boolean } }).requestBody
+				?.required,
+		).toBeUndefined();
+	});
+
 	test("unified core+manage /openapi has unique operationIds", async () => {
 		clearManagementModulesForTests();
 		registerManagementModules(enterpriseManagementModules);
@@ -56,5 +105,98 @@ describe("OpenAPI operationId disambiguation", () => {
 		expect(paths.some(p => p.startsWith("/api/") && !p.startsWith(MANAGE_API_PREFIX))).toBe(
 			true,
 		);
+		expect(paths).toContain("/api/auth/sessions/{deviceId}/approve");
+		expect(paths).toContain(`${MANAGE_API_PREFIX}/license/status`);
+		const schemas = (
+			spec.components as { schemas?: Record<string, { properties?: Record<string, unknown> }> }
+		)?.schemas;
+		expect(schemas?.SessionDevice?.properties).toHaveProperty("approval_status");
+		expect(schemas?.SessionDeviceList?.properties).toHaveProperty("device_approval");
+
+		const exchange = spec.paths?.["/api/access/web/exchange"]?.post as {
+			requestBody?: {
+				required?: boolean;
+				content?: { "application/json"?: { schema?: { required?: string[]; properties?: object } } };
+			};
+		};
+		expect(exchange?.requestBody?.required).toBe(true);
+		expect(exchange?.requestBody?.content?.["application/json"]?.schema?.required).toEqual([
+			"code",
+			"state",
+		]);
+		expect(exchange?.requestBody?.content?.["application/json"]?.schema?.properties).toHaveProperty(
+			"device_label",
+		);
+
+		for (const [path, operationId] of [
+			["/api/user/me/password", "setOwnPassword"],
+			["/api/user/me/mfa/confirm", "confirmMfa"],
+			["/api/user/me/mfa/disable", "disableMfa"],
+		] as const) {
+			const operation = spec.paths?.[path]?.post as {
+				operationId?: string;
+				requestBody?: { required?: boolean };
+			};
+			expect(operation?.operationId).toBe(operationId);
+			expect(operation?.requestBody?.required).toBe(true);
+		}
+
+		const chat = spec.paths?.["/api/ai/v1/chat/completions"]?.post as {
+			requestBody?: unknown;
+		};
+		expect(chat?.requestBody).toBeDefined();
+		expect(JSON.stringify(chat)).toContain("text/event-stream");
+		expect(JSON.stringify(chat).toLowerCase()).toContain("stream");
+		expect(
+			(spec.paths?.["/api/ai/gateways"]?.post as { requestBody?: unknown })?.requestBody,
+		).toBeDefined();
+		expect(
+			(spec.paths?.["/api/ai/gateways/{id}"]?.patch as { requestBody?: unknown })?.requestBody,
+		).toBeDefined();
+		expect(spec.paths?.["/api/ai/agent/conversations/{id}"]?.delete).toBeDefined();
+		expect(schemas?.CreateAiGatewayRequest).toBeDefined();
+		expect(schemas?.AiChatCompletionsRequest).toBeDefined();
+
+		for (const [path, method, operationId] of [
+			["/api/mcp/agent-access", "get", "listMcpAgentAccess"],
+			["/api/mcp/agent-access/{id}/approve", "post", "approveMcpAgentAccess"],
+			["/api/mcp/agent-access/{id}/revoke", "post", "revokeMcpAgentAccess"],
+			["/api/mcp/agent-dcr", "get", "getMcpAgentDcr"],
+			["/api/mcp/agent-dcr", "patch", "updateMcpAgentDcr"],
+			["/api/mcp/change-requests", "get", "listMcpChangeRequests"],
+			["/api/mcp/change-requests/{id}/approve", "post", "approveMcpChangeRequest"],
+			["/api/token_vault/access", "get", "listTokenVaultAccess"],
+			["/api/token_vault/access", "post", "createTokenVaultAccess"],
+			["/api/token_vault/access/{name}", "get", "getTokenVaultAccess"],
+			["/api/token_vault/access/{name}/integrations/{id}", "delete", "deleteTokenVaultAccessIntegration"],
+			["/api/token_vault/access/{name}/inject", "post", "injectTokenVaultAccess"],
+			["/api/token_vault/access/{name}/env", "post", "resolveTokenVaultAccessEnv"],
+			["/api/auth/logout", "post", "logoutCliSession"],
+			["/api/webhook/{id}/test", "post", "testWebhook"],
+		] as const) {
+			const operation = spec.paths?.[path]?.[method] as { operationId?: string } | undefined;
+			expect(operation?.operationId).toBe(operationId);
+		}
+
+		const tokenVaultWrites = [
+			["/api/token_vault/settings", "put", "SetTokenVaultEnabledRequest"],
+			["/api/token_vault/attachments", "post", "CreateTokenVaultAttachmentRequest"],
+			["/api/token_vault/collections/{reference}", "post", "StoreTokenVaultCollectionRequest"],
+			["/api/token_vault/sessions", "post", "StoreTokenVaultSessionRequest"],
+			["/api/machine_vault/step-up/cli", "post", "CompleteCliMachineVaultStepUpRequest"],
+			["/api/machine_vault/step-up/exchange", "post", "ExchangeMachineVaultStepUpRequest"],
+		] as const;
+		for (const [path, method] of tokenVaultWrites) {
+			const operation = spec.paths?.[path]?.[method] as { requestBody?: unknown };
+			expect(operation?.requestBody).toBeDefined();
+		}
+		expect(schemas?.SetTokenVaultEnabledRequest).toBeDefined();
+		expect(schemas?.CreateTokenVaultAttachmentRequest).toBeDefined();
+		expect(schemas?.StoreTokenVaultCollectionRequest).toBeDefined();
+		expect(schemas?.StoreTokenVaultSessionRequest).toBeDefined();
+		expect(schemas?.CompleteCliMachineVaultStepUpRequest).toBeDefined();
+		expect(schemas?.ExchangeMachineVaultStepUpRequest).toBeDefined();
+		expect(schemas?.InjectTokenVaultAccessRequest).toBeDefined();
+		expect(schemas?.UpdateMcpAgentDcrRequest).toBeDefined();
 	});
 });

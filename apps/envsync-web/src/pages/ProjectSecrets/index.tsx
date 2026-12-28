@@ -9,6 +9,9 @@ import { DeleteEnvVarModal } from "@/components/env-vars/DeleteEnvVarModal";
 import { BulkImportModal } from "@/components/env-vars/BulkImportModal";
 import { ProjectEnvironmentsLoadingPage } from "./loading";
 import { ProjectEnvironmentsErrorPage } from "./error";
+import { ProjectSecretsPermission } from "./permission";
+import { isVaultScopeDenied } from "./permission-state";
+import { revealedSecretRows, secretExportDotenv } from "./secret-export";
 import { useProjectEnvironments } from "@/hooks/useProjectEnvironments";
 import {
   EnvironmentVariable,
@@ -143,7 +146,18 @@ export const ProjectEnvironments = () => {
     }
     const envTypeName =
       environmentTypes.find((e) => e.id === selectedEnvironment)?.name ?? selectedEnvironment;
-    const content = filtered.map((v) => `${v.key}=********`).join("\n");
+    const confirmed = window.confirm(
+      `Export real secret values for ${filtered.length} ${filtered.length === 1 ? "secret" : "secrets"} in ${envTypeName}? Anyone with the file can read them.`
+    );
+    if (!confirmed) return;
+
+    const rows = revealedSecretRows(filtered);
+    if (rows.length === 0) {
+      toast.error("No revealed secret values available to export");
+      return;
+    }
+
+    const content = secretExportDotenv(rows);
     const blob = new Blob([content], { type: "text/plain" });
     const url = URL.createObjectURL(blob);
     const a = document.createElement("a");
@@ -151,7 +165,7 @@ export const ProjectEnvironments = () => {
     a.download = `${project!.id}-${envTypeName}.secret.var`;
     a.click();
     URL.revokeObjectURL(url);
-    toast.success(`Exported ${filtered.length} secrets`);
+    toast.success(`Exported ${rows.length} secret values`);
   }, [secrets, selectedEnvironment, environmentTypes, project]);
 
   const handleBulkDelete = useCallback(
@@ -195,7 +209,18 @@ export const ProjectEnvironments = () => {
         toast.error("No secrets selected for export");
         return;
       }
-      const content = varsToExport.map((v) => `${v.key}=********`).join("\n");
+      const confirmed = window.confirm(
+        `Export real secret values for ${varsToExport.length} selected ${varsToExport.length === 1 ? "secret" : "secrets"}? Anyone with the file can read them.`
+      );
+      if (!confirmed) return;
+
+      const rows = revealedSecretRows(varsToExport);
+      if (rows.length === 0) {
+        toast.error("No revealed secret values available to export");
+        return;
+      }
+
+      const content = secretExportDotenv(rows);
       const blob = new Blob([content], { type: "text/plain" });
       const url = URL.createObjectURL(blob);
       const a = document.createElement("a");
@@ -203,7 +228,7 @@ export const ProjectEnvironments = () => {
       a.download = `${project!.id}-selected.secret.var`;
       a.click();
       URL.revokeObjectURL(url);
-      toast.success(`Exported ${varsToExport.length} secrets`);
+      toast.success(`Exported ${rows.length} secret values`);
     },
     [project]
   );
@@ -239,6 +264,10 @@ export const ProjectEnvironments = () => {
 
   if (isLoading) {
     return <ProjectEnvironmentsLoadingPage />;
+  }
+
+  if (appId && isVaultScopeDenied(error)) {
+    return <ProjectSecretsPermission appId={appId} />;
   }
 
   if (error) {

@@ -1,4 +1,46 @@
 import type { ApiModule } from "./types";
+import {
+	MCP_PREFIX_MOUNT,
+	MCP_ROOT_MOUNT,
+	TOKEN_VAULT_MCP_MOUNT,
+	TOKEN_VAULT_MCP_PREFIX_MOUNT,
+} from "./mcp-host";
+
+async function createMainMcpRouter() {
+	return (await import("@/routes/mcp.route")).default;
+}
+
+async function createTokenVaultMcpRouter() {
+	return (await import("@/routes/token_vault_mcp.route")).createTokenVaultMcpRouter();
+}
+
+/**
+ * Mounts for the MCP root host process (not the `/api` alias surface).
+ * Main MCP is at `/` and `/mcp`, including Token Vault tools when the token
+ * scope allows them. `/token_vault` and `/token_vault/mcp` are legacy aliases.
+ */
+export const mcpRootHostModules: ApiModule[] = [
+	{
+		name: "mcp",
+		mountPath: MCP_ROOT_MOUNT,
+		createRouter: createMainMcpRouter,
+	},
+	{
+		name: "mcp_prefix",
+		mountPath: MCP_PREFIX_MOUNT,
+		createRouter: createMainMcpRouter,
+	},
+	{
+		name: "token_vault_mcp",
+		mountPath: TOKEN_VAULT_MCP_MOUNT,
+		createRouter: createTokenVaultMcpRouter,
+	},
+	{
+		name: "token_vault_mcp_prefix",
+		mountPath: TOKEN_VAULT_MCP_PREFIX_MOUNT,
+		createRouter: createTokenVaultMcpRouter,
+	},
+];
 
 export const coreApiModules: ApiModule[] = [
 	{
@@ -37,6 +79,13 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/env.route")).default,
 	},
 	{
+		// Self-hosted Flagsmith feature flags and A/B evaluation. Sits beside
+		// plan/entitlement gating and never replaces it.
+		name: "feature_flag",
+		mountPath: "/feature_flag",
+		createRouter: async () => (await import("@/routes/feature_flag.route")).default,
+	},
+	{
 		name: "role",
 		mountPath: "/role",
 		createRouter: async () => (await import("@/routes/role.route")).default,
@@ -52,6 +101,15 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/onboarding.route")).default,
 	},
 	{
+		name: "onboard",
+		mountPath: "/onboard",
+		createRouter: async () => (await import("@/routes/onboard.route")).default,
+		registerBackgroundHandlers: async () => {
+			const { startOnboardJanitor } = await import("@/services/onboard.worker");
+			startOnboardJanitor();
+		},
+	},
+	{
 		name: "secret",
 		mountPath: "/secret",
 		createRouter: async () => (await import("@/routes/secret.route")).default,
@@ -65,6 +123,11 @@ export const coreApiModules: ApiModule[] = [
 		name: "user",
 		mountPath: "/user",
 		createRouter: async () => (await import("@/routes/user.route")).default,
+	},
+	{
+		name: "product_tour",
+		mountPath: "/product_tour",
+		createRouter: async () => (await import("@/routes/product_tour.route")).default,
 	},
 	{
 		name: "team",
@@ -108,6 +171,27 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/service_token.route")).default,
 	},
 	{
+		name: "machine_vault",
+		mountPath: "/machine_vault",
+		createRouter: async () => (await import("@/routes/agent_vault.route")).default,
+	},
+	{
+		name: "token_vault",
+		mountPath: "/token_vault",
+		createRouter: async () => (await import("@/routes/token_vault.route")).default,
+	},
+	{
+		name: "ai",
+		mountPath: "/ai",
+		createRouter: async () => (await import("@/routes/ai.route")).default,
+	},
+	{
+		// Member BYOK workspace. Mounted beside /ai so ai.route.ts stays untouched.
+		name: "byok_agent",
+		mountPath: "/ai/agent",
+		createRouter: async () => (await import("@/routes/byok-agent.route")).default,
+	},
+	{
 		name: "system",
 		mountPath: "/system",
 		createRouter: async () => (await import("@/routes/system.route")).default,
@@ -123,5 +207,14 @@ export const coreApiModules: ApiModule[] = [
 		name: "platform",
 		mountPath: "/platform",
 		createRouter: async () => (await import("@/routes/platform.route")).default,
+	},
+	{
+		name: "mcp",
+		mountPath: "/mcp",
+		createRouter: async () => (await import("@/routes/mcp.route")).default,
+		registerBackgroundHandlers: async () => {
+			const { startAtriumOrgLinkWorker } = await import("@/services/atrium-org-link.worker");
+			startAtriumOrgLinkWorker();
+		},
 	},
 ];

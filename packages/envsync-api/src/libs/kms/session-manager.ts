@@ -107,14 +107,21 @@ export async function getVaultSessionToken(
 	orgId: string,
 	access: VaultAccessScope,
 ): Promise<string> {
-	const permissions = await AuthorizationService.getUserOrgPermissions(memberId, orgId);
-	const scopes = getRequiredScopes(permissions);
-	if (!scopes.includes(access)) {
-		throw new BusinessRuleError(
-			"User does not have permission to access vault resources.",
-			403,
-			"VAULT_SESSION_SCOPE_INSUFFICIENT",
-		);
+	// System-initiated writes (scheduled secret rotation) carry the internal
+	// "system" actor instead of a member id; they are gated by the rotation
+	// policy itself, so the member-scope check does not apply. The session is
+	// the org bootstrap session below.
+	let scopes: VaultAccessScope[] = [access];
+	if (memberId !== "system") {
+		const permissions = await AuthorizationService.getUserOrgPermissions(memberId, orgId);
+		scopes = getRequiredScopes(permissions);
+		if (!scopes.includes(access)) {
+			throw new BusinessRuleError(
+				"User does not have permission to access vault resources.",
+				403,
+				"VAULT_SESSION_SCOPE_INSUFFICIENT",
+			);
+		}
 	}
 
 	const orgSession = await orgBootstrapSession(orgId);

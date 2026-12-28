@@ -40,7 +40,7 @@ func (c *Client) CreateCliLogin(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/access/cli"
 	headers := internal.MergeHeaders(
@@ -75,6 +75,50 @@ func (c *Client) CreateCliLogin(
 	return response, nil
 }
 
+// Record the CLI device for a DPoP-bound access token before later session requests. The proof is signed for this request and must match the token.
+func (c *Client) RegisterCliSession(
+	ctx context.Context,
+	opts ...option.RequestOption,
+) (*sdk.CliSessionResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/access/cli/session"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.CliSessionResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 // Generate authentication URL for web login
 func (c *Client) CreateWebLogin(
 	ctx context.Context,
@@ -84,7 +128,7 @@ func (c *Client) CreateWebLogin(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/access/web"
 	headers := internal.MergeHeaders(
@@ -119,54 +163,100 @@ func (c *Client) CreateWebLogin(
 	return response, nil
 }
 
-// Handle web login callback from Atrium
-func (c *Client) CallbackWebLogin(
+// Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.
+func (c *Client) ExchangeWebLogin(
 	ctx context.Context,
-	request *sdk.CallbackWebLoginRequest,
+	request *sdk.ExchangeWebLoginRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.WebSessionResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
-	endpointURL := baseURL + "/api/access/web/callback"
-	queryParams, err := internal.QueryValues(request)
-	if err != nil {
-		return err
-	}
-	if len(queryParams) > 0 {
-		endpointURL += "?" + queryParams.Encode()
-	}
+	endpointURL := baseURL + "/api/access/web/exchange"
 	headers := internal.MergeHeaders(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 	errorCodes := internal.ErrorCodes{
-		500: func(apiError *core.APIError) error {
-			return &sdk.InternalServerError{
+		400: func(apiError *core.APIError) error {
+			return &sdk.BadRequestError{
+				APIError: apiError,
+			}
+		},
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
 				APIError: apiError,
 			}
 		},
 	}
 
+	var response *sdk.WebSessionResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
 			URL:             endpointURL,
-			Method:          http.MethodGet,
+			Method:          http.MethodPost,
 			Headers:         headers,
 			MaxAttempts:     options.MaxAttempts,
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
+}
+
+// Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint.
+func (c *Client) RefreshWebSession(
+	ctx context.Context,
+	opts ...option.RequestOption,
+) (*sdk.WebSessionResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/access/web/refresh"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.WebSessionResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
 // Clear API-managed web session cookies and return the Atrium logout URL
@@ -178,7 +268,7 @@ func (c *Client) LogoutWebLogin(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/access/web/logout"
 	headers := internal.MergeHeaders(
@@ -222,7 +312,7 @@ func (c *Client) CreateApiLogin(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/access/api"
 	headers := internal.MergeHeaders(
@@ -267,7 +357,7 @@ func (c *Client) CallbackApiLogin(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/access/api/callback"
 	queryParams, err := internal.QueryValues(request)

@@ -144,8 +144,7 @@ function isOnCallbackUrl(page: Page) {
 		if (!currentUrl) {
 			return false;
 		}
-		return currentUrl.startsWith(`${config.apiBaseUrl}/api/access/web/callback`)
-			|| currentUrl.startsWith(`${config.baseUrl}/auth/callback`);
+		return currentUrl.startsWith(`${config.baseUrl}/auth/callback`);
 	} catch {
 		return false;
 	}

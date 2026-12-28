@@ -99,3 +99,20 @@ export const logForwardingResponseSchema = z
 export const logForwardingsResponseSchema = z
     .array(logForwardingResponseSchema)
     .openapi({ ref: "LogForwardingsResponse" });
+
+export const updateLogForwardingRequestSchema = z
+    .object({
+        name: z.string().min(1).optional().openapi({ example: "Production Datadog" }),
+        enabled: z.boolean().optional().openapi({ example: false }),
+    })
+    .refine((data) => data.name !== undefined || data.enabled !== undefined, {
+        message: "At least one of name or enabled is required",
+    })
+    .openapi({ ref: "UpdateLogForwardingRequest" });
+
+export const logForwardingTestResponseSchema = z
+    .object({
+        ok: z.boolean().openapi({ example: true }),
+        error: z.string().optional().openapi({ example: "Datadog logs intake returned 403" }),
+    })
+    .openapi({ ref: "LogForwardingTestResponse" });

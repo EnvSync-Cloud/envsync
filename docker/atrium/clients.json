@@ -12,8 +12,9 @@
         "http://app.lvh.me:8001"
       ],
       "post_logout_redirect_uris": ["http://app.lvh.me:8001"],
-      "grant_types": ["authorization_code", "refresh_token"],
+      "grant_types": ["authorization_code", "refresh_token", "password"],
       "scopes": ["openid", "profile", "email"],
+      "optional_scopes": ["step_up"],
       "token_endpoint_auth_method": "client_secret_post",
       "dpop_bound_access_tokens": true,
       "skip_consent": true
@@ -33,10 +34,29 @@
       "name": "EnvSync CLI",
       "redirect_uris": [],
       "grant_types": ["urn:ietf:params:oauth:grant-type:device_code"],
-      "scopes": ["openid", "profile", "email"],
+      "scopes": ["openid", "profile", "email", "token_vault"],
+      "optional_scopes": [
+        "token_vault",
+        "step_up",
+        "mcp:access.read",
+        "mcp:guide.read",
+        "mcp:projects.read",
+        "mcp:projects.write",
+        "mcp:projects.delete",
+        "mcp:environments.read",
+        "mcp:environments.write",
+        "mcp:environments.delete",
+        "mcp:secrets.read",
+        "mcp:variables.read",
+        "mcp:changes.write",
+        "mcp:changes.read",
+        "mcp:members.read",
+        "mcp:audit.read",
+        "mcp:agents.read"
+      ],
       "token_endpoint_auth_method": "none",
       "dpop_bound_access_tokens": true,
-      "skip_consent": true
+      "skip_consent": false
     },
     {
       "id": "envsync-e2e",
@@ -47,11 +67,44 @@
       "scopes": ["openid", "profile", "email"],
       "token_endpoint_auth_method": "client_secret_post",
       "skip_consent": true
+    },
+    {
+      "id": "envsync-agent-dcr",
+      "secret": "dev-agent-dcr-secret",
+      "name": "EnvSync Agent DCR",
+      "redirect_uris": [],
+      "grant_types": ["client_credentials"],
+      "scopes": ["dcr:client.create"],
+      "token_endpoint_auth_method": "client_secret_basic",
+      "skip_consent": true
     }
   ],
   "organizations": [],
   "consents": [],
-  "scopes": [],
+  "scopes": [
+    {
+      "name": "token_vault",
+      "label": "Provide agent access to Token Vault",
+      "optional": true,
+      "is_default": false
+    },
+    { "name": "step_up", "label": "Step up for five minutes", "optional": true, "is_default": false },
+    { "name": "mcp:access.read", "label": "Check MCP access", "optional": true, "is_default": false },
+    { "name": "mcp:guide.read", "label": "Read MCP tool guides", "optional": true, "is_default": false },
+    { "name": "mcp:projects.read", "label": "List projects", "optional": true, "is_default": false },
+    { "name": "mcp:projects.write", "label": "Create and update projects", "optional": true, "is_default": false },
+    { "name": "mcp:projects.delete", "label": "Delete projects", "optional": true, "is_default": false },
+    { "name": "mcp:environments.read", "label": "List environments", "optional": true, "is_default": false },
+    { "name": "mcp:environments.write", "label": "Create and update environments", "optional": true, "is_default": false },
+    { "name": "mcp:environments.delete", "label": "Delete environments", "optional": true, "is_default": false },
+    { "name": "mcp:secrets.read", "label": "Read secret ciphertext", "optional": true, "is_default": false },
+    { "name": "mcp:variables.read", "label": "Read variable ciphertext", "optional": true, "is_default": false },
+    { "name": "mcp:changes.write", "label": "Open change requests", "optional": true, "is_default": false },
+    { "name": "mcp:changes.read", "label": "List change requests", "optional": true, "is_default": false },
+    { "name": "mcp:members.read", "label": "List members", "optional": true, "is_default": false },
+    { "name": "mcp:audit.read", "label": "List audit events", "optional": true, "is_default": false },
+    { "name": "mcp:agents.read", "label": "List agent access", "optional": true, "is_default": false }
+  ],
   "resources": [],
   "webhooks": [],
   "social_identities": [],

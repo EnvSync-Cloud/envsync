@@ -85,15 +85,28 @@ func (uc *loginUseCase) ExecuteWithOptions(ctx context.Context, opts LoginOption
 		return nil, uc.handlePollingError(err)
 	}
 
-	if err := uc.authService.SaveToken(token, credentials); err != nil {
-		return nil, NewServiceError("failed to save authentication token", err)
+	saveErr := uc.authService.SaveToken(token, credentials)
+	if response, ok := savedLoginResponse(saveErr); ok {
+		response.UserInfo = userInfo
+		return response, nil
 	}
+	return nil, NewServiceError("failed to save authentication token", saveErr)
+}
 
-	return &LoginResponse{
-		Success:  true,
-		Message:  "Login successful! You are now authenticated.",
-		UserInfo: userInfo,
-	}, nil
+func savedLoginResponse(err error) (*LoginResponse, bool) {
+	if err == nil {
+		return &LoginResponse{
+			Success: true,
+			Message: "Login successful! You are now authenticated.",
+		}, true
+	}
+	if services.IsDeviceApprovalPending(err) {
+		return &LoginResponse{
+			Success: true,
+			Message: "Signed in. This device is waiting for approval.",
+		}, true
+	}
+	return nil, false
 }
 
 // checkCurrentLoginStatus checks if the user is already logged in by trying to get their info

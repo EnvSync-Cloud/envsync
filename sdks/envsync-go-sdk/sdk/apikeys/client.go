@@ -31,7 +31,7 @@ func NewClient(opts ...option.RequestOption) *Client {
 	}
 }
 
-// Retrieve all API keys for the organization
+// Retrieve API key metadata for the organization. Secrets and hashes are not included.
 func (c *Client) GetAllApiKeys(
 	ctx context.Context,
 	opts ...option.RequestOption,
@@ -40,7 +40,7 @@ func (c *Client) GetAllApiKeys(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/api_key"
 	headers := internal.MergeHeaders(
@@ -75,17 +75,17 @@ func (c *Client) GetAllApiKeys(
 	return response, nil
 }
 
-// Create a new API key for the organization
+// Create a new API key for the organization. The full key is returned only in this response.
 func (c *Client) CreateApiKey(
 	ctx context.Context,
 	request *sdk.CreateApiKeyRequest,
 	opts ...option.RequestOption,
-) (*sdk.ApiKeyResponse, error) {
+) (*sdk.CreateApiKeyResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/api_key"
 	headers := internal.MergeHeaders(
@@ -101,7 +101,7 @@ func (c *Client) CreateApiKey(
 		},
 	}
 
-	var response *sdk.ApiKeyResponse
+	var response *sdk.CreateApiKeyResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -122,7 +122,7 @@ func (c *Client) CreateApiKey(
 	return response, nil
 }
 
-// Retrieve a specific API key
+// Retrieve API key metadata. The secret and its hash are not included.
 func (c *Client) GetApiKey(
 	ctx context.Context,
 	id string,
@@ -132,7 +132,7 @@ func (c *Client) GetApiKey(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/api_key/%v",
@@ -181,7 +181,7 @@ func (c *Client) UpdateApiKey(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/api_key/%v",
@@ -231,7 +231,7 @@ func (c *Client) DeleteApiKey(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/api_key/%v",
@@ -269,7 +269,7 @@ func (c *Client) DeleteApiKey(
 	return response, nil
 }
 
-// Generate a new value for an existing API key
+// Rotate an existing API key. The previous secret stops working immediately. The new secret is returned once.
 func (c *Client) RegenerateApiKey(
 	ctx context.Context,
 	id string,
@@ -279,7 +279,7 @@ func (c *Client) RegenerateApiKey(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/api_key/%v/regenerate",
@@ -302,7 +302,7 @@ func (c *Client) RegenerateApiKey(
 		ctx,
 		&internal.CallParams{
 			URL:             endpointURL,
-			Method:          http.MethodGet,
+			Method:          http.MethodPost,
 			Headers:         headers,
 			MaxAttempts:     options.MaxAttempts,
 			BodyProperties:  options.BodyProperties,

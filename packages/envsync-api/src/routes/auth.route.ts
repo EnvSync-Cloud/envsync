@@ -5,7 +5,10 @@ import { resolver, validator as zValidator } from "hono-openapi/zod";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { AuthController } from "@/controllers/auth.controller";
 import {
+	approveSessionDeviceResponseSchema,
 	createOrganizationRequestSchema,
+	logoutCliRequestSchema,
+	logoutCliResponseSchema,
 	revokeSessionDeviceResponseSchema,
 	sessionDeviceListSchema,
 	switchOrgRequestSchema,
@@ -129,6 +132,36 @@ app.get(
 	AuthController.listSessionDevices,
 );
 
+app.post(
+	"/sessions/:deviceId/approve",
+	describeRoute({
+		operationId: "approveSessionDevice",
+		summary: "Approve a Device",
+		description:
+			"Mark a pending CLI device active for the current user. Available when device approval is on for the organization.",
+		tags: ["Authentication"],
+		responses: {
+			200: {
+				description: "Device approved",
+				content: {
+					"application/json": {
+						schema: resolver(approveSessionDeviceResponseSchema),
+					},
+				},
+			},
+			404: {
+				description: "Device not found",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+		},
+	}),
+	AuthController.approveSessionDevice,
+);
+
 app.delete(
 	"/sessions/:deviceId",
 	describeRoute({
@@ -203,6 +236,29 @@ app.post(
 	}),
 	zValidator("json", switchOrgRequestSchema),
 	AuthController.switchOrg,
+);
+
+app.post(
+	"/logout",
+	describeRoute({
+		operationId: "logoutCliSession",
+		summary: "Revoke CLI Session",
+		description:
+			"Revoke the caller's directory access and refresh tokens and the DPoP session_devices row. Local CLI cleanup still runs if this call fails.",
+		tags: ["Authentication"],
+		responses: {
+			200: {
+				description: "Directory token and device row revoked",
+				content: { "application/json": { schema: resolver(logoutCliResponseSchema) } },
+			},
+			502: {
+				description: "Directory token revoke failed; device row may still be revoked",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("json", logoutCliRequestSchema),
+	AuthController.logoutCliSession,
 );
 
 export default app;

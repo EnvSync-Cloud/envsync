@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import type { WhoAmIResponse } from "@envsync-cloud/envsync-ts-sdk";
 
-import { getProjectSettingsTabs, getSettingsSections, getWebFeatureMap, getWebNavGroups, getWebRoutes, isScopeAllowed } from "./load-modules";
+import { getProjectSettingsTabs, getSettingsSections, getWebFeatureMap, getWebNavGroups, getWebRoutes, getWebScopeRuleMap, isScopeAllowed } from "./load-modules";
 import type { WebModule } from "./types";
 
 const modules: WebModule[] = [
@@ -216,5 +216,22 @@ describe("entitlement-aware module shell", () => {
       { id: "rotation", label: "Rotation", href: "/projects/app-1/settings/rotation" },
     ]);
     expect(getProjectSettingsTabs("app-1", [], modules)).toEqual([]);
+  });
+
+  test("feature flags page and nav are not registered", () => {
+    const scopeRules = getWebScopeRuleMap();
+    const featureMap = getWebFeatureMap();
+    const viewer = user([], { is_admin: false });
+    const routes = getWebRoutes();
+    const navItems = getWebNavGroups().flatMap((group) => group.items);
+
+    expect(routes.some((route) => route.id === "org-feature-flags" || route.path === "org/feature-flags")).toBe(false);
+    expect(navItems.some((item) => item.id === "feature-flags" || item.name === "Feature flags")).toBe(false);
+    expect(scopeRules["feature-flags"]).toBeUndefined();
+    expect(scopeRules["org-feature-flags"]).toBeUndefined();
+
+    // Other routes that have no rule keep today's allow.
+    expect(isScopeAllowed(viewer, "org-index", { scopeRules, featureMap })).toBe(true);
+    expect(isScopeAllowed(viewer, "not-found", { scopeRules, featureMap })).toBe(true);
   });
 });

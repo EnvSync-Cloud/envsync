@@ -20,10 +20,16 @@ import {
   orgRolesPath,
   orgLogForwardingPath,
   orgDynamicSecretsPath,
+  orgRotationPath,
+  orgEgressAllowlistPath,
+  orgVaultAccessPoliciesPath,
+  orgAcmePath,
   orgOidcPath,
   orgSettingsPath,
   orgTeamsPath,
   orgUsersPath,
+  orgAiProvidersPath,
+  agentPath,
 } from "./app-routes";
 
 describe("app routes", () => {
@@ -38,7 +44,11 @@ describe("app routes", () => {
     expect(appDynamicSecretsPath("app-1")).toBe("/projects/app-1/settings/dynamic-secrets");
     expect(orgOidcPath()).toBe("/organisation/oidc");
     expect(orgLogForwardingPath()).toBe("/organisation/log-forwarding");
-    expect(orgDynamicSecretsPath()).toBe("/organisation/dynamic-secrets");
+    expect(orgRotationPath()).toBe("/projects/rotation");
+    expect(orgDynamicSecretsPath()).toBe("/projects/dynamic-secrets");
+    expect(orgEgressAllowlistPath()).toBe("/organisation/egress-allowlist");
+    expect(orgVaultAccessPoliciesPath()).toBe("/organisation/vault-access-policies");
+    expect(orgAcmePath()).toBe("/organisation/acme");
     expect(orgUsersPath()).toBe("/org/access/users");
     expect(orgAccessPath()).toBe("/org/access");
     expect(orgAccessPath("users")).toBe("/org/access/users");
@@ -47,6 +57,8 @@ describe("app routes", () => {
     expect(isOrgAccessTab("users")).toBe(true);
     expect(isOrgAccessTab("billing")).toBe(false);
     expect(orgCertificatesPath()).toBe("/org/certificates");
+    expect(orgAiProvidersPath()).toBe("/org/ai-providers");
+    expect(agentPath()).toBe("/agent");
     expect(orgSettingsPath()).toBe("/org");
     expect(Object.fromEntries(PALETTE_ORG_LINKS.map((link) => [link.id, link.href]))).toEqual({
       users: "/org/access/users",

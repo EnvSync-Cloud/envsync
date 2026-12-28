@@ -10,6 +10,7 @@ import {
 import type { ApiModule as LocalApiModule, ApiSurface as LocalApiSurface } from "@/modules/types";
 import { coreApiModules } from "./core-modules";
 import { externalApiModules } from "./external-modules";
+import { mcpApiAliasesEnabled } from "./mcp-host";
 
 // Ensure core bag is always seeded (idempotent for tests that clear registry).
 function ensureCoreRegistered() {
@@ -40,7 +41,11 @@ export function loadApiModules(surface: LocalApiSurface = "core"): LocalApiModul
 		return defaultModuleRegistry.get("management") as LocalApiModule[];
 	}
 	ensureCoreRegistered();
-	return defaultModuleRegistry.get("core") as LocalApiModule[];
+	const modules = defaultModuleRegistry.get("core") as LocalApiModule[];
+	if (!mcpApiAliasesEnabled()) {
+		return modules.filter(module => module.name !== "mcp");
+	}
+	return modules;
 }
 
 export function collectEnvSchemaExtensions(

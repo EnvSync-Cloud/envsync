@@ -2,6 +2,26 @@
  * Enterprise feature catalog for Coder-style entitlement claims (Phase 4).
  * Keep in sync with license-server claim issuers and EE route guards.
  */
+export const CONTROL_FLAGS = ["agentic_vault", "agent_chat", "mcp_server", "project_integrations"] as const;
+
+export type ControlFlag = (typeof CONTROL_FLAGS)[number];
+
+export function isControlFlag(value: string): value is ControlFlag {
+	return (CONTROL_FLAGS as readonly string[]).includes(value);
+}
+
+export function emptyControls(): Record<ControlFlag, boolean> {
+	const controls = {} as Record<ControlFlag, boolean>;
+	for (const flag of CONTROL_FLAGS) controls[flag] = false;
+	return controls;
+}
+
+export function controlsFromFeatures(features: readonly string[]): Record<ControlFlag, boolean> {
+	const controls = {} as Record<ControlFlag, boolean>;
+	for (const flag of CONTROL_FLAGS) controls[flag] = features.includes(flag);
+	return controls;
+}
+
 export const ENTERPRISE_FEATURES = [
 	"management",
 	"oidc",
@@ -12,6 +32,7 @@ export const ENTERPRISE_FEATURES = [
 	"integrations",
 	"multi_org",
 	"kms",
+	...CONTROL_FLAGS,
 ] as const;
 
 export type EnterpriseFeature = (typeof ENTERPRISE_FEATURES)[number];
@@ -28,6 +49,7 @@ export const DEFAULT_ENTERPRISE_FEATURE_SET: EnterpriseFeature[] = [
 	"log_forwarding",
 	"integrations",
 	"kms",
+	...CONTROL_FLAGS,
 ];
 
 export function isEnterpriseFeature(value: string): value is EnterpriseFeature {

@@ -13,13 +13,14 @@ afterEach(() => {
 });
 
 describe("PlanService.resolve", () => {
-	test("Hosted missing grant grandfathers enterprise", async () => {
+	test("Hosted missing grant is the developer plan with features off", async () => {
 		EditionPolicyService.setTestOverrides({ edition: "enterprise", deployment_mode: "hosted" });
 		OrgFeatureGrantService.setTestOverrides({ grant: null });
 		const resolved = await PlanService.resolve("org_legacy");
-		expect(resolved.plan).toBe("enterprise");
+		expect(resolved.plan).toBe("developer");
 		expect(resolved.source).toBe("hosted_default");
-		expect(resolved.features).toContain("kms");
+		expect(resolved.features).toEqual([]);
+		expect(resolved.limits.max_projects).toBe(5);
 	});
 
 	test("Hosted grant plan wins", async () => {

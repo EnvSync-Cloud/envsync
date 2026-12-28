@@ -12,23 +12,26 @@ import (
 )
 
 type AuthHandler struct {
-	loginUseCase  auth.LoginUseCase
-	logoutUseCase auth.LogoutUseCase
-	whoamiUseCase auth.WhoamiUseCase
-	formatter     *formatters.AuthFormatter
+	loginUseCase     auth.LoginUseCase
+	logoutUseCase    auth.LogoutUseCase
+	whoamiUseCase    auth.WhoamiUseCase
+	switchOrgUseCase auth.SwitchOrgUseCase
+	formatter        *formatters.AuthFormatter
 }
 
 func NewAuthHandler(
 	loginUseCase auth.LoginUseCase,
 	logoutUseCase auth.LogoutUseCase,
 	whoamiUseCase auth.WhoamiUseCase,
+	switchOrgUseCase auth.SwitchOrgUseCase,
 	formatter *formatters.AuthFormatter,
 ) *AuthHandler {
 	return &AuthHandler{
-		loginUseCase:  loginUseCase,
-		logoutUseCase: logoutUseCase,
-		whoamiUseCase: whoamiUseCase,
-		formatter:     formatter,
+		loginUseCase:     loginUseCase,
+		logoutUseCase:    logoutUseCase,
+		whoamiUseCase:    whoamiUseCase,
+		switchOrgUseCase: switchOrgUseCase,
+		formatter:        formatter,
 	}
 }
 
@@ -63,12 +66,49 @@ func (h *AuthHandler) Login(ctx context.Context, cmd *cli.Command) error {
 }
 
 func (h *AuthHandler) Logout(ctx context.Context, cmd *cli.Command) error {
-	// Execute use case
 	if err := h.logoutUseCase.Execute(ctx); err != nil {
 		return h.formatUseCaseError(cmd, err)
 	}
 
-	return h.formatter.FormatSuccess(cmd.Writer, "Logout successful! You have been signed out.")
+	return h.formatter.FormatSuccess(cmd.Writer, "Logout successful. Directory session revoked.")
+}
+
+func (h *AuthHandler) Switch(ctx context.Context, cmd *cli.Command) error {
+	orgID := cmd.String("org-id")
+	listOnly := cmd.Bool("list")
+
+	var (
+		response *auth.SwitchOrgResponse
+		err      error
+	)
+	if orgID != "" && !listOnly {
+		response, err = h.switchOrgUseCase.Switch(ctx, orgID)
+	} else {
+		response, err = h.switchOrgUseCase.List(ctx)
+	}
+	if err != nil {
+		return h.formatUseCaseError(cmd, err)
+	}
+
+	if cmd.Bool("json") {
+		return h.formatter.FormatJSON(cmd.Writer, response)
+	}
+
+	if orgID != "" && !listOnly {
+		if err := h.formatter.FormatSuccess(cmd.Writer, "Active organization set to "+response.SelectedOrgID); err != nil {
+			return err
+		}
+	}
+
+	fmt.Fprintln(cmd.Writer, "Organizations:")
+	for _, membership := range response.Memberships {
+		marker := " "
+		if membership.OrgID == response.SelectedOrgID || membership.IsCurrent {
+			marker = "*"
+		}
+		fmt.Fprintf(cmd.Writer, "%s %s\t%s\t%s\n", marker, membership.OrgID, membership.OrgName, membership.RoleName)
+	}
+	return nil
 }
 
 func (h *AuthHandler) Whoami(ctx context.Context, cmd *cli.Command) error {

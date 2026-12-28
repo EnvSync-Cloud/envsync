@@ -45,7 +45,42 @@ func AccessCommands(handler *handlers.AccessHandler) *cli.Command {
 					},
 				},
 			},
+			{
+				Name:  "env",
+				Usage: "Manage environment-type access",
+				Commands: []*cli.Command{
+					{
+						Name:   "grant",
+						Usage:  "Grant direct user or team environment access",
+						Action: handler.GrantEnv,
+						Flags:  envGrantFlags(false),
+					},
+					{
+						Name:   "revoke",
+						Usage:  "Revoke direct user or team environment access",
+						Action: handler.RevokeEnv,
+						Flags:  envGrantFlags(true),
+					},
+					{
+						Name:   "grants",
+						Usage:  "List direct environment-type grants",
+						Action: handler.GrantsEnv,
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "env-type-id", Usage: "Environment type ID", Required: true},
+						},
+					},
+				},
+			},
 		},
+	}
+}
+
+func envGrantFlags(required bool) []cli.Flag {
+	return []cli.Flag{
+		&cli.StringFlag{Name: "env-type-id", Usage: "Environment type ID", Required: required},
+		&cli.StringFlag{Name: "subject-id", Usage: "User or team ID", Required: required},
+		&cli.StringFlag{Name: "subject-type", Usage: "user or team", Required: required},
+		&cli.StringFlag{Name: "relation", Usage: "viewer, editor, or admin", Required: required},
 	}
 }
 

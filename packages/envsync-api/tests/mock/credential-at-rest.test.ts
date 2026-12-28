@@ -4,8 +4,13 @@ import { isCredentialEnvelope } from "envsync-enterprise/services/credential-env
 import { CmkCredentialService } from "envsync-enterprise/services/cmk-credential.service.ts";
 import { PostgresEngine } from "envsync-enterprise/services/dynamic-secret-engines/postgres.ts";
 import { DynamicSecretService } from "envsync-enterprise/services/dynamic_secret.service.ts";
+import { EgressAllowlistService } from "envsync-enterprise/services/egress.service.ts";
 import { EnterpriseIntegrationService } from "envsync-enterprise/services/enterprise-integration.service.ts";
 import { LogForwardingService } from "envsync-enterprise/services/log-forwarding.service.ts";
+import {
+	VaultPolicyService,
+	type VaultPolicyAction,
+} from "envsync-enterprise/services/vault-policy.service.ts";
 
 import { JsonValue } from "@/libs/db";
 
@@ -29,6 +34,9 @@ let seenRevoke: { config: Record<string, unknown>; credential: Record<string, un
 beforeEach(async () => {
 	await cleanupDB();
 	seed = await seedOrg();
+	// Grandfather the fixture dial host: the egress allowlist rejects
+	// unlisted hosts before any engine runs.
+	await EgressAllowlistService.grandfatherHost(seed.org.id, "db.internal");
 	seenGenerate = null;
 	seenRevoke = null;
 });
@@ -128,9 +136,25 @@ describe("integration org secrets at rest", () => {
 });
 
 describe("dynamic secret credentials at rest", () => {
-	beforeEach(() => {
+	beforeEach(async () => {
 		installEngineSpy();
 	});
+
+	// Deny by default: the seeded master user gets allow policies per engine
+	// (a stored "*" matches nothing).
+	async function allowEngineActions(
+		resource: string,
+		actions: readonly VaultPolicyAction[] = ["issue", "use", "revoke"],
+	) {
+		for (const action of actions) {
+			await VaultPolicyService.createPolicy({
+				org_id: seed.org.id,
+				subject: seed.masterUser.id,
+				action,
+				resource,
+			});
+		}
+	}
 
 	test("seals engine and lease credentials and still passes plaintext to the engine", async () => {
 		const app = await seedApp(seed.org.id);
@@ -141,6 +165,7 @@ describe("dynamic secret credentials at rest", () => {
 			name: "primary",
 			config: engineConfig(ENGINE_PASSWORD),
 		});
+		await allowEngineActions(created.id);
 		expect(JSON.stringify(created.config)).not.toContain(ENGINE_PASSWORD);
 
 		const db = await getDB();
@@ -158,6 +183,7 @@ describe("dynamic secret credentials at rest", () => {
 			env_type_id: envType.id,
 			variable_key: "DATABASE_URL",
 			org_id: seed.org.id,
+			subject: seed.masterUser.id,
 		});
 		expect(seenGenerate).toMatchObject({ superuser: { username: "dynroot", password: ENGINE_PASSWORD } });
 		expect(lease.credential_data).toMatchObject({
@@ -170,10 +196,10 @@ describe("dynamic secret credentials at rest", () => {
 		expect(JSON.stringify(storedLease.credential_data)).not.toContain("envsync_lease_user:dev150");
 		expect(isCredentialEnvelope(storedLease.credential_data)).toBe(true);
 
-		const fetched = await DynamicSecretService.getLease(lease.id, seed.org.id);
+		const fetched = await DynamicSecretService.getLease(lease.id, seed.org.id, seed.masterUser.id);
 		expect(JSON.stringify(fetched.credential_data)).not.toContain(LEASE_PASSWORD);
 
-		await DynamicSecretService.revokeLease(lease.id, seed.org.id);
+		await DynamicSecretService.revokeLease(lease.id, seed.org.id, seed.masterUser.id);
 		expect(seenRevoke?.config).toMatchObject({ superuser: { password: ENGINE_PASSWORD } });
 		expect(seenRevoke?.credential).toMatchObject({
 			username: "envsync_lease_user",
@@ -196,6 +222,7 @@ describe("dynamic secret credentials at rest", () => {
 			created_at: new Date(),
 			updated_at: new Date(),
 		}).execute();
+		await allowEngineActions(engineId, ["revoke"]);
 
 		const leaseId = crypto.randomUUID();
 		await db.insertInto("dynamic_secret_leases").values({
@@ -214,7 +241,7 @@ describe("dynamic secret credentials at rest", () => {
 			updated_at: new Date(),
 		}).execute();
 
-		await DynamicSecretService.revokeLease(leaseId, seed.org.id);
+		await DynamicSecretService.revokeLease(leaseId, seed.org.id, seed.masterUser.id);
 		expect(seenRevoke?.config).toMatchObject({ superuser: { password: LEGACY_ENGINE_PASSWORD } });
 		expect(seenRevoke?.credential).toMatchObject({ password: LEGACY_LEASE_PASSWORD });
 

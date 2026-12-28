@@ -41,7 +41,7 @@ func (c *Client) GetPublicSamlMetadata(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/saml/metadata/%v",
@@ -87,7 +87,7 @@ func (c *Client) HandlePublicSamlAcs(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/saml/acs/%v",
@@ -133,7 +133,7 @@ func (c *Client) StartPublicSamlSsoRedirect(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/saml/sso/%v",
@@ -172,7 +172,7 @@ func (c *Client) StartPublicSamlSso(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/saml/sso/%v",

@@ -10,6 +10,8 @@ import {
     createLogForwardingRequestSchema,
     logForwardingResponseSchema,
     logForwardingsResponseSchema,
+    logForwardingTestResponseSchema,
+    updateLogForwardingRequestSchema,
 } from "../validators/log-forwarding.validator";
 import { errorResponseSchema } from "envsync-api/ports/validators-common";
 import { authMiddleware } from "envsync-api/ports/middlewares";
@@ -119,6 +121,76 @@ app.get(
     }),
     requirePermission("can_view", "org"),
     LogForwardingController.getConfig,
+);
+
+app.patch(
+    "/:id",
+    describeRoute({
+        operationId: "updateLogForwardingConfig",
+        summary: "Update Log Forwarding Config",
+        description: "Change a destination name or enabled flag after create. Credentials stay write-only.",
+        tags: ["Log Forwarding"],
+        responses: {
+            200: {
+                description: "Log forwarding config updated successfully",
+                content: {
+                    "application/json": {
+                        schema: resolver(logForwardingResponseSchema),
+                    },
+                },
+            },
+            500: {
+                description: "Internal server error",
+                content: {
+                    "application/json": {
+                        schema: resolver(errorResponseSchema),
+                    },
+                },
+            },
+        },
+    }),
+    zValidator("json", updateLogForwardingRequestSchema),
+    requirePermission("can_manage_org_settings", "org"),
+    LogForwardingController.updateConfig,
+);
+
+app.post(
+    "/:id/test",
+    describeRoute({
+        operationId: "testLogForwardingConfig",
+        summary: "Send a test log-forwarding event",
+        description:
+            "Send one harmless test event to this destination. Stored credentials are never returned.",
+        tags: ["Log Forwarding"],
+        responses: {
+            200: {
+                description: "Test event accepted by the destination",
+                content: {
+                    "application/json": {
+                        schema: resolver(logForwardingTestResponseSchema),
+                    },
+                },
+            },
+            502: {
+                description: "Destination rejected the test event",
+                content: {
+                    "application/json": {
+                        schema: resolver(logForwardingTestResponseSchema),
+                    },
+                },
+            },
+            500: {
+                description: "Internal server error",
+                content: {
+                    "application/json": {
+                        schema: resolver(errorResponseSchema),
+                    },
+                },
+            },
+        },
+    }),
+    requirePermission("can_manage_org_settings", "org"),
+    LogForwardingController.testSend,
 );
 
 app.delete(

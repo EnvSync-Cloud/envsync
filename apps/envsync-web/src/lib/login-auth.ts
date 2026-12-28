@@ -24,9 +24,21 @@ export function readLoginMethod(): LoginMethod | "unknown" {
 export function isPublicAuthPath(pathname: string) {
   return (
     pathname === "/login" ||
+    pathname === "/setup" ||
     pathname === "/auth/callback" ||
+    pathname === "/onboard/complete" ||
     pathname.startsWith("/onboarding/accept-user-invite")
   );
+}
+
+export function loginRedirectHref(pathname: string, options: {
+  accessToken: string | null;
+  errorCode?: string;
+}) {
+  if (isPublicAuthPath(pathname)) return null;
+  if (options.errorCode === "DPOP_REVOKED") return "/login";
+  if (options.accessToken) return null;
+  return "/login";
 }
 
 export function isSafeHttpRedirectUrl(value: string) {

@@ -21,6 +21,8 @@ type GpgKeyService interface {
 	Verify(ctx context.Context, req requests.VerifySignatureRequest) (domain.GpgVerifyResult, error)
 	RotateKey(ctx context.Context, id string, payload map[string]any) (domain.GpgKey, error)
 	ExtendExpiry(ctx context.Context, id string, expiresInDays int) (domain.GpgKey, error)
+	ImportKey(ctx context.Context, req requests.ImportGpgKeyRequest) (domain.GpgKey, error)
+	UpdateTrust(ctx context.Context, id, level string) (domain.GpgKey, error)
 }
 
 type gpgKeyService struct {
@@ -126,6 +128,28 @@ func (s *gpgKeyService) RotateKey(ctx context.Context, id string, payload map[st
 	defer end(&err)
 
 	res, err := s.repo.Rotate(ctx, id, payload)
+	if err != nil {
+		return domain.GpgKey{}, err
+	}
+	return mappers.GpgKeyResponseToDomain(res), nil
+}
+
+func (s *gpgKeyService) ImportKey(ctx context.Context, req requests.ImportGpgKeyRequest) (result domain.GpgKey, err error) {
+	ctx, end := telemetry.StartSpan(ctx, "svc.gpg_key.import_key")
+	defer end(&err)
+
+	res, err := s.repo.Import(ctx, req)
+	if err != nil {
+		return domain.GpgKey{}, err
+	}
+	return mappers.GpgKeyResponseToDomain(res), nil
+}
+
+func (s *gpgKeyService) UpdateTrust(ctx context.Context, id, level string) (result domain.GpgKey, err error) {
+	ctx, end := telemetry.StartSpan(ctx, "svc.gpg_key.update_trust")
+	defer end(&err)
+
+	res, err := s.repo.UpdateTrust(ctx, id, level)
 	if err != nil {
 		return domain.GpgKey{}, err
 	}

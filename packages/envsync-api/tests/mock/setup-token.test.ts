@@ -62,4 +62,52 @@ describe("setupTokenMiddleware", () => {
 		expect(nextCalled).toBe(true);
 		expect(state.status).toBeUndefined();
 	});
+
+	test("optional mode passes through when no token is configured", async () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "selfhosted", edition: "oss" });
+		const mw = setupTokenMiddleware({ requireToken: false });
+		const { ctx, state } = mockCtx({});
+		let nextCalled = false;
+		await mw(ctx, async () => {
+			nextCalled = true;
+		});
+		expect(nextCalled).toBe(true);
+		expect(state.status).toBeUndefined();
+	});
+
+	test("optional mode does not gate hosted status reads", async () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted", edition: "enterprise" });
+		const mw = setupTokenMiddleware({ requireToken: false });
+		const { ctx, state } = mockCtx({});
+		let nextCalled = false;
+		await mw(ctx, async () => {
+			nextCalled = true;
+		});
+		expect(nextCalled).toBe(true);
+		expect(state.status).toBeUndefined();
+	});
+
+	test("optional mode enforces a configured token", async () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "selfhosted", edition: "oss" });
+		const token = "es_setup_testtoken1234567890ab";
+		(config as { ENVSYNC_SETUP_TOKEN?: string }).ENVSYNC_SETUP_TOKEN = token;
+		const mw = setupTokenMiddleware({ requireToken: false });
+
+		const missing = mockCtx({});
+		await mw(missing.ctx, async () => undefined);
+		expect(missing.state.status).toBe(401);
+		expect((missing.state.body as { code?: string }).code).toBe("SETUP_TOKEN_INVALID");
+
+		const wrong = mockCtx({ "X-EnvSync-Setup-Token": "es_setup_wrongtoken1234567890ab" });
+		await mw(wrong.ctx, async () => undefined);
+		expect(wrong.state.status).toBe(401);
+
+		const right = mockCtx({ "X-EnvSync-Setup-Token": token });
+		let nextCalled = false;
+		await mw(right.ctx, async () => {
+			nextCalled = true;
+		});
+		expect(nextCalled).toBe(true);
+		expect(right.state.status).toBeUndefined();
+	});
 });

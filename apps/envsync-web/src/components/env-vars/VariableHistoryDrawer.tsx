@@ -59,7 +59,7 @@ export const VariableHistoryDrawer = ({
 		}
 	);
 
-	const { rollbackVariableToPit } = useVariableRollback();
+	const { rollbackVariableToPit } = useVariableRollback(kind);
 
 	const isSecrets = kind === "secrets";
 	const isRollbackPending = rollbackVariableToPit.isPending;

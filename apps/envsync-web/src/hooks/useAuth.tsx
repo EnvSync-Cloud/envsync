@@ -14,6 +14,7 @@ export const useAuth = () => {
   const [isCreatingOrganization, setIsCreatingOrganization] = useState(false);
   const queryClient = useQueryClient();
   const seenIdentity = useRef<string | null>(null);
+  const fetchGeneration = useRef(0);
 
   const syncIdentity = useCallback((userData: EntitledAuthSession) => {
     identifyUser(userData.user.id, {
@@ -26,8 +27,10 @@ export const useAuth = () => {
   }, []);
 
   const fetchUser = useCallback(async () => {
+    const generation = ++fetchGeneration.current;
     try {
       const userData = normalizeAuthSession(await sdk.authentication.whoami());
+      if (generation !== fetchGeneration.current) return;
       const nextIdentity = userData.user.id;
       if (seenIdentity.current && seenIdentity.current !== nextIdentity) {
         queryClient.removeQueries({ queryKey: ["project-environments"] });
@@ -37,6 +40,7 @@ export const useAuth = () => {
       setIsAuthenticated(true);
       syncIdentity(userData);
     } catch (error) {
+      if (generation !== fetchGeneration.current) return;
       if (seenIdentity.current) {
         queryClient.removeQueries({ queryKey: ["project-environments"] });
       }
@@ -55,9 +59,15 @@ export const useAuth = () => {
       console.error("Failed to fetch user:", error);
       setAuthError("Could not load your session. Check the API is running and try again.");
     } finally {
-      setIsLoading(false);
+      if (generation === fetchGeneration.current) {
+        setIsLoading(false);
+      }
     }
   }, [queryClient, syncIdentity]);
+
+  const reloadSession = useCallback(async () => {
+    await fetchUser();
+  }, [fetchUser]);
 
   useEffect(() => {
     setAuthError(null);
@@ -155,5 +165,6 @@ export const useAuth = () => {
     isSwitchingOrg,
     createOrganization,
     isCreatingOrganization,
+    reloadSession,
   };
 };

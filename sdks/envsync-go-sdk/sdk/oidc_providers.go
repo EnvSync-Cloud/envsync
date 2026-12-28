@@ -15,7 +15,7 @@ type CreateOidcProviderRequest struct {
 	IssuerUrl string `json:"issuer_url" url:"-"`
 	// Expected audience claim value
 	Audience string `json:"audience" url:"-"`
-	// Subject patterns to allow (glob matching). Empty = allow all subjects from this issuer.
+	// Subject patterns to allow. Only * is a wildcard; every other character is literal. An empty list rejects every token from this issuer.
 	AllowedSubjects []string `json:"allowed_subjects,omitempty" url:"-"`
 }
 

@@ -8,6 +8,7 @@ import {
     createWebhookRequestSchema,
     webhookResponseSchema,
     webhooksResponseSchema,
+    testWebhookResponseSchema,
     updateWebhookRequestSchema,
 } from "@/validators/webhook.validator";
 import { errorResponseSchema } from "@/validators/common";
@@ -169,6 +170,44 @@ app.delete(
     }),
     requirePermission("can_manage_webhooks", "org"),
     WebhookController.deleteWebhook,
+);
+
+app.post(
+    "/:id/test",
+    describeRoute({
+        operationId: "testWebhook",
+        summary: "Test Webhook",
+        description: "Send a test webhook_triggered payload to the configured URL. Does not include secrets.",
+        tags: ["Webhooks"],
+        responses: {
+            200: {
+                description: "Test delivery attempted",
+                content: {
+                    "application/json": {
+                        schema: resolver(testWebhookResponseSchema),
+                    },
+                },
+            },
+            403: {
+                description: "Webhook does not belong to your organization",
+                content: {
+                    "application/json": {
+                        schema: resolver(errorResponseSchema),
+                    },
+                },
+            },
+            500: {
+                description: "Internal server error",
+                content: {
+                    "application/json": {
+                        schema: resolver(errorResponseSchema),
+                    },
+                },
+            },
+        },
+    }),
+    requirePermission("can_manage_webhooks", "org"),
+    WebhookController.testWebhook,
 );
 
 export default app;

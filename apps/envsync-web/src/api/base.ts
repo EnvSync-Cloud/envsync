@@ -1,22 +1,12 @@
 import { EnvSyncAPISDK } from "@envsync-cloud/envsync-ts-sdk";
-import { deleteDeviceKey, resourceProofHeaders, resourceRequestUrl } from "@/lib/dpop-session";
-import { isPublicAuthPath } from "@/lib/login-auth";
+import { deleteDeviceKey, ensureAccessToken, readCsrfToken, resourceProofHeaders, resourceRequestUrl } from "@/lib/dpop-session";
+import { isPublicAuthPath, loginRedirectHref } from "@/lib/login-auth";
 import { env, type Function } from "@/utils/env";
 import { runtimeConfig } from "@/utils/runtime-config";
 
 export { isPublicAuthPath };
 
 let loginRedirectInFlight = false;
-
-const CSRF_COOKIE = "envsync_csrf";
-
-function readCookie(name: string) {
-  if (typeof document === "undefined") return null;
-  const match = document.cookie
-    .split("; ")
-    .find((entry) => entry.startsWith(`${name}=`));
-  return match ? decodeURIComponent(match.split("=").slice(1).join("=")) : null;
-}
 
 function isUnsafeMethod(method: string) {
   return ["POST", "PUT", "PATCH", "DELETE"].includes(method.toUpperCase());
@@ -62,11 +52,20 @@ function readErrorCode(error: unknown) {
 }
 
 export async function redirectToLogin(error?: unknown) {
-  if (readErrorCode(error) === "DPOP_REVOKED") {
-    await deleteDeviceKey().catch(() => undefined);
-  }
   if (typeof window === "undefined") return;
+  const errorCode = readErrorCode(error);
   if (isPublicAuthPath(window.location.pathname)) return;
+
+  let accessToken: string | null = null;
+  if (errorCode === "DPOP_REVOKED") {
+    await deleteDeviceKey().catch(() => undefined);
+  } else {
+    accessToken = await ensureAccessToken();
+  }
+
+  if (!loginRedirectHref(window.location.pathname, { accessToken, errorCode })) {
+    return;
+  }
   if (loginRedirectInFlight) return;
   loginRedirectInFlight = true;
   window.location.href = "/login";
@@ -77,7 +76,7 @@ export async function logoutWebSession() {
   const headers: Record<string, string> = {
     ...(await resourceProofHeaders("POST", url)),
   };
-  const csrfToken = readCookie(CSRF_COOKIE);
+  const csrfToken = readCsrfToken();
   if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
 
   try {
@@ -113,7 +112,7 @@ export const getSDK = () => {
   }) => {
     const headers: Record<string, string> = {};
     if (isUnsafeMethod(options.method)) {
-      const csrfToken = readCookie(CSRF_COOKIE);
+      const csrfToken = readCsrfToken();
       if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
     }
     const session = await resourceProofHeaders(
@@ -147,10 +146,8 @@ export class ApiRequestError extends Error {
   }
 }
 
-export async function apiRequest<T>(
-  path: string,
-  init: RequestInit = {},
-): Promise<T> {
+/** Same credentials as apiRequest, without reading the body. Streams use this. */
+export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const method = init.method || "GET";
   const headers = new Headers(init.headers || {});
 
@@ -159,7 +156,7 @@ export async function apiRequest<T>(
   }
 
   if (isUnsafeMethod(method)) {
-    const csrfToken = readCookie(CSRF_COOKIE);
+    const csrfToken = readCsrfToken();
     if (csrfToken) {
       headers.set("X-CSRF-Token", csrfToken);
     }
@@ -173,12 +170,19 @@ export async function apiRequest<T>(
     headers.set(key, value);
   }
 
-  const response = await fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
+  return fetch(`${runtimeConfig.apiBaseUrl}${path}`, {
     ...init,
     method,
     credentials: "include",
     headers,
   });
+}
+
+export async function apiRequest<T>(
+  path: string,
+  init: RequestInit = {},
+): Promise<T> {
+  const response = await apiFetch(path, init);
 
   const body = await response.json().catch(() => null);
 

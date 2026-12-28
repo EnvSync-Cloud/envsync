@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -80,6 +82,56 @@ func TestRegisterDeviceSessionRejectsNonSuccess(t *testing.T) {
 func TestRegisterDeviceSessionRequiresToken(t *testing.T) {
 	if err := RegisterDeviceSession(context.Background(), "http://api.example", " "); err == nil {
 		t.Fatal("expected missing token to fail before a request")
+	}
+}
+
+func TestRegisterDeviceSessionPendingIsStoredAsItsOwnError(t *testing.T) {
+	isolateUserConfig(t)
+
+	for _, body := range []string{
+		`{"registered":true,"pending":true}`,
+		`{"registered":true,"approval_status":"pending"}`,
+	} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(body))
+		}))
+		err := RegisterDeviceSession(context.Background(), server.URL, "cli-access-token")
+		server.Close()
+		if !errors.Is(err, ErrDeviceApprovalPending) {
+			t.Fatalf("body %s: err = %v", body, err)
+		}
+		if registrationRetryable(err) {
+			t.Fatalf("body %s: pending approval was treated as a retryable registration failure", body)
+		}
+		if strings.Contains(err.Error(), "cli-access-token") {
+			t.Fatal("pending error included the access token")
+		}
+	}
+}
+
+func TestRegisterDeviceSessionEmptyBodyIsSuccess(t *testing.T) {
+	isolateUserConfig(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	t.Cleanup(server.Close)
+
+	if err := RegisterDeviceSession(context.Background(), server.URL, "cli-access-token"); err != nil {
+		t.Fatalf("empty success body: %v", err)
+	}
+}
+
+func TestRegistrationRetryableKeepsTransportFailures(t *testing.T) {
+	if !registrationRetryable(&registrationStatusError{status: http.StatusServiceUnavailable}) {
+		t.Fatal("503 should stay retryable")
+	}
+	if registrationRetryable(&registrationStatusError{status: http.StatusUnauthorized}) {
+		t.Fatal("401 should not be retried")
+	}
+	if registrationRetryable(fmt.Errorf("wrapped: %w", ErrDeviceApprovalPending)) {
+		t.Fatal("wrapped pending approval should not be retried")
 	}
 }
 

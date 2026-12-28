@@ -1,14 +1,18 @@
-import { useState } from "react";
+import { useMemo, useState } from "react";
+import { useQuery } from "@tanstack/react-query";
 import type { DynamicSecretEngineResponse } from "@envsync-cloud/envsync-ts-sdk";
 import { CreateDynamicSecretEngineRequest } from "@envsync-cloud/envsync-ts-sdk";
 import { toast } from "sonner";
 import { Database, Plus, RefreshCw, Trash2 } from "lucide-react";
 
-import { isEnterpriseUiEnabled } from "../api/client";
+import { getEnterpriseSDK, isEnterpriseUiEnabled } from "../api/client";
 import {
   useCreateDynamicSecretEngine,
+  useCreateDynamicSecretLease,
   useDeleteDynamicSecretEngine,
   useDynamicSecretEngines,
+  useDynamicSecretLeases,
+  useRevokeDynamicSecretLease,
   useUpdateDynamicSecretEngine,
 } from "../api/ee-workloads";
 import { EnterpriseDeleteDialog } from "../components/EnterpriseDeleteDialog";
@@ -33,6 +37,19 @@ export default function OrgDynamicSecrets() {
   const createEngine = useCreateDynamicSecretEngine();
   const updateEngine = useUpdateDynamicSecretEngine();
   const deleteEngine = useDeleteDynamicSecretEngine();
+  const createLease = useCreateDynamicSecretLease();
+  const revokeLease = useRevokeDynamicSecretLease();
+
+  const { data: apps = [] } = useQuery({
+    queryKey: ["enterprise", "apps-for-dynamic-secrets"],
+    queryFn: () => getEnterpriseSDK().applications.getApps(),
+    enabled,
+  });
+  const { data: envTypesAll = [] } = useQuery({
+    queryKey: ["enterprise", "env-types-for-dynamic-secrets"],
+    queryFn: () => getEnterpriseSDK().environmentTypes.getEnvTypes(),
+    enabled,
+  });
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<DynamicSecretEngineResponse | null>(null);
@@ -45,6 +62,19 @@ export default function OrgDynamicSecrets() {
   const [database, setDatabase] = useState("");
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
+
+  const [leaseEngine, setLeaseEngine] = useState<DynamicSecretEngineResponse | null>(null);
+  const [leaseAppId, setLeaseAppId] = useState("");
+  const [leaseEnvTypeId, setLeaseEnvTypeId] = useState("");
+  const [leaseKey, setLeaseKey] = useState("");
+  const { data: leases = [] } = useDynamicSecretLeases(leaseEngine?.id);
+
+  const envTypes = useMemo(
+    () => envTypesAll.filter((envType) => envType.app_id === leaseAppId),
+    [envTypesAll, leaseAppId],
+  );
+  const appName = useMemo(() => Object.fromEntries(apps.map((app) => [app.id, app.name])), [apps]);
+  const activeLeases = useMemo(() => leases.filter((lease) => !lease.revoked_at), [leases]);
 
   const onCreate = async () => {
     if (!name.trim() || !host.trim() || !database.trim() || !username.trim() || !password) {
@@ -70,10 +100,29 @@ export default function OrgDynamicSecrets() {
     }
   };
 
+  const onIssueLease = async () => {
+    if (!leaseEngine || !leaseAppId || !leaseEnvTypeId || !leaseKey.trim()) {
+      toast.error("Project, environment, and variable key are required.");
+      return;
+    }
+    try {
+      await createLease.mutateAsync({
+        engineId: leaseEngine.id,
+        app_id: leaseAppId,
+        env_type_id: leaseEnvTypeId,
+        variable_key: leaseKey.trim(),
+      });
+      toast.success("Lease issued.");
+      setLeaseKey("");
+    } catch (err) {
+      toast.error(err instanceof Error ? err.message : "Failed to issue lease.");
+    }
+  };
+
   return (
     <EnterprisePageFrame
       title="Dynamic secrets"
-      description="Organization-wide Postgres and MySQL engines. Issue leases from a project."
+      description="Organization-wide Postgres and MySQL engines. Issue a short-lived credential into a project variable from here."
       icon={<Database className="size-7" />}
       enabled={enabled}
       isError={isError}
@@ -116,6 +165,19 @@ export default function OrgDynamicSecrets() {
                       )
                     }
                   />
+                  <Button
+                    variant="outline"
+                    size="sm"
+                    disabled={!engine.enabled}
+                    onClick={() => {
+                      setLeaseEngine(engine);
+                      setLeaseAppId("");
+                      setLeaseEnvTypeId("");
+                      setLeaseKey("");
+                    }}
+                  >
+                    Issue lease
+                  </Button>
                   <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(engine)}>
                     <Trash2 className="size-4" />
                   </Button>
@@ -162,6 +224,101 @@ export default function OrgDynamicSecrets() {
               Create engine
             </Button>
           </SheetFooter>
+        </SheetContent>
+      </Sheet>
+
+      <Sheet
+        open={Boolean(leaseEngine)}
+        onOpenChange={(open) => {
+          if (!open) setLeaseEngine(null);
+        }}
+      >
+        <SheetContent className="overflow-y-auto">
+          <SheetHeader>
+            <SheetTitle>Issue lease</SheetTitle>
+            <SheetDescription>
+              Writes a short-lived credential into a variable in the selected project.
+            </SheetDescription>
+          </SheetHeader>
+          <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="lease-app">Project</Label>
+              <select
+                id="lease-app"
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={leaseAppId}
+                onChange={(event) => {
+                  setLeaseAppId(event.target.value);
+                  setLeaseEnvTypeId("");
+                }}
+              >
+                <option value="">Select project</option>
+                {apps.map((app) => (
+                  <option key={app.id} value={app.id}>
+                    {app.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="lease-env">Environment</Label>
+              <select
+                id="lease-env"
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={leaseEnvTypeId}
+                onChange={(event) => setLeaseEnvTypeId(event.target.value)}
+                disabled={!leaseAppId}
+              >
+                <option value="">Select environment</option>
+                {envTypes.map((envType) => (
+                  <option key={envType.id} value={envType.id}>
+                    {envType.name}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div className="space-y-2">
+              <Label htmlFor="lease-key">Variable key</Label>
+              <Input id="lease-key" value={leaseKey} onChange={(event) => setLeaseKey(event.target.value)} />
+            </div>
+            <Button onClick={() => void onIssueLease()} disabled={createLease.isPending}>
+              Issue lease
+            </Button>
+            <div className="space-y-2">
+              <h3 className="text-sm font-medium">Active leases</h3>
+              {activeLeases.length === 0 ? (
+                <p className="text-sm text-muted-foreground">None</p>
+              ) : (
+                activeLeases.map((lease) => (
+                  <div key={lease.id} className="flex items-center justify-between rounded-lg border border-border px-3 py-2">
+                    <div>
+                      <p className="font-mono text-xs">{lease.variable_key}</p>
+                      <p className="text-xs text-muted-foreground">
+                        {appName[lease.app_id] ?? lease.app_id}
+                        {" · "}
+                        Expires {new Date(lease.expires_at).toLocaleString()}
+                      </p>
+                    </div>
+                    <Button
+                      variant="ghost"
+                      size="sm"
+                      onClick={() =>
+                        revokeLease.mutate(
+                          { engineId: leaseEngine!.id, leaseId: lease.id },
+                          {
+                            onSuccess: () => toast.success("Lease revoked."),
+                            onError: (err) => toast.error(err instanceof Error ? err.message : "Revoke failed."),
+                          },
+                        )
+                      }
+                    >
+                      Revoke
+                    </Button>
+                  </div>
+                ))
+              )}
+            </div>
+          </div>
         </SheetContent>
       </Sheet>
 

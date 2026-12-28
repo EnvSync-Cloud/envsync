@@ -5,6 +5,7 @@ import { BusinessRuleError, ConflictError, NotFoundError } from "@/libs/errors";
 import { invalidateCache } from "@/helpers/cache";
 import { CacheKeys } from "@/helpers/cache-keys";
 import { kmsDecrypt } from "@/helpers/key-store";
+import { generateMemberKeyAndCsr } from "@/helpers/member-cert-csr";
 import { runSaga } from "@/helpers/saga";
 import { KMSClient } from "@/libs/kms/client";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
@@ -290,14 +291,30 @@ export class CertificateService {
 				name: "kms-issue-cert",
 				execute: async () => {
 					const kms = await KMSClient.getInstance();
+					let callerHeldKeyPem = "";
+					let csrPem: string | undefined;
+					// miniKMS IssueMemberCert returns an empty key_pem; a CSR keeps
+					// the private key here so vault session proofs can sign.
+					if (is_system_generated && persist_private_key) {
+						const generated = generateMemberKeyAndCsr({
+							email: target_email,
+							orgId: org_id,
+							role: envsync_pki_role,
+						});
+						callerHeldKeyPem = generated.privateKeyPem;
+						csrPem = generated.csrPem;
+					}
 					const result = await kms.issueMemberCert(
 						target_user_id,
 						target_email,
 						org_id,
 						envsync_pki_role,
+						csrPem,
 					);
 					memberCertPem = result.certPem;
-					memberKeyPem = result.keyPem;
+					// A CSR-issued cert is bound to this process's key. Ignore any
+					// non-empty keyPem from miniKMS; it cannot match the CSR public key.
+					memberKeyPem = callerHeldKeyPem || result.keyPem.trim();
 					memberSerialHex = result.serialHex;
 				},
 			},
@@ -859,16 +876,11 @@ export class CertificateService {
 		}
 
 		const rootCA = await this.getRootCA(org_id);
-		// sha-e8722a6 keeps managed member keys on the server, so the bundle
-		// still returns the certificate when no client-held key was stored.
-		const key_pem = cert.encrypted_key_pem ? await this.decryptSystemPrivateKey(cert) : "";
+		const { encrypted_key_pem: _encryptedKeyPem, ...publicCert } = cert;
 
 		return {
 			root_ca_pem: rootCA.cert_pem,
-			member_certificate: {
-				...cert,
-				key_pem,
-			},
+			member_certificate: publicCert,
 		};
 	};
 

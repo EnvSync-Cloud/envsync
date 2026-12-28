@@ -15,6 +15,9 @@ describe("breadcrumb labels", () => {
     expect(labelForSegment("access")).toBe("Access");
     expect(labelForSegment("approvals")).toBe("Approvals");
     expect(labelForSegment("environments")).toBe("Environments");
+    expect(labelForSegment("egress-allowlist")).toBe("Egress allowlist");
+    expect(labelForSegment("vault-access-policies")).toBe("Vault access policies");
+    expect(labelForSegment("acme")).toBe("Internal ACME");
   });
 
   test("treats project ids as detail segments", () => {
@@ -58,6 +61,19 @@ describe("breadcrumb labels", () => {
       "Projects",
       "Core Platform",
       "Environments",
+    ]);
+    expect(buildBreadcrumbs("/org/agent-access").map((crumb) => crumb.label)).toEqual(["Access Groups"]);
+    expect(buildBreadcrumbs("/org/mcp-agents").map((crumb) => crumb.label)).toEqual(["MCP Agents"]);
+    expect(buildBreadcrumbs("/org/ai-providers").map((crumb) => crumb.label)).toEqual(["AI Providers"]);
+    expect(buildBreadcrumbs("/org/agent-workspace").map((crumb) => crumb.label)).toEqual(["Workspace"]);
+    expect(buildBreadcrumbs("/agent").map((crumb) => crumb.label)).toEqual(["Threads"]);
+    expect(buildBreadcrumbs("/projects/rotation").map((crumb) => crumb.label)).toEqual([
+      "Projects",
+      "Rotation",
+    ]);
+    expect(buildBreadcrumbs("/projects/dynamic-secrets").map((crumb) => crumb.label)).toEqual([
+      "Projects",
+      "Dynamic secrets",
     ]);
   });
 });

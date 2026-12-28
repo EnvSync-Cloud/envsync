@@ -2,9 +2,7 @@ package auth
 
 import (
 	"context"
-	"fmt"
 
-	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/telemetry"
 )
@@ -21,28 +19,11 @@ func NewLogoutUseCase() LogoutUseCase {
 }
 
 func (uc *logoutUseCase) Execute(ctx context.Context) (err error) {
-	_, end := telemetry.StartSpan(ctx, "auth.logout")
+	ctx, end := telemetry.StartSpan(ctx, "auth.logout")
 	defer end(&err)
 
-	// Perform logout
-	if err := uc.authService.Logout(); err != nil {
+	if err := uc.authService.Logout(ctx); err != nil {
 		return NewServiceError("failed to logout", err)
-	}
-
-	// Cleanup any local state
-	if err := uc.cleanupLocalState(); err != nil {
-		return NewServiceError("failed to cleanup local state after logout", err)
-	}
-
-	return nil
-}
-
-func (uc *logoutUseCase) cleanupLocalState() error {
-	cfg := config.New()
-	cfg.AuthConfig = config.AuthConfig{}
-
-	if err := cfg.WriteConfigFile(); err != nil {
-		return fmt.Errorf("failed to clear auth config: %w", err)
 	}
 
 	return nil

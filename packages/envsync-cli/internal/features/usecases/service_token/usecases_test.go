@@ -49,6 +49,10 @@ func (m *mockServiceTokenService) DeleteServiceToken(ctx context.Context, id str
 	return nil
 }
 
+func (m *mockServiceTokenService) RotateServiceToken(ctx context.Context, id string, graceHours *int) (domain.ServiceToken, error) {
+	return domain.ServiceToken{ID: id}, nil
+}
+
 // --- Errors tests ---
 
 func TestServiceTokenError_Error(t *testing.T) {

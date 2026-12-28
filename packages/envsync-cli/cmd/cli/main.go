@@ -17,9 +17,11 @@ import (
 	genpem "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/gen_pem"
 	gpgUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/gpg_key"
 	inituc "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/init"
+	onboardUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/onboard"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/run"
 	serviceTokenUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/service_token"
 	syncUseCase "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/sync"
+	upgradeUseCases "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/upgrade"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/formatters"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/tui/factory"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
@@ -48,6 +50,8 @@ func main() {
 		container.ServiceTokenHandler,
 		container.RotationHandler,
 		container.DynamicSecretHandler,
+		container.OnboardHandler,
+		container.UpgradeHandler,
 	)
 
 	// Build CLI app
@@ -57,9 +61,7 @@ func main() {
 	if err := app.Run(context.Background(), os.Args); err != nil {
 		var rendered formatters.RenderedError
 		if errors.As(err, &rendered) {
-			// The formatter already displayed the failure; exit non-zero
-			// without printing the message a second time.
-			os.Exit(1)
+			os.Exit(rendered.ProcessExit())
 		}
 		log.Fatal(err)
 	}
@@ -84,6 +86,8 @@ type Container struct {
 	ServiceTokenHandler  *handlers.ServiceTokenHandler
 	RotationHandler      *handlers.RotationHandler
 	DynamicSecretHandler *handlers.DynamicSecretHandler
+	OnboardHandler       *handlers.OnboardHandler
+	UpgradeHandler       *handlers.UpgradeHandler
 }
 
 // buildDependencyContainer creates and wires all handler dependencies
@@ -108,6 +112,7 @@ func buildDependencyContainer() *Container {
 	loginUseCase := authUseCases.NewLoginUseCase()
 	logoutUseCase := authUseCases.NewLogoutUseCase()
 	whoamiUseCase := authUseCases.NewWhoamiUseCase()
+	onboardUseCase := onboardUseCases.NewUseCase()
 
 	setConfigUseCase := configUseCases.NewSetConfigUseCase()
 	getConfigUseCase := configUseCases.NewGetConfigUseCase()
@@ -166,7 +171,19 @@ func buildDependencyContainer() *Container {
 		loginUseCase,
 		logoutUseCase,
 		whoamiUseCase,
+		authUseCases.NewSwitchOrgUseCase(),
 		authFormatter,
+	)
+
+	c.OnboardHandler = handlers.NewOnboardHandler(
+		onboardUseCase,
+		formatters.NewOnboardFormatter(),
+	)
+
+	c.UpgradeHandler = handlers.NewUpgradeHandlerWithVersion(
+		upgradeUseCases.NewUseCase(),
+		formatters.NewUpgradeFormatter(),
+		commands.Version,
 	)
 
 	c.ConfigHandler = handlers.NewConfigHandler(

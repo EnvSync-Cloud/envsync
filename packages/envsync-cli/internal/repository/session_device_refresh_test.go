@@ -235,3 +235,193 @@ func TestResolveTokenDoesNotRetryRejectedRegistration(t *testing.T) {
 		t.Fatalf("device registration calls = %d", registerCalls)
 	}
 }
+
+func TestResolveTokenPendingApprovalIsNotAUsablePrincipal(t *testing.T) {
+	isolateUserConfig(t)
+
+	var registerCalls int
+	pending := true
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/api/access/cli/session" {
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		registerCalls++
+		w.WriteHeader(http.StatusOK)
+		if pending {
+			_, _ = w.Write([]byte(`{"registered":true,"pending":true}`))
+			return
+		}
+		_, _ = w.Write([]byte(`{"registered":true}`))
+	}))
+	t.Cleanup(server.Close)
+
+	now := time.Now()
+	cfg := config.AppConfig{
+		BackendURL: server.URL,
+		AuthConfig: config.AuthConfig{
+			AccessToken:           "cli-access",
+			ExpiresAt:             int(now.Add(time.Hour).Unix()),
+			DeviceApprovalPending: true,
+		},
+	}
+	if err := cfg.WriteConfigFile(); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	if got := resolveToken(cfg, now); got != "" {
+		t.Fatalf("pending device was presented as %q", got)
+	}
+	stored, err := config.ReadConfigFile()
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if !stored.AuthConfig.DeviceApprovalPending || stored.AuthConfig.DeviceRegistrationPending {
+		t.Fatal("pending approval was cleared or stored as a registration retry")
+	}
+	if stored.AuthConfig.AccessToken != "cli-access" {
+		t.Fatal("pending approval replaced the stored token")
+	}
+
+	if got := resolveToken(stored, now); got != "" {
+		t.Fatalf("second resolve presented %q", got)
+	}
+	stored, err = config.ReadConfigFile()
+	if err != nil {
+		t.Fatalf("read config after second resolve: %v", err)
+	}
+	if !stored.AuthConfig.DeviceApprovalPending {
+		t.Fatal("second pending response cleared the approval flag")
+	}
+	if registerCalls != 2 {
+		t.Fatalf("device registration calls = %d", registerCalls)
+	}
+
+	pending = false
+	if got := resolveToken(stored, now); got != "cli-access" {
+		t.Fatalf("approved resolve returned %q", got)
+	}
+	stored, err = config.ReadConfigFile()
+	if err != nil {
+		t.Fatalf("read config after approval: %v", err)
+	}
+	if stored.AuthConfig.DeviceApprovalPending || stored.AuthConfig.DeviceRegistrationPending {
+		t.Fatal("approved device stayed pending")
+	}
+	if registerCalls != 3 {
+		t.Fatalf("device registration calls = %d", registerCalls)
+	}
+}
+
+func TestResolveTokenApprovalRecheckIgnoresRetryableFailure(t *testing.T) {
+	isolateUserConfig(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+	}))
+	t.Cleanup(server.Close)
+
+	now := time.Now()
+	cfg := config.AppConfig{
+		BackendURL: server.URL,
+		AuthConfig: config.AuthConfig{
+			AccessToken:           "cli-access",
+			ExpiresAt:             int(now.Add(time.Hour).Unix()),
+			DeviceApprovalPending: true,
+		},
+	}
+	if err := cfg.WriteConfigFile(); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	if got := resolveToken(cfg, now); got != "" {
+		t.Fatalf("retryable recheck presented %q", got)
+	}
+	stored, err := config.ReadConfigFile()
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if !stored.AuthConfig.DeviceApprovalPending || stored.AuthConfig.DeviceRegistrationPending {
+		t.Fatal("retryable recheck changed the pending approval state")
+	}
+}
+
+func TestResolveTokenRefreshPendingApprovalDoesNotReturnPreviousToken(t *testing.T) {
+	isolateUserConfig(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/oauth/token":
+			w.Header().Set("Content-Type", "application/json")
+			_, _ = w.Write([]byte(`{"access_token":"refreshed-access","refresh_token":"rotated-refresh","expires_in":3600,"token_type":"DPoP"}`))
+		case "/api/access/cli/session":
+			w.WriteHeader(http.StatusOK)
+			_, _ = w.Write([]byte(`{"registered":true,"pending":true}`))
+		default:
+			t.Errorf("unexpected path %s", r.URL.Path)
+			w.WriteHeader(http.StatusNotFound)
+		}
+	}))
+	t.Cleanup(server.Close)
+
+	now := time.Now()
+	cfg := config.AppConfig{
+		BackendURL: server.URL,
+		AuthConfig: config.AuthConfig{
+			AccessToken:  "previous-access",
+			RefreshToken: "previous-refresh",
+			ExpiresAt:    int(now.Add(-time.Hour).Unix()),
+			ClientID:     "envsync-cli",
+			TokenURL:     server.URL + "/oauth/token",
+		},
+	}
+
+	if got := resolveToken(cfg, now); got != "" {
+		t.Fatalf("refresh pending returned %q", got)
+	}
+	stored, err := config.ReadConfigFile()
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if stored.AuthConfig.AccessToken != "refreshed-access" || stored.AuthConfig.RefreshToken != "rotated-refresh" {
+		t.Fatal("rotated credentials were not stored")
+	}
+	if !stored.AuthConfig.DeviceApprovalPending || stored.AuthConfig.DeviceRegistrationPending {
+		t.Fatal("refresh pending was not stored as device approval")
+	}
+}
+
+func TestResolveTokenRegistrationPendingBecomesApprovalPending(t *testing.T) {
+	isolateUserConfig(t)
+
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`{"registered":true,"pending":true}`))
+	}))
+	t.Cleanup(server.Close)
+
+	now := time.Now()
+	cfg := config.AppConfig{
+		BackendURL: server.URL,
+		AuthConfig: config.AuthConfig{
+			AccessToken:               "cli-access",
+			ExpiresAt:                 int(now.Add(time.Hour).Unix()),
+			DeviceRegistrationPending: true,
+		},
+	}
+	if err := cfg.WriteConfigFile(); err != nil {
+		t.Fatalf("write config: %v", err)
+	}
+
+	if got := resolveToken(cfg, now); got != "" {
+		t.Fatalf("registration that is waiting returned %q", got)
+	}
+	stored, err := config.ReadConfigFile()
+	if err != nil {
+		t.Fatalf("read config: %v", err)
+	}
+	if stored.AuthConfig.DeviceRegistrationPending || !stored.AuthConfig.DeviceApprovalPending {
+		t.Fatal("registration retry was not replaced by device approval")
+	}
+}

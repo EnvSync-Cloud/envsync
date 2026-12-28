@@ -34,8 +34,24 @@ test.describe("enterprise dashboard routes", () => {
 				heading: /^Log forwarding$/,
 			},
 			{
-				path: "/organisation/dynamic-secrets",
+				path: "/projects/rotation",
+				heading: /^Rotation$/,
+			},
+			{
+				path: "/projects/dynamic-secrets",
 				heading: /^Dynamic secrets$/,
+			},
+			{
+				path: "/organisation/egress-allowlist",
+				heading: /^Egress allowlist$/,
+			},
+			{
+				path: "/organisation/vault-access-policies",
+				heading: /^Vault access policies$/,
+			},
+			{
+				path: "/organisation/acme",
+				heading: /^Internal ACME$/,
 			},
 			{
 				path: "/organisation/keys",
@@ -66,13 +82,14 @@ test.describe("enterprise dashboard routes", () => {
 		await expect(page.getByText(/not found|page you are looking for/i)).toHaveCount(0);
 	});
 
-	test("project rotation and dynamic secrets pages load when a seeded app exists", async ({ page }) => {
+	test("legacy per-project rotation and dynamic secrets URLs redirect to All projects", async ({ page }) => {
 		const seededApp = await getAppByName(page, "Core Platform");
 		test.skip(!seededApp, "Core Platform app not seeded in this harness");
 
 		await page.goto(`/projects/${seededApp!.id}/settings/rotation`, {
 			waitUntil: "domcontentloaded",
 		});
+		await expect(page).toHaveURL(/\/projects\/rotation\/?$/);
 		await expect(page.getByRole("heading", { name: /^Rotation$/ }).first()).toBeVisible({
 			timeout: 30_000,
 		});
@@ -80,9 +97,15 @@ test.describe("enterprise dashboard routes", () => {
 		await page.goto(`/projects/${seededApp!.id}/settings/dynamic-secrets`, {
 			waitUntil: "domcontentloaded",
 		});
+		await expect(page).toHaveURL(/\/projects\/dynamic-secrets\/?$/);
 		await expect(page.getByRole("heading", { name: /^Dynamic secrets$/ }).first()).toBeVisible({
 			timeout: 30_000,
 		});
+
+		await page.goto("/organisation/dynamic-secrets", {
+			waitUntil: "domcontentloaded",
+		});
+		await expect(page).toHaveURL(/\/projects\/dynamic-secrets\/?$/);
 	});
 
 	// Hosted-only grant-org-features would hide Integrations on a second harness org.
@@ -113,7 +136,7 @@ test.describe("enterprise dashboard routes", () => {
 		}
 
 		await page.goto("/organisation/integrations", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: /Integrations is not on this plan/i })).toBeVisible({
+		await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible({
 			timeout: 30_000,
 		});
 	});
@@ -128,7 +151,7 @@ test.describe("enterprise dashboard routes", () => {
 		await expect(page.getByTestId("shell-nav-organisation-license")).toBeVisible();
 
 		await page.goto("/organisation/sso", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: /SSO is not on this plan/i })).toBeVisible({
+		await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible({
 			timeout: 30_000,
 		});
 	});
@@ -143,10 +166,9 @@ test.describe("enterprise dashboard routes", () => {
 		await expect(page.getByTestId("shell-nav-organisation-license")).toBeVisible();
 
 		await page.goto("/organisation/keys", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: /Key management is not on this plan/i })).toBeVisible({
+		await expect(page.getByRole("heading", { name: "Page not found" })).toBeVisible({
 			timeout: 30_000,
 		});
-		await expect(page.getByText(/Existing encryption continues/i)).toBeVisible();
 	});
 
 	test("legacy /manage SPA path is not a live product surface", async ({ page }) => {

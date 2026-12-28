@@ -22,3 +22,20 @@ export async function startCmkRewrapWorker() {
 	registerCmkTenantWrappingProvider();
 	CmkRewrapWorker.start();
 }
+
+/**
+ * Auto-revokes dynamic secret leases whose TTL has passed. The database
+ * credential is dropped by the worker with no human cleanup call.
+ */
+export async function startDynamicLeaseExpiryWorker() {
+	const { DynamicLeaseExpiryWorker } = await import("./services/dynamic-lease-expiry.worker.ts");
+	DynamicLeaseExpiryWorker.start();
+}
+
+/**
+ * Runs due rotation policies and revokes credentials whose dual window ended.
+ */
+export async function startRotationSchedulerWorker() {
+	const { RotationSchedulerWorker } = await import("./services/rotation-scheduler.worker.ts");
+	RotationSchedulerWorker.start();
+}

@@ -2,7 +2,10 @@ package handlers
 
 import (
 	"context"
+	"encoding/json"
 	"fmt"
+	"os"
+	"strings"
 
 	"github.com/urfave/cli/v3"
 
@@ -29,19 +32,15 @@ func (h *RequestHandler) CreateDirect(ctx context.Context, cmd *cli.Command) err
 		"title":              cmd.String("title"),
 		"message":            cmd.String("message"),
 	}
-	if key := cmd.String("env-key"); key != "" {
-		payload["envs"] = []map[string]any{{
-			"key":            key,
-			"operation":      cmd.String("env-operation"),
-			"proposed_value": cmd.String("env-value"),
-		}}
+	envs, secrets, err := collectChangeRequestEntries(cmd)
+	if err != nil {
+		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
 	}
-	if key := cmd.String("secret-key"); key != "" {
-		payload["secrets"] = []map[string]any{{
-			"key":            key,
-			"operation":      cmd.String("secret-operation"),
-			"proposed_value": cmd.String("secret-value"),
-		}}
+	if len(envs) > 0 {
+		payload["envs"] = envs
+	}
+	if len(secrets) > 0 {
+		payload["secrets"] = secrets
 	}
 	result, err := h.repo.CreateDirect(ctx, payload)
 	if err != nil {
@@ -115,6 +114,61 @@ func (h *RequestHandler) Reject(ctx context.Context, cmd *cli.Command) error {
 		return h.formatter.FormatJSON(cmd.Writer, item)
 	}
 	return h.formatter.FormatSuccess(cmd.Writer, "Change request rejected: "+item.ID)
+}
+
+func collectChangeRequestEntries(cmd *cli.Command) (envs []map[string]any, secrets []map[string]any, err error) {
+	if path := strings.TrimSpace(cmd.String("from-file")); path != "" {
+		raw, readErr := os.ReadFile(path)
+		if readErr != nil {
+			return nil, nil, fmt.Errorf("failed to read --from-file: %w", readErr)
+		}
+		var file struct {
+			Envs    []map[string]any `json:"envs"`
+			Secrets []map[string]any `json:"secrets"`
+		}
+		if unmarshalErr := json.Unmarshal(raw, &file); unmarshalErr != nil {
+			return nil, nil, fmt.Errorf("failed to parse --from-file JSON")
+		}
+		envs = append(envs, file.Envs...)
+		secrets = append(secrets, file.Secrets...)
+	}
+	for _, pair := range cmd.StringSlice("env") {
+		key, value, ok := splitKeyValue(pair)
+		if !ok {
+			return nil, nil, fmt.Errorf("invalid --env %q: expected KEY=VALUE", pair)
+		}
+		envs = append(envs, map[string]any{"key": key, "operation": "CREATE", "proposed_value": value})
+	}
+	for _, pair := range cmd.StringSlice("secret") {
+		key, value, ok := splitKeyValue(pair)
+		if !ok {
+			return nil, nil, fmt.Errorf("invalid --secret entry: expected KEY=VALUE")
+		}
+		secrets = append(secrets, map[string]any{"key": key, "operation": "CREATE", "proposed_value": value})
+	}
+	if key := cmd.String("env-key"); key != "" {
+		envs = append(envs, map[string]any{
+			"key":            key,
+			"operation":      cmd.String("env-operation"),
+			"proposed_value": cmd.String("env-value"),
+		})
+	}
+	if key := cmd.String("secret-key"); key != "" {
+		secrets = append(secrets, map[string]any{
+			"key":            key,
+			"operation":      cmd.String("secret-operation"),
+			"proposed_value": cmd.String("secret-value"),
+		})
+	}
+	return envs, secrets, nil
+}
+
+func splitKeyValue(pair string) (string, string, bool) {
+	key, value, found := strings.Cut(pair, "=")
+	if !found || strings.TrimSpace(key) == "" {
+		return "", "", false
+	}
+	return key, value, true
 }
 
 func (h *RequestHandler) Cancel(ctx context.Context, cmd *cli.Command) error {

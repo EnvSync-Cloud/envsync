@@ -15,6 +15,9 @@ const ROUTE_LABELS: Record<string, string> = {
   "service-tokens": "Service Tokens",
   rotation: "Rotation",
   "dynamic-secrets": "Dynamic secrets",
+  "egress-allowlist": "Egress allowlist",
+  "vault-access-policies": "Vault access policies",
+  acme: "Internal ACME",
   oidc: "Workload OIDC",
   "log-forwarding": "Log forwarding",
   integrations: "Integrations",
@@ -36,6 +39,13 @@ const ROUTE_LABELS: Record<string, string> = {
   dashboard: "Dashboard",
   teams: "Teams",
   "change-requests": "Change Requests",
+  "agent-access": "Access Groups",
+  "mcp-agents": "MCP Agents",
+  "ai-providers": "AI Providers",
+  "agent-vault": "Access Groups",
+  preferences: "Preferences",
+  "agent-workspace": "Workspace",
+  agent: "Threads",
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -71,7 +81,12 @@ export function buildBreadcrumbs(
       crumbs.push({ label: "Settings", href: currentPath });
     } else if (
       (segment === "org" || segment === "organisation") &&
-      segments[i + 1] === "certificates"
+      (segments[i + 1] === "certificates"
+        || segments[i + 1] === "agent-access"
+        || segments[i + 1] === "mcp-agents"
+        || segments[i + 1] === "ai-providers"
+        || segments[i + 1] === "agent-workspace"
+        || segments[i + 1] === "agent-vault")
     ) {
       continue;
     } else if (ROUTE_LABELS[segment]) {
@@ -88,7 +103,14 @@ export function buildBreadcrumbs(
   }
 
   const projectRoot = segments[0] === "applications" || segments[0] === "projects";
-  if (segments.length >= 2 && projectRoot && segments[1] !== "create" && segments[1] !== "pit") {
+  if (
+    segments.length >= 2
+    && projectRoot
+    && segments[1] !== "create"
+    && segments[1] !== "pit"
+    && segments[1] !== "rotation"
+    && segments[1] !== "dynamic-secrets"
+  ) {
     const isAppDetailPage = UUID_REGEX.test(segments[1]) || apps?.some(
       (a) => a.name === segments[1] || `${a.name}-${a.id}` === segments[1]
     );

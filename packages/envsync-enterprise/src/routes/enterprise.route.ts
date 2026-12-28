@@ -7,6 +7,7 @@ import { authMiddleware } from "envsync-api/ports/middlewares";
 import { cliMiddleware } from "envsync-api/ports/middlewares";
 import { enterpriseGuard } from "envsync-api/ports/middlewares";
 import { orgFeatureGuard } from "envsync-api/ports/middlewares";
+import { flagGuard } from "envsync-api/ports/middlewares";
 import { requirePermission } from "envsync-api/ports/middlewares";
 import { errorResponseSchema } from "envsync-api/ports/validators-common";
 import {
@@ -28,11 +29,24 @@ import {
 	syncAuditEventsResponseSchema,
 	syncRunSchema,
 	syncRunsResponseSchema,
+	commitOrgSecretRequestSchema,
+	commitOrgSecretResponseSchema,
+	orgSecretEditConflictResponseSchema,
+	orgSecretHistoryRollbackParamSchema,
+	orgSecretParamSchema,
+	previewOrgSecretRequestSchema,
+	previewOrgSecretResponseSchema,
 	updateEnvTypeMappingRequestSchema,
 	updateIntegrationBindingRequestSchema,
 	updateOrgSecretRequestSchema,
 	updateProviderConnectionRequestSchema,
 } from "../validators/enterprise.validator";
+import {
+	kmsHistoryConflictResponseSchema,
+	listKmsEditsResponseSchema,
+	rollbackKmsEditRequestSchema,
+	rollbackKmsEditResponseSchema,
+} from "../validators/kms.validator";
 
 const app = enterpriseRouter();
 
@@ -40,6 +54,10 @@ app.use(authMiddleware());
 app.use(cliMiddleware());
 app.use(enterpriseGuard("integrations"));
 app.use(orgFeatureGuard("integrations"));
+app.use("/apps/:app_id/bindings", flagGuard("project_integrations"));
+app.use("/apps/:app_id/bindings/*", flagGuard("project_integrations"));
+app.use("/apps/:app_id/env-type-mappings", flagGuard("project_integrations"));
+app.use("/apps/:app_id/env-type-mappings/*", flagGuard("project_integrations"));
 
 app.get(
 	"/providers",
@@ -152,6 +170,8 @@ app.patch(
 	describeRoute({
 		operationId: "updateEnterpriseOrgSecret",
 		summary: "Update Enterprise Org Secret",
+		description:
+			"Success increments revision and appends kms_edit_revision, same as commit. A new value is sealed, and the previous value is sealed before it is stored in sealed_envelope. A legacy plaintext row is sealed even when the value is omitted. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is rejected. A later commit that still holds the previous revision is 409 KMS_EDIT_CONFLICT.",
 		tags: ["Enterprise"],
 		responses: {
 			200: { description: "Org secret updated", content: { "application/json": { schema: resolver(orgSecretSchema) } } },
@@ -161,6 +181,151 @@ app.patch(
 	zValidator("json", updateOrgSecretRequestSchema),
 	requirePermission("can_manage_org_settings", "org"),
 	EnterpriseController.updateOrgSecret,
+);
+
+app.post(
+	"/org-secrets/:id/preview",
+	describeRoute({
+		operationId: "previewEnterpriseOrgSecret",
+		summary: "Preview an organization secret edit",
+		description:
+			"Returns the name and description diff. A new value is reported as the words value changed or value unchanged. Whitespace-only values are value unchanged. A rename onto another non-kms secret name in the same org sets validation_code ORG_SECRET_KEY_CONFLICT and writes nothing. The plaintext and sealed envelope are never returned. A purpose=kms row is not found on this route.",
+		tags: ["Enterprise"],
+		responses: {
+			200: {
+				description: "Preview diff. The stored secret is unchanged.",
+				content: { "application/json": { schema: resolver(previewOrgSecretResponseSchema) } },
+			},
+			400: {
+				description: "Secret name is empty",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Org secret not found",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgSecretParamSchema),
+	zValidator("json", previewOrgSecretRequestSchema),
+	requirePermission("can_manage_org_settings", "org"),
+	EnterpriseController.previewOrgSecret,
+);
+
+app.post(
+	"/org-secrets/:id/commit",
+	describeRoute({
+		operationId: "commitEnterpriseOrgSecret",
+		summary: "Commit an organization secret edit",
+		description:
+			"Requires the current revision. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. A rename onto another non-kms secret name in the same org is 409 ORG_SECRET_KEY_CONFLICT and leaves the row unchanged. Success increments revision. A new value is sealed, and the previous value is sealed before it is stored in kms_edit_revision.sealed_envelope. A name-only edit seals a legacy plaintext live value and stores no envelope. Whitespace-only values do not rotate the secret. The HTTP body never includes the value or sealed_envelope. A purpose=kms row is not found on this route.",
+		tags: ["Enterprise"],
+		responses: {
+			200: {
+				description: "Secret updated. value_change is value changed or value unchanged.",
+				content: { "application/json": { schema: resolver(commitOrgSecretResponseSchema) } },
+			},
+			400: {
+				description: "Secret name is empty",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Org secret not found",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			409: {
+				description:
+					"KMS_EDIT_CONFLICT returns current, the non-secret view. ORG_SECRET_KEY_CONFLICT means the new name is already used by another non-kms secret in this org. Neither response includes the value or sealed_envelope, and neither writes.",
+				content: { "application/json": { schema: resolver(orgSecretEditConflictResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgSecretParamSchema),
+	zValidator("json", commitOrgSecretRequestSchema),
+	requirePermission("can_manage_org_settings", "org"),
+	EnterpriseController.commitOrgSecret,
+);
+
+app.get(
+	"/org-secrets/:id/edits",
+	describeRoute({
+		operationId: "listEnterpriseOrgSecretEdits",
+		summary: "List organization secret edit history",
+		description:
+			"Returns at most 100 revisions, newest first, for one non-kms org secret. Requires can_manage_org_settings and stays inside the caller's organization. The select list omits sealed_envelope. restores_value is true when a previous envelope is stored. The response never includes sealed_envelope or secret bytes. Config and credential history stay on the KMS routes.",
+		tags: ["Enterprise"],
+		responses: {
+			200: {
+				description: "Edit history. An empty edits array means the secret has no stored revisions.",
+				content: { "application/json": { schema: resolver(listKmsEditsResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings, or integrations are not entitled",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Org secret not found in this organization",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgSecretParamSchema),
+	requirePermission("can_manage_org_settings", "org"),
+	EnterpriseController.listOrgSecretEdits,
+);
+
+app.post(
+	"/org-secrets/:id/edits/:editId/rollback",
+	describeRoute({
+		operationId: "rollbackEnterpriseOrgSecretEdit",
+		summary: "Roll back an organization secret edit",
+		description:
+			"Requires the current secret revision and can_manage_org_settings. The secret must belong to the caller's organization. A mismatch is 409 KMS_EDIT_CONFLICT and leaves the row unchanged. A config or credential edit id is not found on this route. Success writes the stored name and description back. A value change writes the stored sealed envelope back only when that envelope is sealed, then appends a revision whose field_changes include rollback: true. The response never includes sealed_envelope or secret bytes.",
+		tags: ["Enterprise"],
+		responses: {
+			200: {
+				description: "Secret restored. field_changes include rollback: true and no secret bytes.",
+				content: { "application/json": { schema: resolver(rollbackKmsEditResponseSchema) } },
+			},
+			403: {
+				description: "Caller cannot manage org settings, or integrations are not entitled",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			404: {
+				description: "Edit or org secret not found in this organization",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			409: {
+				description:
+					"KMS_EDIT_CONFLICT: revision drift. current is the non-secret view and the live row is unchanged. ORG_SECRET_KEY_CONFLICT: the restored name is already used by another non-kms secret. That response has no current and writes nothing.",
+				content: { "application/json": { schema: resolver(kmsHistoryConflictResponseSchema) } },
+			},
+			422: {
+				description: "Stored history cannot be restored",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			500: {
+				description: "Internal server error",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("param", orgSecretHistoryRollbackParamSchema),
+	zValidator("json", rollbackKmsEditRequestSchema),
+	requirePermission("can_manage_org_settings", "org"),
+	EnterpriseController.rollbackOrgSecretEdit,
 );
 
 app.get(

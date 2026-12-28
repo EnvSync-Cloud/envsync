@@ -108,7 +108,8 @@ beforeAll(async () => {
 		appName: "CLI Commands App",
 		envTypeName: "cli-commands-env",
 	});
-});
+	// go build inside this hook can exceed the suite's 60s default under CI load.
+}, 180_000);
 
 afterAll(() => {
 	stopServer?.();

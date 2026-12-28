@@ -104,38 +104,6 @@ app.get(
 
 app.get("/web/dev-session", AccessController.createDevWebSession);
 
-app.get(
-	"/web/callback",
-	describeRoute({
-		operationId: "callbackWebLogin",
-		summary: "Web Login Callback",
-		description: "Handle web login callback from Atrium",
-		tags: ["Access"],
-		parameters: [
-			{
-				name: "code",
-				in: "query",
-				required: true,
-				schema: { type: "string" },
-			},
-		],
-		responses: {
-			302: {
-				description: "Redirect after establishing the browser session",
-			},
-			500: {
-				description: "Internal server error",
-				content: {
-					"application/json": {
-						schema: resolver(errorResponseSchema),
-					},
-				},
-			},
-		},
-	}),
-	AccessController.callbackWebLogin,
-);
-
 app.post(
 	"/web/exchange",
 	describeRoute({
@@ -144,6 +112,22 @@ app.post(
 		description:
 			"Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
 		tags: ["Access"],
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						required: ["code", "state"],
+						properties: {
+							code: { type: "string" },
+							state: { type: "string" },
+							device_label: { type: "string" },
+						},
+					},
+				},
+			},
+		},
 		responses: {
 			200: {
 				description: "Browser session created",

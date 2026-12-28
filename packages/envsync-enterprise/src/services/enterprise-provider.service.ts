@@ -434,6 +434,16 @@ function hasString(record: JsonRecord | undefined, ...keys: string[]) {
 	return keys.some(key => typeof record?.[key] === "string" && String(record[key]).trim().length > 0);
 }
 
+/** True when any key or its `_secret_ref` sibling is a non-empty string. */
+function hasAuthValue(record: JsonRecord | undefined, ...keys: string[]) {
+	const expanded: string[] = [];
+	for (const key of keys) {
+		expanded.push(key);
+		if (!key.endsWith("_secret_ref")) expanded.push(`${key}_secret_ref`);
+	}
+	return hasString(record, ...expanded);
+}
+
 function isEmptyRecord(record: JsonRecord | undefined) {
 	return !record || Object.keys(record).length === 0;
 }
@@ -485,8 +495,15 @@ export class EnterpriseProviderService {
 				if (
 					input.status !== "inactive"
 					&& (
-						!hasString(input.auth_config, "region")
-						|| !hasString(input.auth_config, "credential_secret_ref", "access_key_secret_ref", "role_arn")
+						!hasAuthValue(input.auth_config, "region")
+						|| !hasAuthValue(
+							input.auth_config,
+							"credential_secret_ref",
+							"access_key_secret_ref",
+							"role_arn",
+							"access_key_id",
+							"secret_access_key",
+						)
 					)
 				) {
 					throw new ValidationError(
@@ -529,8 +546,15 @@ export class EnterpriseProviderService {
 			if (
 				input.status !== "inactive"
 				&& (
-					!hasString(input.auth_config, "region")
-					|| !hasString(input.auth_config, "credential_secret_ref", "access_key_secret_ref", "role_arn")
+					!hasAuthValue(input.auth_config, "region")
+					|| !hasAuthValue(
+						input.auth_config,
+						"credential_secret_ref",
+						"access_key_secret_ref",
+						"role_arn",
+						"access_key_id",
+						"secret_access_key",
+					)
 				)
 			) {
 				throw new ValidationError(
@@ -558,7 +582,7 @@ export class EnterpriseProviderService {
 		case "jenkins":
 			if (
 				input.status !== "inactive"
-				&& !hasString(input.auth_config, "base_url", "api_token_secret_ref", "api_token")
+				&& !hasAuthValue(input.auth_config, "base_url", "jenkins_url", "api_token")
 			) {
 				throw new ValidationError(
 					"Jenkins connections require a base_url and API token reference in auth_config.",
@@ -569,7 +593,7 @@ export class EnterpriseProviderService {
 		case "azure-devops":
 			if (
 				input.status !== "inactive"
-				&& !hasString(input.auth_config, "organization", "pat_token_secret_ref", "pat_token")
+				&& !hasAuthValue(input.auth_config, "organization", "org_url", "pat", "pat_token")
 			) {
 				throw new ValidationError(
 					"Azure DevOps connections require an organization and PAT token reference in auth_config.",
@@ -597,7 +621,7 @@ export class EnterpriseProviderService {
 			}
 			break;
 		case "netlify":
-			if (input.status !== "inactive" && !hasString(input.auth_config, "token_secret_ref", "token")) {
+			if (input.status !== "inactive" && !hasAuthValue(input.auth_config, "token", "api_token")) {
 				throw new ValidationError(
 					"Netlify connections require a personal access token reference in auth_config.",
 					"ENTERPRISE_PROVIDER_CONNECTION_INVALID",
@@ -605,7 +629,7 @@ export class EnterpriseProviderService {
 			}
 			break;
 		case "railway":
-			if (input.status !== "inactive" && !hasString(input.auth_config, "token_secret_ref", "token")) {
+			if (input.status !== "inactive" && !hasAuthValue(input.auth_config, "token", "api_token")) {
 				throw new ValidationError(
 					"Railway connections require an API token reference in auth_config.",
 					"ENTERPRISE_PROVIDER_CONNECTION_INVALID",
@@ -613,7 +637,7 @@ export class EnterpriseProviderService {
 			}
 			break;
 		case "fly-io":
-			if (input.status !== "inactive" && !hasString(input.auth_config, "token_secret_ref", "token")) {
+			if (input.status !== "inactive" && !hasAuthValue(input.auth_config, "token", "api_token")) {
 				throw new ValidationError(
 					"Fly.io connections require an API token reference in auth_config.",
 					"ENTERPRISE_PROVIDER_CONNECTION_INVALID",
@@ -637,7 +661,7 @@ export class EnterpriseProviderService {
 			}
 			break;
 		case "digitalocean-app-platform":
-			if (input.status !== "inactive" && !hasString(input.auth_config, "token_secret_ref", "token")) {
+			if (input.status !== "inactive" && !hasAuthValue(input.auth_config, "token", "api_token")) {
 				throw new ValidationError(
 					"DigitalOcean App Platform connections require an API token reference in auth_config.",
 					"ENTERPRISE_PROVIDER_CONNECTION_INVALID",
@@ -808,6 +832,24 @@ export class EnterpriseProviderService {
 			break;
 		case "digitalocean-app-platform":
 			break;
+		case "azure-app-service":
+			break;
+		case "codefresh":
+			break;
+		case "deno-deploy":
+			break;
+		case "harness":
+			break;
+		case "hasura-cloud":
+			break;
+		case "heroku":
+			break;
+		case "laravel-forge":
+			break;
+		case "qovery":
+			break;
+		case "terraform-cloud":
+			break;
 		}
 
 		if (input.metadata && typeof input.metadata !== "object") {
@@ -899,6 +941,88 @@ export class EnterpriseProviderService {
 				repository: input.target_identifier,
 				branch: input.branch_ref ?? null,
 				scope: "repo_env_var",
+			};
+		case "netlify":
+			return {
+				site: input.target_identifier,
+				environment: input.branch_ref ?? null,
+				scope: "site_env_var",
+			};
+		case "railway":
+			return {
+				service: input.target_identifier,
+				environment: input.branch_ref ?? null,
+				scope: "project_env_var",
+			};
+		case "fly-io":
+			return {
+				app: input.target_identifier,
+				environment: input.branch_ref ?? null,
+				scope: "app_secrets",
+			};
+		case "render":
+			return {
+				service: input.target_identifier,
+				environment: input.branch_ref ?? null,
+				scope: "service_env_var",
+			};
+		case "supabase":
+			return {
+				project: input.target_identifier,
+				branch: input.branch_ref ?? null,
+				scope: "project_secrets",
+			};
+		case "digitalocean-app-platform":
+			return {
+				app: input.target_identifier,
+				scope: "app_environment_variables",
+			};
+		case "azure-app-service":
+			return {
+				app: input.target_identifier,
+				slot: input.branch_ref ?? null,
+				scope: "app_settings",
+			};
+		case "codefresh":
+			return {
+				project: input.target_identifier,
+				ref: input.branch_ref ?? null,
+				scope: "pipeline_variables",
+			};
+		case "deno-deploy":
+			return {
+				project: input.target_identifier,
+				scope: "project_env_vars",
+			};
+		case "harness":
+			return {
+				connector: input.target_identifier,
+				scope: "connector_secrets",
+			};
+		case "hasura-cloud":
+			return {
+				project: input.target_identifier,
+				scope: "project_env_vars",
+			};
+		case "heroku":
+			return {
+				app: input.target_identifier,
+				scope: "config_vars",
+			};
+		case "laravel-forge":
+			return {
+				server: input.target_identifier,
+				scope: "server_env_vars",
+			};
+		case "qovery":
+			return {
+				environment: input.target_identifier,
+				scope: "environment_variables",
+			};
+		case "terraform-cloud":
+			return {
+				workspace: input.target_identifier,
+				scope: "workspace_variables",
 			};
 		}
 	}

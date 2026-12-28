@@ -7,23 +7,19 @@ import {
   useVerifyLicense,
 } from "../api/hooks";
 import { isEnterpriseUiEnabled } from "../api/client";
+import {
+  CONTROL_FLAG_IDS,
+  FEATURE_CATALOG,
+  HOSTED_CONTROL_FLAG_NOTE,
+  SELFHOST_CONTROL_FLAG_NOTE,
+  controlFlagBadgeLabel,
+  resolveFeatureSource,
+  type FeatureCatalogItem,
+  type FeatureSource,
+} from "../lib/license-catalog";
 import { Badge } from "@shell/components/ui/badge";
 import { Button } from "@shell/components/ui/button";
 import { useAuthContext } from "@shell/contexts/auth";
-
-const FEATURE_CATALOG: Array<{ id: string; label: string; limitKey?: string }> = [
-  { id: "change_requests", label: "Change requests", limitKey: "change_requests" },
-  { id: "point_in_time", label: "Point in time", limitKey: "point_in_time" },
-  { id: "byok_secrets", label: "BYOK secrets", limitKey: "byok_secrets" },
-  { id: "certificates", label: "Certificates", limitKey: "certificates" },
-  { id: "oidc", label: "OIDC SSO" },
-  { id: "saml", label: "SAML SSO" },
-  { id: "rotation", label: "Secret rotation", limitKey: "rotation" },
-  { id: "dynamic_secrets", label: "Dynamic secrets" },
-  { id: "log_forwarding", label: "Log forwarding" },
-  { id: "integrations", label: "Integrations", limitKey: "integrations" },
-  { id: "kms", label: "Key management" },
-];
 
 const LICENSE_STATUS_LABELS: Record<string, string> = {
   unknown: "Not activated",
@@ -40,19 +36,38 @@ const PLAN_LABELS: Record<string, string> = {
   enterprise: "Enterprise",
 };
 
-type FeatureSource = "plan" | "preview" | "off";
+type CatalogRow = FeatureCatalogItem & { source: FeatureSource };
 
-function resolveFeatureSource(
-  id: string,
-  limitKey: string | undefined,
-  overlay: string[],
-  features: string[],
-  limits: Record<string, unknown> | undefined,
-): FeatureSource {
-  if (overlay.includes(id)) return "preview";
-  if (features.includes(id)) return "plan";
-  if (limitKey && limits?.[limitKey] === true) return "plan";
-  return "off";
+function skuBadgeLabel(source: FeatureSource, hosted: boolean): string {
+  if (hosted) return source === "preview" ? "Preview" : "On plan";
+  return "Included";
+}
+
+function FeatureRows({
+  rows,
+  hosted,
+  testIdPrefix,
+}: {
+  rows: CatalogRow[];
+  hosted: boolean;
+  testIdPrefix: string;
+}) {
+  return (
+    <ul className="divide-y divide-border">
+      {rows.map((row) => (
+        <li
+          key={row.id}
+          className="flex items-center justify-between gap-4 py-2.5 text-sm"
+          data-testid={`${testIdPrefix}-${row.id}`}
+        >
+          <span>{row.label}</span>
+          <Badge variant={row.source === "preview" || row.source === "overlay" ? "default" : "outline"}>
+            {row.kind === "control" ? controlFlagBadgeLabel(row.source, hosted) : skuBadgeLabel(row.source, hosted)}
+          </Badge>
+        </li>
+      ))}
+    </ul>
+  );
 }
 
 export default function LicenseSettings() {
@@ -75,11 +90,14 @@ export default function LicenseSettings() {
   const orgFeatures = session?.features ?? [];
   const overlay = session?.feature_overrides ?? [];
   const plan = session?.plan;
-  const featureRows = FEATURE_CATALOG.map(item => ({
+  const featureRows: CatalogRow[] = FEATURE_CATALOG.map((item) => ({
     ...item,
-    source: resolveFeatureSource(item.id, item.limitKey, overlay, orgFeatures, session?.plan_limits),
+    source: resolveFeatureSource(item.id, item.limitKey, overlay, orgFeatures, session?.plan_limits, item.kind),
   }));
-  const enabledRows = featureRows.filter(row => row.source !== "off");
+  const enabledSkuRows = featureRows.filter((row) => row.kind === "sku" && row.source !== "off");
+  const controlFlagRows = featureRows.filter((row) =>
+    (CONTROL_FLAG_IDS as readonly string[]).includes(row.id),
+  );
   const licenseStatus = license?.state?.status ?? "unknown";
   const busy = activate.isPending || verify.isPending;
 
@@ -151,19 +169,10 @@ export default function LicenseSettings() {
                   Plan <span className="font-medium text-foreground">{plan ? (PLAN_LABELS[plan] ?? plan) : "—"}</span>
                 </p>
               </div>
-              {enabledRows.length === 0 ? (
+              {enabledSkuRows.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No extra features on this plan.</p>
               ) : (
-                <ul className="divide-y divide-border">
-                  {enabledRows.map(row => (
-                    <li key={row.id} className="flex items-center justify-between gap-4 py-2.5 text-sm">
-                      <span>{row.label}</span>
-                      <Badge variant={row.source === "preview" ? "default" : "outline"}>
-                        {row.source === "preview" ? "Preview" : "On plan"}
-                      </Badge>
-                    </li>
-                  ))}
-                </ul>
+                <FeatureRows rows={enabledSkuRows} hosted testIdPrefix="license-sku" />
               )}
             </article>
           ) : (
@@ -209,21 +218,21 @@ export default function LicenseSettings() {
             </article>
             <article className="rounded-xl border border-border bg-card p-6 space-y-4">
               <h2 className="text-lg font-medium">Features</h2>
-              {enabledRows.length === 0 ? (
+              {enabledSkuRows.length === 0 ? (
                 <p className="text-sm text-muted-foreground">No extra features on this plan.</p>
               ) : (
-                <ul className="divide-y divide-border">
-                  {enabledRows.map(row => (
-                    <li key={row.id} className="flex items-center justify-between gap-4 py-2.5 text-sm">
-                      <span>{row.label}</span>
-                      <Badge variant="outline">Included</Badge>
-                    </li>
-                  ))}
-                </ul>
+                <FeatureRows rows={enabledSkuRows} hosted={false} testIdPrefix="license-sku" />
               )}
             </article>
           </>
           )}
+            <article className="rounded-xl border border-border bg-card p-6 space-y-4" data-testid="license-control-flags">
+              <h2 className="text-lg font-medium">Control flags</h2>
+              <p className="text-sm text-muted-foreground" data-testid="license-control-flag-note">
+                {hosted ? HOSTED_CONTROL_FLAG_NOTE : SELFHOST_CONTROL_FLAG_NOTE}
+              </p>
+              <FeatureRows rows={controlFlagRows} hosted={hosted} testIdPrefix="license-control" />
+            </article>
         </div>
       )}
     </div>

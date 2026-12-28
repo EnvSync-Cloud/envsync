@@ -470,7 +470,8 @@ async function verifyAssertionDigest(xml: string): Promise<void> {
 	const assertionId = referenceUri.startsWith("#") ? referenceUri.slice(1) : referenceUri;
 	const assertionXml = extractAssertionById(xml, assertionId);
 	if (!assertionXml) {
-		throw new Error(`SAML assertion with ID "${assertionId}" not found`);
+		// The reference is attacker-controlled. Never copy it into the failure.
+		throw new Error('SAML assertion with ID "[REDACTED]" not found');
 	}
 
 	// Canonicalize the assertion and compute its SHA-256 digest
@@ -508,6 +509,204 @@ function extractAssertionById(xml: string, assertionId: string): string | null {
 // Exclusive XML Canonicalization (C14N) — subset sufficient for SAML XML-DSIG
 // ---------------------------------------------------------------------------
 
+/** Deepest element nesting accepted by the signature canonicalizer. */
+const MAX_XML_DEPTH = 64;
+
+/**
+ * Failure text is a fixed reason plus a constant marker. Copying any window
+ * of the document would leak NameIDs, attributes, and certificates split into
+ * short tokens, so untrusted bytes are never interpolated.
+ */
+function xmlParseError(reason: string): Error {
+	return new Error(`XML parse error during canonicalization: ${reason} near "[REDACTED]"`);
+}
+
+type XmlAttr = { name: string; value: string };
+
+interface XmlElementNode {
+	kind: "element";
+	name: string;
+	attrs: XmlAttr[];
+	children: XmlNode[];
+}
+
+type XmlNode = XmlElementNode | { kind: "text"; text: string };
+
+function isXmlSpace(code: number): boolean {
+	return code === 32 || code === 9 || code === 10 || code === 13;
+}
+
+function decodeXmlEntities(raw: string): string {
+	let out = "";
+	for (let i = 0; i < raw.length; i++) {
+		const ch = raw[i];
+		if (ch !== "&") {
+			out += ch;
+			continue;
+		}
+		const end = raw.indexOf(";", i + 1);
+		if (end < 0) throw xmlParseError("unterminated entity reference");
+		const entity = raw.slice(i + 1, end);
+		if (entity === "amp") out += "&";
+		else if (entity === "lt") out += "<";
+		else if (entity === "gt") out += ">";
+		else if (entity === "quot") out += '"';
+		else if (entity === "apos") out += "'";
+		else if (entity.startsWith("#x") || entity.startsWith("#X")) {
+			const code = Number.parseInt(entity.slice(2), 16);
+			if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+				throw xmlParseError("invalid character reference");
+			}
+			out += String.fromCodePoint(code);
+		} else if (entity.startsWith("#")) {
+			const code = Number.parseInt(entity.slice(1), 10);
+			if (!Number.isInteger(code) || code <= 0 || code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff)) {
+				throw xmlParseError("invalid character reference");
+			}
+			out += String.fromCodePoint(code);
+		} else {
+			throw xmlParseError("unsupported entity reference");
+		}
+		i = end;
+	}
+	return out;
+}
+
+/** Skip whitespace, comments, processing instructions, and the doctype. */
+function skipXmlMisc(xml: string, start: number): number {
+	let i = start;
+	for (;;) {
+		while (i < xml.length && isXmlSpace(xml.charCodeAt(i))) i++;
+		if (xml.startsWith("<!--", i)) {
+			const end = xml.indexOf("-->", i + 4);
+			if (end < 0) throw xmlParseError("unterminated comment");
+			i = end + 3;
+			continue;
+		}
+		if (xml.startsWith("<?", i)) {
+			const end = xml.indexOf("?>", i + 2);
+			if (end < 0) throw xmlParseError("unterminated processing instruction");
+			i = end + 2;
+			continue;
+		}
+		if (xml.startsWith("<!DOCTYPE", i) || xml.startsWith("<!doctype", i)) {
+			const gt = xml.indexOf(">", i);
+			if (gt < 0) throw xmlParseError("unterminated doctype");
+			const bracket = xml.indexOf("[", i);
+			if (bracket >= 0 && bracket < gt) {
+				const closeBracket = xml.indexOf("]", bracket);
+				const end = closeBracket < 0 ? -1 : xml.indexOf(">", closeBracket);
+				if (end < 0) throw xmlParseError("unterminated doctype");
+				i = end + 1;
+			} else {
+				i = gt + 1;
+			}
+			continue;
+		}
+		return i;
+	}
+}
+
+function parseXmlElement(xml: string, start: number, depth: number): { node: XmlElementNode; next: number } {
+	if (depth > MAX_XML_DEPTH) throw xmlParseError("element nesting is too deep");
+	if (xml[start] !== "<") throw xmlParseError("expected an element");
+	let i = start + 1;
+	const nameStart = i;
+	while (i < xml.length && isNameChar(xml.charCodeAt(i))) i++;
+	const name = xml.slice(nameStart, i);
+	if (!name) throw xmlParseError("element name is missing");
+
+	const attrs: XmlAttr[] = [];
+	const seenAttrs = new Set<string>();
+	for (;;) {
+		while (i < xml.length && isXmlSpace(xml.charCodeAt(i))) i++;
+		if (i >= xml.length) throw xmlParseError("unterminated start tag");
+		if (xml.startsWith("/>", i)) {
+			return { node: { kind: "element", name, attrs, children: [] }, next: i + 2 };
+		}
+		if (xml[i] === ">") {
+			i++;
+			break;
+		}
+		const attrStart = i;
+		while (i < xml.length && isNameChar(xml.charCodeAt(i))) i++;
+		const attrName = xml.slice(attrStart, i);
+		if (!attrName) throw xmlParseError("invalid attribute name");
+		while (i < xml.length && isXmlSpace(xml.charCodeAt(i))) i++;
+		if (xml[i] !== "=") throw xmlParseError("attribute is missing a value");
+		i++;
+		while (i < xml.length && isXmlSpace(xml.charCodeAt(i))) i++;
+		const quote = xml[i];
+		if (quote !== '"' && quote !== "'") throw xmlParseError("attribute value is not quoted");
+		i++;
+		const valueStart = i;
+		while (i < xml.length && xml[i] !== quote) {
+			if (xml[i] === "<") throw xmlParseError("attribute value contains '<'");
+			i++;
+		}
+		if (i >= xml.length) throw xmlParseError("unterminated attribute value");
+		const rawValue = xml.slice(valueStart, i);
+		i++;
+		if (seenAttrs.has(attrName)) throw xmlParseError("duplicate attribute");
+		seenAttrs.add(attrName);
+		attrs.push({ name: attrName, value: decodeXmlEntities(rawValue) });
+	}
+
+	const children: XmlNode[] = [];
+	for (;;) {
+		const textStart = i;
+		while (i < xml.length && xml[i] !== "<") i++;
+		if (i > textStart) {
+			children.push({ kind: "text", text: decodeXmlEntities(xml.slice(textStart, i)) });
+		}
+		if (i >= xml.length) throw xmlParseError("missing closing tag");
+		if (xml.startsWith("</", i)) {
+			const closeStart = i + 2;
+			let j = closeStart;
+			while (j < xml.length && isNameChar(xml.charCodeAt(j))) j++;
+			const closeName = xml.slice(closeStart, j);
+			while (j < xml.length && isXmlSpace(xml.charCodeAt(j))) j++;
+			if (xml[j] !== ">") throw xmlParseError("unterminated closing tag");
+			j++;
+			if (closeName !== name) throw xmlParseError("mismatched closing tag");
+			return { node: { kind: "element", name, attrs, children }, next: j };
+		}
+		if (xml.startsWith("<!--", i)) {
+			const end = xml.indexOf("-->", i + 4);
+			if (end < 0) throw xmlParseError("unterminated comment");
+			i = end + 3;
+			continue;
+		}
+		if (xml.startsWith("<![CDATA[", i)) {
+			const end = xml.indexOf("]]>", i + 9);
+			if (end < 0) throw xmlParseError("unterminated CDATA section");
+			const text = xml.slice(i + 9, end);
+			if (text) children.push({ kind: "text", text });
+			i = end + 3;
+			continue;
+		}
+		if (xml.startsWith("<?", i)) {
+			const end = xml.indexOf("?>", i + 2);
+			if (end < 0) throw xmlParseError("unterminated processing instruction");
+			i = end + 2;
+			continue;
+		}
+		if (xml.startsWith("<!", i)) {
+			throw xmlParseError("unexpected declaration");
+		}
+		const child = parseXmlElement(xml, i, depth + 1);
+		children.push(child.node);
+		i = child.next;
+	}
+}
+
+function parseXmlDocument(xml: string): XmlElementNode {
+	const root = parseXmlElement(xml, skipXmlMisc(xml, 0), 1);
+	const end = skipXmlMisc(xml, root.next);
+	if (end < xml.length) throw xmlParseError("junk after the document element");
+	return root.node;
+}
+
 /**
  * Canonicalize an XML element using Exclusive XML Canonicalization (C14N).
  * This is the canonicalization algorithm used by most SAML IdPs for XML-DSIG.
@@ -517,36 +716,28 @@ function extractAssertionById(xml: string, assertionId: string): string | null {
  * - Escape special characters in text and attribute values
  * - Preserve namespace declarations in scope
  * - Normalize whitespace in text nodes
+ *
+ * Parsing is raw and DOM-free (like the rest of this module): the Bun runtime
+ * has no DOMParser. Parser failures name a reason and "[REDACTED]" only.
+ * XML comments, processing instructions, and the prolog are dropped; CDATA
+ * sections are canonicalized as text. Nesting deeper than MAX_XML_DEPTH is
+ * refused before the call stack grows with the document.
  */
-function canonicalizeForSignature(xml: string): string {
-	const parser = new DOMParser();
-	const doc = parser.parseFromString(xml, "application/xml");
-
-	const parserError = doc.querySelector("parsererror");
-	if (parserError) {
-		throw new Error(`XML parse error during canonicalization: ${parserError.textContent}`);
-	}
-
-	const root = doc.documentElement;
-	return canonicalizeNode(root, new Map());
+export function canonicalizeForSignature(xml: string): string {
+	return canonicalizeElement(parseXmlDocument(xml), new Map());
 }
 
-function canonicalizeNode(node: Node, parentNamespaces: Map<string, string>): string {
-	if (node.nodeType === Node.TEXT_NODE) {
-		const text = node.textContent ?? "";
-		// Inclusive C14N: normalize line breaks and escape special chars
-		const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
-		return escapeXmlText(normalized);
-	}
+function canonicalizeText(text: string): string {
+	// Inclusive C14N: normalize line breaks and escape special chars
+	const normalized = text.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+	return escapeXmlText(normalized);
+}
 
-	if (node.nodeType !== Node.ELEMENT_NODE) return "";
-
-	const el = node as Element;
-	const tagName = el.tagName;
+function canonicalizeElement(node: XmlElementNode, parentNamespaces: Map<string, string>): string {
 	const nsMap = new Map(parentNamespaces);
 
 	// Collect namespace declarations from this element
-	for (const attr of Array.from(el.attributes)) {
+	for (const attr of node.attrs) {
 		if (attr.name === "xmlns") {
 			nsMap.set("", attr.value);
 		} else if (attr.name.startsWith("xmlns:")) {
@@ -555,17 +746,26 @@ function canonicalizeNode(node: Node, parentNamespaces: Map<string, string>): st
 	}
 
 	// Sort attributes: namespace URI first, then local name
-	const attrs = Array.from(el.attributes)
+	const attrs = node.attrs
 		.filter((a) => !a.name.startsWith("xmlns"))
+		.map((a) => {
+			const colon = a.name.indexOf(":");
+			const prefix = colon >= 0 ? a.name.slice(0, colon) : null;
+			return {
+				ns: prefix === null ? null : nsMap.get(prefix) ?? null,
+				localName: colon >= 0 ? a.name.slice(colon + 1) : a.name,
+				value: a.value,
+			};
+		})
 		.sort((a, b) => {
-			const aNs = a.namespaceURI ?? "";
-			const bNs = b.namespaceURI ?? "";
+			const aNs = a.ns ?? "";
+			const bNs = b.ns ?? "";
 			if (aNs !== bNs) return aNs < bNs ? -1 : 1;
 			return a.localName < b.localName ? -1 : a.localName > b.localName ? 1 : 0;
 		});
 
 	// Build the element
-	let result = `<${tagName}`;
+	let result = `<${node.name}`;
 
 	// Output namespace declarations that are in scope
 	for (const [prefix, uri] of nsMap) {
@@ -577,19 +777,18 @@ function canonicalizeNode(node: Node, parentNamespaces: Map<string, string>): st
 	}
 
 	for (const attr of attrs) {
-		const ns = attr.namespaceURI;
-		const attrName = ns ? `${ns}:${attr.localName}` : attr.localName;
+		const attrName = attr.ns ? `${attr.ns}:${attr.localName}` : attr.localName;
 		result += ` ${attrName}="${escapeXmlAttr(attr.value)}"`;
 	}
 
 	result += ">";
 
-	// Process child nodes
-	for (const child of Array.from(node.childNodes)) {
-		result += canonicalizeNode(child, nsMap);
+	// Process child nodes (comments and processing instructions are dropped)
+	for (const child of node.children) {
+		result += child.kind === "text" ? canonicalizeText(child.text) : canonicalizeElement(child, nsMap);
 	}
 
-	result += `</${tagName}>`;
+	result += `</${node.name}>`;
 	return result;
 }
 

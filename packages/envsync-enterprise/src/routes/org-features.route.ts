@@ -27,7 +27,8 @@ app.get(
 	describeRoute({
 		operationId: "getOrgFeatureGrant",
 		summary: "Get Organization Feature Grant",
-		description: "Hosted platform API. No row means unrestricted (full catalog).",
+		description:
+			"Hosted platform API. A missing grant is the hosted developer floor (Developer plan, all control flags false). It is not an unrestricted full catalog.",
 		tags: ["Org Features"],
 		parameters: [platformTokenParam],
 		responses: {
@@ -91,12 +92,14 @@ app.delete(
 	describeRoute({
 		operationId: "deleteOrgFeatureGrant",
 		summary: "Delete Organization Feature Grant",
-		description: "Resets the organization to the Developer plan with an empty overlay.",
+		description:
+			"Resets the organization to the Developer plan with an empty overlay and all control flags false (agentic_vault, agent_chat, mcp_server, project_integrations).",
 		tags: ["Org Features"],
 		parameters: [platformTokenParam],
 		responses: {
 			200: {
-				description: "Grant deleted; organization unrestricted",
+				description:
+					"Grant deleted; organization reset to the Developer plan with all control flags false",
 				content: { "application/json": { schema: resolver(orgFeatureGrantResponseSchema) } },
 			},
 			401: {

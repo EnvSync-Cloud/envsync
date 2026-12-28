@@ -78,7 +78,8 @@ type UserAuditActions =
 	| "user_deleted"
 	| "user_role_updated"
 	| "password_update_requested"
-	| "session_device_revoked";
+	| "session_device_revoked"
+	| "session_device_approved";
 
 type ApiKeyAuditActions =
 	| "apikeys_viewed"

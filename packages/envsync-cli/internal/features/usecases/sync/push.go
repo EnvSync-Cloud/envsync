@@ -23,20 +23,28 @@ func NewPushUseCase() PushUseCase {
 	}
 }
 
-func (uc *pushUseCase) Execute(ctx context.Context, configPath string) (result SyncResponse, err error) {
+func (uc *pushUseCase) Execute(ctx context.Context, opts SyncOptions) (result SyncResponse, err error) {
 	ctx, end := telemetry.StartSpan(ctx, "sync.push",
-		trace.WithAttributes(attribute.String("file.path", configPath)))
+		trace.WithAttributes(
+			attribute.String("file.path", opts.ConfigPath),
+			attribute.String("env.name", opts.EnvName),
+		))
 	defer end(&err)
 
 	// Check if the configuration file exists
-	if err := uc.checkConfigFileExists(configPath); err != nil {
+	if err := uc.checkConfigFileExists(opts.ConfigPath); err != nil {
 		return SyncResponse{}, NewFileSystemError("configuration file check failed", err)
 	}
 
-	// Read remote environment variables
-	remoteEnv, err := uc.syncService.ReadRemoteEnv(ctx)
+	syncService, err := serviceForOptions(uc.syncService, opts)
 	if err != nil {
-		return SyncResponse{}, NewServiceError("failed to read remote environment variables", err)
+		return SyncResponse{}, err
+	}
+
+	// Read remote environment variables
+	remoteEnv, err := syncService.ReadRemoteEnv(ctx)
+	if err != nil {
+		return SyncResponse{}, remoteError(opts, "failed to read remote environment variables", err)
 	}
 
 	// Convert remote env variables to map for processing
@@ -46,7 +54,7 @@ func (uc *pushUseCase) Execute(ctx context.Context, configPath string) (result S
 	}
 
 	// Read local environment variables from the specified config file
-	localEnv, err := uc.syncService.ReadLocalEnv()
+	localEnv, err := syncService.ReadLocalEnv()
 	if err != nil {
 		return SyncResponse{}, NewFileSystemError("failed to read local environment variables", err)
 	}
@@ -66,8 +74,8 @@ func (uc *pushUseCase) Execute(ctx context.Context, configPath string) (result S
 		for _, v := range diff.Deleted {
 			envSync.ToDelete = append(envSync.ToDelete, v.Key)
 		}
-		if err := uc.syncService.WriteRemoteEnv(ctx, envSync); err != nil {
-			return SyncResponse{}, NewServiceError("failed to write remote environment variables", err)
+		if err := syncService.WriteRemoteEnv(ctx, envSync); err != nil {
+			return SyncResponse{}, remoteError(opts, "failed to write remote environment variables", err)
 		}
 	}
 

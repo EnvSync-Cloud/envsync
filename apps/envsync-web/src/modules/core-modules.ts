@@ -1,14 +1,20 @@
 import {
   Activity,
   Anchor,
+  AppWindow,
+  Bot,
+  Cable,
   Database,
   Globe,
   Key,
   KeyRound,
   LayoutDashboard,
+  MessageSquare,
   Settings,
+  Sparkles,
   ShieldAlert,
   ShieldCheck,
+  SlidersHorizontal,
   User,
   Users,
 } from "lucide-react";
@@ -21,10 +27,18 @@ import {
   orgTeamsPath,
   orgUsersPath,
   orgChangeRequestsPath,
+  orgAgentAccessPath,
+  orgAgentVaultPath,
+  orgMcpAgentsPath,
+  orgAgentWorkspacePath,
+  orgAiProvidersPath,
+  agentPath,
+  orgPreferencesPath,
   orgSettingsPath,
   orgWebhooksPath,
   projectsPath,
 } from "@/lib/app-routes";
+import { hasAvailablePreferenceSections, preferenceRouteAnyFlags } from "@/lib/preference-sections";
 
 import type { WhoAmIResponse } from "@envsync-cloud/envsync-ts-sdk";
 
@@ -54,10 +68,22 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/Login"),
       },
       {
+        id: "first-visit",
+        layout: "standalone",
+        path: "/setup",
+        loadComponent: () => import("@/pages/FirstVisit"),
+      },
+      {
         id: "auth-callback",
         layout: "standalone",
         path: "/auth/callback",
         loadComponent: () => import("@/pages/Callback"),
+      },
+      {
+        id: "onboard-complete",
+        layout: "standalone",
+        path: "/onboard/complete",
+        loadComponent: () => import("@/pages/OnboardComplete"),
       },
       {
         // Public user-invite accept (self-host emails point here; Hosted landing may share path)
@@ -188,6 +214,60 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/ChangeRequests"),
       },
       {
+        id: "org-agent-access-oauth-callback",
+        layout: "root",
+        path: "org/agent-access/oauth/callback",
+        loadComponent: () => import("@/pages/AgentVault/OAuthCallback"),
+        requiredFlag: "agentic_vault",
+      },
+      {
+        id: "org-agent-access",
+        layout: "root",
+        path: orgAgentAccessPath().slice(1),
+        loadComponent: () => import("@/pages/AgentVault"),
+        requiredFlag: "agentic_vault",
+      },
+      {
+        id: "org-mcp-agents",
+        layout: "root",
+        path: orgMcpAgentsPath().slice(1),
+        loadComponent: () => import("@/pages/AgentAccess"),
+        requiredFlag: "mcp_server",
+      },
+      {
+        id: "org-preferences",
+        layout: "root",
+        path: orgPreferencesPath().slice(1),
+        loadComponent: () => import("@/pages/Preferences"),
+        requiredAnyFlags: preferenceRouteAnyFlags(),
+      },
+      {
+        id: "byok-agent",
+        layout: "root",
+        path: agentPath().slice(1),
+        loadComponent: () => import("@/pages/Agent/AgentWorkspace"),
+        requiredFlag: "agent_chat",
+      },
+      {
+        id: "ai-gateway",
+        layout: "root",
+        path: orgAiProvidersPath().slice(1),
+        loadComponent: () => import("@/pages/AiProviders"),
+        requiredFlag: "agent_chat",
+      },
+      {
+        id: "org-agent-workspace",
+        layout: "root",
+        path: orgAgentWorkspacePath().slice(1),
+        loadComponent: () => import("@/pages/AgentWorkspace"),
+      },
+      {
+        id: "org-agent-vault",
+        layout: "root",
+        path: orgAgentVaultPath().slice(1),
+        redirectTo: orgAgentAccessPath(),
+      },
+      {
         id: "org-index",
         layout: "root",
         path: "org",
@@ -272,6 +352,17 @@ export const coreWebModules: WebModule[] = [
           { id: "audit", name: "Activity", href: "/audit", icon: Activity },
           { id: "settings", name: "Account", href: "/settings", icon: Settings },
           { id: "organisation", name: "Organization", href: orgSettingsPath(), icon: Globe },
+          { id: "preferences", name: "Preferences", href: orgPreferencesPath(), icon: SlidersHorizontal },
+        ],
+      },
+      {
+        label: "Agents",
+        items: [
+          { id: "agent-vault", name: "Access Groups", href: orgAgentAccessPath(), icon: Bot },
+          { id: "mcp-agents", name: "MCP Agents", href: orgMcpAgentsPath(), icon: Cable },
+          { id: "byok-agent", name: "Threads", href: agentPath(), icon: MessageSquare },
+          { id: "ai-gateway", name: "AI Providers", href: orgAiProvidersPath(), icon: Sparkles },
+          { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: AppWindow },
         ],
       },
     ],
@@ -287,6 +378,14 @@ export const coreWebModules: WebModule[] = [
         (user.role.can_edit || user.role.is_admin || user.role.is_master)
         && planAllows(user, "change_requests"),
       organisation: user => user.role.is_admin || user.role.is_master,
+      preferences: user =>
+        (user.role.is_admin || user.role.is_master) && hasAvailablePreferenceSections(user),
+      "byok-agent": user => Boolean(user.features?.includes("agent_chat")),
+      "ai-gateway": user => Boolean(user.features?.includes("agent_chat")),
+      "agent-workspace": user => user.role.is_admin || user.role.is_master,
+      "agent-vault": user =>
+        (user.role.is_admin || user.role.is_master) && Boolean(user.features?.includes("agentic_vault")),
+      "mcp-agents": user => Boolean(user.features?.includes("mcp_server")),
       audit: user => user.role.is_admin || user.role.is_master,
       settings: () => true,
       webhooks: () => true,

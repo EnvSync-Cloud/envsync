@@ -1,6 +1,23 @@
-import { createHash } from "node:crypto";
+import { createHash, randomBytes } from "node:crypto";
 import fs from "node:fs";
+import {
+	MCP_DCR_ENABLED_DEFAULT,
+	MCP_DCR_RATE_LIMIT_MAX_DEFAULT,
+	MCP_DCR_RATE_LIMIT_WINDOW_MS_DEFAULT,
+	MCP_DCR_REDIRECT_ALLOWLIST_DEFAULT,
+	resolveMcpDcrRegistration,
+} from "./mcp-dcr";
+import {
+	ATRIUM_CLI_OPTIONAL_SCOPES,
+	ATRIUM_SCOPE_CATALOG,
+	ATRIUM_WEB_OPTIONAL_SCOPES,
+	atriumOptionalScopeLines,
+	atriumSupportedScopeLines,
+	renderAtriumSeedScript,
+} from "./atrium-seed";
 import { omitProtectedEnv, renderServiceSecretBlock, renderSwarmSecretsBlock, type ProtectedService } from "./protected-secrets";
+
+export { resolveMcpDcrRegistration };
 
 export interface DeployConfig {
 	edition?: "oss" | "enterprise";
@@ -23,6 +40,7 @@ export interface DeployConfig {
 		clickstack: string;
 		traefik: string;
 		otel_agent: string;
+		flagsmith?: string;
 	};
 	services: {
 		stack_name: string;
@@ -105,6 +123,11 @@ export interface DeployConfig {
 		posthog_host?: string;
 		disabled?: boolean;
 	};
+	/** Self-hosted Flagsmith. Sits beside plan/entitlement gating and never replaces it. */
+	flagsmith?: {
+		/** The Flagsmith admin is internal-only unless an operator opts in. */
+		expose_admin?: boolean;
+	};
 }
 
 export type ApiSlot = "blue" | "green";
@@ -144,6 +167,12 @@ export interface DeployGeneratedState {
 		minikms_session_signing_key: string;
 		minikms_db_password: string;
 		saml_session_secret: string;
+		/**
+		 * Flagsmith server key envelope (`enc:v1:<orgId>:<scopeId>:<keyVersionId>:<ciphertext>`),
+		 * sealed in miniKMS. The plaintext key is never rendered, stored or logged.
+		 */
+		flagsmith_db_password?: string;
+		flagsmith_server_key_ref?: string;
 		/** Secret names and paths only. Raw root and session-signing keys are not persisted. */
 		protected_secrets?: Array<{ id: string; file: string; secret?: string }>;
 	};
@@ -188,12 +217,14 @@ function domainMap(rootDomain: string) {
 		landing: rootDomain,
 		app: `app.${rootDomain}`,
 		api: `api.${rootDomain}`,
+		mcp: `mcp.${rootDomain}`,
 		auth: `auth.${rootDomain}`,
 		obs: `obs.${rootDomain}`,
 		track: `t.${rootDomain}`,
 		mail: `mail.${rootDomain}`,
 		s3: `s3.${rootDomain}`,
 		s3Console: `console.s3.${rootDomain}`,
+		flagsmith: `flags.${rootDomain}`,
 	};
 }
 
@@ -203,6 +234,108 @@ function publicHttpsOrigin(config: DeployConfig, host: string) {
 
 function publicHttpsUrl(config: DeployConfig, host: string, urlPath = "") {
 	return `${publicHttpsOrigin(config, host)}${urlPath}`;
+}
+
+/**
+ * Where the dashboard's "Open Flagsmith admin" link points, or null when the
+ * admin is hidden. The admin is internal by default and only gets a public
+ * origin when an operator opts in, so the URL handed to the browser is never an
+ * internal hostname.
+ */
+export function flagsmithAdminUrl(config: DeployConfig, hosts: { flagsmith: string }): string | null {
+	if (!config.flagsmith?.expose_admin) return null;
+	return `${publicHttpsOrigin(config, hosts.flagsmith)}${FLAGSMITH_ADMIN_PATH}`;
+}
+
+/** Placeholder this renderer used to emit. It is refused, never written into a stack. */
+const KNOWN_FLAGSMITH_DB_PASSWORD = "flagsmith-postgres";
+const FLAGSMITH_ENVELOPE_PREFIX = "enc:v1:";
+
+/**
+ * Keeps a sealed miniKMS envelope (`enc:v1:` plus four non-empty parts).
+ * A plaintext server key, or any other string, becomes empty so it is not rendered.
+ */
+export function sealedFlagsmithKeyRef(ref: string | null | undefined): string {
+	const trimmed = ref?.trim() ?? "";
+	if (!trimmed.startsWith(FLAGSMITH_ENVELOPE_PREFIX)) return "";
+	const parts = trimmed.slice(FLAGSMITH_ENVELOPE_PREFIX.length).split(":");
+	if (parts.length !== 4 || parts.some(part => part.length === 0)) return "";
+	return trimmed;
+}
+
+/** First candidate that is set and is not the known placeholder. */
+export function coalesceFlagsmithDbPassword(...candidates: Array<string | null | undefined>): string {
+	for (const candidate of candidates) {
+		const value = candidate?.trim() ?? "";
+		if (value && value !== KNOWN_FLAGSMITH_DB_PASSWORD) return value;
+	}
+	return "";
+}
+
+/**
+ * Password and sealed key ref to store on generated state.
+ * A sealed env ref wins. A plaintext env ref does not wipe a stored envelope.
+ * `FLAGSMITH_SERVER_KEY` is never read here.
+ */
+export function flagsmithGeneratedSecretFields(input: {
+	storedPassword?: string | null;
+	storedKeyRef?: string | null;
+	envPassword?: string | null;
+	envKeyRef?: string | null;
+}): { flagsmith_db_password: string; flagsmith_server_key_ref: string } {
+	const envRef = sealedFlagsmithKeyRef(input.envKeyRef);
+	const storedRef = sealedFlagsmithKeyRef(input.storedKeyRef);
+	return {
+		flagsmith_db_password: coalesceFlagsmithDbPassword(input.envPassword, input.storedPassword),
+		flagsmith_server_key_ref: envRef || storedRef,
+	};
+}
+
+/**
+ * After deploy.env is merged over the template, drop a plaintext key ref.
+ * An empty or plaintext local value must not hide a sealed template envelope.
+ */
+export function reconcileFlagsmithServerKeyRef(template: RuntimeEnv, merged: RuntimeEnv): RuntimeEnv {
+	const local = sealedFlagsmithKeyRef(merged.FLAGSMITH_SERVER_KEY_REF);
+	const next = local || sealedFlagsmithKeyRef(template.FLAGSMITH_SERVER_KEY_REF);
+	if ((merged.FLAGSMITH_SERVER_KEY_REF ?? "") === next) return merged;
+	return { ...merged, FLAGSMITH_SERVER_KEY_REF: next };
+}
+
+/**
+ * Password to store before rendering.
+ * A saved non-placeholder password is kept. An env password is used only when
+ * saved state has none. Otherwise a new password is generated once.
+ */
+export function ensureFlagsmithDbPassword(
+	generated: DeployGeneratedState,
+	options?: { envPassword?: string | null },
+): DeployGeneratedState {
+	const existing = coalesceFlagsmithDbPassword(generated.secrets.flagsmith_db_password);
+	if (existing) {
+		if (generated.secrets.flagsmith_db_password === existing) return generated;
+		return {
+			...generated,
+			secrets: { ...generated.secrets, flagsmith_db_password: existing },
+		};
+	}
+	const fromEnv = coalesceFlagsmithDbPassword(options?.envPassword);
+	return {
+		...generated,
+		secrets: {
+			...generated.secrets,
+			flagsmith_db_password: fromEnv || randomBytes(24).toString("hex"),
+		},
+	};
+}
+
+/** Flagsmith's own database password. Missing and the known placeholder both fail closed. */
+function flagsmithDbPassword(generated: DeployGeneratedState): string {
+	const password = coalesceFlagsmithDbPassword(generated.secrets.flagsmith_db_password);
+	if (!password) {
+		throw new Error("flagsmith_db_password is not set. Generate a unique password before rendering the stack.");
+	}
+	return password;
 }
 
 function publicBucketUrl(config: DeployConfig, host: string, bucket: string) {
@@ -221,8 +354,32 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 	return publicHttpsOriginVariants(config, host).map(origin => `${origin}${urlPath}`);
 }
 
-export const ATRIUM_IMAGE = "ghcr.io/bravo68web/atrium:0.2.0-rc.17";
-export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.9";
+export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.28";
+export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.20";
+
+/** Official Atrium registry. Deploy keeps a persisted tag; upgrade refreshes via versionedImages. */
+export const MANAGED_ATRIUM_IMAGE_PREFIXES = [
+	"ghcr.io/envsync-cloud/atrium:",
+] as const;
+
+/** Former official Atrium registry. Deploy rewrites these to the CLI pin. */
+export const STALE_ATRIUM_IMAGE_PREFIXES = [
+	"ghcr.io/bravo68web/atrium:",
+] as const;
+
+/**
+ * Atrium image for a plain Swarm deploy.
+ * Missing values and former bravo68web tags use the CLI pin.
+ * A persisted official tag is kept so rollback recovery can resubmit the previously running image.
+ * `upgrade` refreshes official tags through versionedImages.
+ */
+export function resolvePinnedAtriumImage(persisted: string | undefined, pinned: string): string {
+	if (!persisted) return pinned;
+	if (STALE_ATRIUM_IMAGE_PREFIXES.some(prefix => persisted.startsWith(prefix))) {
+		return pinned;
+	}
+	return persisted;
+}
 
 /** Pinned Postgres patch tag. Shared by every Postgres service and CLI helper. */
 export const POSTGRES_IMAGE = "postgres:17.12";
@@ -234,11 +391,57 @@ export const REDIS_IMAGE = "redis:7.4.12";
 /** RepoDigest from `docker image inspect` of REDIS_IMAGE. */
 export const REDIS_IMAGE_DIGEST = "sha256:2e3eb11462c4e3759e6972678dd051d150ff54b1e60714b3c33b701260172a90";
 
+/**
+ * Self-hosted Flagsmith (feature flags and A/B tests). Pinned patch tag.
+ * It gets its own Postgres database and its admin stays internal by default.
+ */
+export const FLAGSMITH_IMAGE = "flagsmith/flagsmith:2.299.0";
+
+/** Private registry that stores the pinned third-party images. */
+export const IMAGE_REGISTRY = "registry.envsync.cloud";
+/** RustFS 1.0.7 is the tag `latest` pointed at on 2026-12-17. */
+export const RUSTFS_IMAGE = `${IMAGE_REGISTRY}/rustfs/rustfs:1.0.7`;
+/** Mailpit v1.35.1 is the tag `latest` pointed at on 2026-12-17. */
+export const MAILPIT_IMAGE = `${IMAGE_REGISTRY}/axllent/mailpit:v1.35.1`;
+/** ClickStack 2.49.0 is the tag `latest` pointed at on 2026-12-17. */
+export const CLICKSTACK_IMAGE = `${IMAGE_REGISTRY}/clickhouse/clickstack-all-in-one:2.49.0`;
+export const FLAGSMITH_PORT = 8000;
+/** Flagsmith console/admin path. Not routed publicly unless expose_admin is on. */
+export const FLAGSMITH_ADMIN_PATH = "/admin/";
+
 /** Gives a failing healthcheck time to mark the new task unhealthy before Swarm accepts it. */
 export const ROLLING_UPDATE_MONITOR = "90s";
 export const MINIKMS_REPLICAS = 2;
 
-/** Combined-stack default. Proof checks stay off until an operator changes the miniKMS service. */
+/**
+ * Token bucket on the miniKMS service.
+ * PerSecond is the sustained refill. Burst is the capacity.
+ * Both are 200 so a steady caller keeps the cap the previous image enforced
+ * as burst-only. 0.2.0-rc.16 reads both values.
+ */
+export const MINIKMS_RATE_LIMIT_PER_SECOND = "200";
+export const MINIKMS_RATE_LIMIT_BURST = "200";
+
+function positiveIntEnv(value: string | undefined, fallback: string): string {
+	const trimmed = value?.trim() ?? "";
+	return /^[1-9]\d*$/.test(trimmed) ? trimmed : fallback;
+}
+
+/** Sustained refill and bucket capacity. A deploy.env value wins when it is a positive integer. */
+export function minikmsRateLimitEnvironment(runtimeEnv: RuntimeEnv): Record<string, string> {
+	return {
+		MINIKMS_RATE_LIMIT_PER_SECOND: positiveIntEnv(
+			runtimeEnv.MINIKMS_RATE_LIMIT_PER_SECOND,
+			MINIKMS_RATE_LIMIT_PER_SECOND,
+		),
+		MINIKMS_RATE_LIMIT_BURST: positiveIntEnv(
+			runtimeEnv.MINIKMS_RATE_LIMIT_BURST,
+			MINIKMS_RATE_LIMIT_BURST,
+		),
+	};
+}
+
+/** Combined-stack default. Self-host stays off. Hosted monitor is an operator value in the deploy env. */
 export const MINIKMS_DPOP_MODE_DEFAULT = "off";
 export const MINIKMS_DPOP_MAX_PROOF_AGE_SEC_DEFAULT = "60";
 export const MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT = "false";
@@ -250,20 +453,51 @@ export const MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT = "false";
 export function minikmsDpopEnvironment(runtimeEnv: RuntimeEnv): Record<string, string> {
 	const issuer = runtimeEnv.ATRIUM_ISSUER.replace(/\/$/, "");
 	const apiOrigin = new URL(runtimeEnv.API_URL).origin;
+	const requested = runtimeEnv.MINIKMS_DPOP_MODE?.trim() ?? "";
+	const mode = requested === "off" || requested === "monitor" || requested === "enforce"
+		? requested
+		: MINIKMS_DPOP_MODE_DEFAULT;
 	return {
-		MINIKMS_DPOP_MODE: MINIKMS_DPOP_MODE_DEFAULT,
+		MINIKMS_DPOP_MODE: mode,
 		MINIKMS_DPOP_MAX_PROOF_AGE_SEC: MINIKMS_DPOP_MAX_PROOF_AGE_SEC_DEFAULT,
 		MINIKMS_DPOP_ISSUER: issuer,
 		MINIKMS_DPOP_JWKS_URL: `${issuer}/oidc/jwks`,
-		MINIKMS_DPOP_AUDIENCE: apiOrigin,
+		// Access tokens are issued for the identity issuer, not the API origin.
+		MINIKMS_DPOP_AUDIENCE: issuer,
 		MINIKMS_DPOP_ALLOWED_HTU_ORIGINS: apiOrigin,
 		MINIKMS_DPOP_ALLOW_DOWNGRADE: MINIKMS_DPOP_ALLOW_DOWNGRADE_DEFAULT,
+	};
+}
+
+/** Combined-stack default. Self-host stays off. Hosted production is an operator value in the deploy env. */
+export const MINIKMS_HYBRID_KEM_MODE_DEFAULT = "off";
+
+/**
+ * miniKMS vault layer-2 hybrid KEM (X-Wing) writes.
+ * These are set on the miniKMS service only. The API service does not receive them.
+ * Valid values are `off` and `on`. Unknown values stay off so a typo cannot refuse startup.
+ */
+export function minikmsHybridKemEnvironment(runtimeEnv: RuntimeEnv): Record<string, string> {
+	const requested = runtimeEnv.MINIKMS_HYBRID_KEM_MODE?.trim() ?? "";
+	const mode = requested === "off" || requested === "on"
+		? requested
+		: MINIKMS_HYBRID_KEM_MODE_DEFAULT;
+	return {
+		MINIKMS_HYBRID_KEM_MODE: mode,
 	};
 }
 
 export const ATRIUM_REPLICAS = 1;
 export const MINIKMS_STOP_GRACE_PERIOD = "30s";
 export const MINIKMS_HEALTHCHECK_TEST = ["CMD-SHELL", "nc -z 127.0.0.1 50051"] as const;
+/**
+ * Flagsmith healthcheck: the console must accept TCP connections. Written as a
+ * python one-liner because the Flagsmith image ships python and not nc/curl.
+ */
+export const FLAGSMITH_HEALTHCHECK_TEST = [
+	"CMD-SHELL",
+	`python -c "import socket; socket.create_connection(('127.0.0.1', 8000), 3).close()"`,
+] as const;
 export const ATRIUM_HEALTHCHECK_TEST = [
 	"CMD",
 	"/busybox",
@@ -292,6 +526,22 @@ export function databaseImageLock() {
 		},
 	};
 }
+
+/** Bounded json-file rotation keeps node disks safe when ClickStack is unreachable. */
+export const SWARM_LOG_MAX_SIZE = "10m";
+export const SWARM_LOG_MAX_FILE = "3";
+
+export function renderSwarmLoggingBlock(indent = "    ") {
+	return [
+		`${indent}logging:`,
+		`${indent}  driver: json-file`,
+		`${indent}  options:`,
+		`${indent}    max-size: "${SWARM_LOG_MAX_SIZE}"`,
+		`${indent}    max-file: "${SWARM_LOG_MAX_FILE}"`,
+	].join("\n");
+}
+
+const swarmLogging = renderSwarmLoggingBlock();
 
 function renderStartFirstDeploy(replicas: number) {
 	return `      replicas: ${replicas}
@@ -361,6 +611,7 @@ export function buildRuntimeEnv(
 		// Landing is Hosted-only; self-host does not ship marketing/signup surface.
 		ENVSYNC_LANDING_ENABLED: "false",
 		ENVSYNC_SINGLE_ORG_MODE: "true",
+		ENFORCE_BETA_DEVICE: "false",
 		ENVSYNC_PLAN: "plus",
 		// max_orgs from entitlement claims (Phase 4+); no product ENVSYNC_MAX_ORGS (Phase 7)
 		// Operator setup token for POST /api/setup/org (Phase 1b).
@@ -423,6 +674,17 @@ export function buildRuntimeEnv(
 		OPENFGA_MODEL_ID: generated.openfga.model_id,
 		OPENFGA_DB_PASSWORD: generated.secrets.openfga_db_password,
 		API_URL: publicHttpsUrl(config, hosts.api),
+		// API-host aliases. The MCP process ignores this and always serves the root host.
+		MCP_API_ALIASES: "true",
+		// Added to the loopback and MCP Inspector defaults. Empty keeps those defaults.
+		// The API aliases and the MCP host both read this value.
+		MCP_ALLOWED_ORIGINS: "",
+		// Same values renderAtriumConfig writes under registration.*.
+		// Unset and this default are on. "false" turns discovery and Atrium off together.
+		MCP_DCR_ENABLED: MCP_DCR_ENABLED_DEFAULT,
+		MCP_DCR_REDIRECT_ALLOWLIST: MCP_DCR_REDIRECT_ALLOWLIST_DEFAULT,
+		MCP_DCR_RATE_LIMIT_MAX: MCP_DCR_RATE_LIMIT_MAX_DEFAULT,
+		MCP_DCR_RATE_LIMIT_WINDOW_MS: MCP_DCR_RATE_LIMIT_WINDOW_MS_DEFAULT,
 		SAML_SESSION_SECRET: generated.secrets.saml_session_secret,
 		MANAGEMENT_API_URL: oss ? "" : publicHttpsUrl(config, hosts.api, "/api/v1/manage"),
 		CLICKSTACK_OPERATOR_EMAIL: generated.clickstack.operator_email,
@@ -436,6 +698,14 @@ export function buildRuntimeEnv(
 		MINIKMS_TLS_CLIENT_KEY_FILE: "/run/secrets/minikms-grpc-client-key",
 		MINIKMS_DB_USER: "postgres",
 		MINIKMS_DB_PASSWORD: generated.secrets.minikms_db_password,
+		// Self-hosted Flagsmith. The server key is sealed in miniKMS — only the
+		// envelope reference is rendered here, never the key itself.
+		FLAGSMITH_API_URL: `http://flagsmith:${FLAGSMITH_PORT}`,
+		// Empty when the admin is hidden (expose_admin off): the browser then gets
+		// no admin link at all, never the internal flagsmith host.
+		FLAGSMITH_ADMIN_URL: flagsmithAdminUrl(config, hosts) ?? "",
+		FLAGSMITH_SERVER_KEY_REF: sealedFlagsmithKeyRef(generated.secrets.flagsmith_server_key_ref),
+		FLAGSMITH_TIMEOUT_MS: "1500",
 		OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-agent:4318",
 		OTEL_SERVICE_NAME: "envsync-api",
 		OTEL_SDK_DISABLED: "false",
@@ -450,12 +720,19 @@ export function buildRuntimeEnv(
 	};
 }
 
-/** Keys that must follow the generated template (stack/API TLS must stay in lockstep). */
+/**
+ * Keys that must follow the generated template. Local deploy.env must not override them.
+ * miniKMS TLS stays in lockstep with the stack. FLAGSMITH_ADMIN_URL follows expose_admin,
+ * so a previous http://flagsmith:8000/admin/ line cannot outlive a hidden admin (DEV-168).
+ * ATRIUM_IMAGE follows config.images.atrium so a local deploy.env pin cannot diverge from the selected image.
+ */
 export const RUNTIME_ENV_FORCE_FROM_TEMPLATE = new Set([
 	"MINIKMS_TLS_ENABLED",
 	"MINIKMS_TLS_CA_CERT_FILE",
 	"MINIKMS_TLS_CLIENT_CERT_FILE",
 	"MINIKMS_TLS_CLIENT_KEY_FILE",
+	"FLAGSMITH_ADMIN_URL",
+	"ATRIUM_IMAGE",
 ]);
 
 export function mergeRuntimeEnvLocalFirst(generated: RuntimeEnv, local: RuntimeEnv): {
@@ -510,6 +787,21 @@ function yamlQuote(value: string) {
 	return JSON.stringify(value);
 }
 
+function renderRegistrationBlock(runtimeEnv: RuntimeEnv): string[] {
+	const settings = resolveMcpDcrRegistration(runtimeEnv);
+	const allowlist = settings.redirectAllowlist.length === 0
+		? ["  dcr_redirect_allowlist: []"]
+		: ["  dcr_redirect_allowlist:", ...settings.redirectAllowlist.map(entry => `    - ${yamlQuote(entry)}`)];
+	return [
+		"registration:",
+		`  dcr_enabled: ${settings.enabled ? "true" : "false"}`,
+		"  cimd_enabled: true",
+		...allowlist,
+		`  dcr_rate_limit_max: ${settings.rateLimitMax}`,
+		`  dcr_rate_limit_window_ms: ${settings.rateLimitWindowMs}`,
+	];
+}
+
 export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv) {
 	const password = encodeURIComponent(runtimeEnv.ATRIUM_DB_PASSWORD);
 	const dsn = `postgres://atrium:${password}@atrium_db:5432/atrium?sslmode=disable`;
@@ -539,13 +831,19 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  mfa:",
 		"    issuer: EnvSync",
 		"",
-		"registration:",
-		"  dcr_enabled: false",
-		"  cimd_enabled: false",
+		...renderRegistrationBlock(runtimeEnv),
 		"",
 		"management:",
 		`  client_id: ${yamlQuote(runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_ID)}`,
 		`  client_secret: ${yamlQuote(runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_SECRET)}`,
+		"",
+		"oidc:",
+		// Atrium publishes this list as scopes_supported. token_vault matches the MCP protected-resource metadata.
+		// The other names are Atrium's built-in defaults. Setting the key replaces that default list.
+		"  supported_scopes:",
+		...atriumSupportedScopeLines(),
+		"  optional_scopes:",
+		...atriumOptionalScopeLines(yamlQuote),
 		"",
 		"smtp:",
 		"  enabled: true",
@@ -563,13 +861,25 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"queue:",
 		"  type: memory",
 		"",
+		// Atrium exports traces only. JSON stdout is what filelog/docker ships to ClickStack.
+		"log:",
+		"  format: json",
+		"",
+		"telemetry:",
+		"  enabled: true",
+		"  service_name: atrium",
+		"  otlp_endpoint: http://otel-agent:4318/v1/traces",
+		"  insecure: true",
+		"  sample_ratio: 1",
+		"",
 		"org:",
-		"  enabled: false",
+		// MCP login records one org_id. Ship this with an Atrium image that includes the organization selector.
+		"  enabled: true",
 		"",
 		"branding:",
 		"  product_name: EnvSync",
 		"  login_title: Welcome back",
-		"  username_label: Work email",
+		"  username_label: Username",
 		"  password_label: Password",
 		"  submit_label: Continue",
 		"  assets_dir: /branding/assets",
@@ -628,8 +938,9 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 					name: "EnvSync Web",
 					redirect_uris: [...new Set(webRedirectUris)],
 					post_logout_redirect_uris: [...new Set(postLogout)],
-					grant_types: ["authorization_code", "refresh_token"],
+					grant_types: ["authorization_code", "refresh_token", "password"],
 					scopes: ["openid", "profile", "email"],
+					optional_scopes: [...ATRIUM_WEB_OPTIONAL_SCOPES],
 					token_endpoint_auth_method: "client_secret_post",
 					dpop_bound_access_tokens: true,
 					skip_consent: true,
@@ -649,15 +960,21 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 					name: "EnvSync CLI",
 					redirect_uris: [],
 					grant_types: ["urn:ietf:params:oauth:grant-type:device_code"],
-					scopes: ["openid", "profile", "email"],
+					scopes: ["openid", "profile", "email", "token_vault"],
+					optional_scopes: [...ATRIUM_CLI_OPTIONAL_SCOPES],
 					token_endpoint_auth_method: "none",
 					dpop_bound_access_tokens: true,
-					skip_consent: true,
+					skip_consent: false,
 				},
 			],
 			organizations: [],
 			consents: [],
-			scopes: [],
+			scopes: ATRIUM_SCOPE_CATALOG.map(scope => ({
+				name: scope.name,
+				label: scope.label,
+				optional: true,
+				is_default: false,
+			})),
 			resources: [],
 			webhooks: [],
 			social_identities: [],
@@ -677,6 +994,7 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 	// Landing is Hosted-only; self-host Swarm omits landing routers (Phase 2).
 	const landingEnabled = false;
 	const managementEnabled = !isOssConfig(config);
+	const flagsmithAdminPublic = config.flagsmith?.expose_admin === true;
 	const otelAllowedOrigins = [
 		...publicHttpsOriginVariants(config, hosts.landing),
 		...publicHttpsOriginVariants(config, hosts.app),
@@ -738,6 +1056,14 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"      loadBalancer:",
 		"        servers:",
 		"          - url: http://api_maintenance:8080",
+		"    envsync-mcp:",
+		"      loadBalancer:",
+		"        healthCheck:",
+		"          path: /health",
+		"          interval: 5s",
+		"          timeout: 3s",
+		"        servers:",
+		"          - url: http://envsync_mcp:4000",
 		...(landingEnabled ? [
 			"    landing:",
 			"      loadBalancer:",
@@ -756,6 +1082,13 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"      loadBalancer:",
 		"        servers:",
 		`          - url: http://clickstack:${config.services.clickstack_otlp_http_port}`,
+		// The Flagsmith admin is not routed publicly by default (FLG-AC-1).
+		...(flagsmithAdminPublic ? [
+			"    flagsmith-admin:",
+			"      loadBalancer:",
+			"        servers:",
+			`          - url: http://flagsmith:${FLAGSMITH_PORT}`,
+		] : []),
 		"  routers:",
 		...(landingEnabled ? [
 			"    landing-router:",
@@ -799,12 +1132,26 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		"      entryPoints: [websecure]",
 		"      tls:",
 		"        certResolver: letsencrypt",
+		"    mcp-router:",
+		`      rule: Host(\`${hosts.mcp}\`)`,
+		"      service: envsync-mcp",
+		"      entryPoints: [websecure]",
+		"      tls:",
+		"        certResolver: letsencrypt",
 		"    track-router:",
 		`      rule: Host(\`${hosts.track}\`)`,
 		`      service: ${apiServiceName}`,
 		"      entryPoints: [websecure]",
 		"      tls:",
 		"        certResolver: letsencrypt",
+		...(flagsmithAdminPublic ? [
+			"    flagsmith-admin-router:",
+			`      rule: Host(\`${hosts.flagsmith}\`) && PathPrefix(\`${FLAGSMITH_ADMIN_PATH}\`)`,
+			"      service: flagsmith-admin",
+			"      entryPoints: [websecure]",
+			"      tls:",
+			"        certResolver: letsencrypt",
+		] : []),
 	].join("\n") + "\n";
 }
 
@@ -925,6 +1272,7 @@ function renderNetutilsService(config: DeployConfig) {
 	return `
   netutils:
     image: alpine/socat
+${swarmLogging}
     command:
       - sh
       - -c
@@ -955,6 +1303,7 @@ function renderNetbirdService(config: DeployConfig, paths: DeployRenderPaths, ru
 		serviceBlock: `
   netbird_nginx:
     image: ghcr.io/envsync-cloud/netbird-nginx
+${swarmLogging}
     cap_add:
       - NET_ADMIN
       - SYS_ADMIN
@@ -1042,11 +1391,55 @@ http {
       proxy_set_header X-Real-IP $remote_addr;
     }
   }
+  server {
+    listen 80;
+    server_name flagsmith.${domain};
+    location / {
+      proxy_pass http://flagsmith:${FLAGSMITH_PORT}/;
+      proxy_set_header Host $host;
+      proxy_set_header X-Real-IP $remote_addr;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
+      # Flagsmith treats X-Forwarded-Proto: https as a secure request. Pin the
+      # header to this HTTP listener so a client cannot supply https.
+      proxy_set_header X-Forwarded-Proto $scheme;
+    }
+  }
 }
 `;
 }
 
-export function renderOtelAgentConfig(config: DeployConfig) {
+export interface OtelAgentOverrides {
+	/** External ClickStack OTLP/HTTP endpoint. Falls back to the in-stack ClickStack service. */
+	otlpEndpoint?: string;
+	/** Ingest key sent as the ClickStack Authorization header. Only used with an external endpoint. */
+	ingestKey?: string;
+}
+
+/**
+ * OTTL statements for otel collector-contrib 0.111.
+ * That release accepts double-quoted strings and rejects backtick raw strings.
+ * Double-quoted OTTL unescapes a pair of backslashes, so a regex backslash
+ * is written twice in the config the collector reads.
+ */
+export const OTEL_REDACT_SECRET_STATEMENTS = [
+	String.raw`replace_pattern(body, "(?i)(api[_-]?key|token|secret|password|authorization)\\s*[:=]\\s*\\S+", "[REDACTED]")`,
+	String.raw`replace_pattern(body, "(?i)Bearer\\s+\\S+", "Bearer [REDACTED]")`,
+	String.raw`replace_pattern(body, "-----BEGIN [A-Z ]*PRIVATE KEY-----[\\s\\S]*?-----END [A-Z ]*PRIVATE KEY-----", "[REDACTED PRIVATE KEY]")`,
+	String.raw`replace_pattern(attributes["authorization"], "\\S+", "[REDACTED]") where attributes["authorization"] != nil`,
+	String.raw`replace_pattern(attributes["http.request.header.authorization"], "\\S+", "[REDACTED]") where attributes["http.request.header.authorization"] != nil`,
+] as const;
+
+/**
+ * OTel collector config for the Swarm-global otel-agent.
+ *
+ * Traces and metrics stay on the OTLP receivers. The logs pipeline also tails the
+ * Docker json-file logs of every node (`filelog/docker`), enriches them with Swarm
+ * metadata, and scrubs secret-shaped values before export to ClickStack.
+ */
+export function renderOtelAgentConfig(config: DeployConfig, overrides: OtelAgentOverrides = {}) {
+	const externalEndpoint = (overrides.otlpEndpoint ?? "").trim();
+	const ingestKey = (overrides.ingestKey ?? "").trim();
+	const endpoint = externalEndpoint || `http://clickstack:${config.services.clickstack_otlp_http_port}`;
 	return [
 		"receivers:",
 		"  otlp:",
@@ -1055,6 +1448,32 @@ export function renderOtelAgentConfig(config: DeployConfig) {
 		"        endpoint: 0.0.0.0:4317",
 		"      http:",
 		"        endpoint: 0.0.0.0:4318",
+		"  filelog/docker:",
+		"    include:",
+		"      - /var/lib/docker/containers/*/*-json.log",
+		"    start_at: beginning",
+		"    include_file_path: true",
+		"    operators:",
+		// Docker json-file parser: {"log":"...","stream":"stdout","time":"..."}
+		"      - type: json_parser",
+		"        parse_from: body",
+		"        on_error: send",
+		"        timestamp:",
+		"          parse_from: attributes.time",
+		"          layout: \"%Y-%m-%dT%H:%M:%S.%LZ\"",
+		"      - type: move",
+		"        from: attributes.log",
+		"        to: body",
+		"        if: attributes.log != nil",
+		"      - type: move",
+		"        from: attributes.stream",
+		"        to: attributes[\"log.iostream\"]",
+		"        if: attributes.stream != nil",
+		"      - type: regex_parser",
+		"        parse_from: attributes[\"file.path\"]",
+		"        parse_to: attributes",
+		"        on_error: send",
+		"        regex: '/var/lib/docker/containers/(?P<container_id>[^/]+)/'",
 		"processors:",
 		"  batch: {}",
 		"  resource:",
@@ -1062,22 +1481,45 @@ export function renderOtelAgentConfig(config: DeployConfig) {
 		"      - key: deployment.environment",
 		"        value: production",
 		"        action: upsert",
+		"  resourcedetection:",
+		"    detectors: [system]",
+		"    system:",
+		"      hostname_sources: [os]",
+		"  transform/swarm_enrich:",
+		"    log_statements:",
+		"      - context: log",
+		"        statements:",
+		"          - 'set(attributes[\"container.id\"], attributes[\"container_id\"]) where attributes[\"container_id\"] != nil'",
+		"          - 'set(attributes[\"service.name\"], attributes[\"com.docker.swarm.service.name\"]) where attributes[\"com.docker.swarm.service.name\"] != nil'",
+		"          - 'set(attributes[\"service.name\"], attributes[\"container.name\"]) where attributes[\"service.name\"] == nil and attributes[\"container.name\"] != nil'",
+		"          - 'set(attributes[\"service.name\"], attributes[\"container.id\"]) where attributes[\"service.name\"] == nil'",
+		"          - 'set(attributes[\"host.name\"], resource.attributes[\"host.name\"]) where resource.attributes[\"host.name\"] != nil'",
+		"  transform/redact_secrets:",
+		"    error_mode: ignore",
+		"    log_statements:",
+		"      - context: log",
+		"        statements:",
+		// Scrub secret-shaped values. Quotes are doubled OTTL strings, not backticks.
+		...OTEL_REDACT_SECRET_STATEMENTS.map(statement => `          - '${statement}'`),
 		"exporters:",
 		"  otlphttp/clickstack:",
-		`    endpoint: http://clickstack:${config.services.clickstack_otlp_http_port}`,
+		`    endpoint: ${endpoint}`,
+		...(externalEndpoint && ingestKey
+			? ["    headers:", `      Authorization: ${ingestKey}`]
+			: []),
 		"service:",
 		"  pipelines:",
 		"    traces:",
 		"      receivers: [otlp]",
-		"      processors: [resource, batch]",
+		"      processors: [resourcedetection, resource, batch]",
 		"      exporters: [otlphttp/clickstack]",
 		"    logs:",
-		"      receivers: [otlp]",
-		"      processors: [resource, batch]",
+		"      receivers: [otlp, filelog/docker]",
+		"      processors: [resourcedetection, resource, transform/swarm_enrich, transform/redact_secrets, batch]",
 		"      exporters: [otlphttp/clickstack]",
 		"    metrics:",
 		"      receivers: [otlp]",
-		"      processors: [resource, batch]",
+		"      processors: [resourcedetection, resource, batch]",
 		"      exporters: [otlphttp/clickstack]",
 	].join("\n") + "\n";
 }
@@ -1162,6 +1604,17 @@ export function renderStack(
 	const apiEnvironment = buildApiServiceEnvironment(runtimeEnv, {
 		S3_BUCKET_URL: publicBucketUrl(config, hosts.s3, runtimeEnv.S3_BUCKET),
 	});
+	const mcpEnvironment = {
+		...apiEnvironment,
+		OTEL_SERVICE_NAME: "envsync-mcp",
+		// This process is mcp.<domain>. Root is MCP. /token_vault is Token Vault.
+		// The API service keeps the /api/mcp aliases and does not set these discovery paths.
+		// MCP_ALLOWED_ORIGINS is on both services via the shared runtime env.
+		MCP_PUBLIC_BASE_URL: publicHttpsUrl(config, hosts.mcp),
+		MCP_RESOURCE_PATH: "/",
+		MCP_TOKEN_VAULT_RESOURCE_PATH: "/token_vault",
+	};
+	const mcpImage = deployment.slots[deployment.active_slot].api_image || config.images.api;
 	const protectedServices: ProtectedService[] = [];
 	if (includeRuntimeInfra) protectedServices.push("minikms");
 	if (includeAppServices) protectedServices.push("api");
@@ -1172,6 +1625,7 @@ version: "3.9"
 services:
   traefik:
     image: ${config.images.traefik}
+${swarmLogging}
     command:
       - --providers.swarm=true
       - --providers.swarm.endpoint=unix:///var/run/docker.sock
@@ -1203,6 +1657,7 @@ services:
 
   postgres:
     image: ${POSTGRES_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "postgres",
@@ -1216,13 +1671,15 @@ ${swarmPgHealthcheck("postgres", "envsync")}
 
   redis:
     image: ${REDIS_IMAGE}
+${swarmLogging}
     volumes:
       - redis_data:/data
 ${swarmRedisHealthcheck()}
     networks: [envsync]
 
   rustfs:
-    image: rustfs/rustfs:latest
+    image: ${RUSTFS_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		RUSTFS_DATA_DIR: "/data",
@@ -1249,6 +1706,7 @@ ${renderEnvList({
 
   atrium_db:
     image: ${POSTGRES_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "atrium",
@@ -1262,6 +1720,7 @@ ${swarmPgHealthcheck("atrium", "atrium")}
 ${includeRuntimeInfra ? `
   atrium:
     image: ${config.images.atrium}
+${swarmLogging}
     configs:
       - source: atrium_config
         target: /app/config.yaml
@@ -1288,21 +1747,18 @@ ${renderStartFirstDeploy(ATRIUM_REPLICAS)}
 
   atrium_seed:
     image: curlimages/curl:8.10.1
+${swarmLogging}
     environment:
 ${renderEnvList({
 		ATRIUM_MANAGEMENT_CLIENT_ID: runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_ID,
 		ATRIUM_MANAGEMENT_CLIENT_SECRET: runtimeEnv.ATRIUM_MANAGEMENT_CLIENT_SECRET,
+		ATRIUM_WEB_CLIENT_ID: config.auth.web_client_id,
+		ATRIUM_CLI_CLIENT_ID: config.auth.cli_client_id,
 	})}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - |
-        set -eu
-        until curl -fsS http://atrium:8080/health >/dev/null; do sleep 1; done
-        token=$(curl -fsS -X POST http://atrium:8080/oauth/token -H "Content-Type: application/x-www-form-urlencoded" -d "grant_type=client_credentials&client_id=$ATRIUM_MANAGEMENT_CLIENT_ID&client_secret=$ATRIUM_MANAGEMENT_CLIENT_SECRET&scope=management" | sed -n 's/.*"access_token":"\\([^"]*\\)".*/\\1/p')
-        test -n "$token"
-        code=$(curl -s -o /tmp/existing -w "%{http_code}" -H "Authorization: Bearer $token" http://atrium:8080/api/clients/envsync-web || true)
-        if [ "$code" = "200" ]; then exit 0; fi
-        curl -fsS -X POST "http://atrium:8080/api/restore?force=true" -H "Authorization: Bearer $token" -H "Content-Type: application/json" --data-binary @/clients.json
+${renderAtriumSeedScript().replace(/\n$/, "").split("\n").map(line => (line.length === 0 ? "" : `        ${line}`)).join("\n")}
     configs:
       - source: atrium_clients
         target: /clients.json
@@ -1313,6 +1769,7 @@ ${renderEnvList({
 
   openfga_db:
     image: ${POSTGRES_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "openfga",
@@ -1326,6 +1783,7 @@ ${swarmPgHealthcheck("openfga", "openfga")}
 ${includeRuntimeInfra ? `
   openfga:
     image: openfga/openfga:v1.12.0
+${swarmLogging}
     command: run
     environment:
 ${renderEnvList({
@@ -1338,6 +1796,7 @@ ${renderEnvList({
 
   minikms_db:
     image: ${POSTGRES_IMAGE}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		POSTGRES_USER: "postgres",
@@ -1351,6 +1810,7 @@ ${swarmPgHealthcheck("postgres", "minikms")}
 ${includeRuntimeInfra ? `
   minikms:
     image: ${MINIKMS_IMAGE}
+${swarmLogging}
     entrypoint: ["/bin/sh", "-c"]
     command:
       - umask 077 && cp /run/secrets/minikms-root-key /tmp/minikms-root-key && cp /run/secrets/minikms-root-ca-key /tmp/minikms-root-ca-key && chmod 600 /tmp/minikms-root-key /tmp/minikms-root-ca-key && exec minikms
@@ -1363,6 +1823,7 @@ ${renderEnvList({
 		MINIKMS_DB_URL: `postgres://postgres:${runtimeEnv.MINIKMS_DB_PASSWORD}@minikms_db:5432/minikms?sslmode=disable`,
 		MINIKMS_REDIS_URL: "redis://redis:6379",
 		MINIKMS_GRPC_ADDR: "0.0.0.0:50051",
+		...minikmsRateLimitEnvironment(runtimeEnv),
 		// 0.2.0-rc.4 refreshes the org admin session on CreateOrgCA with TLS on.
 		// MINIKMS_ALLOW_INSECURE only permits a plaintext listener and is not set here.
 		MINIKMS_TLS_ENABLED: "true",
@@ -1370,6 +1831,7 @@ ${renderEnvList({
 		MINIKMS_TLS_KEY: "/run/secrets/minikms-grpc-server-key",
 		MINIKMS_TLS_CA_FILE: "/run/secrets/minikms-grpc-ca-cert",
 		...minikmsDpopEnvironment(runtimeEnv),
+		...minikmsHybridKemEnvironment(runtimeEnv),
 	})}
 ${renderServiceSecretBlock("minikms")}
     volumes:
@@ -1388,8 +1850,51 @@ ${renderServiceSecretBlock("minikms")}
     deploy:
 ${renderStartFirstDeploy(MINIKMS_REPLICAS)}` : ""}
 
+  flagsmith_db:
+    image: ${POSTGRES_IMAGE}
+${swarmLogging}
+    environment:
+${renderEnvList({
+		POSTGRES_USER: "flagsmith",
+		POSTGRES_PASSWORD: flagsmithDbPassword(generated),
+		POSTGRES_DB: "flagsmith",
+	})}
+    volumes:
+      - flagsmith_db_data:/var/lib/postgresql/data
+${swarmPgHealthcheck("flagsmith", "flagsmith")}
+    networks: [envsync]
+${includeRuntimeInfra ? `
+  flagsmith:
+    image: ${config.images.flagsmith ?? FLAGSMITH_IMAGE}
+${swarmLogging}
+    environment:
+${renderEnvList({
+		// Flagsmith's own database — never the EnvSync Postgres.
+		DATABASE_URL: `postgres://flagsmith:${encodeURIComponent(flagsmithDbPassword(generated))}@flagsmith_db:5432/flagsmith?sslmode=disable`,
+		DJANGO_ALLOWED_HOSTS: "*",
+		ENV: "production",
+		ENABLE_ADMIN: "true",
+		LOG_FORMAT: "json",
+		ACCESS_LOG_LOCATION: "-",
+		OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-agent:4318",
+		OTEL_EXPORTER_OTLP_PROTOCOL: "http/protobuf",
+		OTEL_SERVICE_NAME: "flagsmith",
+		OTEL_TRACING_EXCLUDED_URL_PATHS: "health",
+	})}
+    healthcheck:
+      test: ${JSON.stringify(FLAGSMITH_HEALTHCHECK_TEST)}
+      interval: 5s
+      timeout: 5s
+      retries: 20
+      start_period: 30s
+    networks: [envsync]
+    deploy:
+      restart_policy:
+        condition: any` : ""}
+
   clickstack:
     image: ${config.images.clickstack}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		HYPERDX_APP_URL: publicHttpsUrl(config, hosts.obs),
@@ -1409,15 +1914,22 @@ ${renderEnvList({
 
   otel-agent:
     image: ${config.images.otel_agent}
+${swarmLogging}
     command: ["--config=/etc/otel-agent.yaml"]
     configs:
       - source: otel_agent_conf
         target: /etc/otel-agent.yaml
+    volumes:
+      - /var/lib/docker/containers:/var/lib/docker/containers:ro
+      - /var/run/docker.sock:/var/run/docker.sock:ro
     networks: [envsync]
+    deploy:
+      mode: global
 ${includeAppServices ? `
 
   api_maintenance:
     image: nginx:1.27-alpine
+${swarmLogging}
     configs:
       - source: nginx_api_maintenance_conf
         target: /etc/nginx/conf.d/default.conf
@@ -1426,6 +1938,7 @@ ${includeAppServices ? `
 ${landingEnabled ? `
   landing_nginx:
     image: nginx:1.27-alpine
+${swarmLogging}
     configs:
       - source: nginx_landing_conf
         target: /etc/nginx/conf.d/default.conf
@@ -1435,6 +1948,7 @@ ${landingEnabled ? `
 
   web_nginx:
     image: nginx:1.27-alpine
+${swarmLogging}
     configs:
       - source: nginx_web_conf
         target: /etc/nginx/conf.d/default.conf
@@ -1442,8 +1956,23 @@ ${landingEnabled ? `
       - ${paths.releasesRoot}/web/current:/srv/web:ro
     networks: [envsync]
 
+  envsync_mcp:
+    image: ${mcpImage}
+${swarmLogging}
+    command: ["bun", "run", "src/entrypoint.mcp.ts"]
+    environment:
+${renderEnvList(mcpEnvironment)}
+${apiLicenseVolume}
+${apiSecretBlock}
+    networks: [envsync]
+    healthcheck:
+      disable: true
+    deploy:
+      replicas: 1
+
   envsync_api_blue:
     image: ${deployment.slots.blue.api_image || config.images.api}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		...apiEnvironment,
@@ -1460,6 +1989,7 @@ ${apiSecretBlock}
 
   envsync_api_green:
     image: ${deployment.slots.green.api_image || config.images.api}
+${swarmLogging}
     environment:
 ${renderEnvList({
 		...apiEnvironment,
@@ -1486,6 +2016,7 @@ volumes:
   atrium_db_data:
   openfga_db_data:
   minikms_db_data:
+  flagsmith_db_data:
   clickstack_data:
   clickstack_ch_data:
   clickstack_ch_logs:

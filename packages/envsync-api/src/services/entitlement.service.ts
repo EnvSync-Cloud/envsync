@@ -394,7 +394,7 @@ export class EntitlementService {
 		if (!resolved.features.includes(feature)) {
 			throw new ForbiddenError(
 				`This organization is not entitled for this feature (${feature}).`,
-				"ORG_FEATURE_MISSING",
+				"FEATURE_FLAG_DISABLED",
 			);
 		}
 	}

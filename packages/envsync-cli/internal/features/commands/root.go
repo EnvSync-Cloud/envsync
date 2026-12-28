@@ -42,6 +42,8 @@ type CommandRegistry struct {
 	serviceTokenHandler  *handlers.ServiceTokenHandler
 	rotationHandler      *handlers.RotationHandler
 	dynamicSecretHandler *handlers.DynamicSecretHandler
+	onboardHandler       *handlers.OnboardHandler
+	upgradeHandler       *handlers.UpgradeHandler
 }
 
 func NewCommandRegistry(
@@ -62,6 +64,8 @@ func NewCommandRegistry(
 	serviceTokenHandler *handlers.ServiceTokenHandler,
 	rotationHandler *handlers.RotationHandler,
 	dynamicSecretHandler *handlers.DynamicSecretHandler,
+	onboardHandler *handlers.OnboardHandler,
+	upgradeHandler *handlers.UpgradeHandler,
 ) *CommandRegistry {
 	return &CommandRegistry{
 		appHandler:           appHandler,
@@ -81,10 +85,17 @@ func NewCommandRegistry(
 		serviceTokenHandler:  serviceTokenHandler,
 		rotationHandler:      rotationHandler,
 		dynamicSecretHandler: dynamicSecretHandler,
+		onboardHandler:       onboardHandler,
+		upgradeHandler:       upgradeHandler,
 	}
 }
 
 var version = "dev"
+
+// Version is the CLI version injected at build time via ldflags.
+func Version() string {
+	return version
+}
 
 func (r *CommandRegistry) RegisterCLI() *cli.Command {
 	root := &cli.Command{
@@ -107,6 +118,8 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 		Commands: []*cli.Command{
 			AppCommands(r.appHandler),
 			AuthCommands(r.authHandler),
+			OnboardCommand(r.onboardHandler),
+			UpgradeCommand(r.upgradeHandler),
 			ConfigCommands(r.configHandler),
 			EnvironmentCommands(r.environmentHandler),
 			PullCommand(r.syncHandler),
@@ -114,6 +127,7 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 			ExportCommand(r.exportHandler),
 			InitCommand(r.initHandler),
 			RunCommand(r.runHandler),
+			BrokerCommand(),
 			GenereatePrivateKeyCommand(r.genPEMKeyHandler),
 			GpgKeyCommands(r.gpgKeyHandler),
 			CertificateCommands(r.certificateHandler),
@@ -123,6 +137,14 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 			ServiceTokenCommands(r.serviceTokenHandler),
 			RotationCommands(r.rotationHandler),
 			DynamicSecretCommands(r.dynamicSecretHandler),
+			PitCommands(handlers.NewPitHandler()),
+			McpCommands(handlers.NewMcpHandler()),
+			AcmeCommands(handlers.NewAcmeHandler()),
+			TokenVaultCommands(handlers.NewTokenVaultHandler()),
+			AccessGroupCommands(handlers.NewAccessGroupHandler()),
+			IdentityCommands(handlers.NewIdentityHandler()),
+			ApiKeyCommands(handlers.NewApiKeyHandler()),
+			WebhookCommands(handlers.NewWebhookHandler()),
 		},
 	}
 	return observe(root, "")

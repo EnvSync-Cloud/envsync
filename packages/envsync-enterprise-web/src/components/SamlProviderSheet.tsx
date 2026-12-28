@@ -174,13 +174,13 @@ export function SamlProviderSheet({
           <SheetTitle className="text-foreground">
             {editing ? "Edit identity provider" : "Add identity provider"}
           </SheetTitle>
-          <SheetDescription className="text-tertiary">
+          <SheetDescription className="text-muted-foreground">
             Paste IdP metadata XML or enter entity ID, SSO URL, and signing certificate.
             Certificates are never shown after save — only fingerprint and expiry.
           </SheetDescription>
         </SheetHeader>
 
-        <form onSubmit={(event) => void handleSubmit(event)} className="mt-6 space-y-4">
+        <form onSubmit={(event) => void handleSubmit(event)} className="mt-6 space-y-5">
           <label className="space-y-2 block">
             <span className="text-sm text-muted-foreground">Name</span>
             <Input
@@ -208,25 +208,33 @@ export function SamlProviderSheet({
             </label>
           )}
 
-          <div className="flex gap-2 rounded-lg border border-border p-1">
-            <Button
-              type="button"
-              size="sm"
-              variant={form.mode === "metadata" ? "default" : "ghost"}
-              className="flex-1"
-              onClick={() => setField("mode", "metadata")}
-            >
-              Metadata XML
-            </Button>
-            <Button
-              type="button"
-              size="sm"
-              variant={form.mode === "fields" ? "default" : "ghost"}
-              className="flex-1"
-              onClick={() => setField("mode", "fields")}
-            >
-              Manual fields
-            </Button>
+          <div className="space-y-2">
+            <p className="text-sm text-muted-foreground">Configuration source</p>
+            <div className="grid grid-cols-2 gap-1 rounded-lg border border-border bg-background p-1">
+              <Button
+                type="button"
+                size="sm"
+                variant={form.mode === "metadata" ? "secondary" : "ghost"}
+                className={form.mode === "metadata" ? "bg-secondary text-secondary-foreground" : "text-muted-foreground"}
+                onClick={() => setField("mode", "metadata")}
+              >
+                Metadata XML
+              </Button>
+              <Button
+                type="button"
+                size="sm"
+                variant={form.mode === "fields" ? "secondary" : "ghost"}
+                className={form.mode === "fields" ? "bg-secondary text-secondary-foreground" : "text-muted-foreground"}
+                onClick={() => setField("mode", "fields")}
+              >
+                Manual fields
+              </Button>
+            </div>
+            <p className="text-xs text-muted-foreground">
+              {form.mode === "metadata"
+                ? "Paste the IdP EntityDescriptor XML. EnvSync reads issuer, SSO URL, and certificate."
+                : "Enter issuer, SSO URL, and the IdP signing certificate in PEM form."}
+            </p>
           </div>
 
           {form.mode === "metadata" ? (
@@ -301,19 +309,16 @@ export function SamlProviderSheet({
             </label>
           )}
 
-          <SheetFooter className="pt-4">
+          <SheetFooter className="gap-2 pt-2">
             <Button
               type="button"
               variant="outline"
               onClick={() => onOpenChange(false)}
-              className="border-border text-muted-foreground hover:bg-muted"
+              className="border-border text-foreground hover:bg-muted"
             >
               Cancel
             </Button>
-            <Button
-              type="submit"
-              disabled={pending}
-            >
+            <Button type="submit" disabled={pending}>
               {pending ? "Saving…" : editing ? "Save changes" : "Add IdP"}
             </Button>
           </SheetFooter>

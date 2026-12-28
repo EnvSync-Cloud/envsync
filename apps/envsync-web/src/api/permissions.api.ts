@@ -101,10 +101,60 @@ const useRevokeAppAccess = ({
   });
 };
 
+const useEnvTypeGrants = (envTypeId?: string, { enabled = true }: { enabled?: boolean } = {}) =>
+  useQuery({
+    queryKey: [API_KEYS.ENV_TYPE_GRANTS, envTypeId],
+    queryFn: () => apiRequest<GrantEntry[]>(`/api/permission/env_type/${envTypeId}/grants`),
+    enabled: enabled && Boolean(envTypeId),
+  });
+
+const useGrantEnvTypeAccess = ({
+  onSuccess,
+  onError,
+}: MutationOptions<unknown, { envTypeId: string; payload: GrantEntry }> = {}) => {
+  const { invalidateApplications, invalidatePermissions } = useInvalidateQueries();
+
+  return useMutation({
+    mutationFn: ({ envTypeId, payload }: { envTypeId: string; payload: GrantEntry }) =>
+      apiRequest(`/api/permission/env_type/${envTypeId}/grant`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: async (data, variables) => {
+      await Promise.all([invalidateApplications(), invalidatePermissions()]);
+      onSuccess?.({ data, variables });
+    },
+    onError: (error, variables) => onError?.({ error: error as Error, variables }),
+  });
+};
+
+const useRevokeEnvTypeAccess = ({
+  onSuccess,
+  onError,
+}: MutationOptions<unknown, { envTypeId: string; payload: GrantEntry }> = {}) => {
+  const { invalidateApplications, invalidatePermissions } = useInvalidateQueries();
+
+  return useMutation({
+    mutationFn: ({ envTypeId, payload }: { envTypeId: string; payload: GrantEntry }) =>
+      apiRequest(`/api/permission/env_type/${envTypeId}/revoke`, {
+        method: "POST",
+        body: JSON.stringify(payload),
+      }),
+    onSuccess: async (data, variables) => {
+      await Promise.all([invalidateApplications(), invalidatePermissions()]);
+      onSuccess?.({ data, variables });
+    },
+    onError: (error, variables) => onError?.({ error: error as Error, variables }),
+  });
+};
+
 export const permissions = {
   getMyPermissions: useMyPermissions,
   getAppGrants: useAppGrants,
   getAppEffectiveAccess: useAppEffectiveAccess,
   grantAppAccess: useGrantAppAccess,
   revokeAppAccess: useRevokeAppAccess,
+  getEnvTypeGrants: useEnvTypeGrants,
+  grantEnvTypeAccess: useGrantEnvTypeAccess,
+  revokeEnvTypeAccess: useRevokeEnvTypeAccess,
 };

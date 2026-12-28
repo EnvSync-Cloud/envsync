@@ -22,6 +22,10 @@ func (m *mockEnvTypeService) CreateEnvType(ctx context.Context, envType *domain.
 	return domain.EnvType{}, nil
 }
 
+func (m *mockEnvTypeService) UpdateEnvType(ctx context.Context, envType *domain.EnvType) (domain.EnvType, error) {
+	return domain.EnvType{}, nil
+}
+
 func (m *mockEnvTypeService) GetEnvTypeByID(ctx context.Context, id string) (domain.EnvType, error) {
 	if m.getByIDFn != nil {
 		return m.getByIDFn(ctx, id)

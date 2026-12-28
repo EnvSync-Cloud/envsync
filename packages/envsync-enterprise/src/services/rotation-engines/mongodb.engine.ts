@@ -1,10 +1,14 @@
 import type { RotationEngine, EngineConfig, CredentialResult } from "./types";
 import crypto from "node:crypto";
+import { MongoClient, type MongoClientOptions } from "mongodb";
+
+import { databaseTlsOptions } from "../database-tls";
+import { assertEngineDialAllowed } from "../egress.service";
 
 /**
  * MongoDB rotation engine.
  *
- * Creates a new MongoDB user with a random password via the admin database,
+ * Creates a new MongoDB user with a random password via the auth database,
  * grants the required database roles, then drops the user after the
  * dual-credential window.
  *
@@ -16,6 +20,8 @@ import crypto from "node:crypto";
  *   admin_user: string (admin user for user management)
  *   admin_password: string (admin password, encrypted at rest)
  *   roles: Array<{ role: string; db: string }> (roles to grant)
+ *   ssl: boolean (optional; plaintext only when this is explicitly false)
+ *   ca_pem: string (optional PEM bundle, the trust root when ssl is not false)
  */
 export class MongoDBEngine implements RotationEngine {
 	readonly engineType = "mongodb";
@@ -40,56 +46,92 @@ export class MongoDBEngine implements RotationEngine {
 		this.validateConfig(config);
 
 		const { connectionConfig } = config;
+		connectionConfig.host = await assertEngineDialAllowed(config.orgId, connectionConfig.host);
 		const username = `envsync_${crypto.randomBytes(8).toString("hex")}`;
 		const password = crypto.randomBytes(32).toString("base64url");
 		const port = (connectionConfig.port as number) || 27017;
 		const authDatabase = (connectionConfig.auth_database as string) || "admin";
+		const database = connectionConfig.database as string;
+		const host = connectionConfig.host as string;
 
-		// In production, this would use the MongoDB driver:
-		// import { MongoClient } from "mongodb"
-		// const adminUri = `mongodb://${connectionConfig.admin_user}:${connectionConfig.admin_password}@${connectionConfig.host}:${port}/${authDatabase}`
-		// const client = new MongoClient(adminUri)
-		// const adminDb = client.db(authDatabase)
-		//
-		// await adminDb.command({
-		//   createUser: username,
-		//   pwd: password,
-		//   roles: connectionConfig.roles || [
-		//     { role: "readWrite", db: connectionConfig.database },
-		//   ],
-		// })
-		//
-		// The roles array defaults to readWrite on the target database.
+		const client = new MongoClient(`mongodb://${host}:${port}`, mongoClientOptions(connectionConfig, authDatabase));
 
-		// Credential is stored as a MongoDB connection URI
-		const connectionString = `mongodb://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${connectionConfig.host}:${port}/${connectionConfig.database}?authSource=${authDatabase}`;
+		try {
+			await client.connect();
+			await client.db(authDatabase).command({
+				createUser: username,
+				pwd: password,
+				roles: rolesForDatabase(connectionConfig, database),
+			});
 
-		return {
-			credential: connectionString,
-			metadata: {
-				host: connectionConfig.host,
-				port,
-				database: connectionConfig.database,
-				auth_database: authDatabase,
-				username,
-			},
-		};
+			const connectionString = `mongodb://${encodeURIComponent(username)}:${encodeURIComponent(password)}@${host}:${port}/${database}?authSource=${encodeURIComponent(authDatabase)}`;
+
+			return {
+				credential: connectionString,
+				metadata: {
+					username,
+					host,
+					port,
+					database,
+					auth_database: authDatabase,
+				},
+			};
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "Unknown error";
+			throw new Error(`MongoDBEngine: failed to generate credential — ${message}`);
+		} finally {
+			await client.close();
+		}
 	}
 
 	async revokeCredential(config: EngineConfig, credential: string): Promise<void> {
 		const url = new URL(credential);
-		const username = url.username;
+		const username = decodeURIComponent(url.username);
 
 		if (!username) {
 			throw new Error("MongoDBEngine: cannot extract username from credential");
 		}
 
 		const { connectionConfig } = config;
+		connectionConfig.host = await assertEngineDialAllowed(config.orgId, connectionConfig.host);
+		const port = (connectionConfig.port as number) || 27017;
 		const authDatabase = (connectionConfig.auth_database as string) || "admin";
+		const host = connectionConfig.host as string;
 
-		// In production:
-		// 1. Connect as admin
-		// 2. const adminDb = client.db(authDatabase)
-		// 3. await adminDb.command({ dropUser: username })
+		const client = new MongoClient(`mongodb://${host}:${port}`, mongoClientOptions(connectionConfig, authDatabase));
+
+		try {
+			await client.connect();
+			await client.db(authDatabase).command({ dropUser: username });
+		} catch (error) {
+			const message = error instanceof Error ? error.message : "Unknown error";
+			throw new Error(`MongoDBEngine: failed to revoke credential — ${message}`);
+		} finally {
+			await client.close();
+		}
 	}
+}
+
+function mongoClientOptions(connectionConfig: Record<string, unknown>, authDatabase: string): MongoClientOptions {
+	const tls = databaseTlsOptions(connectionConfig);
+	return {
+		auth: {
+			username: connectionConfig.admin_user as string,
+			password: connectionConfig.admin_password as string,
+		},
+		authSource: authDatabase,
+		connectTimeoutMS: 10_000,
+		serverSelectionTimeoutMS: 10_000,
+		...(tls === false
+			? { tls: false }
+			: { tls: true, rejectUnauthorized: true, ...(tls.ca ? { ca: tls.ca } : {}) }),
+	};
+}
+
+function rolesForDatabase(connectionConfig: Record<string, unknown>, database: string) {
+	const roles = connectionConfig.roles;
+	if (Array.isArray(roles) && roles.length > 0) {
+		return roles;
+	}
+	return [{ role: "readWrite", db: database }];
 }

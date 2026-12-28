@@ -1,8 +1,9 @@
-import { Book, Search, Bell, LogOut, Settings, Globe } from "lucide-react";
+import { Book, Search, Bell, LogOut, Settings, Globe, HelpCircle, Keyboard, Sparkles } from "lucide-react";
 import { DOCS_BASE } from "@/lib/docs-links";
 import { useNavigate } from "react-router-dom";
 import { useAuthContext } from "@/contexts/auth";
 import { OrgSwitcher } from "@/components/shell/OrgSwitcher";
+import { replayProductTour } from "@/components/product-tour/use-product-tour";
 import {
   DropdownMenu,
   DropdownMenuContent,
@@ -71,7 +72,48 @@ export const Header = () => {
 
           <DropdownMenu>
             <DropdownMenuTrigger asChild>
-              <button className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2 transition-colors hover:bg-sidebar-accent">
+              <button
+                className="rounded-lg border border-border bg-background p-2.5 text-muted-foreground transition-colors hover:text-foreground"
+                title="Help"
+                data-tour="tour-help"
+              >
+                <HelpCircle className="size-4" />
+              </button>
+            </DropdownMenuTrigger>
+            <DropdownMenuContent align="end" className="w-56 bg-popover border-border">
+              <DropdownMenuItem
+                onClick={() =>
+                  window.dispatchEvent(new CustomEvent("open-shortcuts-dialog"))
+                }
+                className="text-foreground focus:bg-muted focus:text-foreground cursor-pointer"
+              >
+                <Keyboard className="size-4 mr-2" />
+                Keyboard shortcuts
+              </DropdownMenuItem>
+              <DropdownMenuItem
+                onClick={() => window.open(DOCS_BASE, "_blank", "noopener,noreferrer")}
+                className="text-foreground focus:bg-muted focus:text-foreground cursor-pointer"
+              >
+                <Book className="size-4 mr-2" />
+                Documentation
+              </DropdownMenuItem>
+              <DropdownMenuSeparator className="bg-border" />
+              <DropdownMenuItem
+                onClick={() => replayProductTour()}
+                className="text-foreground focus:bg-muted focus:text-foreground cursor-pointer"
+              >
+                <Sparkles className="size-4 mr-2" />
+                Replay product tour
+              </DropdownMenuItem>
+            </DropdownMenuContent>
+          </DropdownMenu>
+
+          <DropdownMenu>
+            <DropdownMenuTrigger asChild>
+              <button
+                data-tour="tour-settings"
+                className="flex items-center gap-3 rounded-lg border border-border bg-background px-3 py-2 transition-colors hover:bg-sidebar-accent"
+              >
                 <div className="flex min-w-0 flex-col text-right">
                   <span className="truncate text-sm font-medium text-foreground">
                     {user?.user?.full_name ?? "User"}

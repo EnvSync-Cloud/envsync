@@ -553,7 +553,7 @@ export class EnvController {
 
 		// Create Point-in-Time record for batch deletion
 		const deletedEnvs = currentEnvs
-			.filter(env => env !== null)
+			.filter(env => env != null)
 			.map(env => ({
 				key: env!.key,
 				value: env!.value,

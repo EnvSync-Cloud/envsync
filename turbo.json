@@ -38,5 +38,15 @@
         "ENVSYNC_E2E_LICENSE_KEY",
         "ENVSYNC_LICENSE_KEY",
         "ENVSYNC_LICENSE_SERVER_URL"
+    ],
+    "globalPassThroughEnv": [
+        "DATABASE_HOST",
+        "DATABASE_PORT",
+        "DATABASE_USER",
+        "DATABASE_PASSWORD",
+        "DATABASE_NAME",
+        "DATABASE_URL",
+        "DATABASE_ADMIN_NAME",
+        "DB_AUTO_MIGRATE"
     ]
 }

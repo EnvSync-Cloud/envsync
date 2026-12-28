@@ -2,6 +2,7 @@ package repository
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,10 @@ import (
 
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/telemetry"
 )
+
+// ErrDeviceApprovalPending means the device row was stored and is waiting.
+// It is not a transport failure and must not be retried as one.
+var ErrDeviceApprovalPending = errors.New("device is waiting for approval")
 
 // RegisterDeviceSession records the CLI device for an access token before later API calls use it.
 func RegisterDeviceSession(ctx context.Context, backendURL, accessToken string) error {
@@ -48,12 +53,32 @@ func RegisterDeviceSession(ctx context.Context, backendURL, accessToken string) 
 		return fmt.Errorf("failed to register device session: %w", err)
 	}
 	defer res.Body.Close()
-	_, _ = io.Copy(io.Discard, res.Body)
+	body, err := io.ReadAll(io.LimitReader(res.Body, 1<<16))
+	if err != nil {
+		return fmt.Errorf("failed to read device session response: %w", err)
+	}
 
 	if res.StatusCode != http.StatusOK && res.StatusCode != http.StatusNoContent {
 		return &registrationStatusError{status: res.StatusCode}
 	}
+	if approvalPendingBody(body) {
+		return ErrDeviceApprovalPending
+	}
 	return nil
+}
+
+func approvalPendingBody(body []byte) bool {
+	if len(strings.TrimSpace(string(body))) == 0 {
+		return false
+	}
+	var payload struct {
+		Pending        bool   `json:"pending"`
+		ApprovalStatus string `json:"approval_status"`
+	}
+	if err := json.Unmarshal(body, &payload); err != nil {
+		return false
+	}
+	return payload.Pending || payload.ApprovalStatus == "pending"
 }
 
 type registrationStatusError struct {
@@ -67,6 +92,9 @@ func (e *registrationStatusError) Error() string {
 // registrationRetryable reports whether a later command should try the registration again.
 // A rejected registration, including a revoked device, is not retried.
 func registrationRetryable(err error) bool {
+	if errors.Is(err, ErrDeviceApprovalPending) {
+		return false
+	}
 	var statusErr *registrationStatusError
 	if errors.As(err, &statusErr) {
 		return statusErr.status == http.StatusRequestTimeout || statusErr.status == http.StatusTooManyRequests || statusErr.status >= 500

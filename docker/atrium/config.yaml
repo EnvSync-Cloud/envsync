@@ -24,12 +24,43 @@ security:
   data_key: "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=" # gitleaks:allow
 
 registration:
-  dcr_enabled: false
-  cimd_enabled: false
+  dcr_enabled: true
+  cimd_enabled: true
+  dcr_redirect_allowlist: []
+  dcr_rate_limit_max: 10
+  dcr_rate_limit_window_ms: 60000
 
 management:
   client_id: management
   client_secret: replace-me-management
+
+# scopes_supported. token_vault matches the MCP protected-resource metadata.
+# These names replace Atrium's built-in default list.
+oidc:
+  supported_scopes:
+    - openid
+    - profile
+    - email
+    - address
+    - phone
+    - offline_access
+    - token_vault
+    - step_up
+    - mcp:access.read
+    - mcp:guide.read
+    - mcp:projects.read
+    - mcp:projects.write
+    - mcp:projects.delete
+    - mcp:environments.read
+    - mcp:environments.write
+    - mcp:environments.delete
+    - mcp:secrets.read
+    - mcp:variables.read
+    - mcp:changes.write
+    - mcp:changes.read
+    - mcp:members.read
+    - mcp:audit.read
+    - mcp:agents.read
 
 smtp:
   enabled: true
@@ -45,13 +76,25 @@ email:
 queue:
   type: memory
 
+log:
+  format: json
+
+telemetry:
+  enabled: true
+  service_name: atrium
+  otlp_endpoint: http://otel-agent:4318/v1/traces
+  insecure: true
+  sample_ratio: 1
+
 org:
-  enabled: false
+  # EnvSync always POSTs /api/orgs for each tenant. Keep this on so Atrium can
+  # attach org_id on MCP/org selector the same way deploy renders it.
+  enabled: true
 
 branding:
   product_name: EnvSync
   login_title: Welcome back
-  username_label: Work email
+  username_label: Username
   password_label: Password
   submit_label: Continue
   assets_dir: /branding/assets
@@ -68,21 +111,19 @@ branding:
 
 # GitHub callback: http://auth.lvh.me:8080/login/social/github/callback
 # GitLab callback: http://auth.lvh.me:8080/login/social/gitlab/callback
-# Replace the client id and secret with the OAuth app. Buttons stay on the
-# sign-in page with these placeholders so the layout can be reviewed.
-# New social accounts stay off while security.disable_registration is true.
-# An email that already has a password is not linked to the provider.
+# Keep providers off while secrets are placeholders. Enable only after both
+# client_id and client_secret are real values.
 social:
   providers:
     - id: github
       type: github
       name: GitHub
-      enabled: true
+      enabled: false
       client_id: "replace-me-github"
       client_secret: "replace-me-github"
     - id: gitlab
       type: gitlab
       name: GitLab
-      enabled: true
+      enabled: false
       client_id: "replace-me-gitlab"
       client_secret: "replace-me-gitlab"

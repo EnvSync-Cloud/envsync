@@ -31,7 +31,10 @@ type TierKey =
 
 const tiers: Record<TierKey, string[]> = {
 	smoke: ["e2e/specs/smoke"],
-	"journey:onboarding": ["e2e/specs/journeys/landing-onboarding.spec.ts"],
+	"journey:onboarding": [
+		"e2e/specs/journeys/landing-onboarding.spec.ts",
+		"e2e/specs/journeys/agent-onboard.spec.ts",
+	],
 	"journey:collaboration": ["e2e/specs/journeys/collaboration-protected-flow.spec.ts"],
 	"landing:smoke": ["e2e/specs/journeys/landing-onboarding.spec.ts"],
 	features: ["e2e/specs/features"],

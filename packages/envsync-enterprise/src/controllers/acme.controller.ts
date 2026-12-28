@@ -1,9 +1,16 @@
 import type { Context } from "hono";
+import type { JWK } from "jose";
 
 import { BusinessRuleError } from "envsync-api/ports/errors";
 
-import { issueAcmeNonce, verifyAcmeJws, verifyEab, type AcmeJws } from "../services/acme-jws";
-import { AcmeService } from "../services/acme.service";
+import {
+	decodeAcmeProtected,
+	issueAcmeNonce,
+	verifyAcmeJws,
+	verifyEab,
+	type AcmeJws,
+} from "../services/acme-jws";
+import { AcmeService, decodeAcmeCertificateDer } from "../services/acme.service";
 
 function withNonce(c: Context) {
 	c.header("Replay-Nonce", issueAcmeNonce());
@@ -16,6 +23,39 @@ async function readAcmeJws(c: Context): Promise<AcmeJws> {
 		throw new BusinessRuleError("ACME requests must be flattened JWS (application/jose+json).", 400, "ACME_JWS_REQUIRED");
 	}
 	return body;
+}
+
+function acmeProblem(
+	c: Context,
+	error: unknown,
+): Response | null {
+	const nonceError = error instanceof Error && error.message.includes("nonce");
+	if (nonceError) {
+		c.header("Retry-After", "0");
+		c.header("Content-Type", "application/problem+json");
+		return c.json({ type: "urn:ietf:params:acme:error:badNonce", detail: error.message, status: 400 }, 400);
+	}
+	if (error instanceof BusinessRuleError) {
+		if (error.code === "ACME_ALREADY_REVOKED") {
+			c.header("Content-Type", "application/problem+json");
+			return c.json(
+				{ type: "urn:ietf:params:acme:error:alreadyRevoked", detail: error.message, status: 400 },
+				400,
+			);
+		}
+		if (error.code === "ACME_UNAUTHORIZED") {
+			c.header("Content-Type", "application/problem+json");
+			return c.json(
+				{ type: "urn:ietf:params:acme:error:unauthorized", detail: error.message, status: 403 },
+				403,
+			);
+		}
+		if (error.code === "ACME_MALFORMED" || error.code === "ACME_JWS_REQUIRED") {
+			c.header("Content-Type", "application/problem+json");
+			return c.json({ type: "urn:ietf:params:acme:error:malformed", detail: error.message, status: 400 }, 400);
+		}
+	}
+	return null;
 }
 
 export class AcmeController {
@@ -44,6 +84,26 @@ export class AcmeController {
 		return c.json(keys, 200);
 	};
 
+	public static readonly listCertificates = async (c: Context) => {
+		const org_id = c.get("org_id");
+		const certs = await AcmeService.listCertificates(org_id);
+		return c.json(certs, 200);
+	};
+
+	public static readonly operatorRevoke = async (c: Context) => {
+		const org_id = c.get("org_id");
+		const user_id = c.get("user_id");
+		const { id } = c.req.valid("param" as never) as { id: string };
+		const body = c.req.valid("json" as never) as { reason?: number };
+		const result = await AcmeService.operatorRevoke({
+			org_id,
+			cert_id: id,
+			user_id,
+			reason: typeof body.reason === "number" ? body.reason : 0,
+		});
+		return c.json(result, 200);
+	};
+
 	public static readonly newAccount = async (c: Context) => {
 		const orgSlug = c.req.param("orgSlug");
 		withNonce(c);
@@ -52,10 +112,8 @@ export class AcmeController {
 		try {
 			verified = await verifyAcmeJws(jws);
 		} catch (error) {
-			if (error instanceof Error && error.message.includes("nonce")) {
-				c.header("Retry-After", "0");
-				return c.json({ type: "urn:ietf:params:acme:error:badNonce", detail: error.message }, 400);
-			}
+			const problem = acmeProblem(c, error);
+			if (problem) return problem;
 			throw error;
 		}
 		const eab = verified.payload.externalAccountBinding as AcmeJws | undefined;
@@ -72,6 +130,7 @@ export class AcmeController {
 			kid,
 			hmac_key: eabKeys.hmac_key,
 			jwk_thumbprint: verified.thumbprint,
+			jwk: verified.jwk as Record<string, unknown>,
 			contacts,
 		});
 		return c.json(account, 201);
@@ -114,5 +173,53 @@ export class AcmeController {
 		withNonce(c);
 		const pem = await AcmeService.getCertificate(orgSlug, order_id);
 		return c.text(pem, 200, { "Content-Type": "application/pem-certificate-chain" });
+	};
+
+	public static readonly revokeCert = async (c: Context) => {
+		const orgSlug = c.req.param("orgSlug");
+		withNonce(c);
+		try {
+			const jws = await readAcmeJws(c);
+			const header = decodeAcmeProtected(jws.protected);
+			const kid = typeof header.kid === "string" ? header.kid : "";
+			let verified: Awaited<ReturnType<typeof verifyAcmeJws>>;
+			let authMode: "account" | "cert_key";
+			let accountId: string | undefined;
+			if (kid) {
+				authMode = "account";
+				const account = await AcmeService.getAccountForKid(orgSlug, kid);
+				const accountJwk = account ? AcmeService.accountJwk(account) : undefined;
+				if (!account || !accountJwk) {
+					throw new BusinessRuleError("Not authorized to revoke this certificate.", 403, "ACME_UNAUTHORIZED");
+				}
+				verified = await verifyAcmeJws(jws, accountJwk as JWK);
+				accountId = account.id;
+			} else if (header.jwk) {
+				authMode = "cert_key";
+				verified = await verifyAcmeJws(jws);
+			} else {
+				throw new BusinessRuleError("ACME JWS is missing a JWK or account kid.", 400, "ACME_MALFORMED");
+			}
+
+			const certificate = typeof verified.payload.certificate === "string" ? verified.payload.certificate : "";
+			if (!certificate) {
+				throw new BusinessRuleError("Certificate is malformed.", 400, "ACME_MALFORMED");
+			}
+			const reason = typeof verified.payload.reason === "number" ? verified.payload.reason : 0;
+			await AcmeService.revokeCertificate({
+				orgSlug,
+				certificateDer: decodeAcmeCertificateDer(certificate),
+				reason,
+				actor: authMode === "account" ? `acme_account:${accountId}` : "acme_cert_key",
+				accountId,
+				jwkThumbprint: verified.thumbprint,
+				authMode,
+			});
+			return c.body(null, 200);
+		} catch (error) {
+			const problem = acmeProblem(c, error);
+			if (problem) return problem;
+			throw error;
+		}
 	};
 }

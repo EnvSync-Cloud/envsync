@@ -16,7 +16,7 @@ export type CreateOidcProviderRequest = {
      */
     audience: string;
     /**
-     * Subject patterns to allow (glob matching). Empty = allow all subjects from this issuer.
+     * Subject patterns to allow. Only * is a wildcard; every other character is literal. An empty list rejects every token from this issuer.
      */
     allowed_subjects?: Array<string>;
 };

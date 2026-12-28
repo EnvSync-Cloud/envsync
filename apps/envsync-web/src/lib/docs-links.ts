@@ -64,6 +64,13 @@ export const NAV_DOCS: Record<string, string> = {
   webhooks: docsUrl("webhooks"),
   settings: docsUrl("accountSettings"),
   organisation: docsUrl("organizationSettings"),
+  preferences: docsUrl("organizationSettings"),
+  "agent-workspace": docsUrl("encryptionAndKms"),
+  "byok-agent": docsUrl("encryptionAndKms"),
+  "ai-gateway": docsUrl("encryptionAndKms"),
+  "agent-vault": docsUrl("encryptionAndKms"),
+  "agent-access": docsUrl("encryptionAndKms"),
+  "mcp-agents": docsUrl("encryptionAndKms"),
 
   // Project sidebar
   "project-variables": docsUrl("secretsAndVariables"),
@@ -83,7 +90,11 @@ export const NAV_DOCS: Record<string, string> = {
   "organisation-integrations": docsUrl("providerIntegrations"),
   "organisation-sync": docsUrl("syncOperations"),
   "organisation-license": docsUrl("license"),
+  "organisation-rotation": docsUrl("secretRotation"),
   "organisation-dynamic-secrets": docsUrl("dynamicSecrets"),
+  "organisation-egress-allowlist": docsUrl("dynamicSecrets"),
+  "organisation-vault-access-policies": docsUrl("dynamicSecrets"),
+  "organisation-acme": docsUrl("certificates"),
 };
 
 /** Docs page per project settings tab id. */
@@ -111,6 +122,8 @@ const PATHNAME_DOCS: ReadonlyArray<{ pattern: RegExp; url: string }> = [
   { pattern: /^\/projects\/[^/]+\/access$/, url: docsUrl("accessControl", "organization-relations") },
   { pattern: /^\/projects\/[^/]+\/approvals$/, url: docsUrl("changeRequests") },
   { pattern: /^\/projects\/[^/]+\/settings\/service-tokens$/, url: docsUrl("accessControl", "service-tokens") },
+  { pattern: /^\/projects\/rotation$/, url: docsUrl("secretRotation") },
+  { pattern: /^\/projects\/dynamic-secrets$/, url: docsUrl("dynamicSecrets") },
   { pattern: /^\/projects\/[^/]+\/settings\/rotation$/, url: docsUrl("secretRotation") },
   { pattern: /^\/projects\/[^/]+\/settings\/dynamic-secrets$/, url: docsUrl("dynamicSecrets") },
   { pattern: /^\/projects\/[^/]+\/integrations\/[^/]+$/, url: docsUrl("providerIntegrations") },
@@ -126,6 +139,13 @@ const PATHNAME_DOCS: ReadonlyArray<{ pattern: RegExp; url: string }> = [
   { pattern: /^\/org\/change-requests$/, url: docsUrl("changeRequests") },
   { pattern: /^\/org\/certificates$/, url: docsUrl("certificates") },
   { pattern: /^\/org\/webhooks$/, url: docsUrl("webhooks") },
+  { pattern: /^\/org\/preferences$/, url: docsUrl("organizationSettings") },
+  { pattern: /^\/org\/agent-workspace$/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/org\/agent-access/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/org\/agent-vault$/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/org\/mcp-agents$/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/org\/ai-providers$/, url: docsUrl("encryptionAndKms") },
+  { pattern: /^\/agent$/, url: docsUrl("encryptionAndKms") },
   { pattern: /^\/org$/, url: docsUrl("organizationSettings") },
   { pattern: /^\/gpgkeys$/, url: docsUrl("gpgKeys") },
   { pattern: /^\/settings$/, url: docsUrl("accountSettings") },
@@ -138,6 +158,9 @@ const PATHNAME_DOCS: ReadonlyArray<{ pattern: RegExp; url: string }> = [
   { pattern: /^\/organisation\/integrations$/, url: docsUrl("providerIntegrations") },
   { pattern: /^\/organisation\/sync$/, url: docsUrl("syncOperations") },
   { pattern: /^\/organisation\/dynamic-secrets$/, url: docsUrl("dynamicSecrets") },
+  { pattern: /^\/organisation\/egress-allowlist$/, url: docsUrl("dynamicSecrets") },
+  { pattern: /^\/organisation\/vault-access-policies$/, url: docsUrl("dynamicSecrets") },
+  { pattern: /^\/organisation\/acme$/, url: docsUrl("certificates") },
 ];
 
 export function docsUrlForNavItem(navId: string): string | undefined {

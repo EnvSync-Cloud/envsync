@@ -30,11 +30,25 @@ export const orgRolesPath = () => orgAccessPath("roles");
 export const orgCertificatesPath = () => "/org/certificates";
 export const orgWebhooksPath = () => "/org/webhooks";
 export const orgChangeRequestsPath = () => "/org/change-requests";
+export const orgAgentAccessPath = () => "/org/agent-access";
+export const orgAgentAccessOAuthCallbackPath = () => `${orgAgentAccessPath()}/oauth/callback`;
+export const orgAgentVaultPath = () => "/org/agent-vault";
+export const orgMcpAgentsPath = () => "/org/mcp-agents";
+export const orgAgentAccessGroupPath = (name: string) =>
+  `${orgAgentAccessPath()}/${encodeURIComponent(name)}`;
+export const orgPreferencesPath = () => "/org/preferences";
+export const orgAgentWorkspacePath = () => "/org/agent-workspace";
+export const orgAiProvidersPath = () => "/org/ai-providers";
+export const agentPath = () => "/agent";
 export const orgSettingsPath = () => "/org";
 export const orgIntegrationsPath = () => "/organisation/integrations";
 export const orgOidcPath = () => "/organisation/oidc";
 export const orgLogForwardingPath = () => "/organisation/log-forwarding";
-export const orgDynamicSecretsPath = () => "/organisation/dynamic-secrets";
+export const orgRotationPath = () => "/projects/rotation";
+export const orgDynamicSecretsPath = () => "/projects/dynamic-secrets";
+export const orgEgressAllowlistPath = () => "/organisation/egress-allowlist";
+export const orgVaultAccessPoliciesPath = () => "/organisation/vault-access-policies";
+export const orgAcmePath = () => "/organisation/acme";
 export const apiKeysPath = () => "/apikeys";
 
 export const PALETTE_ORG_LINKS = [

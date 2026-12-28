@@ -146,7 +146,7 @@ describe("rolling update convergence", () => {
 		const stale = atriumObserved({
 			updateState: "rollback_completed",
 			updateStartedAtMs: deployStartedAtMs - 60_000,
-			image: "ghcr.io/bravo68web/atrium:failed",
+			image: "ghcr.io/envsync-cloud/atrium:failed",
 		});
 		expect(decide("atrium", stale, { settleObservations: ROLLING_SETTLE_OBSERVATIONS })).toEqual({
 			action: "wait",

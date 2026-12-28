@@ -6,9 +6,11 @@ import { api } from "@/api";
 import type { EffectivePermissions } from "@/api/permissions.api";
 import { navGroups } from "@/constants";
 import { useAuthContext } from "@/contexts/auth";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
 import { projectsPath } from "@/lib/app-routes";
+import { isNavItemAllowedBySnapshot } from "@/lib/nav-feature-flags";
 import { planFlagEnabled } from "@/lib/plan";
-import type { ProductId } from "@/lib/shell-context";
+import { AGENT_ACCESS_NAV_IDS, type ProductId } from "@/lib/shell-context";
 import { cn } from "@/lib/utils";
 import type { WebNavGroup, WebNavItem } from "@/modules/types";
 
@@ -18,7 +20,13 @@ import {
   isItemActive,
 } from "./context-nav";
 
-const SECRETS_ORG_NAV_IDS = new Set(["dashboard", "applications"]);
+/** All-projects overview in Secret Management (not a single project, not Organization). */
+const SECRETS_OVERVIEW_NAV_IDS = new Set([
+  "dashboard",
+  "applications",
+  "organisation-rotation",
+  "organisation-dynamic-secrets",
+]);
 
 interface ContextNavProps {
   expanded: boolean;
@@ -46,6 +54,13 @@ function NavLink({
       <Link
         to={item.href}
         data-testid={`shell-nav-${item.id}`}
+        data-tour={
+          item.id === "agent-vault"
+            ? "tour-agent-vault"
+            : item.id === "ai-gateway"
+              ? "tour-ai-gateway"
+              : undefined
+        }
         className={cn(
           "relative flex w-full items-center rounded-lg text-left text-sm transition-colors",
           expanded ? "gap-2.5 px-2.5 py-1.5" : "justify-center px-2 py-1.5",
@@ -105,6 +120,7 @@ function filterGroups(
   allowedScopes: string[],
   predicate: (item: WebNavItem) => boolean,
   permissions?: EffectivePermissions,
+  itemAllowed: (item: WebNavItem) => boolean = () => true,
 ): WebNavGroup[] {
   return groups
     .map((group) => ({
@@ -113,7 +129,8 @@ function filterGroups(
         (item) =>
           allowedScopes.includes(item.id) &&
           predicate(item) &&
-          hasRequiredPermission(item, permissions),
+          hasRequiredPermission(item, permissions) &&
+          itemAllowed(item),
       ),
     }))
     .filter((group) => group.items.length > 0);
@@ -122,16 +139,29 @@ function filterGroups(
 export function ContextNav({ expanded, product, appId, allowedScopes, secretsEnabled }: ContextNavProps) {
   const { pathname } = useLocation();
   const { isLoading: isAuthLoading, isAuthenticated, user } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const { data: permissions } = api.permissions.getMyPermissions({
     enabled: !isAuthLoading && isAuthenticated,
   });
   const groups = useMemo(() => {
+    const itemAllowed = (item: WebNavItem) => isNavItemAllowedBySnapshot(item.id, user, flags);
+    if (product === "agent-access") {
+      return filterGroups(
+        navGroups,
+        allowedScopes,
+        (item) => AGENT_ACCESS_NAV_IDS.has(item.id),
+        permissions,
+        itemAllowed,
+      );
+    }
+
     if (product === "organization") {
       return filterGroups(
         navGroups,
         allowedScopes,
-        (item) => !SECRETS_ORG_NAV_IDS.has(item.id),
+        (item) => !SECRETS_OVERVIEW_NAV_IDS.has(item.id) && !AGENT_ACCESS_NAV_IDS.has(item.id),
         permissions,
+        itemAllowed,
       );
     }
 
@@ -150,10 +180,11 @@ export function ContextNav({ expanded, product, appId, allowedScopes, secretsEna
     return filterGroups(
       navGroups,
       allowedScopes,
-      (item) => item.id === "dashboard" || item.id === "applications",
+      (item) => SECRETS_OVERVIEW_NAV_IDS.has(item.id),
       permissions,
+      itemAllowed,
     );
-  }, [allowedScopes, appId, permissions, product, secretsEnabled, user]);
+  }, [allowedScopes, appId, flags, permissions, product, secretsEnabled, user]);
 
   const fallbackGroups = useMemo(() => {
     if (groups.length > 0) return groups;

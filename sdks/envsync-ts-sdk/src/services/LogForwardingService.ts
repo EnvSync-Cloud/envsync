@@ -6,6 +6,8 @@ import type { CreateLogForwardingRequest } from '../models/CreateLogForwardingRe
 import type { ErrorResponse } from '../models/ErrorResponse';
 import type { LogForwardingResponse } from '../models/LogForwardingResponse';
 import type { LogForwardingsResponse } from '../models/LogForwardingsResponse';
+import type { LogForwardingTestResponse } from '../models/LogForwardingTestResponse';
+import type { UpdateLogForwardingRequest } from '../models/UpdateLogForwardingRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
 export class LogForwardingService {
@@ -68,6 +70,31 @@ export class LogForwardingService {
         });
     }
     /**
+     * Update Log Forwarding Config
+     * Change a destination name or enabled flag after create. Credentials stay write-only.
+     * @param id
+     * @param requestBody
+     * @returns LogForwardingResponse Log forwarding config updated successfully
+     * @throws ApiError
+     */
+    public updateLogForwardingConfig(
+        id: string,
+        requestBody?: UpdateLogForwardingRequest,
+    ): CancelablePromise<LogForwardingResponse> {
+        return this.httpRequest.request({
+            method: 'PATCH',
+            url: '/api/v1/manage/log_forwarding/{id}',
+            path: {
+                'id': id,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
      * Delete Log Forwarding Config
      * Delete a log forwarding configuration
      * @param id
@@ -85,6 +112,28 @@ export class LogForwardingService {
             },
             errors: {
                 500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Send a test log-forwarding event
+     * Send one harmless test event to this destination. Stored credentials are never returned.
+     * @param id
+     * @returns LogForwardingTestResponse Test event accepted by the destination
+     * @throws ApiError
+     */
+    public testLogForwardingConfig(
+        id: string,
+    ): CancelablePromise<LogForwardingTestResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/v1/manage/log_forwarding/{id}/test',
+            path: {
+                'id': id,
+            },
+            errors: {
+                500: `Internal server error`,
+                502: `Destination rejected the test event`,
             },
         });
     }

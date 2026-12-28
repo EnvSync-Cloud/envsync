@@ -16,6 +16,7 @@ type ServiceTokenRepository interface {
 	GetAll(ctx context.Context) ([]responses.ServiceTokenResponse, error)
 	GetByID(ctx context.Context, id string) (responses.ServiceTokenResponse, error)
 	Delete(ctx context.Context, id string) error
+	Rotate(ctx context.Context, id string, graceHours *int) (responses.ServiceTokenResponse, error)
 }
 
 type serviceTokenRepo struct {
@@ -86,6 +87,14 @@ func (r *serviceTokenRepo) GetByID(ctx context.Context, id string) (responses.Se
 func (r *serviceTokenRepo) Delete(ctx context.Context, id string) error {
 	_, err := r.client.ServiceTokens.DeleteServiceToken(ctx, id)
 	return err
+}
+
+func (r *serviceTokenRepo) Rotate(ctx context.Context, id string, graceHours *int) (responses.ServiceTokenResponse, error) {
+	res, err := r.client.ServiceTokens.RotateServiceToken(ctx, id, &sdk.RotateServiceTokenRequest{GraceHours: graceHours})
+	if err != nil {
+		return responses.ServiceTokenResponse{}, err
+	}
+	return sdkCreateTokenToResponse(res), nil
 }
 
 // sdkCreateTokenToResponse maps the create response. Its nullable fields

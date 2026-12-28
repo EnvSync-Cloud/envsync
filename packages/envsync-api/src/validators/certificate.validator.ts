@@ -139,10 +139,7 @@ export const certificateListResponseSchema = z
 export const myCertificateBundleResponseSchema = z
 	.object({
 		root_ca_pem: z.string().openapi({ example: "-----BEGIN CERTIFICATE-----..." }),
-		member_certificate: z.object({
-			...baseCertificateFields,
-			key_pem: z.string().openapi({ example: "-----BEGIN PRIVATE KEY-----..." }), // gitleaks:allow
-		}),
+		member_certificate: z.object(baseCertificateFields),
 	})
 	.openapi({ ref: "MyCertificateBundleResponse" });
 

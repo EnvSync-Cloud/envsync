@@ -12,10 +12,432 @@ type BreakGlassDetachOrgKmsRequest struct {
 	EnvSyncPlatformToken string `json:"-" url:"-"`
 }
 
+type CommitOrgKmsConfigRequest struct {
+	Source             CommitOrgKmsConfigRequestSource `json:"source" url:"-"`
+	KeyRef             *string                         `json:"key_ref,omitempty" url:"-"`
+	Region             *string                         `json:"region,omitempty" url:"-"`
+	CredentialSecretId *string                         `json:"credential_secret_id,omitempty" url:"-"`
+	Revision           int                             `json:"revision" url:"-"`
+}
+
+type CommitOrgKmsCredentialRequest struct {
+	Name        string  `json:"name" url:"-"`
+	Description *string `json:"description,omitempty" url:"-"`
+	Value       *string `json:"value,omitempty" url:"-"`
+	Revision    int     `json:"revision" url:"-"`
+}
+
 type CreateOrgKmsCredentialRequest struct {
 	Key         string  `json:"key" url:"-"`
 	Value       string  `json:"value" url:"-"`
 	Description *string `json:"description,omitempty" url:"-"`
+}
+
+type ListOrgKmsEditsRequest struct {
+	ComponentsSchemasListKmsEditsQuery *ListKmsEditsQuery `json:"-" url:"#/components/schemas/ListKmsEditsQuery,omitempty"`
+}
+
+type PreviewOrgKmsCredentialRequest struct {
+	Name        string  `json:"name" url:"-"`
+	Description *string `json:"description,omitempty" url:"-"`
+	Value       *string `json:"value,omitempty" url:"-"`
+}
+
+type CommitOrgKmsCredentialResponse struct {
+	Id          string                                    `json:"id" url:"id"`
+	OrgId       string                                    `json:"org_id" url:"org_id"`
+	Key         string                                    `json:"key" url:"key"`
+	Description *string                                   `json:"description,omitempty" url:"description,omitempty"`
+	Configured  bool                                      `json:"configured" url:"configured"`
+	Revision    int                                       `json:"revision" url:"revision"`
+	CreatedAt   string                                    `json:"created_at" url:"created_at"`
+	UpdatedAt   string                                    `json:"updated_at" url:"updated_at"`
+	ValueChange CommitOrgKmsCredentialResponseValueChange `json:"value_change" url:"value_change"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetId() string {
+	if c == nil {
+		return ""
+	}
+	return c.Id
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetOrgId() string {
+	if c == nil {
+		return ""
+	}
+	return c.OrgId
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetKey() string {
+	if c == nil {
+		return ""
+	}
+	return c.Key
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetDescription() *string {
+	if c == nil {
+		return nil
+	}
+	return c.Description
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetConfigured() bool {
+	if c == nil {
+		return false
+	}
+	return c.Configured
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetRevision() int {
+	if c == nil {
+		return 0
+	}
+	return c.Revision
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetCreatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.CreatedAt
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetUpdatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.UpdatedAt
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetValueChange() CommitOrgKmsCredentialResponseValueChange {
+	if c == nil {
+		return ""
+	}
+	return c.ValueChange
+}
+
+func (c *CommitOrgKmsCredentialResponse) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *CommitOrgKmsCredentialResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler CommitOrgKmsCredentialResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = CommitOrgKmsCredentialResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *CommitOrgKmsCredentialResponse) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
+type CommitOrgKmsCredentialResponseValueChange string
+
+const (
+	CommitOrgKmsCredentialResponseValueChangeValueUnchanged CommitOrgKmsCredentialResponseValueChange = "value unchanged"
+	CommitOrgKmsCredentialResponseValueChangeValueChanged   CommitOrgKmsCredentialResponseValueChange = "value changed"
+)
+
+func NewCommitOrgKmsCredentialResponseValueChangeFromString(s string) (CommitOrgKmsCredentialResponseValueChange, error) {
+	switch s {
+	case "value unchanged":
+		return CommitOrgKmsCredentialResponseValueChangeValueUnchanged, nil
+	case "value changed":
+		return CommitOrgKmsCredentialResponseValueChangeValueChanged, nil
+	}
+	var t CommitOrgKmsCredentialResponseValueChange
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c CommitOrgKmsCredentialResponseValueChange) Ptr() *CommitOrgKmsCredentialResponseValueChange {
+	return &c
+}
+
+type KmsConfigFieldChange struct {
+	Field  KmsConfigFieldChangeField `json:"field" url:"field"`
+	Before *string                   `json:"before,omitempty" url:"before,omitempty"`
+	After  *string                   `json:"after,omitempty" url:"after,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsConfigFieldChange) GetField() KmsConfigFieldChangeField {
+	if k == nil {
+		return ""
+	}
+	return k.Field
+}
+
+func (k *KmsConfigFieldChange) GetBefore() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Before
+}
+
+func (k *KmsConfigFieldChange) GetAfter() *string {
+	if k == nil {
+		return nil
+	}
+	return k.After
+}
+
+func (k *KmsConfigFieldChange) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsConfigFieldChange) UnmarshalJSON(data []byte) error {
+	type unmarshaler KmsConfigFieldChange
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*k = KmsConfigFieldChange(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *k)
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsConfigFieldChange) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsConfigFieldChangeField string
+
+const (
+	KmsConfigFieldChangeFieldSource             KmsConfigFieldChangeField = "source"
+	KmsConfigFieldChangeFieldStatus             KmsConfigFieldChangeField = "status"
+	KmsConfigFieldChangeFieldKeyRef             KmsConfigFieldChangeField = "key_ref"
+	KmsConfigFieldChangeFieldRegion             KmsConfigFieldChangeField = "region"
+	KmsConfigFieldChangeFieldCredentialSecretId KmsConfigFieldChangeField = "credential_secret_id"
+)
+
+func NewKmsConfigFieldChangeFieldFromString(s string) (KmsConfigFieldChangeField, error) {
+	switch s {
+	case "source":
+		return KmsConfigFieldChangeFieldSource, nil
+	case "status":
+		return KmsConfigFieldChangeFieldStatus, nil
+	case "key_ref":
+		return KmsConfigFieldChangeFieldKeyRef, nil
+	case "region":
+		return KmsConfigFieldChangeFieldRegion, nil
+	case "credential_secret_id":
+		return KmsConfigFieldChangeFieldCredentialSecretId, nil
+	}
+	var t KmsConfigFieldChangeField
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (k KmsConfigFieldChangeField) Ptr() *KmsConfigFieldChangeField {
+	return &k
+}
+
+type KmsCredentialFieldChange struct {
+	Field  KmsCredentialFieldChangeField `json:"field" url:"field"`
+	Before *string                       `json:"before,omitempty" url:"before,omitempty"`
+	After  *string                       `json:"after,omitempty" url:"after,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (k *KmsCredentialFieldChange) GetField() KmsCredentialFieldChangeField {
+	if k == nil {
+		return ""
+	}
+	return k.Field
+}
+
+func (k *KmsCredentialFieldChange) GetBefore() *string {
+	if k == nil {
+		return nil
+	}
+	return k.Before
+}
+
+func (k *KmsCredentialFieldChange) GetAfter() *string {
+	if k == nil {
+		return nil
+	}
+	return k.After
+}
+
+func (k *KmsCredentialFieldChange) GetExtraProperties() map[string]interface{} {
+	return k.extraProperties
+}
+
+func (k *KmsCredentialFieldChange) UnmarshalJSON(data []byte) error {
+	type unmarshaler KmsCredentialFieldChange
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*k = KmsCredentialFieldChange(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *k)
+	if err != nil {
+		return err
+	}
+	k.extraProperties = extraProperties
+	k.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (k *KmsCredentialFieldChange) String() string {
+	if len(k.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(k.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(k); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", k)
+}
+
+type KmsCredentialFieldChangeField string
+
+const (
+	KmsCredentialFieldChangeFieldName        KmsCredentialFieldChangeField = "name"
+	KmsCredentialFieldChangeFieldDescription KmsCredentialFieldChangeField = "description"
+)
+
+func NewKmsCredentialFieldChangeFieldFromString(s string) (KmsCredentialFieldChangeField, error) {
+	switch s {
+	case "name":
+		return KmsCredentialFieldChangeFieldName, nil
+	case "description":
+		return KmsCredentialFieldChangeFieldDescription, nil
+	}
+	var t KmsCredentialFieldChangeField
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (k KmsCredentialFieldChangeField) Ptr() *KmsCredentialFieldChangeField {
+	return &k
+}
+
+type ListKmsEditsQuery struct {
+	Resource ListKmsEditsQueryResource `json:"resource" url:"resource"`
+	Id       string                    `json:"id" url:"id"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (l *ListKmsEditsQuery) GetResource() ListKmsEditsQueryResource {
+	if l == nil {
+		return ""
+	}
+	return l.Resource
+}
+
+func (l *ListKmsEditsQuery) GetId() string {
+	if l == nil {
+		return ""
+	}
+	return l.Id
+}
+
+func (l *ListKmsEditsQuery) GetExtraProperties() map[string]interface{} {
+	return l.extraProperties
+}
+
+func (l *ListKmsEditsQuery) UnmarshalJSON(data []byte) error {
+	type unmarshaler ListKmsEditsQuery
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*l = ListKmsEditsQuery(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *l)
+	if err != nil {
+		return err
+	}
+	l.extraProperties = extraProperties
+	l.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (l *ListKmsEditsQuery) String() string {
+	if len(l.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(l.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(l); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", l)
+}
+
+type ListKmsEditsQueryResource string
+
+const (
+	ListKmsEditsQueryResourceConfig        ListKmsEditsQueryResource = "config"
+	ListKmsEditsQueryResourceKey           ListKmsEditsQueryResource = "key"
+	ListKmsEditsQueryResourceSecret        ListKmsEditsQueryResource = "secret"
+	ListKmsEditsQueryResourceOrgKmsConfig  ListKmsEditsQueryResource = "org_kms_config"
+	ListKmsEditsQueryResourceKmsCredential ListKmsEditsQueryResource = "kms_credential"
+	ListKmsEditsQueryResourceOrgSecret     ListKmsEditsQueryResource = "org_secret"
+)
+
+func NewListKmsEditsQueryResourceFromString(s string) (ListKmsEditsQueryResource, error) {
+	switch s {
+	case "config":
+		return ListKmsEditsQueryResourceConfig, nil
+	case "key":
+		return ListKmsEditsQueryResourceKey, nil
+	case "secret":
+		return ListKmsEditsQueryResourceSecret, nil
+	case "org_kms_config":
+		return ListKmsEditsQueryResourceOrgKmsConfig, nil
+	case "kms_credential":
+		return ListKmsEditsQueryResourceKmsCredential, nil
+	case "org_secret":
+		return ListKmsEditsQueryResourceOrgSecret, nil
+	}
+	var t ListKmsEditsQueryResource
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (l ListKmsEditsQueryResource) Ptr() *ListKmsEditsQueryResource {
+	return &l
 }
 
 type OrgKmsAppKeyInfo struct {
@@ -169,6 +591,7 @@ type OrgKmsConfigResponse struct {
 	LastVerifiedAt     *string                     `json:"last_verified_at,omitempty" url:"last_verified_at,omitempty"`
 	LastError          *string                     `json:"last_error,omitempty" url:"last_error,omitempty"`
 	Implicit           bool                        `json:"implicit" url:"implicit"`
+	Revision           int                         `json:"revision" url:"revision"`
 	Credentials        []*OrgKmsCredentialResponse `json:"credentials,omitempty" url:"credentials,omitempty"`
 
 	extraProperties map[string]interface{}
@@ -243,6 +666,13 @@ func (o *OrgKmsConfigResponse) GetImplicit() bool {
 		return false
 	}
 	return o.Implicit
+}
+
+func (o *OrgKmsConfigResponse) GetRevision() int {
+	if o == nil {
+		return 0
+	}
+	return o.Revision
 }
 
 func (o *OrgKmsConfigResponse) GetCredentials() []*OrgKmsCredentialResponse {
@@ -349,6 +779,7 @@ type OrgKmsCredentialResponse struct {
 	Key         string  `json:"key" url:"key"`
 	Description *string `json:"description,omitempty" url:"description,omitempty"`
 	Configured  bool    `json:"configured" url:"configured"`
+	Revision    int     `json:"revision" url:"revision"`
 	CreatedAt   string  `json:"created_at" url:"created_at"`
 	UpdatedAt   string  `json:"updated_at" url:"updated_at"`
 
@@ -389,6 +820,13 @@ func (o *OrgKmsCredentialResponse) GetConfigured() bool {
 		return false
 	}
 	return o.Configured
+}
+
+func (o *OrgKmsCredentialResponse) GetRevision() int {
+	if o == nil {
+		return 0
+	}
+	return o.Revision
 }
 
 func (o *OrgKmsCredentialResponse) GetCreatedAt() string {
@@ -737,6 +1175,278 @@ func (o OrgKmsVerifyResponseStatus) Ptr() *OrgKmsVerifyResponseStatus {
 	return &o
 }
 
+type PreviewOrgKmsConfigResponse struct {
+	Revision          int                     `json:"revision" url:"revision"`
+	Before            *OrgKmsConfigResponse   `json:"before" url:"before"`
+	After             *OrgKmsConfigResponse   `json:"after" url:"after"`
+	Diff              []*KmsConfigFieldChange `json:"diff" url:"diff"`
+	ValidationCode    *string                 `json:"validation_code,omitempty" url:"validation_code,omitempty"`
+	ValidationMessage *string                 `json:"validation_message,omitempty" url:"validation_message,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PreviewOrgKmsConfigResponse) GetRevision() int {
+	if p == nil {
+		return 0
+	}
+	return p.Revision
+}
+
+func (p *PreviewOrgKmsConfigResponse) GetBefore() *OrgKmsConfigResponse {
+	if p == nil {
+		return nil
+	}
+	return p.Before
+}
+
+func (p *PreviewOrgKmsConfigResponse) GetAfter() *OrgKmsConfigResponse {
+	if p == nil {
+		return nil
+	}
+	return p.After
+}
+
+func (p *PreviewOrgKmsConfigResponse) GetDiff() []*KmsConfigFieldChange {
+	if p == nil {
+		return nil
+	}
+	return p.Diff
+}
+
+func (p *PreviewOrgKmsConfigResponse) GetValidationCode() *string {
+	if p == nil {
+		return nil
+	}
+	return p.ValidationCode
+}
+
+func (p *PreviewOrgKmsConfigResponse) GetValidationMessage() *string {
+	if p == nil {
+		return nil
+	}
+	return p.ValidationMessage
+}
+
+func (p *PreviewOrgKmsConfigResponse) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PreviewOrgKmsConfigResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler PreviewOrgKmsConfigResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PreviewOrgKmsConfigResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PreviewOrgKmsConfigResponse) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PreviewOrgKmsCredentialResponse struct {
+	Revision          int                                        `json:"revision" url:"revision"`
+	Before            *OrgKmsCredentialResponse                  `json:"before" url:"before"`
+	After             *OrgKmsCredentialResponse                  `json:"after" url:"after"`
+	Diff              []*KmsCredentialFieldChange                `json:"diff" url:"diff"`
+	ValueChange       PreviewOrgKmsCredentialResponseValueChange `json:"value_change" url:"value_change"`
+	ValidationCode    *string                                    `json:"validation_code,omitempty" url:"validation_code,omitempty"`
+	ValidationMessage *string                                    `json:"validation_message,omitempty" url:"validation_message,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PreviewOrgKmsCredentialResponse) GetRevision() int {
+	if p == nil {
+		return 0
+	}
+	return p.Revision
+}
+
+func (p *PreviewOrgKmsCredentialResponse) GetBefore() *OrgKmsCredentialResponse {
+	if p == nil {
+		return nil
+	}
+	return p.Before
+}
+
+func (p *PreviewOrgKmsCredentialResponse) GetAfter() *OrgKmsCredentialResponse {
+	if p == nil {
+		return nil
+	}
+	return p.After
+}
+
+func (p *PreviewOrgKmsCredentialResponse) GetDiff() []*KmsCredentialFieldChange {
+	if p == nil {
+		return nil
+	}
+	return p.Diff
+}
+
+func (p *PreviewOrgKmsCredentialResponse) GetValueChange() PreviewOrgKmsCredentialResponseValueChange {
+	if p == nil {
+		return ""
+	}
+	return p.ValueChange
+}
+
+func (p *PreviewOrgKmsCredentialResponse) GetValidationCode() *string {
+	if p == nil {
+		return nil
+	}
+	return p.ValidationCode
+}
+
+func (p *PreviewOrgKmsCredentialResponse) GetValidationMessage() *string {
+	if p == nil {
+		return nil
+	}
+	return p.ValidationMessage
+}
+
+func (p *PreviewOrgKmsCredentialResponse) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PreviewOrgKmsCredentialResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler PreviewOrgKmsCredentialResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PreviewOrgKmsCredentialResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PreviewOrgKmsCredentialResponse) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PreviewOrgKmsCredentialResponseValueChange string
+
+const (
+	PreviewOrgKmsCredentialResponseValueChangeValueUnchanged PreviewOrgKmsCredentialResponseValueChange = "value unchanged"
+	PreviewOrgKmsCredentialResponseValueChangeValueChanged   PreviewOrgKmsCredentialResponseValueChange = "value changed"
+)
+
+func NewPreviewOrgKmsCredentialResponseValueChangeFromString(s string) (PreviewOrgKmsCredentialResponseValueChange, error) {
+	switch s {
+	case "value unchanged":
+		return PreviewOrgKmsCredentialResponseValueChangeValueUnchanged, nil
+	case "value changed":
+		return PreviewOrgKmsCredentialResponseValueChangeValueChanged, nil
+	}
+	var t PreviewOrgKmsCredentialResponseValueChange
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (p PreviewOrgKmsCredentialResponseValueChange) Ptr() *PreviewOrgKmsCredentialResponseValueChange {
+	return &p
+}
+
+type UpdateOrgKmsConfigRequest struct {
+	Source             UpdateOrgKmsConfigRequestSource `json:"source" url:"source"`
+	KeyRef             *string                         `json:"key_ref,omitempty" url:"key_ref,omitempty"`
+	Region             *string                         `json:"region,omitempty" url:"region,omitempty"`
+	CredentialSecretId *string                         `json:"credential_secret_id,omitempty" url:"credential_secret_id,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (u *UpdateOrgKmsConfigRequest) GetSource() UpdateOrgKmsConfigRequestSource {
+	if u == nil {
+		return ""
+	}
+	return u.Source
+}
+
+func (u *UpdateOrgKmsConfigRequest) GetKeyRef() *string {
+	if u == nil {
+		return nil
+	}
+	return u.KeyRef
+}
+
+func (u *UpdateOrgKmsConfigRequest) GetRegion() *string {
+	if u == nil {
+		return nil
+	}
+	return u.Region
+}
+
+func (u *UpdateOrgKmsConfigRequest) GetCredentialSecretId() *string {
+	if u == nil {
+		return nil
+	}
+	return u.CredentialSecretId
+}
+
+func (u *UpdateOrgKmsConfigRequest) GetExtraProperties() map[string]interface{} {
+	return u.extraProperties
+}
+
+func (u *UpdateOrgKmsConfigRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler UpdateOrgKmsConfigRequest
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*u = UpdateOrgKmsConfigRequest(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *u)
+	if err != nil {
+		return err
+	}
+	u.extraProperties = extraProperties
+	u.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (u *UpdateOrgKmsConfigRequest) String() string {
+	if len(u.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(u.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(u); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", u)
+}
+
 type UpdateOrgKmsConfigRequestSource string
 
 const (
@@ -765,9 +1475,30 @@ func (u UpdateOrgKmsConfigRequestSource) Ptr() *UpdateOrgKmsConfigRequestSource 
 	return &u
 }
 
-type UpdateOrgKmsConfigRequest struct {
-	Source             UpdateOrgKmsConfigRequestSource `json:"source" url:"-"`
-	KeyRef             *string                         `json:"key_ref,omitempty" url:"-"`
-	Region             *string                         `json:"region,omitempty" url:"-"`
-	CredentialSecretId *string                         `json:"credential_secret_id,omitempty" url:"-"`
+type CommitOrgKmsConfigRequestSource string
+
+const (
+	CommitOrgKmsConfigRequestSourceManaged CommitOrgKmsConfigRequestSource = "managed"
+	CommitOrgKmsConfigRequestSourceAwsKms  CommitOrgKmsConfigRequestSource = "aws-kms"
+	CommitOrgKmsConfigRequestSourceGcpKms  CommitOrgKmsConfigRequestSource = "gcp-kms"
+	CommitOrgKmsConfigRequestSourceAzureKv CommitOrgKmsConfigRequestSource = "azure-kv"
+)
+
+func NewCommitOrgKmsConfigRequestSourceFromString(s string) (CommitOrgKmsConfigRequestSource, error) {
+	switch s {
+	case "managed":
+		return CommitOrgKmsConfigRequestSourceManaged, nil
+	case "aws-kms":
+		return CommitOrgKmsConfigRequestSourceAwsKms, nil
+	case "gcp-kms":
+		return CommitOrgKmsConfigRequestSourceGcpKms, nil
+	case "azure-kv":
+		return CommitOrgKmsConfigRequestSourceAzureKv, nil
+	}
+	var t CommitOrgKmsConfigRequestSource
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c CommitOrgKmsConfigRequestSource) Ptr() *CommitOrgKmsConfigRequestSource {
+	return &c
 }

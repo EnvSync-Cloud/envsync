@@ -32,7 +32,7 @@ func NewClient(opts ...option.RequestOption) *Client {
 	}
 }
 
-// Hosted platform API. No row means unrestricted (full catalog).
+// Hosted platform API. A missing grant is the hosted developer floor (Developer plan, all control flags false). It is not an unrestricted full catalog.
 func (c *Client) GetOrgFeatureGrant(
 	ctx context.Context,
 	orgId string,
@@ -43,7 +43,7 @@ func (c *Client) GetOrgFeatureGrant(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/org-features/%v",
@@ -103,7 +103,7 @@ func (c *Client) PutOrgFeatureGrant(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/org-features/%v",
@@ -154,7 +154,7 @@ func (c *Client) PutOrgFeatureGrant(
 	return response, nil
 }
 
-// Resets the organization to the Developer plan with an empty overlay.
+// Resets the organization to the Developer plan with an empty overlay and all control flags false (agentic_vault, agent_chat, mcp_server, project_integrations).
 func (c *Client) DeleteOrgFeatureGrant(
 	ctx context.Context,
 	orgId string,
@@ -165,7 +165,7 @@ func (c *Client) DeleteOrgFeatureGrant(
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
-		"http://localhost:4000",
+		"http://api.lvh.me:4000",
 	)
 	endpointURL := internal.EncodeURL(
 		baseURL+"/api/v1/manage/org-features/%v",

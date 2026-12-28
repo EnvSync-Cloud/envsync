@@ -464,5 +464,13 @@ describe("service token path scopes", () => {
 		});
 		expect(manage.status).toBe(403);
 		expect((await manage.json<{ code?: string }>()).code).toBe("SERVICE_TOKEN_ROUTE_DENIED");
+
+		const flags = await testRequest("/api/feature_flag", {
+			token: created.token,
+		});
+		expect(flags.status).toBe(403);
+		const flagsBody = await flags.json<{ code?: string; flags?: unknown }>();
+		expect(flagsBody.code).toBe("SERVICE_TOKEN_ROUTE_DENIED");
+		expect(flagsBody.flags).toBeUndefined();
 	});
 });
