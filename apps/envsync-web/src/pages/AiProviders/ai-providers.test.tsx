@@ -28,7 +28,15 @@ import { createElement, type ReactNode } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { MemoryRouter } from "react-router-dom";
 
-import { connectGatewayBody, orgGatewayFromApi } from "@/api/byok-agent.api";
+import {
+  AI_CHAT_COMPLETIONS_PATH,
+  AI_USAGE_PATH,
+  AI_USAGE_RECORDS_PATH,
+  connectGatewayBody,
+  orgGatewayFromApi,
+  usageRecordFromApi,
+  usageReportFromApi,
+} from "@/api/byok-agent.api";
 import { coreWebModules } from "@/modules/core-modules";
 import { getWebNavItems, getWebRoutes } from "@/modules/load-modules";
 import {
@@ -39,6 +47,9 @@ import {
   failedProviderMutation,
   gatewayPatchFromEdit,
   initialAiProvidersModel,
+  MODEL_PROXY_HEADER,
+  MODEL_PROXY_PATH,
+  modelProxySnippet,
   modelsLabel,
   runGatewayDelete,
   runGatewayUpdate,
@@ -321,6 +332,100 @@ describe("AI Providers settings", () => {
     expect(html).toContain("Configure pricing for newly added models before saving.");
     expect(html).toContain('data-testid="ai-providers-second-gateway-warning"');
     expect(html).toContain("Chat completions clients that do not name a gateway will stop routing if another provider is added.");
+  });
+
+  test("Model Proxy panel shows endpoint, header, auth, usage, and a secret-free snippet", () => {
+    expect(AI_USAGE_PATH).toBe("/api/ai/usage");
+    expect(AI_USAGE_RECORDS_PATH).toBe("/api/ai/usage/records");
+    expect(AI_CHAT_COMPLETIONS_PATH).toBe("/api/ai/v1/chat/completions");
+    expect(MODEL_PROXY_PATH).toBe("/api/ai/v1/chat/completions");
+    expect(MODEL_PROXY_HEADER).toBe("x-envsync-gateway");
+
+    const snippet = modelProxySnippet({ gateway: "gw-1", model: "gpt-4o-mini" });
+    expect(snippet).toContain("POST");
+    expect(snippet).toContain("/api/ai/v1/chat/completions");
+    expect(snippet).toContain("x-envsync-gateway: gw-1");
+    expect(snippet).toContain("$ENVSYNC_TOKEN");
+    expect(snippet.includes(SENTINEL)).toBe(false);
+    expect(snippet.includes("sk-")).toBe(false);
+
+    const html = renderProviders(listedModel({
+      usage: {
+        totals: {
+          requests: 4,
+          input_tokens: 120,
+          output_tokens: 40,
+          estimated_cost: "0.000000",
+          allowed: 3,
+          denied: 1,
+        },
+        group_by: "model",
+        groups: [{
+          key: "gpt-4o-mini",
+          label: "gpt-4o-mini",
+          requests: 4,
+          input_tokens: 120,
+          output_tokens: 40,
+          estimated_cost: "0.000000",
+          allowed: 3,
+          denied: 1,
+        }],
+      },
+      records: [{
+        id: "u-1",
+        gateway_id: "gw-1",
+        identity_type: "user",
+        identity_label: "Ada",
+        provider: "openai",
+        model: "gpt-4o-mini",
+        input_tokens: 30,
+        output_tokens: 10,
+        status: "ok",
+        estimated_cost: "0.000000",
+        created_at: "2026-12-28T00:00:00.000Z",
+      }],
+    }));
+    expect(html).toContain('data-testid="ai-providers-proxy-panel"');
+    expect(html).toContain("POST /api/ai/v1/chat/completions");
+    expect(html).toContain("x-envsync-gateway");
+    expect(html).toContain("EnvSync session, JWT, or DPoP");
+    expect(html).toContain("Organization API keys");
+    expect(html).toContain("Service tokens on POST /api/ai/v1/chat/completions");
+    expect(html).toContain('data-testid="ai-providers-proxy-snippet"');
+    expect(html).toContain("$ENVSYNC_TOKEN");
+    expect(html).toContain("x-envsync-gateway: gw-1");
+    expect(html.includes(SENTINEL)).toBe(false);
+    expect(html).toContain('data-testid="ai-providers-usage"');
+    expect(html).toContain('data-testid="ai-providers-usage-totals"');
+    expect(html).toContain("120");
+    expect(html).toContain("Ada");
+    expect(html).toContain('data-testid="ai-providers-usage-row-u-1"');
+
+    const leaked = usageRecordFromApi({
+      id: "u-2",
+      gateway_id: "gw-1",
+      identity_type: "user",
+      identity_label: "Ada",
+      provider: "openai",
+      model: "gpt-4o-mini",
+      input_tokens: 1,
+      output_tokens: 1,
+      status: "ok",
+      estimated_cost: "0.000000",
+      created_at: "2026-12-28T00:00:00.000Z",
+      provider_key: SENTINEL,
+      key: SENTINEL,
+      token: SENTINEL,
+    });
+    expect(leaked).not.toBeNull();
+    expect(JSON.stringify(leaked).includes(SENTINEL)).toBe(false);
+    const report = usageReportFromApi({
+      totals: { requests: 1, input_tokens: 1, output_tokens: 1, estimated_cost: "0", allowed: 1, denied: 0, provider_key: SENTINEL },
+      group_by: "model",
+      groups: [{ key: "gpt-4o-mini", requests: 1, input_tokens: 1, output_tokens: 1, estimated_cost: "0", allowed: 1, denied: 0, key_material: SENTINEL }],
+      provider_key: SENTINEL,
+    });
+    expect(JSON.stringify(report).includes(SENTINEL)).toBe(false);
   });
 
   test("empty list copy and Agent Access nav target", () => {

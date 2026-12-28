@@ -6,12 +6,15 @@ import {
   connectGatewayBody,
   deleteGateway,
   getAgentContext,
+  getAiUsage,
+  listAiUsageRecords,
   listGatewayProviders,
   listOrgGateways,
   updateGateway,
   type OrgAiGateway,
 } from "@/api/byok-agent.api";
 import { PageShell } from "@/components/PageShell";
+import { copyTextToClipboard } from "@/hooks/useClipboard";
 import {
   applyLoadIfCurrent,
   clearProviderKey,
@@ -21,6 +24,11 @@ import {
   FALLBACK_AI_PROVIDERS,
   gatewayPatchFromEdit,
   initialAiProvidersModel,
+  MODEL_PROXY_AUTH_METHODS,
+  MODEL_PROXY_HEADER,
+  MODEL_PROXY_METHOD,
+  MODEL_PROXY_PATH,
+  modelProxySnippet,
   modelsLabel,
   parsePriceRates,
   ratesAreZero,
@@ -219,6 +227,121 @@ export function AiProvidersView({
         </ul>
       </section>
 
+      <section data-testid="ai-providers-proxy-panel" className="space-y-3 rounded-xl border border-border bg-card p-4">
+        <h2 className="text-sm font-medium text-foreground">Model Proxy Provider</h2>
+        <p className="text-sm text-muted-foreground">
+          Call organization models through EnvSync. The sealed provider key never leaves the server.
+        </p>
+        <dl className="space-y-2 text-sm">
+          <div>
+            <dt className="text-xs text-muted-foreground">Proxy endpoint</dt>
+            <dd data-testid="ai-providers-proxy-endpoint" className="font-mono text-foreground">
+              {MODEL_PROXY_METHOD} {MODEL_PROXY_PATH}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Required header</dt>
+            <dd data-testid="ai-providers-proxy-header" className="font-mono text-foreground">
+              {MODEL_PROXY_HEADER}
+            </dd>
+          </div>
+          <div>
+            <dt className="text-xs text-muted-foreground">Accepted auth</dt>
+            <dd>
+              <ul data-testid="ai-providers-proxy-auth" className="list-disc pl-5 text-foreground">
+                {MODEL_PROXY_AUTH_METHODS.map((method) => (
+                  <li key={method}>{method}</li>
+                ))}
+              </ul>
+            </dd>
+          </div>
+        </dl>
+        <div>
+          <p className="text-xs text-muted-foreground">Example request. Replace $ENVSYNC_TOKEN with your own credential.</p>
+          <pre
+            data-testid="ai-providers-proxy-snippet"
+            className="mt-2 overflow-x-auto rounded-md border border-border bg-background p-3 text-xs text-foreground"
+          >
+            {modelProxySnippet({
+              gateway: model.gateways[0]?.id ?? model.gateways[0]?.name ?? "<gateway-id-or-name>",
+              model: model.gateways[0]?.allowed_models[0] ?? "gpt-4o-mini",
+            })}
+          </pre>
+          <button
+            type="button"
+            data-testid="ai-providers-proxy-copy"
+            className="mt-2 rounded-md border border-border px-3 py-1.5 text-sm text-foreground"
+            onClick={() => {
+              void copyTextToClipboard(
+                modelProxySnippet({
+                  gateway: model.gateways[0]?.id ?? model.gateways[0]?.name ?? "<gateway-id-or-name>",
+                  model: model.gateways[0]?.allowed_models[0] ?? "gpt-4o-mini",
+                }),
+              );
+            }}
+          >
+            Copy snippet
+          </button>
+        </div>
+      </section>
+
+      <section data-testid="ai-providers-usage" className="space-y-3 rounded-xl border border-border bg-card p-4">
+        <h2 className="text-sm font-medium text-foreground">Organization AI usage</h2>
+        {model.usage ? (
+          <dl data-testid="ai-providers-usage-totals" className="grid gap-2 text-sm sm:grid-cols-3">
+            <div>
+              <dt className="text-xs text-muted-foreground">Requests</dt>
+              <dd className="text-foreground">{model.usage.totals.requests}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Input tokens</dt>
+              <dd className="text-foreground">{model.usage.totals.input_tokens}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Output tokens</dt>
+              <dd className="text-foreground">{model.usage.totals.output_tokens}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Estimated cost</dt>
+              <dd className="text-foreground">{model.usage.totals.estimated_cost}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Allowed</dt>
+              <dd className="text-foreground">{model.usage.totals.allowed}</dd>
+            </div>
+            <div>
+              <dt className="text-xs text-muted-foreground">Denied</dt>
+              <dd className="text-foreground">{model.usage.totals.denied}</dd>
+            </div>
+          </dl>
+        ) : (
+          <p className="text-sm text-muted-foreground">Usage summary is not available.</p>
+        )}
+        {model.records.length === 0 ? (
+          <p className="text-sm text-muted-foreground">No usage recorded yet.</p>
+        ) : (
+          <ul data-testid="ai-providers-usage-records" className="space-y-2">
+            {model.records.map((record) => (
+              <li
+                key={record.id}
+                data-testid={`ai-providers-usage-row-${record.id}`}
+                className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground"
+              >
+                <span className="text-foreground">{record.model || "unknown model"}</span>
+                {" · "}
+                {record.status || "unknown"}
+                {" · "}
+                {record.input_tokens}/{record.output_tokens} tokens
+                {" · "}
+                {record.estimated_cost}
+                {record.identity_label ? ` · ${record.identity_label}` : ""}
+                {record.created_at ? ` · ${record.created_at}` : ""}
+              </li>
+            ))}
+          </ul>
+        )}
+      </section>
+
       {write ? (
         <form
           data-testid="ai-providers-connect-sheet"
@@ -329,7 +452,7 @@ export function AiProvidersView({
 
 async function loadProviders(): Promise<AiProvidersModel> {
   try {
-    const [context, gateways, providers] = await Promise.all([
+    const [context, gateways, providers, usage, records] = await Promise.all([
       getAgentContext().catch((error: unknown) => {
         if (error instanceof ApiRequestError && error.status === 403) {
           return { can_manage: false };
@@ -338,6 +461,8 @@ async function loadProviders(): Promise<AiProvidersModel> {
       }),
       listOrgGateways(),
       listGatewayProviders().catch(() => FALLBACK_AI_PROVIDERS),
+      getAiUsage().catch(() => null),
+      listAiUsageRecords().catch(() => []),
     ]);
     return clearProviderKey({
       ...initialAiProvidersModel(),
@@ -345,6 +470,8 @@ async function loadProviders(): Promise<AiProvidersModel> {
       canManage: context.can_manage === true,
       gateways,
       providers: providers.length > 0 ? providers : FALLBACK_AI_PROVIDERS,
+      usage,
+      records,
     });
   } catch (error) {
     if (error instanceof ApiRequestError && error.status === 403) {

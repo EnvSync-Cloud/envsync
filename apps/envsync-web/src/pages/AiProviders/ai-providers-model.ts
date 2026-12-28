@@ -1,4 +1,11 @@
-import type { AiProviderCatalogEntry, ConnectGatewayBody, OrgAiGateway } from "@/api/byok-agent.api";
+import type {
+  AiProviderCatalogEntry,
+  AiUsageRecord,
+  AiUsageReport,
+  ConnectGatewayBody,
+  OrgAiGateway,
+} from "@/api/byok-agent.api";
+import { AI_CHAT_COMPLETIONS_PATH } from "@/api/byok-agent.api";
 
 export type AiProvidersState = "loading" | "ready" | "error" | "permission";
 
@@ -29,8 +36,37 @@ export type AiProvidersModel = {
   form: AiProviderForm;
   edit: AiProviderEditForm | null;
   errorDetail: string | null;
+  usage: AiUsageReport | null;
+  records: AiUsageRecord[];
   formError: string | null;
 };
+
+export const MODEL_PROXY_METHOD = "POST";
+export const MODEL_PROXY_PATH = AI_CHAT_COMPLETIONS_PATH;
+export const MODEL_PROXY_HEADER = "x-envsync-gateway";
+export const MODEL_PROXY_AUTH_METHODS = [
+  "EnvSync session, JWT, or DPoP",
+  "Organization API keys",
+  "Service tokens on POST /api/ai/v1/chat/completions",
+] as const;
+
+/** Keep header/model values from breaking out of the quoted curl snippet. */
+export function snippetSafe(value: string, fallback: string): string {
+  const cleaned = value.replace(/[\r\n"'\\$`]/g, "").trim();
+  return cleaned || fallback;
+}
+
+export function modelProxySnippet(input: { gateway: string; model: string }): string {
+  const gateway = snippetSafe(input.gateway, "<gateway-id-or-name>");
+  const model = snippetSafe(input.model, "gpt-4o-mini");
+  return [
+    `curl -sS -X ${MODEL_PROXY_METHOD} "$ENVSYNC_API_BASE${MODEL_PROXY_PATH}" \\`,
+    `  -H "Authorization: Bearer $ENVSYNC_TOKEN" \\`,
+    `  -H "${MODEL_PROXY_HEADER}: ${gateway}" \\`,
+    `  -H "Content-Type: application/json" \\`,
+    `  -d '{"model":"${model}","messages":[{"role":"user","content":"ping"}]}'`,
+  ].join("\n");
+}
 
 export type GatewayPatch = {
   allowed_models?: string[];
@@ -72,6 +108,8 @@ export function initialAiProvidersModel(): AiProvidersModel {
     form: emptyProviderForm(),
     edit: null,
     errorDetail: null,
+    usage: null,
+    records: [],
     formError: null,
   };
 }
