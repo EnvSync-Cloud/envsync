@@ -1,9 +1,10 @@
-import { createPrivateKey, createPublicKey, createVerify } from "node:crypto";
+import { createPrivateKey, createPublicKey, createVerify, generateKeyPairSync } from "node:crypto";
 
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 
 import { DB } from "@/libs/db";
 import { CertificateService } from "@/services/certificate.service";
+import { SystemCertificateProvisioningService } from "@/services/system-certificate-provisioning.service";
 import { seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 import { MockKMSClient, resetVaultStore } from "../helpers/kms";
@@ -137,6 +138,89 @@ describe("CertificateService system member CSR", () => {
 		} finally {
 			issue.mockRestore();
 		}
+	});
+
+	test("persists the caller-held key even when miniKMS returns a different keyPem", async () => {
+		const unrelated = generateKeyPairSync("ec", { namedCurve: "P-256" }).privateKey.export({
+			type: "pkcs8",
+			format: "pem",
+		});
+		const original = MockKMSClient.issueMemberCert.bind(MockKMSClient);
+		const issue = spyOn(MockKMSClient, "issueMemberCert").mockImplementation(
+			async (...args: Parameters<typeof MockKMSClient.issueMemberCert>) => {
+				const result = await original(...args);
+				return { ...result, keyPem: unrelated.toString() };
+			},
+		);
+
+		try {
+			const member = await seedUser(seed.org.id, seed.roles.developer.id, {
+				email: "csr-sticky-key@example.com",
+			});
+			const cert = await CertificateService.issueMemberCert({
+				org_id: seed.org.id,
+				target_user_id: member.id,
+				target_email: member.email,
+				issued_by_user_id: seed.masterUser.id,
+				envsync_pki_role: "member",
+				is_system_generated: true,
+				persist_private_key: true,
+			});
+
+			const csrPem = issue.mock.calls[0]?.[4] as string;
+			assertValidMemberCsr(csrPem, member.email, seed.org.id, "member");
+			const der = pemBody(csrPem, "CERTIFICATE REQUEST");
+			const outer = derRead(der);
+			const [infoTlv] = derChildren(outer.value);
+			const info = derRead(infoTlv);
+			const spkiTlv = derChildren(info.value)[2];
+			const csrPublic = createPublicKey({ key: spkiTlv, format: "der", type: "spki" });
+
+			const proof = await CertificateService.loadSystemMemberProof(seed.org.id, member.id);
+			expect(proof).not.toBeNull();
+			expect(proof!.serialHex).toBe(cert.serial_hex);
+			const heldPublic = createPublicKey(proof!.keyPem);
+			expect(heldPublic.export({ type: "spki", format: "der" })).toEqual(
+				csrPublic.export({ type: "spki", format: "der" }),
+			);
+			expect(proof!.keyPem).not.toBe(unrelated.toString());
+		} finally {
+			issue.mockRestore();
+		}
+	});
+
+	test("auth repair issues a CSR-backed cert when the latest system cert has no key", async () => {
+		const member = await seedUser(seed.org.id, seed.roles.developer.id, {
+			email: "csr-repair@example.com",
+		});
+		const keyless = await CertificateService.issueMemberCert({
+			org_id: seed.org.id,
+			target_user_id: member.id,
+			target_email: member.email,
+			issued_by_user_id: seed.masterUser.id,
+			envsync_pki_role: "member",
+			is_system_generated: true,
+			persist_private_key: true,
+		});
+		const db = await DB.getInstance();
+		await db
+			.updateTable("org_certificates")
+			.set({ encrypted_key_pem: null, updated_at: new Date() })
+			.where("id", "=", keyless.id)
+			.execute();
+		expect(await CertificateService.loadSystemMemberProof(seed.org.id, member.id)).toBeNull();
+
+		const repaired = await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+			member.id,
+			seed.org.id,
+			seed.roles.developer.id,
+		);
+		expect(repaired.id).not.toBe(keyless.id);
+		expect(repaired.encrypted_key_pem).toBeTruthy();
+		const proof = await CertificateService.loadSystemMemberProof(seed.org.id, member.id);
+		expect(proof).not.toBeNull();
+		expect(proof!.serialHex).toBe(repaired.serial_hex);
+		createPrivateKey(proof!.keyPem);
 	});
 
 	test("manual issue does not send csr_pem and stores a null private key", async () => {
