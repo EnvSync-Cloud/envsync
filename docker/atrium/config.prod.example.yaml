@@ -92,12 +92,13 @@ telemetry:
   sample_ratio: 1
 
 org:
-  enabled: false
+  # EnvSync always POSTs /api/orgs for each tenant. Match the deploy renderer.
+  enabled: true
 
 branding:
   product_name: EnvSync
   login_title: Welcome back
-  username_label: Work email
+  username_label: Username
   password_label: Password
   submit_label: Continue
   assets_dir: /branding/assets

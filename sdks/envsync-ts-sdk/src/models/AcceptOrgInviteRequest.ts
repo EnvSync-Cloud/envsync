@@ -6,7 +6,7 @@ export type AcceptOrgInviteRequest = {
     org_data: {
         name: string;
         size: string;
-        website: string;
+        website?: string;
     };
     user_data: {
         full_name: string;

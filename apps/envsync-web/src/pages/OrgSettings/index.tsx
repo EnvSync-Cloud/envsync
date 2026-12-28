@@ -3,6 +3,7 @@ import { OrgSettingsLoadingPage } from "./loading";
 import { OrgSettingsErrorPage } from "./error";
 import { OrgSettingsHeader } from "@/components/org-settings/OrgSettingsHeader";
 import { OrgInfoCard } from "@/components/org-settings//OrgInfoCard";
+import { CliDeviceApprovalCard } from "@/components/org-settings/CliDeviceApprovalCard";
 import { DangerZoneCard } from "@/components/org-settings//DangerZoneCard";
 import { DeleteOrgModal } from "@/components/org-settings//DeleteOrgModal";
 import { useAuthContext } from "@/contexts/auth";
@@ -84,6 +85,10 @@ export const OrgSettings = () => {
         onResetChanges={handleResetChanges}
         isSaving={isSaving}
         logoPreview={logoPreview}
+      />
+
+      <CliDeviceApprovalCard
+        enabled={orgData?.metadata?.cli_devices_require_approval === true}
       />
 
       <DangerZoneCard

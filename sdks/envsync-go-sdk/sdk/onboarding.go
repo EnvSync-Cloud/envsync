@@ -63,9 +63,9 @@ func (a *AcceptOrgInviteRequest) String() string {
 }
 
 type AcceptOrgInviteRequestOrgData struct {
-	Name    string `json:"name" url:"name"`
-	Size    string `json:"size" url:"size"`
-	Website string `json:"website" url:"website"`
+	Name    string  `json:"name" url:"name"`
+	Size    string  `json:"size" url:"size"`
+	Website *string `json:"website,omitempty" url:"website,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -85,9 +85,9 @@ func (a *AcceptOrgInviteRequestOrgData) GetSize() string {
 	return a.Size
 }
 
-func (a *AcceptOrgInviteRequestOrgData) GetWebsite() string {
+func (a *AcceptOrgInviteRequestOrgData) GetWebsite() *string {
 	if a == nil {
-		return ""
+		return nil
 	}
 	return a.Website
 }
@@ -235,7 +235,6 @@ func (a *AcceptOrgInviteResponse) String() string {
 type AcceptOrgInviteResponseGeneratedCertificateBundle struct {
 	RootCaPem           string `json:"root_ca_pem" url:"root_ca_pem"`
 	MemberCertPem       string `json:"member_cert_pem" url:"member_cert_pem"`
-	MemberKeyPem        string `json:"member_key_pem" url:"member_key_pem"`
 	MemberCertificateId string `json:"member_certificate_id" url:"member_certificate_id"`
 	MemberSerialHex     string `json:"member_serial_hex" url:"member_serial_hex"`
 	IsSystemGenerated   bool   `json:"is_system_generated" url:"is_system_generated"`
@@ -256,13 +255,6 @@ func (a *AcceptOrgInviteResponseGeneratedCertificateBundle) GetMemberCertPem() s
 		return ""
 	}
 	return a.MemberCertPem
-}
-
-func (a *AcceptOrgInviteResponseGeneratedCertificateBundle) GetMemberKeyPem() string {
-	if a == nil {
-		return ""
-	}
-	return a.MemberKeyPem
 }
 
 func (a *AcceptOrgInviteResponseGeneratedCertificateBundle) GetMemberCertificateId() string {
@@ -429,7 +421,6 @@ func (a *AcceptUserInviteResponse) String() string {
 type AcceptUserInviteResponseGeneratedCertificateBundle struct {
 	RootCaPem           string `json:"root_ca_pem" url:"root_ca_pem"`
 	MemberCertPem       string `json:"member_cert_pem" url:"member_cert_pem"`
-	MemberKeyPem        string `json:"member_key_pem" url:"member_key_pem"`
 	MemberCertificateId string `json:"member_certificate_id" url:"member_certificate_id"`
 	MemberSerialHex     string `json:"member_serial_hex" url:"member_serial_hex"`
 	IsSystemGenerated   bool   `json:"is_system_generated" url:"is_system_generated"`
@@ -450,13 +441,6 @@ func (a *AcceptUserInviteResponseGeneratedCertificateBundle) GetMemberCertPem() 
 		return ""
 	}
 	return a.MemberCertPem
-}
-
-func (a *AcceptUserInviteResponseGeneratedCertificateBundle) GetMemberKeyPem() string {
-	if a == nil {
-		return ""
-	}
-	return a.MemberKeyPem
 }
 
 func (a *AcceptUserInviteResponseGeneratedCertificateBundle) GetMemberCertificateId() string {

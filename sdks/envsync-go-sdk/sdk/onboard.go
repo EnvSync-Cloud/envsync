@@ -164,7 +164,6 @@ func (c *CreateOnboardOrgResponse) String() string {
 type CreateOnboardOrgResponseGeneratedCertificateBundle struct {
 	RootCaPem           string `json:"root_ca_pem" url:"root_ca_pem"`
 	MemberCertPem       string `json:"member_cert_pem" url:"member_cert_pem"`
-	MemberKeyPem        string `json:"member_key_pem" url:"member_key_pem"`
 	MemberCertificateId string `json:"member_certificate_id" url:"member_certificate_id"`
 	MemberSerialHex     string `json:"member_serial_hex" url:"member_serial_hex"`
 	IsSystemGenerated   bool   `json:"is_system_generated" url:"is_system_generated"`
@@ -185,13 +184,6 @@ func (c *CreateOnboardOrgResponseGeneratedCertificateBundle) GetMemberCertPem() 
 		return ""
 	}
 	return c.MemberCertPem
-}
-
-func (c *CreateOnboardOrgResponseGeneratedCertificateBundle) GetMemberKeyPem() string {
-	if c == nil {
-		return ""
-	}
-	return c.MemberKeyPem
 }
 
 func (c *CreateOnboardOrgResponseGeneratedCertificateBundle) GetMemberCertificateId() string {

@@ -879,7 +879,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"branding:",
 		"  product_name: EnvSync",
 		"  login_title: Welcome back",
-		"  username_label: Work email",
+		"  username_label: Username",
 		"  password_label: Password",
 		"  submit_label: Continue",
 		"  assets_dir: /branding/assets",

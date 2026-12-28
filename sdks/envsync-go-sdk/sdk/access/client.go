@@ -163,56 +163,6 @@ func (c *Client) CreateWebLogin(
 	return response, nil
 }
 
-// Handle web login callback from Atrium
-func (c *Client) CallbackWebLogin(
-	ctx context.Context,
-	request *sdk.CallbackWebLoginRequest,
-	opts ...option.RequestOption,
-) error {
-	options := core.NewRequestOptions(opts...)
-	baseURL := internal.ResolveBaseURL(
-		options.BaseURL,
-		c.baseURL,
-		"http://api.lvh.me:4000",
-	)
-	endpointURL := baseURL + "/api/access/web/callback"
-	queryParams, err := internal.QueryValues(request)
-	if err != nil {
-		return err
-	}
-	if len(queryParams) > 0 {
-		endpointURL += "?" + queryParams.Encode()
-	}
-	headers := internal.MergeHeaders(
-		c.header.Clone(),
-		options.ToHeader(),
-	)
-	errorCodes := internal.ErrorCodes{
-		500: func(apiError *core.APIError) error {
-			return &sdk.InternalServerError{
-				APIError: apiError,
-			}
-		},
-	}
-
-	if err := c.caller.Call(
-		ctx,
-		&internal.CallParams{
-			URL:             endpointURL,
-			Method:          http.MethodGet,
-			Headers:         headers,
-			MaxAttempts:     options.MaxAttempts,
-			BodyProperties:  options.BodyProperties,
-			QueryParameters: options.QueryParameters,
-			Client:          options.HTTPClient,
-			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
-		},
-	); err != nil {
-		return err
-	}
-	return nil
-}
-
 // Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.
 func (c *Client) ExchangeWebLogin(
 	ctx context.Context,

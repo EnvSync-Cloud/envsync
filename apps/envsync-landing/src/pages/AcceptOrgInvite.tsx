@@ -82,7 +82,7 @@ const AcceptOrgInvite = () => {
       org_data: {
         name: string;
         size: string;
-        website: string;
+        website?: string;
       };
       user_data: {
         full_name: string;
@@ -130,7 +130,7 @@ const AcceptOrgInvite = () => {
     generated_certificate_bundle?: {
       root_ca_pem: string;
       member_cert_pem: string;
-      member_key_pem: string;
+
     };
   } | undefined)?.generated_certificate_bundle;
 
@@ -145,7 +145,7 @@ const AcceptOrgInvite = () => {
     }
     setFullNameError("");
     
-    if (invite_code && orgName && companySize && website && fullName && password && !acceptOrgInviteMutation.isPending) {
+    if (invite_code && orgName && companySize && fullName && password && !acceptOrgInviteMutation.isPending) {
       trackAction("org_signup_started", {
         "envsync.event_name": "org_signup_started",
         "envsync.event_category": "onboarding",
@@ -160,7 +160,7 @@ const AcceptOrgInvite = () => {
         org_data: {
           name: orgName,
           size: companySize,
-          website,
+          website: website.trim() || undefined,
         },
         user_data: {
           full_name: fullName,
@@ -255,14 +255,13 @@ const AcceptOrgInvite = () => {
                     </div>
 
                     <div>
-                      <Label htmlFor="website" className="text-slate-300">Website *</Label>
+                      <Label htmlFor="website" className="text-slate-300">Website</Label>
                       <Input
                         id="website"
                         type="url"
                         placeholder="https://yourcompany.com"
                         value={website}
                         onChange={(e) => setWebsite(e.target.value)}
-                        required
                         disabled={acceptOrgInviteMutation.isPending}
                         className="bg-slate-700 border-slate-600 text-white placeholder:text-slate-400 focus:border-emerald-500"
                       />
@@ -328,7 +327,7 @@ const AcceptOrgInvite = () => {
                       type="submit" 
                       className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
                       size="lg"
-                      disabled={acceptOrgInviteMutation.isPending || !orgName || !companySize || !website || !fullName || !password}
+                      disabled={acceptOrgInviteMutation.isPending || !orgName || !companySize || !fullName || !password}
                     >
                       {acceptOrgInviteMutation.isPending ? (
                         <>
@@ -354,7 +353,7 @@ const AcceptOrgInvite = () => {
                     </div>
                     <h3 className="text-2xl font-bold text-white mb-2">Organization Setup Complete!</h3>
                     <p className="text-slate-300 mb-6">
-                      Your organization <span className="text-emerald-400">{orgName}</span> has been successfully created.
+                      Your organization <span className="text-emerald-400">{orgName}</span> is ready. You are not signed in yet.
                     </p>
                   </div>
                   {generatedBundle && (
@@ -365,7 +364,6 @@ const AcceptOrgInvite = () => {
                       {[
                         ["Root CA PEM", generatedBundle.root_ca_pem, "envsync-root-ca.pem"],
                         ["Member Certificate PEM", generatedBundle.member_cert_pem, "envsync-member-cert.pem"],
-                        ["Private Key PEM", generatedBundle.member_key_pem, "envsync-member-key.pem"],
                       ].map(([label, value, filename]) => (
                         <div key={label} className="space-y-2">
                           <div className="flex items-center justify-between gap-2">
@@ -390,9 +388,12 @@ const AcceptOrgInvite = () => {
                   )}
                   <Button 
                     className="w-full bg-emerald-600 hover:bg-emerald-700 text-white"
-                    onClick={() => window.location.href = runtimeConfig.appBaseUrl}
+                    onClick={() => {
+                      const base = runtimeConfig.appBaseUrl.replace(/\/$/, "");
+                      window.location.href = `${base}/login`;
+                    }}
                   >
-                    Get Started
+                    Sign in
                   </Button>
                 </CardContent>
               </Card>

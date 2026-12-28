@@ -7,6 +7,7 @@ import { hashOnboardSecret } from "@/helpers/onboard-crypto";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { publicOnboardStatus } from "@/services/onboard.service";
 import { OTP_SEND_MESSAGE } from "@/services/signup-otp.service";
+import { AppError } from "@/libs/errors";
 import { config } from "@/utils/env";
 
 import { cleanupDB, seedOrg } from "../helpers/db";
@@ -577,16 +578,22 @@ describe("onboard new org + web-session", () => {
 				"RetryOrg",
 				"atrium-retry-user",
 			);
+			approveSpy.mockRejectedValue(
+				new AppError(
+					"Could not approve the CLI device with Atrium. Try again.",
+					502,
+					"ATRIUM_DEVICE_APPROVE_FAILED",
+				),
+			);
 
 			const first = await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
 				method: "POST",
 				headers: webSessionHeaders(nonce),
 				body: { device_label: "Chrome on macOS" },
 			});
-			expect(first.status).toBe(401);
+			expect(first.status).toBe(502);
 			const firstBody = await first.json();
-			expect(firstBody.code).toBe("DPOP_EXCHANGE_FAILED");
-			expect(firstBody.error).not.toContain("CLI is ready");
+			expect(firstBody.code).toBe("ATRIUM_DEVICE_APPROVE_FAILED");
 			expect(firstBody.error).toContain("Try again");
 			expect(approveSpy).toHaveBeenCalled();
 
@@ -699,13 +706,21 @@ describe("onboard new org + web-session", () => {
 				"PollRetryOrg",
 				"atrium-poll-retry-user",
 			);
+			approveSpy.mockRejectedValue(
+				new AppError(
+					"Could not approve the CLI device with Atrium. Try again.",
+					502,
+					"ATRIUM_DEVICE_APPROVE_FAILED",
+				),
+			);
 
 			const web = await testRequest(`/api/onboard/sessions/${session.session_id}/web-session`, {
 				method: "POST",
 				headers: webSessionHeaders(nonce),
 				body: { device_label: "Chrome on macOS" },
 			});
-			expect(web.status).toBe(200);
+			expect(web.status).toBe(502);
+			expect((await web.json()).code).toBe("ATRIUM_DEVICE_APPROVE_FAILED");
 			expect(approveSpy).toHaveBeenCalled();
 
 			const afterMint = await db
@@ -714,7 +729,7 @@ describe("onboard new org + web-session", () => {
 				.where("id", "=", session.session_id)
 				.executeTakeFirstOrThrow();
 			expect(afterMint.status).toBe("pending_web_session");
-			expect(afterMint.bootstrap_secret_blob).toBeNull();
+			expect(afterMint.bootstrap_secret_blob).not.toBeNull();
 
 			const approvalsAfterMint = approveSpy.mock.calls.length;
 			approveSpy.mockResolvedValue(true);

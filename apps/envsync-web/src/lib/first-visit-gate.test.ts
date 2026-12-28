@@ -11,9 +11,9 @@ describe("firstVisitGate", () => {
     expect(firstVisitGate({ status: 401, code: "SETUP_TOKEN_INVALID" })).toBe("setup");
   });
 
-  test("sends a closed install to login without reading the token", () => {
-    expect(firstVisitGate({ status: 409, code: "FIRST_VISIT_COMPLETE" })).toBe("login");
-    expect(firstVisitGate({ status: 200, firstVisit: false })).toBe("login");
+  test("marks a closed install complete so setup can say sign-in is required", () => {
+    expect(firstVisitGate({ status: 409, code: "FIRST_VISIT_COMPLETE" })).toBe("complete");
+    expect(firstVisitGate({ status: 200, firstVisit: false })).toBe("complete");
   });
 
   test("stays put when setup is in progress or the response is unrecognized", () => {

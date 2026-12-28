@@ -6,6 +6,7 @@ import { SetupController } from "@/controllers/setup.controller";
 import { CertificateService } from "@/services/certificate.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { InviteService } from "@/services/invite.service";
+import { acceptOrgInviteRequestBodySchema } from "@/validators/onboarding.validator";
 import { config } from "@/utils/env";
 
 import { cleanupDB, seedOrg, seedUser } from "../helpers/db";
@@ -163,6 +164,9 @@ describe("OnboardingController org invite branches", () => {
 		expect(state.status).toBe(200);
 		expect(state.body.message).toBe("Organization created successfully.");
 		expect(state.body.generated_certificate_bundle).toBeTruthy();
+		expect(state.body.generated_certificate_bundle.member_key_pem).toBeUndefined();
+		expect(JSON.stringify(state.body)).not.toContain("BEGIN PRIVATE KEY");
+		expect(JSON.stringify(state.body)).not.toContain("BEGIN EC PRIVATE KEY");
 
 		const db = await DB.getInstance();
 		const org = await db.selectFrom("orgs").select(["id", "name"]).executeTakeFirst();
@@ -176,6 +180,46 @@ describe("OnboardingController org invite branches", () => {
 
 		const invite = await InviteService.getOrgInviteByCode(inviteCode);
 		expect(invite.is_accepted).toBe(true);
+	});
+
+	test("org invite website is optional and must be http(s) when provided", async () => {
+		const valid = acceptOrgInviteRequestBodySchema.parse({
+			org_data: { name: "Acme", size: "small" },
+			user_data: { full_name: "Ada Founder", password: STRONG_PASSWORD },
+		});
+		expect(valid.org_data.website).toBeUndefined();
+
+		const emptyWebsite = acceptOrgInviteRequestBodySchema.parse({
+			org_data: { name: "Acme", size: "small", website: "" },
+			user_data: { full_name: "Ada Founder", password: STRONG_PASSWORD },
+		});
+		expect(emptyWebsite.org_data.website).toBe("");
+
+		expect(() =>
+			acceptOrgInviteRequestBodySchema.parse({
+				org_data: { name: "Acme", size: "small", website: "ftp://example.com" },
+				user_data: { full_name: "Ada Founder", password: STRONG_PASSWORD },
+			}),
+		).toThrow();
+
+		hostedPolicy();
+		const invalid = await testRequest("/api/onboarding/org/unused/accept", {
+			method: "PUT",
+			body: {
+				org_data: { name: "Acme", size: "small", website: "not-a-url" },
+				user_data: { full_name: "Ada Founder", password: STRONG_PASSWORD },
+			},
+		});
+		expect(invalid.status).toBe(400);
+
+		const omitted = await testRequest("/api/onboarding/org/unused/accept", {
+			method: "PUT",
+			body: {
+				org_data: { name: "Acme", size: "small" },
+				user_data: { full_name: "Ada Founder", password: STRONG_PASSWORD },
+			},
+		});
+		expect(omitted.status).toBe(404);
 	});
 
 	test("an accepted org invite code cannot be reused", async () => {
@@ -425,6 +469,10 @@ describe("OnboardingController user invite branches", () => {
 		expect(state.body.generated_certificate_bundle).toBeTruthy();
 		expect(state.body.generated_certificate_bundle.member_certificate_id).toBeTruthy();
 		expect(state.body.generated_certificate_bundle.is_system_generated).toBe(true);
+		expect(state.body.generated_certificate_bundle.member_key_pem).toBeUndefined();
+		const serialized = JSON.stringify(state.body);
+		expect(serialized).not.toContain("BEGIN PRIVATE KEY");
+		expect(serialized).not.toContain("BEGIN EC PRIVATE KEY");
 	});
 
 	test("updating a user invite changes the role", async () => {

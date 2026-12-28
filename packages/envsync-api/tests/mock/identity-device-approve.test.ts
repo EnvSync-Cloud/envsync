@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 
 import { resetAtriumManagementTokenForTests } from "@/helpers/atrium-management";
 import { approveDeviceGrant } from "@/helpers/atrium-device-grant";
+import { AppError } from "@/libs/errors";
 import * as logger from "@/libs/logger";
 import { config } from "@/utils/env";
 
@@ -78,10 +79,12 @@ describe("approveDeviceGrant", () => {
 		expect(logLines).toEqual([]);
 	});
 
-	test("returns false and does not swallow a non-2xx without calling a fallback path", async () => {
+	test("throws and does not swallow a non-2xx without calling a fallback path", async () => {
 		approveStatus = 404;
-		const ok = await approveDeviceGrant("WDJB-MJHT", "user-ada");
-		expect(ok).toBe(false);
+		await expect(approveDeviceGrant("WDJB-MJHT", "user-ada")).rejects.toMatchObject({
+			statusCode: 502,
+			code: "ATRIUM_DEVICE_APPROVE_FAILED",
+		});
 		const apiPaths = calls
 			.filter(call => new URL(call.url).pathname.startsWith("/api/"))
 			.map(call => new URL(call.url).pathname);
@@ -89,10 +92,9 @@ describe("approveDeviceGrant", () => {
 		expect(logLines).toEqual(["Atrium device approve failed: POST /api/devices/approve category=approve status=404"]);
 	});
 
-	test("returns false and logs a bounded token failure when the token request is 500", async () => {
+	test("throws and logs a bounded token failure when the token request is 500", async () => {
 		tokenStatus = 500;
-		const ok = await approveDeviceGrant("WDJB-MJHT", "user-ada");
-		expect(ok).toBe(false);
+		await expect(approveDeviceGrant("WDJB-MJHT", "user-ada")).rejects.toBeInstanceOf(AppError);
 		expect(logLines).toEqual([
 			"Atrium device approve failed: POST /api/devices/approve category=management_token status=500",
 		]);
@@ -101,10 +103,11 @@ describe("approveDeviceGrant", () => {
 		expect(logLines.join("\n")).not.toContain("client_secret");
 	});
 
-	test("returns false and logs a bounded failure when fetch rejects", async () => {
+	test("throws and logs a bounded failure when fetch rejects", async () => {
 		rejectApprove = true;
-		const ok = await approveDeviceGrant("WDJB-MJHT", "user-ada");
-		expect(ok).toBe(false);
+		await expect(approveDeviceGrant("WDJB-MJHT", "user-ada")).rejects.toMatchObject({
+			code: "ATRIUM_DEVICE_APPROVE_FAILED",
+		});
 		expect(logLines).toEqual(["Atrium device approve failed: POST /api/devices/approve category=request_failed"]);
 		expect(logLines.join("\n")).not.toContain("ECONNREFUSED");
 		expect(logLines.join("\n")).not.toContain("secret-body");

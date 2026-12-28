@@ -115,18 +115,14 @@ const Onboard = () => {
         name: orgName.trim(),
         full_name: fullName.trim(),
       });
-      if (result.generated_certificate_bundle) {
-        const bundle = [
-          result.generated_certificate_bundle.member_cert_pem,
-          result.generated_certificate_bundle.member_key_pem,
-        ]
-          .filter(Boolean)
-          .join("\n");
-        const blob = new Blob([bundle], { type: "application/x-pem-file" });
+      if (result.generated_certificate_bundle?.member_cert_pem) {
+        const blob = new Blob([result.generated_certificate_bundle.member_cert_pem], {
+          type: "application/x-pem-file",
+        });
         const href = URL.createObjectURL(blob);
         const link = document.createElement("a");
         link.href = href;
-        link.download = "envsync-member.pem";
+        link.download = "envsync-member-cert.pem";
         link.click();
         URL.revokeObjectURL(href);
       }

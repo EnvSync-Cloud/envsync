@@ -1,5 +1,7 @@
 import { beforeAll, describe, expect, test } from "bun:test";
 
+import { CertificateService } from "@/services/certificate.service";
+
 import { testRequest } from "../helpers/request";
 import { seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { resetFGA, setupUserOrgTuples, MockFGAClient } from "../helpers/fga";
@@ -147,6 +149,45 @@ describe("GET /api/certificate/root-ca", () => {
 
 		const body = await res.json<{ cert_pem: string }>();
 		expect(body.cert_pem).toContain("BEGIN CERTIFICATE");
+	});
+});
+
+describe("GET /api/certificate/me", () => {
+	test("returns public certificate metadata without private key material", async () => {
+		await CertificateService.issueMemberCert({
+			org_id: seed.org.id,
+			target_user_id: seed.masterUser.id,
+			target_email: seed.masterUser.email,
+			issued_by_user_id: seed.masterUser.id,
+			envsync_pki_role: "master",
+			is_system_generated: true,
+			persist_private_key: true,
+			description: "System member cert",
+		});
+
+		const res = await testRequest("/api/certificate/me", {
+			token: seed.masterUser.token,
+		});
+		expect(res.status).toBe(200);
+		const body = await res.json<{
+			root_ca_pem: string;
+			member_certificate: {
+				serial_hex: string;
+				status: string;
+				cert_pem?: string;
+				key_pem?: string;
+				encrypted_key_pem?: string;
+			};
+		}>();
+		expect(body.root_ca_pem).toContain("BEGIN CERTIFICATE");
+		expect(body.member_certificate.serial_hex).toBeTruthy();
+		expect(body.member_certificate.status).toBe("active");
+		expect(body.member_certificate.cert_pem).toContain("BEGIN CERTIFICATE");
+		expect(body.member_certificate.key_pem).toBeUndefined();
+		expect(body.member_certificate.encrypted_key_pem).toBeUndefined();
+		const serialized = JSON.stringify(body);
+		expect(serialized).not.toContain("BEGIN PRIVATE KEY");
+		expect(serialized).not.toContain("BEGIN EC PRIVATE KEY");
 	});
 });
 

@@ -1,4 +1,5 @@
 import { managementToken } from "@/helpers/atrium-management";
+import { AppError } from "@/libs/errors";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { config } from "@/utils/env";
 
@@ -26,7 +27,15 @@ function tokenRequestStatus(error: unknown): number | undefined {
 	return status;
 }
 
-/** Best-effort Atrium management approve of an RFC 8628 device code. */
+function approveFailed(): never {
+	throw new AppError(
+		"Could not approve the CLI device with Atrium. Try again.",
+		502,
+		"ATRIUM_DEVICE_APPROVE_FAILED",
+	);
+}
+
+/** Approve an RFC 8628 device code through Atrium management. Non-2xx fails the caller. */
 export async function approveDeviceGrant(userCode: string, directoryUserId: string): Promise<boolean> {
 	if (!userCode || !directoryUserId) return false;
 	const url = `${internalBase()}${DEVICE_APPROVE_PATH}`;
@@ -35,7 +44,7 @@ export async function approveDeviceGrant(userCode: string, directoryUserId: stri
 		token = await managementToken();
 	} catch (error) {
 		logApproveFailure("management_token", tokenRequestStatus(error));
-		return false;
+		approveFailed();
 	}
 	let res: Response;
 	try {
@@ -50,9 +59,9 @@ export async function approveDeviceGrant(userCode: string, directoryUserId: stri
 		});
 	} catch {
 		logApproveFailure("request_failed");
-		return false;
+		approveFailed();
 	}
 	if (res.ok) return true;
 	logApproveFailure("approve", res.status);
-	return false;
+	approveFailed();
 }

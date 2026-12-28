@@ -86,6 +86,7 @@ export default function FirstVisitPage() {
   const [formError, setFormError] = useState("");
   const [pending, setPending] = useState(false);
   const [done, setDone] = useState(false);
+  const [alreadySetup, setAlreadySetup] = useState(false);
 
   const fieldErrors = validateSetupForm(draft);
 
@@ -107,6 +108,10 @@ export default function FirstVisitPage() {
   }
 
   function applyStatus(result: Awaited<ReturnType<typeof readStatus>>) {
+    if (result.gate === "complete") {
+      setAlreadySetup(true);
+      return "complete" as const;
+    }
     if (result.gate === "login") {
       navigate("/login", { replace: true });
       return "login" as const;
@@ -178,9 +183,12 @@ export default function FirstVisitPage() {
         error?: string;
         code?: string;
       } | null;
-      if (
-        firstVisitGate({ status: response.status, code: body?.code ?? null }) === "login"
-      ) {
+      const gate = firstVisitGate({ status: response.status, code: body?.code ?? null });
+      if (gate === "complete") {
+        setAlreadySetup(true);
+        return;
+      }
+      if (gate === "login") {
         navigate("/login", { replace: true });
         return;
       }
@@ -211,10 +219,26 @@ export default function FirstVisitPage() {
           </CardDescription>
         </CardHeader>
         <CardContent>
-          {done ? (
+          {alreadySetup ? (
+            <div className="space-y-4" data-testid="first-visit-already-setup">
+              <p className="text-sm text-muted-foreground">
+                This install is already set up. You are not signed in. Sign in with an admin account
+                to continue.
+              </p>
+              <Button
+                type="button"
+                className="w-full"
+                onClick={() => navigate("/login")}
+                data-testid="first-visit-sign-in"
+              >
+                Sign in
+              </Button>
+            </div>
+          ) : done ? (
             <div className="space-y-4" data-testid="first-visit-done">
               <p className="text-sm text-muted-foreground">
-                The organization is ready. Sign in with the admin email you entered.
+                The organization is ready. You are not signed in yet. Sign in with the admin email
+                you entered.
               </p>
               <Button
                 type="button"

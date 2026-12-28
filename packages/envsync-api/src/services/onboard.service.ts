@@ -515,7 +515,9 @@ export class OnboardService {
 			};
 		} catch (error) {
 			if (error instanceof AppError) {
-				await touch(row.id, { status: "failed" }).catch(() => undefined);
+				if (error.code !== "ATRIUM_DEVICE_APPROVE_FAILED") {
+					await touch(row.id, { status: "failed" }).catch(() => undefined);
+				}
 				throw error;
 			}
 			infoLogs(
@@ -722,17 +724,7 @@ export class OnboardService {
 	private static async finishCliApproval(row: OnboardRow): Promise<boolean> {
 		const current = await loadSession(row.id);
 		if (!current || TERMINAL.has(current.status) || !current.atrium_user_id) return false;
-
-		try {
-			return await approveDeviceGrant(current.user_code, current.atrium_user_id);
-		} catch (error) {
-			infoLogs(
-				`Onboard CLI device approve skipped: ${error instanceof Error ? error.message : "unknown"}`,
-				LogTypes.LOGS,
-				"OnboardService",
-			);
-			return false;
-		}
+		return await approveDeviceGrant(current.user_code, current.atrium_user_id);
 	}
 }
 

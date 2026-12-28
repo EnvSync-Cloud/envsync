@@ -62,6 +62,18 @@ describe("PATCH /api/org", () => {
 		expect(org.metadata).toMatchObject({ contact_email: "contact@envsync.local" });
 	});
 
+	test("master can set CLI device approval independently of ENFORCE_BETA_DEVICE", async () => {
+		const res = await testRequest("/api/org", {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { cli_devices_require_approval: true },
+		});
+		expect(res.status).toBe(200);
+
+		const org = await OrgService.getOrg(seed.org.id);
+		expect(org.metadata).toMatchObject({ cli_devices_require_approval: true });
+	});
+
 	test("non-master gets 403", async () => {
 		// Create a non-master user
 		const { seedUser } = await import("../helpers/db");

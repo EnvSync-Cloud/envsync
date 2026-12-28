@@ -2,7 +2,7 @@ import { type Context } from "hono";
 import { decodeJwt } from "jose";
 
 import { UserService } from "@/services/user.service";
-import { enforceBetaDevice, OrgService } from "@/services/org.service";
+import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { EntitlementService } from "@/services/entitlement.service";
@@ -137,7 +137,7 @@ export class AuthController {
 			return c.json({ devices: [] }, 200);
 		}
 		const org = await OrgService.getOrg(c.get("org_id"));
-		const deviceApproval = enforceBetaDevice(org.metadata);
+		const deviceApproval = cliDevicesRequireApproval(org.metadata);
 		const devices = await SessionDeviceService.list(directoryUserId, c.get("dpop_jkt") ?? "");
 		const listed = devices.map(device => {
 			const row = {
@@ -165,8 +165,14 @@ export class AuthController {
 		}
 
 		const org = await OrgService.getOrg(c.get("org_id"));
-		if (!enforceBetaDevice(org.metadata)) {
-			return c.json({ error: "Device not found", code: "NOT_FOUND" }, 404);
+		if (!cliDevicesRequireApproval(org.metadata)) {
+			return c.json(
+				{
+					error: "CLI device approval is disabled for this organization.",
+					code: "DEVICE_APPROVAL_DISABLED",
+				},
+				403,
+			);
 		}
 
 		const approved = await SessionDeviceService.approve(directoryUserId, deviceId);

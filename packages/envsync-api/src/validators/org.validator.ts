@@ -8,6 +8,7 @@ export const updateOrgRequestSchema = z
 		website: z.string().url().nullable().optional().openapi({ example: "https://example.com" }),
 		name: z.string().optional().openapi({ example: "Updated Organization Name" }),
 		slug: z.string().optional().openapi({ example: "updated-org-name" }),
+		cli_devices_require_approval: z.boolean().optional().openapi({ example: false }),
 	})
 	.openapi({ ref: "UpdateOrgRequest" });
 
