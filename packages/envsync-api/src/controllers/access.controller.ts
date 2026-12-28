@@ -30,7 +30,7 @@ import {
 	setWebAuthCookies,
 } from "@/helpers/web-auth";
 import { MissingDirectoryMembershipError, UserService } from "@/services/user.service";
-import { cliDevicesRequireApproval, enforceBetaDevice, OrgService } from "@/services/org.service";
+import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
 import { SessionDeviceService } from "@/services/session-device.service";
 import { verifyJWTToken } from "@/helpers/jwt";
 import { bindBrowserSession } from "@/helpers/web-session";
@@ -174,7 +174,7 @@ export class AccessController {
 			{ approvalStatus },
 		);
 
-		if (status === "pending" && enforceBetaDevice(metadata)) {
+		if (status === "pending" && cliDevicesRequireApproval(metadata)) {
 			return c.json({ registered: true, pending: true }, 200);
 		}
 		return c.json({ registered: true }, 200);
@@ -222,16 +222,6 @@ export class AccessController {
 				500,
 			);
 		}
-	};
-
-	public static readonly callbackWebLogin = async (c: Context) => {
-		return c.json(
-			{
-				error: "Sign-in now finishes in the dashboard. Start again from the login page.",
-				code: "WEB_CALLBACK_MOVED",
-			},
-			400,
-		);
 	};
 
 	public static readonly exchangeWebLogin = async (c: Context) => {

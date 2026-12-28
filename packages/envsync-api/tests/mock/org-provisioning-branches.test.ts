@@ -154,6 +154,9 @@ describe("OrgProvisioningService.provisionOrganization branches", () => {
 		expect(provisioned.org_id).toBeTruthy();
 		expect(provisioned.admin_role_id).toBeTruthy();
 		expect(provisioned.generated_certificate_bundle).toBeTruthy();
+		expect(provisioned.generated_certificate_bundle).not.toHaveProperty("member_key_pem");
+		expect(JSON.stringify(provisioned.generated_certificate_bundle)).not.toContain("BEGIN PRIVATE KEY");
+		expect(JSON.stringify(provisioned.generated_certificate_bundle)).not.toContain("BEGIN EC PRIVATE KEY");
 
 		const accepted = await InviteService.getOrgInviteByCode(inviteCode);
 		expect(accepted.is_accepted).toBe(true);

@@ -19,17 +19,16 @@ export function orgMetadataEnabled(metadata: object | null | undefined, key: str
 	return (metadata as Record<string, unknown>)[key] === true;
 }
 
-/** Env and org metadata must both be true. Env false ignores the org value. */
+/** Legacy env+org pair. CLI device approval uses `cliDevicesRequireApproval`. */
 export function enforceBetaDevice(metadata: object | null | undefined) {
 	return config.ENFORCE_BETA_DEVICE === true && orgMetadataEnabled(metadata, "enforce_beta_device");
 }
 
 /**
- * CLI approval policy. Read only while enforce_beta_device is on.
- * The org key follows certificates_require_approval.
+ * CLI device approval is an organization setting.
+ * `ENFORCE_BETA_DEVICE` is not required for the gate.
  */
 export function cliDevicesRequireApproval(metadata: object | null | undefined) {
-	if (!enforceBetaDevice(metadata)) return false;
 	return orgMetadataEnabled(metadata, "cli_devices_require_approval");
 }
 

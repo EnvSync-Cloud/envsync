@@ -104,38 +104,6 @@ app.get(
 
 app.get("/web/dev-session", AccessController.createDevWebSession);
 
-app.get(
-	"/web/callback",
-	describeRoute({
-		operationId: "callbackWebLogin",
-		summary: "Web Login Callback",
-		description: "Handle web login callback from Atrium",
-		tags: ["Access"],
-		parameters: [
-			{
-				name: "code",
-				in: "query",
-				required: true,
-				schema: { type: "string" },
-			},
-		],
-		responses: {
-			302: {
-				description: "Redirect after establishing the browser session",
-			},
-			500: {
-				description: "Internal server error",
-				content: {
-					"application/json": {
-						schema: resolver(errorResponseSchema),
-					},
-				},
-			},
-		},
-	}),
-	AccessController.callbackWebLogin,
-);
-
 app.post(
 	"/web/exchange",
 	describeRoute({

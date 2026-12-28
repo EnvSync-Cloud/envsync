@@ -496,28 +496,28 @@ async function browserRefresh(session: Awaited<ReturnType<typeof sessionMaterial
 }
 
 describe("device approval flag", () => {
-	test("env false ignores org metadata and keeps the current path", async () => {
+	test("org setting requires approval even when ENFORCE_BETA_DEVICE is false", async () => {
 		config.ENFORCE_BETA_DEVICE = false;
 		const seed = await seedSessionOrg();
 		await setOrgMetadata(seed.org.id, {
-			enforce_beta_device: true,
 			cli_devices_require_approval: true,
 		});
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
 		const { registered, body } = await registerCli(session);
 		expectStatus(200, registered.status, body);
-		expect(body).toEqual({ registered: true });
-		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("active");
+		expect(body).toEqual({ registered: true, pending: true });
+		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
 		const next = await requestSession(session.token, session);
-		expectStatus(200, next.res.status, next.body);
+		expectStatus(401, next.res.status, next.body);
+		expect(next.body.code).toBe("DPOP_DEVICE_PENDING");
 	});
 
-	test("env true with org flag false stays on the current path", async () => {
+	test("org setting off stays on the current path even when ENFORCE_BETA_DEVICE is true", async () => {
 		enableDeviceFlag();
 		const seed = await seedSessionOrg();
 		await setOrgMetadata(seed.org.id, {
-			enforce_beta_device: false,
-			cli_devices_require_approval: true,
+			enforce_beta_device: true,
+			cli_devices_require_approval: false,
 		});
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
 		const { registered, body } = await registerCli(session);
@@ -541,10 +541,10 @@ describe("device approval flag", () => {
 		expectStatus(200, next.res.status, next.body);
 	});
 
-	test("an existing pending CLI stays rejected when the flag is on and the policy is off", async () => {
+	test("an existing pending CLI is allowed when org setting is off", async () => {
 		enableDeviceFlag();
 		const seed = await seedSessionOrg();
-		await setOrgMetadata(seed.org.id, { enforce_beta_device: true });
+		await setOrgMetadata(seed.org.id, { cli_devices_require_approval: false });
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
 		await insertDevice({
 			directoryUserId: seed.masterUser.authServiceId,
@@ -555,22 +555,20 @@ describe("device approval flag", () => {
 			label: "CLI",
 		});
 		const next = await requestSession(session.token, session);
-		expectStatus(401, next.res.status, next.body);
-		expect(next.body.code).toBe("DPOP_DEVICE_PENDING");
+		expectStatus(200, next.res.status, next.body);
 		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
 
 		const registered = await registerCli(session);
 		expectStatus(200, registered.registered.status, registered.body);
-		expect(registered.body).toEqual({ registered: true, pending: true });
+		expect(registered.body).toEqual({ registered: true });
 		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
 	});
 
-	test("registration does not report pending when enforcement is off", async () => {
-		config.ENFORCE_BETA_DEVICE = false;
+	test("registration does not report pending when org setting is off", async () => {
+		enableDeviceFlag();
 		const seed = await seedSessionOrg();
 		await setOrgMetadata(seed.org.id, {
-			enforce_beta_device: true,
-			cli_devices_require_approval: true,
+			cli_devices_require_approval: false,
 		});
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
 		await insertDevice({
@@ -632,11 +630,10 @@ describe("device approval flag", () => {
 		expect(await deviceRows(session.jkt)).toHaveLength(0);
 	});
 
-	test("flag on with the CLI policy keeps a new CLI pending until approve", async () => {
-		enableDeviceFlag();
+	test("org setting on keeps a new CLI pending until approve even when ENFORCE_BETA_DEVICE is false", async () => {
+		config.ENFORCE_BETA_DEVICE = false;
 		const seed = await seedSessionOrg();
 		await setOrgMetadata(seed.org.id, {
-			enforce_beta_device: true,
 			cli_devices_require_approval: true,
 		});
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
@@ -763,11 +760,10 @@ describe("device approval flag", () => {
 		expect(on.body.code).toBe("DPOP_REVOKED");
 	});
 
-	test("turning the flag off accepts a pending row and turning it on rejects that row again", async () => {
-		enableDeviceFlag();
+	test("turning the org setting off accepts a pending row and turning it on rejects that row again", async () => {
+		config.ENFORCE_BETA_DEVICE = false;
 		const seed = await seedSessionOrg();
 		await setOrgMetadata(seed.org.id, {
-			enforce_beta_device: true,
 			cli_devices_require_approval: true,
 		});
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
@@ -778,23 +774,22 @@ describe("device approval flag", () => {
 		const waiting = await requestSession(session.token, session);
 		expect(waiting.body.code).toBe("DPOP_DEVICE_PENDING");
 
-		config.ENFORCE_BETA_DEVICE = false;
+		await setOrgMetadata(seed.org.id, { cli_devices_require_approval: false });
 		const rolledBack = await requestSession(session.token, session);
 		expectStatus(200, rolledBack.res.status, rolledBack.body);
 		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
 
-		enableDeviceFlag();
+		await setOrgMetadata(seed.org.id, { cli_devices_require_approval: true });
 		const again = await requestSession(session.token, session);
 		expectStatus(401, again.res.status, again.body);
 		expect(again.body.code).toBe("DPOP_DEVICE_PENDING");
 	});
 
-	test("the sessions list keeps today's keys when the flag is off", async () => {
-		config.ENFORCE_BETA_DEVICE = false;
+	test("the sessions list keeps today's keys when org setting is off", async () => {
+		enableDeviceFlag();
 		const seed = await seedSessionOrg();
 		await setOrgMetadata(seed.org.id, {
-			enforce_beta_device: true,
-			cli_devices_require_approval: true,
+			cli_devices_require_approval: false,
 		});
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
 		await insertDevice({
@@ -824,11 +819,10 @@ describe("device approval flag", () => {
 		]);
 	});
 
-	test("the sessions list includes approval status when the flag is on", async () => {
-		enableDeviceFlag();
+	test("the sessions list includes approval status when org setting is on even if ENFORCE_BETA_DEVICE is false", async () => {
+		config.ENFORCE_BETA_DEVICE = false;
 		const seed = await seedSessionOrg();
 		await setOrgMetadata(seed.org.id, {
-			enforce_beta_device: true,
 			cli_devices_require_approval: true,
 		});
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
@@ -851,12 +845,12 @@ describe("device approval flag", () => {
 		expect(body.devices?.[0]?.approval_status).toBe("pending");
 	});
 
-	test("approve is hidden and does not write when the flag is off", async () => {
-		config.ENFORCE_BETA_DEVICE = false;
+	test("approve returns 403 DEVICE_APPROVAL_DISABLED when org setting is off", async () => {
+		enableDeviceFlag();
 		const seed = await seedSessionOrg();
 		await setOrgMetadata(seed.org.id, {
 			enforce_beta_device: true,
-			cli_devices_require_approval: true,
+			cli_devices_require_approval: false,
 		});
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
 		await insertDevice({
@@ -872,15 +866,17 @@ describe("device approval flag", () => {
 			method: "POST",
 			token: seed.masterUser.token,
 		});
-		const body = (await approved.json()) as { code?: string };
-		expectStatus(404, approved.status, body);
+		const body = (await approved.json()) as { code?: string; error?: string };
+		expectStatus(403, approved.status, body);
+		expect(body.code).toBe("DEVICE_APPROVAL_DISABLED");
+		expect(body.error).toContain("disabled");
 		expect((await deviceRows(session.jkt))[0]?.approval_status).toBe("pending");
 	});
 
 	test("approve does not revive a revoked device", async () => {
 		enableDeviceFlag();
 		const seed = await seedSessionOrg();
-		await setOrgMetadata(seed.org.id, { enforce_beta_device: true });
+		await setOrgMetadata(seed.org.id, { cli_devices_require_approval: true });
 		const session = await sessionMaterial(seed, config.ATRIUM_CLI_CLIENT_ID);
 		await insertDevice({
 			directoryUserId: seed.masterUser.authServiceId,

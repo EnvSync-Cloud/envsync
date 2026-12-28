@@ -57,28 +57,6 @@ export class AccessService {
         });
     }
     /**
-     * Web Login Callback
-     * Handle web login callback from Atrium
-     * @param code
-     * @returns void
-     * @throws ApiError
-     */
-    public callbackWebLogin(
-        code: string,
-    ): CancelablePromise<void> {
-        return this.httpRequest.request({
-            method: 'GET',
-            url: '/api/access/web/callback',
-            query: {
-                'code': code,
-            },
-            errors: {
-                302: `Redirect after establishing the browser session`,
-                500: `Internal server error`,
-            },
-        });
-    }
-    /**
      * Exchange Web Login Code
      * Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.
      * @param requestBody

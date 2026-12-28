@@ -789,12 +789,24 @@ describe.serial("token vault", () => {
 			const blockedBody = await expectError(blocked.res, 401, "DPOP_DEVICE_PENDING");
 			assertAbsent([blockedBody, logs], fixture);
 
-			config.ENFORCE_BETA_DEVICE = false;
+			await OrgService.updateOrg(seed.org.id, {
+				metadata: {
+					...previousMetadata,
+					token_vault_enabled: true,
+					cli_devices_require_approval: false,
+				},
+			});
 			const vaultDenied = await cliTool(session, "token_vault_list", {});
 			const vaultDeniedBody = await expectError(vaultDenied.res, 403, "TOKEN_VAULT_PRINCIPAL_DENIED");
 			assertAbsent([vaultDeniedBody, logs], fixture);
 
-			config.ENFORCE_BETA_DEVICE = true;
+			await OrgService.updateOrg(seed.org.id, {
+				metadata: {
+					...previousMetadata,
+					token_vault_enabled: true,
+					cli_devices_require_approval: true,
+				},
+			});
 			const approved = await testRequest(`/api/auth/sessions/${row.id}/approve`, {
 				method: "POST",
 				token: seed.masterUser.token,

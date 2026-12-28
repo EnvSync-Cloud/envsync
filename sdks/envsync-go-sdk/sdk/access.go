@@ -12,10 +12,6 @@ type CallbackApiLoginRequest struct {
 	Code string `json:"-" url:"code"`
 }
 
-type CallbackWebLoginRequest struct {
-	Code string `json:"-" url:"code"`
-}
-
 type ExchangeWebLoginRequest struct {
 	Code        string  `json:"code" url:"-"`
 	State       string  `json:"state" url:"-"`

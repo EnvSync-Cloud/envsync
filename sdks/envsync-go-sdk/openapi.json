@@ -2612,6 +2612,10 @@
           "slug": {
             "type": "string",
             "example": "updated-org-name"
+          },
+          "cli_devices_require_approval": {
+            "type": "boolean",
+            "example": false
           }
         }
       },
@@ -2739,10 +2743,6 @@
                 "type": "string",
                 "example": "-----BEGIN CERTIFICATE-----..."
               },
-              "member_key_pem": {
-                "type": "string",
-                "example": "-----BEGIN PRIVATE KEY-----..."
-              },
               "member_certificate_id": {
                 "type": "string",
                 "example": "CERT_ID"
@@ -2759,7 +2759,6 @@
             "required": [
               "root_ca_pem",
               "member_cert_pem",
-              "member_key_pem",
               "member_certificate_id",
               "member_serial_hex",
               "is_system_generated"
@@ -2787,14 +2786,13 @@
               },
               "website": {
                 "type": "string",
-                "format": "uri",
+                "maxLength": 200,
                 "example": "https://example.com"
               }
             },
             "required": [
               "name",
-              "size",
-              "website"
+              "size"
             ]
           },
           "user_data": {
@@ -2901,10 +2899,6 @@
                 "type": "string",
                 "example": "-----BEGIN CERTIFICATE-----..."
               },
-              "member_key_pem": {
-                "type": "string",
-                "example": "-----BEGIN PRIVATE KEY-----..."
-              },
               "member_certificate_id": {
                 "type": "string",
                 "example": "CERT_ID"
@@ -2921,7 +2915,6 @@
             "required": [
               "root_ca_pem",
               "member_cert_pem",
-              "member_key_pem",
               "member_certificate_id",
               "member_serial_hex",
               "is_system_generated"
@@ -3347,10 +3340,6 @@
                 "type": "string",
                 "example": "-----BEGIN CERTIFICATE-----..."
               },
-              "member_key_pem": {
-                "type": "string",
-                "example": "-----BEGIN PRIVATE KEY-----..."
-              },
               "member_certificate_id": {
                 "type": "string",
                 "example": "CERT_ID"
@@ -3367,7 +3356,6 @@
             "required": [
               "root_ca_pem",
               "member_cert_pem",
-              "member_key_pem",
               "member_certificate_id",
               "member_serial_hex",
               "is_system_generated"
@@ -6618,10 +6606,6 @@
               "updated_at": {
                 "type": "string",
                 "example": "2024-01-01T00:00:00Z"
-              },
-              "key_pem": {
-                "type": "string",
-                "example": "-----BEGIN PRIVATE KEY-----..."
               }
             },
             "required": [
@@ -6634,8 +6618,7 @@
               "status",
               "is_system_generated",
               "created_at",
-              "updated_at",
-              "key_pem"
+              "updated_at"
             ]
           }
         },
@@ -8222,13 +8205,11 @@
         "properties": {
           "code": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 2048,
             "example": "auth-code"
           },
           "state": {
             "type": "string",
-            "minLength": 1,
             "maxLength": 200,
             "example": "state-id"
           },
@@ -14827,41 +14808,6 @@
         "parameters": [],
         "summary": "Create Web Login URL",
         "description": "Generate authentication URL for web login"
-      }
-    },
-    "/api/access/web/callback": {
-      "get": {
-        "responses": {
-          "302": {
-            "description": "Redirect after establishing the browser session"
-          },
-          "500": {
-            "description": "Internal server error",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/ErrorResponse"
-                }
-              }
-            }
-          }
-        },
-        "operationId": "callbackWebLogin",
-        "tags": [
-          "Access"
-        ],
-        "parameters": [
-          {
-            "name": "code",
-            "in": "query",
-            "required": true,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "summary": "Web Login Callback",
-        "description": "Handle web login callback from Atrium"
       }
     },
     "/api/access/web/exchange": {

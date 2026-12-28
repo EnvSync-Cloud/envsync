@@ -1,5 +1,5 @@
-import { useMemo, useState } from "react";
-import { Copy, Download, Eye, EyeOff, Loader2, ShieldCheck } from "lucide-react";
+import { useMemo } from "react";
+import { Copy, Download, Loader2, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "@/api";
@@ -39,7 +39,6 @@ function getSerialPreview(serial?: string) {
 
 export const MyCertificatesCard = () => {
   const { data, isLoading, error } = api.certificates.getMyCertificateBundle();
-  const [isPrivateKeyVisible, setIsPrivateKeyVisible] = useState(false);
 
   const bundleText = useMemo(() => {
     if (!data) return "";
@@ -50,8 +49,6 @@ export const MyCertificatesCard = () => {
       data.root_ca_pem,
       "",
       data.member_certificate.cert_pem ?? "",
-      "",
-      data.member_certificate.key_pem,
     ].join("\n");
   }, [data]);
 
@@ -62,7 +59,9 @@ export const MyCertificatesCard = () => {
           <ShieldCheck className="size-4 shrink-0 text-muted-foreground" />
           <div>
             <CardTitle className="text-base text-foreground">My Certificates</CardTitle>
-            <p className="text-sm text-muted-foreground">Managed certificate bundle.</p>
+            <p className="text-sm text-muted-foreground">
+              Public certificate metadata. Private keys stay on the server.
+            </p>
           </div>
         </div>
       </CardHeader>
@@ -119,94 +118,47 @@ export const MyCertificatesCard = () => {
               {[
                 { label: "Root CA", value: data.root_ca_pem, filename: "envsync-root-ca.pem" },
                 { label: "Member Cert", value: data.member_certificate.cert_pem ?? "", filename: "envsync-member-cert.pem" },
-                { label: "Private Key", value: data.member_certificate.key_pem, filename: "envsync-member-key.pem", isSensitive: true },
-              ].map((entry) => {
-                const isHiddenSensitiveSection = entry.isSensitive && !isPrivateKeyVisible;
-
-                return (
-                  <AccordionItem
-                    key={entry.label}
-                    value={entry.label}
-                    data-testid={
-                      entry.label === "Root CA"
-                        ? "my-certs-section-root-ca"
-                        : entry.label === "Member Cert"
-                          ? "my-certs-section-member-cert"
-                          : "my-certs-section-private-key"
-                    }
-                    className={cn(
-                      "overflow-hidden rounded-2xl border bg-card/70 px-4",
-                      entry.isSensitive ? "border-amber-500/20" : "border-border"
-                    )}
-                  >
-                    <AccordionTrigger className="py-4 text-left hover:no-underline">
-                      <div className="flex min-w-0 items-center gap-2 pr-4">
-                        <p className="text-sm font-medium text-foreground">{entry.label}</p>
-                        {entry.isSensitive ? (
-                          <Badge className="bg-amber-500/10 text-amber-700 dark:text-amber-200 ring-1 ring-amber-500/20">Sensitive</Badge>
-                        ) : null}
-                      </div>
-                    </AccordionTrigger>
-                    <AccordionContent className="space-y-3">
-                      <div className="flex flex-wrap gap-2">
-                        {entry.isSensitive ? (
-                          <Button
-                            variant="outline"
-                            size="sm"
-                            className="border-amber-500/30 text-amber-800 dark:text-amber-100 hover:bg-amber-500/10"
-                            onClick={() => setIsPrivateKeyVisible((visible) => !visible)}
-                          >
-                            {isPrivateKeyVisible ? (
-                              <>
-                                <EyeOff className="mr-2 size-3.5" />
-                                Hide
-                              </>
-                            ) : (
-                              <>
-                                <Eye className="mr-2 size-3.5" />
-                                Reveal
-                              </>
-                            )}
-                          </Button>
-                        ) : null}
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="border-border text-muted-foreground hover:bg-muted"
-                          onClick={() => copyToClipboard(entry.value, entry.label)}
-                        >
-                          <Copy className="mr-2 size-3" />
-                          Copy
-                        </Button>
-                        <Button
-                          variant="outline"
-                          size="sm"
-                          className="border-border text-muted-foreground hover:bg-muted"
-                          onClick={() => downloadText(entry.filename, entry.value)}
-                        >
-                          <Download className="mr-2 size-3" />
-                          Download
-                        </Button>
-                      </div>
-
-                      {isHiddenSensitiveSection ? (
-                        <div className="rounded-xl border border-amber-500/20 bg-amber-500/10 px-3 py-3 text-sm text-amber-800 dark:text-amber-100">
-                          Reveal on trusted devices only.
-                        </div>
-                      ) : (
-                        <Textarea
-                          readOnly
-                          value={entry.value}
-                          className={cn(
-                            "min-h-[140px] font-mono text-xs text-muted-foreground",
-                            entry.isSensitive ? "border-amber-500/20 bg-card/80" : "border-border bg-card"
-                          )}
-                        />
-                      )}
-                    </AccordionContent>
-                  </AccordionItem>
-                );
-              })}
+              ].map((entry) => (
+                <AccordionItem
+                  key={entry.label}
+                  value={entry.label}
+                  data-testid={
+                    entry.label === "Root CA" ? "my-certs-section-root-ca" : "my-certs-section-member-cert"
+                  }
+                  className="overflow-hidden rounded-2xl border border-border bg-card/70 px-4"
+                >
+                  <AccordionTrigger className="py-4 text-left hover:no-underline">
+                    <p className="text-sm font-medium text-foreground">{entry.label}</p>
+                  </AccordionTrigger>
+                  <AccordionContent className="space-y-3">
+                    <div className="flex flex-wrap gap-2">
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="border-border text-muted-foreground hover:bg-muted"
+                        onClick={() => copyToClipboard(entry.value, entry.label)}
+                      >
+                        <Copy className="mr-2 size-3" />
+                        Copy
+                      </Button>
+                      <Button
+                        variant="outline"
+                        size="sm"
+                        className="border-border text-muted-foreground hover:bg-muted"
+                        onClick={() => downloadText(entry.filename, entry.value)}
+                      >
+                        <Download className="mr-2 size-3" />
+                        Download
+                      </Button>
+                    </div>
+                    <Textarea
+                      readOnly
+                      value={entry.value}
+                      className="min-h-[140px] font-mono text-xs text-muted-foreground border-border bg-card"
+                    />
+                  </AccordionContent>
+                </AccordionItem>
+              ))}
             </Accordion>
           </>
         )}

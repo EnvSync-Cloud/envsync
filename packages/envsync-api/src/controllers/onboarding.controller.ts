@@ -70,7 +70,7 @@ export class OnboardingController {
 			org: {
 				name,
 				size,
-				website,
+				website: typeof website === "string" && website.trim() ? website.trim() : null,
 			},
 			adminUser: {
 				email: invite_data.email,
@@ -229,7 +229,6 @@ export class OnboardingController {
 		let generatedCertificateBundle: {
 			root_ca_pem: string;
 			member_cert_pem: string;
-			member_key_pem: string;
 			member_certificate_id: string;
 			member_serial_hex: string;
 			is_system_generated: true;
@@ -260,7 +259,6 @@ export class OnboardingController {
 				generatedCertificateBundle = {
 					root_ca_pem: rootCA.cert_pem,
 					member_cert_pem: cert.cert_pem ?? "",
-					member_key_pem: cert.key_pem,
 					member_certificate_id: cert.id,
 					member_serial_hex: cert.serial_hex,
 					is_system_generated: true,

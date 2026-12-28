@@ -876,16 +876,11 @@ export class CertificateService {
 		}
 
 		const rootCA = await this.getRootCA(org_id);
-		// sha-e8722a6 keeps managed member keys on the server, so the bundle
-		// still returns the certificate when no client-held key was stored.
-		const key_pem = cert.encrypted_key_pem ? await this.decryptSystemPrivateKey(cert) : "";
+		const { encrypted_key_pem: _encryptedKeyPem, ...publicCert } = cert;
 
 		return {
 			root_ca_pem: rootCA.cert_pem,
-			member_certificate: {
-				...cert,
-				key_pem,
-			},
+			member_certificate: publicCert,
 		};
 	};
 

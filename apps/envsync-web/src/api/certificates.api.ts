@@ -4,8 +4,12 @@ import { API_KEYS } from "../constants";
 import { useInvalidateQueries } from "@/hooks/useApi";
 import type {
   CertificateListResponse,
+  CreateOrgCaCsrRequest,
+  ImportChainRequest,
   InitOrgCARequest,
+  InstallOrgCaRequest,
   IssueMemberCertRequest,
+  LabelEnvCaRequest,
   RevokeCertRequest,
   MemberCertResponse,
   OrgCAResponse,
@@ -36,11 +40,14 @@ export interface MyCertificateBundleResponse {
   root_ca_pem: string;
   member_certificate: OrgCertificate & {
     cert_pem?: string | null;
-    key_pem: string;
     is_system_generated: boolean;
     metadata?: Record<string, string> | null;
   };
 }
+
+export type OrgCaCsrResponse = {
+  csr_pem: string;
+};
 
 // ─── Hooks ──────────────────────────────────────────────────────────
 
@@ -278,11 +285,88 @@ const useSetAutoRenew = ({
   });
 };
 
+const useEnvTypes = () => {
+  return useQuery({
+    queryKey: [API_KEYS.ALL_ENVIRONMENT_TYPES],
+    queryFn: () => sdk.environmentTypes.getEnvTypes(),
+  });
+};
+
+const useCreateOrgCaCsr = ({
+  onSuccess,
+  onError,
+}: MutationOptions<OrgCaCsrResponse, CreateOrgCaCsrRequest> = {}) => {
+  return useMutation({
+    mutationFn: async (data: CreateOrgCaCsrRequest) => {
+      const result = await sdk.certificates.createOrgCaCsr(data);
+      return result as OrgCaCsrResponse;
+    },
+    onSuccess: (data, variables) => {
+      onSuccess?.({ data, variables });
+    },
+    onError: (error, variables) => {
+      onError?.({ error: error as Error, variables });
+    },
+  });
+};
+
+const useInstallOrgCa = ({
+  onSuccess,
+  onError,
+}: MutationOptions<OrgCAResponse, InstallOrgCaRequest> = {}) => {
+  const { invalidateCertificates } = useInvalidateQueries();
+  return useMutation({
+    mutationFn: (data: InstallOrgCaRequest) => sdk.certificates.installOrgCa(data) as Promise<OrgCAResponse>,
+    onSuccess: (data, variables) => {
+      onSuccess?.({ data, variables });
+      invalidateCertificates();
+    },
+    onError: (error, variables) => {
+      onError?.({ error: error as Error, variables });
+    },
+  });
+};
+
+const useImportCertificateChain = ({
+  onSuccess,
+  onError,
+}: MutationOptions<OrgCAResponse, ImportChainRequest> = {}) => {
+  const { invalidateCertificates } = useInvalidateQueries();
+  return useMutation({
+    mutationFn: (data: ImportChainRequest) => sdk.certificates.importCertificateChain(data),
+    onSuccess: (data, variables) => {
+      onSuccess?.({ data, variables });
+      invalidateCertificates();
+    },
+    onError: (error, variables) => {
+      onError?.({ error: error as Error, variables });
+    },
+  });
+};
+
+const useLabelEnvironmentCa = ({
+  onSuccess,
+  onError,
+}: MutationOptions<OrgCAResponse, LabelEnvCaRequest> = {}) => {
+  const { invalidateCertificates } = useInvalidateQueries();
+  return useMutation({
+    mutationFn: (data: LabelEnvCaRequest) => sdk.certificates.labelEnvironmentCa(data),
+    onSuccess: (data, variables) => {
+      onSuccess?.({ data, variables });
+      invalidateCertificates();
+    },
+    onError: (error, variables) => {
+      onError?.({ error: error as Error, variables });
+    },
+  });
+};
+
 export const certificates = {
   getCertificates: useCertificates,
   getOrgCA: useOrgCA,
   getRootCA: useRootCA,
   getMyCertificateBundle: useMyCertificateBundle,
+  getEnvTypes: useEnvTypes,
   initOrgCA: useInitOrgCA,
   issueMemberCert: useIssueMemberCert,
   issueLeafCert: useIssueLeafCert,
@@ -293,4 +377,8 @@ export const certificates = {
   renewCert: useRenewCert,
   rotateCert: useRotateCert,
   setAutoRenew: useSetAutoRenew,
+  createOrgCaCsr: useCreateOrgCaCsr,
+  installOrgCa: useInstallOrgCa,
+  importCertificateChain: useImportCertificateChain,
+  labelEnvironmentCa: useLabelEnvironmentCa,
 };

@@ -69,7 +69,6 @@ export function createOnboardOrg(
     generated_certificate_bundle: {
       root_ca_pem: string;
       member_cert_pem: string;
-      member_key_pem: string;
     } | null;
   }>(
     `/api/onboard/sessions/${encodeURIComponent(sessionId)}/org`,

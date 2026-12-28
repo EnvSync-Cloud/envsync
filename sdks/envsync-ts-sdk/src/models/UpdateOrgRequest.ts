@@ -8,5 +8,6 @@ export type UpdateOrgRequest = {
     website?: string | null;
     name?: string;
     slug?: string;
+    cli_devices_require_approval?: boolean;
 };
 

@@ -9,9 +9,10 @@ test.describe("feature: settings", () => {
 		await expect(page.getByTestId("my-certs-download-bundle")).toBeVisible();
 		await expect(page.getByTestId("my-certs-section-root-ca")).toBeVisible();
 		await expect(page.getByTestId("my-certs-section-member-cert")).toBeVisible();
-		await expect(page.getByTestId("my-certs-section-private-key")).toBeVisible();
+		await expect(page.getByTestId("my-certs-section-private-key")).toHaveCount(0);
 
 		await page.goto("/org", { waitUntil: "domcontentloaded" });
 		await expect(page.getByTestId("org-settings-heading")).toBeVisible();
+		await expect(page.getByTestId("cli-device-approval-toggle")).toBeVisible();
 	});
 });

@@ -641,7 +641,6 @@ type MyCertificateBundleResponseMemberCertificate struct {
 	SupersedesCertificateId *string            `json:"supersedes_certificate_id,omitempty" url:"supersedes_certificate_id,omitempty"`
 	CreatedAt               string             `json:"created_at" url:"created_at"`
 	UpdatedAt               string             `json:"updated_at" url:"updated_at"`
-	KeyPem                  string             `json:"key_pem" url:"key_pem"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -764,13 +763,6 @@ func (m *MyCertificateBundleResponseMemberCertificate) GetUpdatedAt() string {
 		return ""
 	}
 	return m.UpdatedAt
-}
-
-func (m *MyCertificateBundleResponseMemberCertificate) GetKeyPem() string {
-	if m == nil {
-		return ""
-	}
-	return m.KeyPem
 }
 
 func (m *MyCertificateBundleResponseMemberCertificate) GetExtraProperties() map[string]interface{} {

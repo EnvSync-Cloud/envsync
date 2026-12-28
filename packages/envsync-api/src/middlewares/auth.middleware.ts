@@ -11,7 +11,7 @@ import { AppError } from "@/libs/errors";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { config } from "@/utils/env";
 import { getActiveSpan } from "@/libs/telemetry";
-import { enforceBetaDevice, OrgService } from "@/services/org.service";
+import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
 import { SystemCertificateProvisioningService } from "@/services/system-certificate-provisioning.service";
 import { UserService } from "@/services/user.service";
@@ -217,7 +217,7 @@ export const authMiddleware = (): MiddlewareHandler => {
 					dpopClientId === config.ATRIUM_CLI_CLIENT_ID &&
 					dpopSub &&
 					dpopJkt &&
-					enforceBetaDevice(org.metadata)
+					cliDevicesRequireApproval(org.metadata)
 				) {
 					await SessionDeviceService.assertApproved(dpopSub, dpopJkt);
 				}

@@ -22,7 +22,6 @@ export type MyCertificateBundleResponse = {
         supersedes_certificate_id?: string | null;
         created_at: string;
         updated_at: string;
-        key_pem: string;
     };
 };
 
