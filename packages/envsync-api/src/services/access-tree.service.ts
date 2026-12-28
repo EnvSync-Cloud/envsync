@@ -30,8 +30,16 @@ function assertCliDeviceBound(caller: TokenVaultCaller, machine: boolean) {
 	}
 }
 
-const ENTRY_TYPE = "integration";
+/** miniKMS VaultService accepts only env, secret, or gpg (vault.proto). */
+const ENTRY_TYPE = "secret";
+/**
+ * Pre-fix writes used this type. Real miniKMS rejected it, so production rows
+ * were never stored; the mock KMS did not enforce the enum. Read falls back
+ * so a mock-backed or otherwise permissive vault still decrypts those keys.
+ */
+const LEGACY_ENTRY_TYPE = "integration";
 const OAUTH_STATE_TTL_MS = 10 * 60 * 1000;
+const GRPC_NOT_FOUND = 5;
 
 export { stepUpAuthorizeUrl } from "@/services/step-up-auth";
 
@@ -170,6 +178,14 @@ async function assertDeviceApproved(caller: TokenVaultCaller) {
 	}
 }
 
+function isMissingVaultEntry(error: unknown) {
+	if (!(error instanceof Error)) return false;
+	const code = "code" in error ? (error as { code?: unknown }).code : undefined;
+	if (code === GRPC_NOT_FOUND) return true;
+	const message = error.message.toLowerCase();
+	return message.includes("vault entry not found") || message === "not_found";
+}
+
 async function writeSecret(caller: TokenVaultCaller, key: string, payload: StoredSecret) {
 	const kms = await KMSClient.getInstance();
 	const session = await getVaultSessionToken(caller.userId, caller.orgId, "vault:write");
@@ -187,14 +203,18 @@ async function writeSecret(caller: TokenVaultCaller, key: string, payload: Store
 	);
 }
 
-async function readStoredSecret(caller: TokenVaultCaller, key: string): Promise<StoredSecret> {
+async function readVaultPayload(
+	caller: TokenVaultCaller,
+	key: string,
+	entryType: string,
+	session: string,
+): Promise<StoredSecret> {
 	const kms = await KMSClient.getInstance();
-	const session = await getVaultSessionToken(caller.userId, caller.orgId, "vault:read");
 	const result = await kms.vaultRead(
 		{
 			orgId: caller.orgId,
 			scopeId: TOKEN_VAULT_SCOPE_ID,
-			entryType: ENTRY_TYPE,
+			entryType,
 			key,
 			envTypeId: "access",
 			clientSideDecrypt: false,
@@ -202,6 +222,20 @@ async function readStoredSecret(caller: TokenVaultCaller, key: string): Promise<
 		session,
 	);
 	return JSON.parse(result.encryptedValue.toString("utf8")) as StoredSecret;
+}
+
+async function readStoredSecret(caller: TokenVaultCaller, key: string): Promise<StoredSecret> {
+	const session = await getVaultSessionToken(caller.userId, caller.orgId, "vault:read");
+	try {
+		return await readVaultPayload(caller, key, ENTRY_TYPE, session);
+	} catch (error) {
+		if (!isMissingVaultEntry(error)) throw error;
+		try {
+			return await readVaultPayload(caller, key, LEGACY_ENTRY_TYPE, session);
+		} catch {
+			throw error;
+		}
+	}
 }
 
 async function readSecret(caller: TokenVaultCaller, key: string): Promise<StoredSecret | null> {

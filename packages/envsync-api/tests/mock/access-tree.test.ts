@@ -1,7 +1,9 @@
-import { beforeAll, describe, expect, mock, test } from "bun:test";
+import { beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
 
+import { KMSClient, type VaultReadResult } from "@/libs/kms/client";
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import { setAccessOAuthFetchForTests } from "@/services/access-tree.service";
+import { TOKEN_VAULT_SCOPE_ID } from "@/services/token-vault.contract";
 import { getDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 import { testRequest } from "../helpers/request";
@@ -493,5 +495,118 @@ describe.serial("access trees", () => {
 		expect(deleted.status).toBe(200);
 		const missing = await testRequest("/api/token_vault/access/StampTree", { token });
 		expect(missing.status).toBe(404);
+	});
+
+	test("connector credentials write as miniKMS secret entries under access vault keys", async () => {
+		const token = await scoped(seed.masterUser.authServiceId);
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token,
+			body: { name: "KmsType" },
+		});
+		expect(created.status).toBe(201);
+
+		const kms = await KMSClient.getInstance();
+		const write = spyOn(kms, "vaultWrite");
+		try {
+			const added = await testRequest("/api/token_vault/access/KmsType/integrations", {
+				method: "POST",
+				token,
+				body: {
+					name: "Typed",
+					kind: "api_key",
+					host: "typed.example.test",
+					header_name: "Authorization",
+					header_prefix: "Bearer ",
+					secret: "typed-secret-91ab",
+				},
+			});
+			expect(added.status).toBe(201);
+			expect(write).toHaveBeenCalled();
+			const req = write.mock.calls[0]?.[0] as {
+				entryType: string;
+				key: string;
+				envTypeId?: string;
+				value: Buffer;
+			};
+			expect(req.entryType).toBe("secret");
+			expect(req.key.startsWith("access:")).toBe(true);
+			expect(req.envTypeId).toBe("access");
+			expect(req.value.toString("utf8")).toContain("typed-secret-91ab");
+		} finally {
+			write.mockRestore();
+		}
+	});
+
+	test("inject still reads credentials stored under the legacy integration entry type", async () => {
+		const token = await scoped(seed.masterUser.authServiceId);
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token,
+			body: { name: "LegacyKms" },
+		});
+		expect(created.status).toBe(201);
+		const added = await testRequest("/api/token_vault/access/LegacyKms/integrations", {
+			method: "POST",
+			token,
+			body: {
+				name: "Legacy",
+				kind: "api_key",
+				host: "legacy.example.test",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				secret: "legacy-secret-22ef",
+			},
+		});
+		expect(added.status).toBe(201);
+
+		const db = await getDB();
+		const row = await db
+			.selectFrom("token_vault_integration")
+			.select(["vault_key"])
+			.where("org_id", "=", seed.org.id)
+			.where("name", "=", "Legacy")
+			.executeTakeFirstOrThrow();
+		expect(row.vault_key?.startsWith("access:")).toBe(true);
+
+		const kms = await KMSClient.getInstance();
+		const originalRead = kms.vaultRead.bind(kms);
+		const read = spyOn(kms, "vaultRead");
+		read.mockImplementation(async (req, session) => {
+			if (req.key === row.vault_key && req.entryType === "secret") {
+				const err = new Error("NOT_FOUND") as Error & { code: number };
+				err.code = 5;
+				throw err;
+			}
+			if (req.key === row.vault_key && req.entryType === "integration") {
+				const legacy: VaultReadResult = {
+					id: "legacy",
+					orgId: seed.org.id,
+					scopeId: TOKEN_VAULT_SCOPE_ID,
+					entryType: "integration",
+					key: req.key,
+					envTypeId: "access",
+					encryptedValue: Buffer.from(JSON.stringify({ secret: "legacy-secret-22ef" }), "utf8"),
+					keyVersionId: "kv",
+					version: 1,
+					createdAt: "0",
+					createdBy: seed.masterUser.id,
+				};
+				return legacy;
+			}
+			return originalRead(req, session);
+		});
+		try {
+			const inject = await testRequest("/api/token_vault/access/LegacyKms/inject", {
+				method: "POST",
+				token,
+				body: { host: "legacy.example.test", path: "/" },
+			});
+			const injectBody = await inject.json();
+			expect(inject.status).toBe(200);
+			expect(injectBody.headers.Authorization).toBe("Bearer legacy-secret-22ef");
+		} finally {
+			read.mockRestore();
+		}
 	});
 });

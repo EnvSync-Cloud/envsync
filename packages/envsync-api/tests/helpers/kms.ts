@@ -215,6 +215,13 @@ function vaultKey(orgId: string, scopeId: string, entryType: string, key: string
 	return `${orgId}:${scopeId}:${entryType}:${envTypeId || ""}:${key}`;
 }
 
+function assertMinikmsEntryType(entryType: string) {
+	if (entryType === "env" || entryType === "secret" || entryType === "gpg") return;
+	const err = new Error("INVALID_ARGUMENT: entry_type must be one of env, secret, or gpg") as Error & { code: number };
+	err.code = 3;
+	throw err;
+}
+
 /** Reset all in-memory vault data between tests */
 export function resetVaultStore(): void {
 	vaultStore.clear();
@@ -552,6 +559,7 @@ export const MockKMSClient = {
 
 	async vaultWrite(req: VaultWriteRequest, _sessionToken: string): Promise<VaultWriteResult> {
 		await beforeTenantOp(req.orgId, req.scopeId);
+		assertMinikmsEntryType(req.entryType);
 		const k = vaultKey(req.orgId, req.scopeId, req.entryType, req.key, req.envTypeId);
 		const existing = vaultStore.get(k);
 		const version = (existing?.version || 0) + 1;
