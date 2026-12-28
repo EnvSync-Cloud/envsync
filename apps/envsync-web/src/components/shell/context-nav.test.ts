@@ -24,6 +24,13 @@ describe("isItemActive", () => {
     expect(isItemActive("/org/access/users", "/org/access")).toBe(true);
     expect(isItemActive("/org", "/org")).toBe(true);
   });
+
+  test("does not treat All-projects rotation as a project", () => {
+    expect(isItemActive("/projects/rotation", "/projects")).toBe(false);
+    expect(isItemActive("/projects/rotation", "/projects/rotation")).toBe(true);
+    expect(isItemActive("/projects/dynamic-secrets", "/projects")).toBe(false);
+    expect(isItemActive("/projects/dynamic-secrets", "/projects/dynamic-secrets")).toBe(true);
+  });
 });
 
 describe("filterCertificateNavGroups", () => {

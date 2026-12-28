@@ -20,7 +20,13 @@ import {
   isItemActive,
 } from "./context-nav";
 
-const SECRETS_ORG_NAV_IDS = new Set(["dashboard", "applications"]);
+/** All-projects overview in Secret Management (not a single project, not Organization). */
+const SECRETS_OVERVIEW_NAV_IDS = new Set([
+  "dashboard",
+  "applications",
+  "organisation-rotation",
+  "organisation-dynamic-secrets",
+]);
 
 interface ContextNavProps {
   expanded: boolean;
@@ -153,7 +159,7 @@ export function ContextNav({ expanded, product, appId, allowedScopes, secretsEna
       return filterGroups(
         navGroups,
         allowedScopes,
-        (item) => !SECRETS_ORG_NAV_IDS.has(item.id) && !AGENT_ACCESS_NAV_IDS.has(item.id),
+        (item) => !SECRETS_OVERVIEW_NAV_IDS.has(item.id) && !AGENT_ACCESS_NAV_IDS.has(item.id),
         permissions,
         itemAllowed,
       );
@@ -174,7 +180,7 @@ export function ContextNav({ expanded, product, appId, allowedScopes, secretsEna
     return filterGroups(
       navGroups,
       allowedScopes,
-      (item) => item.id === "dashboard" || item.id === "applications",
+      (item) => SECRETS_OVERVIEW_NAV_IDS.has(item.id),
       permissions,
       itemAllowed,
     );

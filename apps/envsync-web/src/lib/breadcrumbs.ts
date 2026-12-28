@@ -103,7 +103,14 @@ export function buildBreadcrumbs(
   }
 
   const projectRoot = segments[0] === "applications" || segments[0] === "projects";
-  if (segments.length >= 2 && projectRoot && segments[1] !== "create" && segments[1] !== "pit") {
+  if (
+    segments.length >= 2
+    && projectRoot
+    && segments[1] !== "create"
+    && segments[1] !== "pit"
+    && segments[1] !== "rotation"
+    && segments[1] !== "dynamic-secrets"
+  ) {
     const isAppDetailPage = UUID_REGEX.test(segments[1]) || apps?.some(
       (a) => a.name === segments[1] || `${a.name}-${a.id}` === segments[1]
     );

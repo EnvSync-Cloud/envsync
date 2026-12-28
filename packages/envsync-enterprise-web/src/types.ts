@@ -34,9 +34,11 @@ export interface WebRouteDefinition {
   layout?: "root" | "standalone";
   path?: string;
   index?: boolean;
-  loadComponent: () => Promise<{ default: ComponentType }>;
+  loadComponent?: () => Promise<{ default: ComponentType }>;
+  redirectTo?: string;
   requiredFeature?: string;
   requiredFlag?: string;
+  requiredAnyFlags?: string[];
 }
 
 export type ScopeRule = (user: WhoAmIResponse) => boolean;

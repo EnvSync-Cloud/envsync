@@ -219,6 +219,34 @@ describe("rotation policy CRUD branches", () => {
 		expect(body).not.toContain("connection_config_encrypted");
 	});
 
+	test("rotation create accepts mongodb engine_type", async () => {
+		await linkEnvType(orgA);
+		const token = orgA.seed.masterUser.token;
+		const created = await testRequest("/api/rotation", {
+			method: "POST",
+			surface: "management",
+			token,
+			body: {
+				...policyBody(orgA, "MONGO_URL"),
+				engine_type: "mongodb",
+				connection_config: {
+					host: "mongo.rotation.example",
+					port: 27017,
+					database: "app",
+					auth_database: "admin",
+					admin_user: "rotadmin",
+					admin_password: ADMIN_PASSWORD,
+				},
+			},
+		});
+		expect(created.status).toBe(201);
+		const body = await created.text();
+		const policy = JSON.parse(body) as { engine_type: string; variable_key: string };
+		expect(policy.engine_type).toBe("mongodb");
+		expect(policy.variable_key).toBe("MONGO_URL");
+		expect(body).not.toContain(ADMIN_PASSWORD);
+	});
+
 	test("rotation list filters by app, env type and enabled", async () => {
 		await linkEnvType(orgA);
 		await createPolicy(orgA.seed.masterUser.token, orgA, "ROT_URL");

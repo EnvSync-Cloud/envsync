@@ -42,6 +42,7 @@ export const useInvalidateQueries = () => {
       Promise.all([
         queryClient.invalidateQueries({ queryKey: [API_KEYS.APP_GRANTS, appId] }),
         queryClient.invalidateQueries({ queryKey: [API_KEYS.APP_EFFECTIVE_ACCESS, appId] }),
+        queryClient.invalidateQueries({ queryKey: [API_KEYS.ENV_TYPE_GRANTS] }),
       ]),
     invalidateChangeRequests: () =>
       queryClient.invalidateQueries({ queryKey: [API_KEYS.CHANGE_REQUESTS] }),

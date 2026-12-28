@@ -13,6 +13,7 @@ mock.module("lucide-react", () => ({
   Globe: () => null,
   Shield: () => null,
   FileKey: () => null,
+  RotateCw: () => null,
 }));
 
 const pkgRoot = path.join(import.meta.dir, "..");
@@ -61,9 +62,15 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     expect(byName["enterprise-sso"].routes.map(r => r.id)).toContain("organisation-sso");
     expect(byName["enterprise-oidc"].routes.map(r => r.id)).toContain("organisation-oidc");
     expect(byName["enterprise-log-forwarding"].routes.map(r => r.id)).toContain("organisation-log-forwarding");
-    expect(byName["enterprise-rotation"].routes.map(r => r.id)).toContain("applications-rotation");
+    expect(byName["enterprise-rotation"].routes.map(r => r.id)).toContain("organisation-rotation");
+    expect(byName["enterprise-rotation"].routes.find(r => r.id === "organisation-rotation")?.path).toBe("projects/rotation");
+    expect(byName["enterprise-rotation"].routes.find(r => r.id === "applications-rotation")?.redirectTo).toBe("/projects/rotation");
+    expect(byName["enterprise-rotation"].projectSettingsTabs ?? []).toEqual([]);
     expect(byName["enterprise-dynamic-secrets"].routes.map(r => r.id)).toContain("organisation-dynamic-secrets");
-    expect(byName["enterprise-dynamic-secrets"].routes.map(r => r.id)).toContain("applications-dynamic-secrets");
+    expect(byName["enterprise-dynamic-secrets"].routes.find(r => r.id === "organisation-dynamic-secrets")?.path).toBe("projects/dynamic-secrets");
+    expect(byName["enterprise-dynamic-secrets"].routes.find(r => r.id === "applications-dynamic-secrets")?.redirectTo).toBe("/projects/dynamic-secrets");
+    expect(byName["enterprise-dynamic-secrets"].routes.find(r => r.id === "organisation-dynamic-secrets-legacy")?.redirectTo).toBe("/projects/dynamic-secrets");
+    expect(byName["enterprise-dynamic-secrets"].projectSettingsTabs ?? []).toEqual([]);
     expect(byName["enterprise-kms"].routes.map(r => r.id)).toContain("organisation-keys");
     expect(byName["enterprise-dynamic-secrets"].routes.map(r => r.id)).toContain("organisation-egress-allowlist");
     expect(byName["enterprise-dynamic-secrets"].routes.map(r => r.id)).toContain("organisation-vault-access-policies");
@@ -78,9 +85,8 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     expect(fs.existsSync(path.join(srcRoot, "pages/OrgSso.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "pages/OrgOidc.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "pages/OrgLogForwarding.tsx"))).toBe(true);
-    expect(fs.existsSync(path.join(srcRoot, "pages/ProjectRotation.tsx"))).toBe(true);
+    expect(fs.existsSync(path.join(srcRoot, "pages/OrgRotation.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "pages/OrgDynamicSecrets.tsx"))).toBe(true);
-    expect(fs.existsSync(path.join(srcRoot, "pages/ProjectDynamicSecrets.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "pages/KeyManagement.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "pages/OrgEgressAllowlist.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "pages/OrgVaultAccessPolicies.tsx"))).toBe(true);
@@ -99,7 +105,16 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     expect(nav).toContain("organisation-sso");
     expect(nav).toContain("organisation-oidc");
     expect(nav).toContain("organisation-log-forwarding");
+    expect(nav).toContain("organisation-rotation");
     expect(nav).toContain("organisation-dynamic-secrets");
+    const rotationHref = mod.enterpriseWebModules
+      .flatMap(module => module.navGroups.flatMap(g => g.items))
+      .find(item => item.id === "organisation-rotation")?.href;
+    const dynHref = mod.enterpriseWebModules
+      .flatMap(module => module.navGroups.flatMap(g => g.items))
+      .find(item => item.id === "organisation-dynamic-secrets")?.href;
+    expect(rotationHref).toBe("/projects/rotation");
+    expect(dynHref).toBe("/projects/dynamic-secrets");
     expect(nav).toContain("organisation-keys");
     expect(nav).toContain("organisation-egress-allowlist");
     expect(nav).toContain("organisation-vault-access-policies");
@@ -125,17 +140,14 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     const rules = Object.fromEntries(
       mod.enterpriseWebModules.flatMap(module => Object.entries(module.scopeRules ?? {})),
     );
-    const rotation = rules["applications-rotation"];
+    const rotation = rules["organisation-rotation"];
     const orgDyn = rules["organisation-dynamic-secrets"];
-    const projectDyn = rules["applications-dynamic-secrets"];
     const admin = { role: { is_admin: true, is_master: false }, features: ["rotation", "dynamic_secrets"] };
     const editor = { role: { is_admin: false, is_master: false, can_edit: true }, features: ["rotation", "dynamic_secrets"] };
     expect(rotation(admin as never)).toBe(true);
     expect(rotation(editor as never)).toBe(false);
     expect(orgDyn(admin as never)).toBe(true);
     expect(orgDyn(editor as never)).toBe(false);
-    expect(projectDyn(admin as never)).toBe(true);
-    expect(projectDyn(editor as never)).toBe(false);
   });
 
   test("OIDC and log-forwarding scopes require admin plus feature", async () => {

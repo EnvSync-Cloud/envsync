@@ -430,7 +430,7 @@ export interface RotationPolicy extends BaseTable {
 	app_id: ColumnType<string>;
 	env_type_id: ColumnType<string>;
 	variable_key: ColumnType<string>;
-	engine_type: ColumnType<"postgres" | "mysql" | "aws-iam" | "azure-sp" | "gcp-service-account" | "cloudflare-pages" | "sendgrid" | "twilio">;
+	engine_type: ColumnType<"postgres" | "mysql" | "mongodb" | "aws-iam" | "azure-sp" | "gcp-service-account" | "cloudflare-pages" | "sendgrid" | "twilio">;
 	schedule_cron: ColumnType<string>;
 	dual_window_minutes: ColumnType<number>;
 	enabled: ColumnType<boolean>;

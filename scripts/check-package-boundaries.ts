@@ -265,7 +265,6 @@ const hiddenRotation = [
 	"gcp-mysql",
 	"gcp-postgres",
 	"gcp-sqlserver",
-	"mongodb",
 ];
 for (const stub of hiddenRotation) {
 	if (rotIndexSrc.includes(`["${stub}"`)) {

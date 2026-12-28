@@ -1,13 +1,11 @@
 import { useMemo, useState } from "react";
-import { useParams } from "react-router-dom";
 import { useQuery } from "@tanstack/react-query";
 import type { RotationPolicyResponse } from "@envsync-cloud/envsync-ts-sdk";
 import { CreateRotationPolicyRequest } from "@envsync-cloud/envsync-ts-sdk";
 import { toast } from "sonner";
 import { Plus, RefreshCw, RotateCw, Trash2 } from "lucide-react";
 
-import { isEnterpriseUiEnabled } from "../api/client";
-import { getEnterpriseSDK } from "../api/client";
+import { getEnterpriseSDK, isEnterpriseUiEnabled } from "../api/client";
 import {
   useCreateRotationPolicy,
   useDeleteRotationPolicy,
@@ -17,7 +15,6 @@ import {
 } from "../api/ee-workloads";
 import { EnterpriseDeleteDialog } from "../components/EnterpriseDeleteDialog";
 import { EnterprisePageFrame } from "../components/EnterprisePageFrame";
-import { ProjectSettingsTabs } from "@shell/components/ProjectSettingsTabs";
 import { Badge } from "@shell/components/ui/badge";
 import { Button } from "@shell/components/ui/button";
 import { Input } from "@shell/components/ui/input";
@@ -33,37 +30,40 @@ import {
 } from "@shell/components/ui/sheet";
 
 const ENGINES = [
-  { value: "postgres", label: "PostgreSQL" },
-  { value: "mysql", label: "MySQL" },
-  { value: "aws-iam", label: "AWS IAM" },
+  { value: "postgres", label: "PostgreSQL", port: "5432" },
+  { value: "mysql", label: "MySQL", port: "3306" },
+  { value: "mongodb", label: "MongoDB", port: "27017" },
+  { value: "aws-iam", label: "AWS IAM", port: "" },
 ] as const;
 
 type EngineType = (typeof ENGINES)[number]["value"];
 
 /**
- * Secret rotation policies for one project.
- * Route: /projects/:appId/settings/rotation
+ * Organization-wide secret rotation policies.
+ * Route: /projects/rotation (Secret Management → All projects)
  */
-export default function ProjectRotation() {
-  const { appId = "" } = useParams();
+export default function OrgRotation() {
   const enabled = isEnterpriseUiEnabled();
-  const { data: policies = [], isLoading, isError, error, refetch, isFetching } = useRotationPolicies(appId);
+  const { data: policies = [], isLoading, isError, error, refetch, isFetching } = useRotationPolicies();
   const createPolicy = useCreateRotationPolicy();
   const updatePolicy = useUpdateRotationPolicy();
   const deletePolicy = useDeleteRotationPolicy();
   const triggerRotation = useTriggerRotation();
 
-  const { data: envTypes = [] } = useQuery({
-    queryKey: ["enterprise", "app-env-types", appId],
-    queryFn: async () => {
-      const app = await getEnterpriseSDK().applications.getApp(appId);
-      return app.env_types.map((envType) => ({ id: envType.id, name: envType.name }));
-    },
-    enabled: enabled && Boolean(appId),
+  const { data: apps = [] } = useQuery({
+    queryKey: ["enterprise", "apps-for-rotation"],
+    queryFn: () => getEnterpriseSDK().applications.getApps(),
+    enabled,
+  });
+  const { data: envTypesAll = [] } = useQuery({
+    queryKey: ["enterprise", "env-types-for-rotation"],
+    queryFn: () => getEnterpriseSDK().environmentTypes.getEnvTypes(),
+    enabled,
   });
 
   const [sheetOpen, setSheetOpen] = useState(false);
   const [deleteTarget, setDeleteTarget] = useState<RotationPolicyResponse | null>(null);
+  const [appId, setAppId] = useState("");
   const [engineType, setEngineType] = useState<EngineType>("postgres");
   const [envTypeId, setEnvTypeId] = useState("");
   const [variableKey, setVariableKey] = useState("");
@@ -73,14 +73,21 @@ export default function ProjectRotation() {
   const [database, setDatabase] = useState("");
   const [adminUser, setAdminUser] = useState("");
   const [adminPassword, setAdminPassword] = useState("");
+  const [authDatabase, setAuthDatabase] = useState("admin");
   const [iamUser, setIamUser] = useState("");
   const [region, setRegion] = useState("us-east-1");
   const [accessKeyId, setAccessKeyId] = useState("");
   const [secretAccessKey, setSecretAccessKey] = useState("");
 
-  const envName = useMemo(() => {
-    return Object.fromEntries(envTypes.map((envType) => [envType.id, envType.name]));
-  }, [envTypes]);
+  const envTypes = useMemo(
+    () => envTypesAll.filter((envType) => envType.app_id === appId),
+    [envTypesAll, appId],
+  );
+  const appName = useMemo(() => Object.fromEntries(apps.map((app) => [app.id, app.name])), [apps]);
+  const envName = useMemo(
+    () => Object.fromEntries(envTypesAll.map((envType) => [envType.id, envType.name])),
+    [envTypesAll],
+  );
 
   const connectionConfig = () => {
     if (engineType === "aws-iam") {
@@ -89,6 +96,16 @@ export default function ProjectRotation() {
         region,
         access_key_id: accessKeyId,
         secret_access_key: secretAccessKey,
+      };
+    }
+    if (engineType === "mongodb") {
+      return {
+        host,
+        port: Number(port) || 27017,
+        database,
+        admin_user: adminUser,
+        admin_password: adminPassword,
+        auth_database: authDatabase.trim() || "admin",
       };
     }
     return {
@@ -102,7 +119,7 @@ export default function ProjectRotation() {
 
   const onCreate = async () => {
     if (!appId || !envTypeId || !variableKey.trim()) {
-      toast.error("Environment and variable key are required.");
+      toast.error("Project, environment, and variable key are required.");
       return;
     }
     try {
@@ -125,11 +142,11 @@ export default function ProjectRotation() {
   return (
     <EnterprisePageFrame
       title="Rotation"
-      description="Rotate Postgres, MySQL, or AWS IAM credentials on a schedule. Hidden stub engines are not offered."
+      description="Rotate Postgres, MySQL, MongoDB, or AWS IAM credentials on a schedule. Hidden stub engines are not offered."
+      icon={<RotateCw className="size-7" />}
       enabled={enabled}
       isError={isError}
       error={error}
-      variant="shell"
       actions={
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => void refetch()} disabled={isFetching}>
@@ -143,13 +160,9 @@ export default function ProjectRotation() {
         </div>
       }
     >
-      <div className="border-b border-border pb-px">
-        <ProjectSettingsTabs appId={appId} active="rotation" />
-      </div>
-
       <div className="space-y-3">
         {policies.length === 0 && !isLoading ? (
-          <p className="text-sm text-muted-foreground">No rotation policies for this project.</p>
+          <p className="text-sm text-muted-foreground">No rotation policies yet.</p>
         ) : (
           policies.map((policy) => (
             <article
@@ -160,6 +173,7 @@ export default function ProjectRotation() {
                 <div className="flex flex-wrap items-center gap-2">
                   <h2 className="font-mono text-sm font-medium text-foreground">{policy.variable_key}</h2>
                   <Badge variant="outline">{policy.engine_type}</Badge>
+                  <Badge variant="outline">{appName[policy.app_id] ?? policy.app_id}</Badge>
                   <Badge variant="outline">{envName[policy.env_type_id] ?? policy.env_type_id}</Badge>
                 </div>
                 <p className="mt-1 text-xs text-muted-foreground">
@@ -172,7 +186,7 @@ export default function ProjectRotation() {
                   checked={policy.enabled}
                   onCheckedChange={(next) =>
                     updatePolicy.mutate(
-                      { id: policy.id, appId, enabled: next },
+                      { id: policy.id, enabled: next },
                       {
                         onSuccess: () => toast.success(next ? "Policy enabled." : "Policy disabled."),
                         onError: (err) => toast.error(err instanceof Error ? err.message : "Update failed."),
@@ -184,13 +198,10 @@ export default function ProjectRotation() {
                   variant="outline"
                   size="sm"
                   onClick={() =>
-                    triggerRotation.mutate(
-                      { id: policy.id, appId },
-                      {
-                        onSuccess: () => toast.success("Rotation triggered."),
-                        onError: (err) => toast.error(err instanceof Error ? err.message : "Rotate failed."),
-                      },
-                    )
+                    triggerRotation.mutate(policy.id, {
+                      onSuccess: () => toast.success("Rotation triggered."),
+                      onError: (err) => toast.error(err instanceof Error ? err.message : "Rotate failed."),
+                    })
                   }
                 >
                   <RotateCw className="size-4" />
@@ -209,9 +220,28 @@ export default function ProjectRotation() {
         <SheetContent className="overflow-y-auto">
           <SheetHeader>
             <SheetTitle>Add rotation policy</SheetTitle>
-            <SheetDescription>Writes the new credential into the selected variable.</SheetDescription>
+            <SheetDescription>Writes the new credential into the selected project variable.</SheetDescription>
           </SheetHeader>
           <div className="space-y-4 py-4">
+            <div className="space-y-2">
+              <Label htmlFor="rot-app">Project</Label>
+              <select
+                id="rot-app"
+                className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
+                value={appId}
+                onChange={(event) => {
+                  setAppId(event.target.value);
+                  setEnvTypeId("");
+                }}
+              >
+                <option value="">Select project</option>
+                {apps.map((app) => (
+                  <option key={app.id} value={app.id}>
+                    {app.name}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div className="space-y-2">
               <Label htmlFor="rot-env">Environment</Label>
               <select
@@ -219,6 +249,7 @@ export default function ProjectRotation() {
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 value={envTypeId}
                 onChange={(event) => setEnvTypeId(event.target.value)}
+                disabled={!appId}
               >
                 <option value="">Select environment</option>
                 {envTypes.map((envType) => (
@@ -238,7 +269,12 @@ export default function ProjectRotation() {
                 id="rot-engine"
                 className="h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                 value={engineType}
-                onChange={(event) => setEngineType(event.target.value as EngineType)}
+                onChange={(event) => {
+                  const next = event.target.value as EngineType;
+                  setEngineType(next);
+                  const match = ENGINES.find((engine) => engine.value === next);
+                  if (match?.port) setPort(match.port);
+                }}
               >
                 {ENGINES.map((engine) => (
                   <option key={engine.value} value={engine.value}>
@@ -265,6 +301,13 @@ export default function ProjectRotation() {
                 <Input placeholder="Database" value={database} onChange={(event) => setDatabase(event.target.value)} />
                 <Input placeholder="Admin user" value={adminUser} onChange={(event) => setAdminUser(event.target.value)} />
                 <Input type="password" placeholder="Admin password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} />
+                {engineType === "mongodb" ? (
+                  <Input
+                    placeholder="Auth database"
+                    value={authDatabase}
+                    onChange={(event) => setAuthDatabase(event.target.value)}
+                  />
+                ) : null}
               </>
             )}
           </div>
@@ -283,16 +326,13 @@ export default function ProjectRotation() {
         onClose={() => setDeleteTarget(null)}
         onConfirm={() => {
           if (!deleteTarget) return;
-          deletePolicy.mutate(
-            { id: deleteTarget.id, appId },
-            {
-              onSuccess: () => {
-                toast.success("Policy deleted.");
-                setDeleteTarget(null);
-              },
-              onError: (err) => toast.error(err instanceof Error ? err.message : "Delete failed."),
+          deletePolicy.mutate(deleteTarget.id, {
+            onSuccess: () => {
+              toast.success("Policy deleted.");
+              setDeleteTarget(null);
             },
-          );
+            onError: (err) => toast.error(err instanceof Error ? err.message : "Delete failed."),
+          });
         }}
       />
     </EnterprisePageFrame>

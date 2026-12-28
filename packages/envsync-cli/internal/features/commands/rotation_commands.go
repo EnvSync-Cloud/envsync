@@ -54,7 +54,7 @@ func rotationCreateCommand(handler *handlers.RotationHandler) *cli.Command {
 			&cli.StringFlag{Name: "app-id", Usage: "Application ID", Required: true},
 			&cli.StringFlag{Name: "env-type-id", Usage: "Environment type ID", Required: true},
 			&cli.StringFlag{Name: "variable-key", Usage: "Secret or variable key to rotate", Required: true},
-			&cli.StringFlag{Name: "engine", Usage: "postgres, mysql, or aws-iam", Required: true},
+			&cli.StringFlag{Name: "engine", Usage: "postgres, mysql, mongodb, or aws-iam", Required: true},
 			&cli.StringFlag{Name: "schedule-cron", Usage: "Cron schedule", Required: true},
 			&cli.IntFlag{Name: "dual-window-minutes", Usage: "Dual-credential window in minutes"},
 			&cli.BoolFlag{Name: "enabled", Usage: "Enable the policy", Value: true},

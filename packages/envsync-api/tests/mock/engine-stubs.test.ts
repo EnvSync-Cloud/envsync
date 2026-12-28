@@ -5,7 +5,8 @@
  * proves that they reject bad config before any dial, that the dynamic aws-iam
  * and azure-sp engines still throw instead of minting credentials, and that
  * nothing here opens a network connection. Every dial entry point is armed with
- * a tripwire that fails the test if it is ever called.
+ * a tripwire that fails the test if it is ever called. MongoDB rotation is a
+ * real engine and lives in engine-mongodb.test.ts.
  */
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
 import http from "node:http";
@@ -123,7 +124,7 @@ describe("stub engine rejection paths", () => {
 		const missingHost = { connectionConfig: {} };
 		const engines = [new MongoDBEngine(), new AwsMysqlEngine(), new AwsPostgresEngine()];
 
-		// Every stub with a host field rejects the missing host up front.
+		// Every engine with a host field rejects the missing host up front.
 		for (const engine of engines) {
 			expect(() => engine.validateConfig(missingHost)).toThrow("connectionConfig.host is required");
 		}
@@ -134,7 +135,7 @@ describe("stub engine rejection paths", () => {
 				expect.unreachable(`${engine.engineType} generated a credential without a host`);
 			} catch (error) {
 				const text = error instanceof Error ? error.message : String(error);
-				// MongoDBEngine validates before minting; the other stubs stay unimplemented.
+				// MongoDBEngine validates before dialing; the other stubs stay unimplemented.
 				expect(
 					text.includes("connectionConfig.host is required") || text.includes("is not implemented"),
 				).toBe(true);
@@ -181,78 +182,6 @@ describe("stub engine rejection paths", () => {
 		expect(() => net.connect(27017, "mongo.stub.internal")).toThrow("unexpected network dial via net.connect");
 		expect(dials).toBe(before + 2);
 		dials = before;
-	});
-});
-
-describe("mongodb rotation engine stub", () => {
-	const config = {
-		connectionConfig: {
-			host: "mongo.stub.internal",
-			port: 27018,
-			database: "appdb",
-			auth_database: "authdb",
-			admin_user: "stub-admin",
-			admin_password: "stub-admin-password-plaintext",
-			roles: [{ role: "readWrite", db: "appdb" }],
-		},
-	};
-
-	test("validateConfig names each missing field", () => {
-		const engine = new MongoDBEngine();
-		expect(() => engine.validateConfig(config)).not.toThrow();
-		for (const key of ["host", "database", "admin_user", "admin_password"]) {
-			const connectionConfig = { ...config.connectionConfig } as Record<string, unknown>;
-			delete connectionConfig[key];
-			expect(() => engine.validateConfig({ connectionConfig })).toThrow(
-				`connectionConfig.${key} is required`,
-			);
-		}
-		expect(() => engine.validateConfig({ connectionConfig: { ...config.connectionConfig, host: 42 } })).toThrow(
-			"connectionConfig.host is required",
-		);
-	});
-
-	test("generateCredential mints a connection URI without dialing", async () => {
-		const engine = new MongoDBEngine();
-		const result = await engine.generateCredential(config);
-		expect(result.credential).toStartWith("mongodb://");
-		expect(result.credential).toContain("@mongo.stub.internal:27018/appdb?authSource=authdb");
-		expect(result.metadata?.username).toStartWith("envsync_");
-		expect(result.metadata?.port).toBe(27018);
-		expect(result.metadata?.auth_database).toBe("authdb");
-	});
-
-	test("generateCredential falls back to the default port and auth database", async () => {
-		const engine = new MongoDBEngine();
-		const result = await engine.generateCredential({
-			connectionConfig: {
-				host: "mongo.stub.internal",
-				database: "appdb",
-				admin_user: "stub-admin",
-				admin_password: "stub-admin-password-plaintext",
-			},
-		});
-		expect(result.credential).toContain("@mongo.stub.internal:27017/appdb?authSource=admin");
-		expect(result.metadata?.port).toBe(27017);
-		expect(result.metadata?.auth_database).toBe("admin");
-	});
-
-	test("revokeCredential drops the minted user without dialing", async () => {
-		const engine = new MongoDBEngine();
-		const { credential } = await engine.generateCredential(config);
-		await expect(engine.revokeCredential(config, credential)).resolves.toBeUndefined();
-	});
-
-	test("revokeCredential rejects a credential with no username", async () => {
-		const engine = new MongoDBEngine();
-		try {
-			await engine.revokeCredential(config, "mongodb://:stub-admin-password-plaintext@mongo.stub.internal/appdb");
-			expect.unreachable("revokeCredential accepted a credential with no username");
-		} catch (error) {
-			const text = error instanceof Error ? error.message : String(error);
-			expect(text).toContain("cannot extract username from credential");
-			expectNoCredential(text);
-		}
 	});
 });
 

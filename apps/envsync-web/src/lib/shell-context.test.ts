@@ -46,6 +46,8 @@ describe("shell context", () => {
   test("reads project ids from canonical and legacy paths", () => {
     expect(getAppIdFromPath("/projects/app-1/secrets")).toBe("app-1");
     expect(getAppIdFromPath("/projects/create")).toBeNull();
+    expect(getAppIdFromPath("/projects/rotation")).toBeNull();
+    expect(getAppIdFromPath("/projects/dynamic-secrets")).toBeNull();
     expect(getAppIdFromPath("/applications/app-2/access")).toBe("app-2");
     expect(getAppIdFromPath("/applications/pit/app-3")).toBe("app-3");
     expect(getAppIdFromPath("/applications/create")).toBeNull();
@@ -54,6 +56,16 @@ describe("shell context", () => {
   test("maps routes onto products", () => {
     expect(getShellContext("/projects/app-1").product).toBe("secrets");
     expect(getShellContext("/dashboard").product).toBe("secrets");
+    expect(getShellContext("/projects/rotation")).toEqual({
+      product: "secrets",
+      appId: null,
+      isProjectRoute: false,
+    });
+    expect(getShellContext("/projects/dynamic-secrets")).toEqual({
+      product: "secrets",
+      appId: null,
+      isProjectRoute: false,
+    });
     expect(getShellContext("/org/certificates").product).toBe("organization");
     expect(getShellContext("/gpgkeys").product).toBe("organization");
     expect(getShellContext("/org/users").product).toBe("organization");
