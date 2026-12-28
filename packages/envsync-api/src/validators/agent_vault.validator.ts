@@ -94,19 +94,45 @@ export const deleteAccessGroupQuerySchema = z
 
 export const addAccessGroupIntegrationRequestSchema = z
 	.object({
-		name: z.string().min(1).max(80).openapi({ example: "Firecrawl" }),
-		kind: z.enum(["api_key", "header", "oauth"]).openapi({ example: "header" }),
-		host: z.string().min(1).max(253).openapi({ example: "api.firecrawl.dev" }),
+		catalog_id: z.string().min(1).max(80).optional().openapi({ example: "firecrawl" }),
+		catalog_version: z.string().min(1).max(40).optional(),
+		name: z.string().min(1).max(80).optional().openapi({ example: "Firecrawl" }),
+		kind: z.enum(["api_key", "header", "oauth", "mcp"]).optional().openapi({ example: "header" }),
+		host: z.string().min(1).max(253).optional().openapi({ example: "api.firecrawl.dev" }),
 		header_name: z.string().max(80).optional(),
 		header_prefix: z.string().max(40).optional(),
 		query_param: z.string().max(80).optional(),
 		env_name: z.string().max(80).optional(),
 		path_prefix: z.string().max(200).optional(),
+		mcp_url: z.string().max(500).optional().openapi({ example: "https://mcp.linear.app/mcp" }),
+		mcp_transport: z.enum(["streamable-http", "sse"]).optional(),
+		static_headers: z.record(z.string().max(80), z.string().max(200)).optional(),
+		secret_headers: z
+			.array(z.object({ name: z.string().min(1).max(80), prefix: z.string().max(40).optional() }))
+			.max(8)
+			.optional(),
+		user_fields: z.record(z.string().max(80), z.string().max(80)).optional(),
 		secret: z.string().optional(),
 		oauth_client_secret: z.string().optional(),
 		oauth_authorize_url: z.string().max(500).optional(),
 		oauth_token_url: z.string().max(500).optional(),
 		oauth_scopes: z.string().max(500).optional(),
 		oauth_client_id: z.string().max(200).optional(),
+	})
+	.superRefine((value, ctx) => {
+		if (value.catalog_id) return;
+		if (!value.name) {
+			ctx.addIssue({ code: "custom", path: ["name"], message: "Name is required." });
+		}
+		if (!value.kind) {
+			ctx.addIssue({ code: "custom", path: ["kind"], message: "Kind is required." });
+		}
+		if (value.kind === "mcp") {
+			if (!value.mcp_url) {
+				ctx.addIssue({ code: "custom", path: ["mcp_url"], message: "An MCP URL is required." });
+			}
+		} else if (!value.host) {
+			ctx.addIssue({ code: "custom", path: ["host"], message: "Host is required." });
+		}
 	})
 	.openapi({ ref: "AddAccessGroupIntegrationRequest" });

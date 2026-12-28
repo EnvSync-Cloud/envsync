@@ -940,7 +940,7 @@ describe.serial("access-tree security fixtures", () => {
 				id: "empty",
 				orgId: seed.org.id,
 				scopeId: "token-vault",
-				entryType: "integration",
+				entryType: "secret",
 				key: "access:empty",
 				envTypeId: "access",
 				encryptedValue: Buffer.from(JSON.stringify({ secret: "" }), "utf8"),

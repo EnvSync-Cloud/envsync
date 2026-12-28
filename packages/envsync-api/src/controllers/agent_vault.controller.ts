@@ -304,6 +304,12 @@ export class AgentVaultController {
 
 	// ── Admin: Access Groups (dashboard aliases; no token_vault scope) ─────
 
+	public static readonly getConnectorCatalog = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		return c.json(AccessTreeService.catalog());
+	};
+
 	public static readonly listAccessGroups = async (c: Context) => {
 		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);

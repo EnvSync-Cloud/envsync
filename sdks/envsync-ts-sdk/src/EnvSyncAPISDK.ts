@@ -7,6 +7,7 @@ import type { OpenAPIConfig } from './core/OpenAPI';
 import { FetchHttpRequest } from './core/FetchHttpRequest';
 import { AccessService } from './services/AccessService';
 import { AcmeService } from './services/AcmeService';
+import { AgentAccessService } from './services/AgentAccessService';
 import { AgentVaultService } from './services/AgentVaultService';
 import { AiGatewayService } from './services/AiGatewayService';
 import { ApiKeysService } from './services/ApiKeysService';
@@ -53,6 +54,7 @@ type HttpRequestConstructor = new (config: OpenAPIConfig) => BaseHttpRequest;
 export class EnvSyncAPISDK {
     public readonly access: AccessService;
     public readonly acme: AcmeService;
+    public readonly agentAccess: AgentAccessService;
     public readonly agentVault: AgentVaultService;
     public readonly aiGateway: AiGatewayService;
     public readonly apiKeys: ApiKeysService;
@@ -99,7 +101,7 @@ export class EnvSyncAPISDK {
     constructor(config?: Partial<OpenAPIConfig>, HttpRequest: HttpRequestConstructor = FetchHttpRequest) {
         this.request = new HttpRequest({
             BASE: config?.BASE ?? 'http://api.lvh.me:4000',
-            VERSION: config?.VERSION ?? '0.27.0-rc.100',
+            VERSION: config?.VERSION ?? '0.27.0-rc.105',
             WITH_CREDENTIALS: config?.WITH_CREDENTIALS ?? false,
             CREDENTIALS: config?.CREDENTIALS ?? 'include',
             TOKEN: config?.TOKEN,
@@ -110,6 +112,7 @@ export class EnvSyncAPISDK {
         });
         this.access = new AccessService(this.request);
         this.acme = new AcmeService(this.request);
+        this.agentAccess = new AgentAccessService(this.request);
         this.agentVault = new AgentVaultService(this.request);
         this.aiGateway = new AiGatewayService(this.request);
         this.apiKeys = new ApiKeysService(this.request);

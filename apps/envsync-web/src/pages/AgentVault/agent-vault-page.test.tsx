@@ -79,6 +79,10 @@ mock.module("@/api", () => ({
       createAccessGroup: () => ({ mutate: () => undefined, isPending: false }),
       updateAccessGroup: () => ({ mutate: () => undefined, isPending: false }),
       deleteAccessGroup: () => ({ mutate: () => undefined, isPending: false }),
+      connectorCatalog: () => ({
+        data: { catalog_id: "envsync-prebuilt", version: "2026-12-28", connectors: [] },
+        isPending: false,
+      }),
       addAccessGroupIntegration: () => ({ mutate: () => undefined, isPending: false }),
       deleteAccessGroupIntegration: () => ({ mutate: () => undefined, isPending: false }),
       machineIdentities: () => ({

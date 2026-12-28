@@ -369,7 +369,7 @@ func (s Session) Start(ctx context.Context) error {
 	if err := s.waitForOAuth(ctx, client); err != nil {
 		return err
 	}
-	values, err := client.Env(ctx, s.Access)
+	accessEnv, err := client.Env(ctx, s.Access)
 	if err != nil {
 		if step, ok := err.(*StepUpError); ok {
 			s.errf("step-up required: %s", step.AuthorizeURL)
@@ -378,10 +378,15 @@ func (s Session) Start(ctx context.Context) error {
 	}
 	creds := NewHostCredManager(DefaultStore())
 	defer creds.Close()
-	envMap, err := creds.EnvMap(values)
+	envMap, err := creds.EnvMap(accessEnv.Env)
 	if err != nil {
 		return err
 	}
+	mcpRuntime, err := StartMcpRuntime(ctx, accessEnv.Mcp)
+	if err != nil {
+		return err
+	}
+	defer mcpRuntime.Close()
 	stdout := s.Stdout
 	if stdout == nil {
 		stdout = os.Stdout
@@ -419,7 +424,7 @@ func (s Session) Start(ctx context.Context) error {
 		s.errf("broker listening on %s", ProxyURL(addr))
 		proxyURL = ProxyURL(addr)
 	}
-	return RunChild(ctx, s.Argv, ChildEnv(os.Environ(), envMap, proxyURL, caPath), stdout, stderr)
+	return RunChild(ctx, s.Argv, ChildEnv(os.Environ(), envMap, proxyURL, caPath, mcpRuntime.ConfigPath()), stdout, stderr)
 }
 
 type accessInjector struct {

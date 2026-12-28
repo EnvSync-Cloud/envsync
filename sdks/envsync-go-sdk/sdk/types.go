@@ -8,6 +8,363 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type AddAccessGroupIntegrationRequest struct {
+	CatalogId         *string                                              `json:"catalog_id,omitempty" url:"catalog_id,omitempty"`
+	CatalogVersion    *string                                              `json:"catalog_version,omitempty" url:"catalog_version,omitempty"`
+	Name              *string                                              `json:"name,omitempty" url:"name,omitempty"`
+	Kind              *AddAccessGroupIntegrationRequestKind                `json:"kind,omitempty" url:"kind,omitempty"`
+	Host              *string                                              `json:"host,omitempty" url:"host,omitempty"`
+	HeaderName        *string                                              `json:"header_name,omitempty" url:"header_name,omitempty"`
+	HeaderPrefix      *string                                              `json:"header_prefix,omitempty" url:"header_prefix,omitempty"`
+	QueryParam        *string                                              `json:"query_param,omitempty" url:"query_param,omitempty"`
+	EnvName           *string                                              `json:"env_name,omitempty" url:"env_name,omitempty"`
+	PathPrefix        *string                                              `json:"path_prefix,omitempty" url:"path_prefix,omitempty"`
+	McpUrl            *string                                              `json:"mcp_url,omitempty" url:"mcp_url,omitempty"`
+	McpTransport      *AddAccessGroupIntegrationRequestMcpTransport        `json:"mcp_transport,omitempty" url:"mcp_transport,omitempty"`
+	StaticHeaders     map[string]string                                    `json:"static_headers,omitempty" url:"static_headers,omitempty"`
+	SecretHeaders     []*AddAccessGroupIntegrationRequestSecretHeadersItem `json:"secret_headers,omitempty" url:"secret_headers,omitempty"`
+	UserFields        map[string]string                                    `json:"user_fields,omitempty" url:"user_fields,omitempty"`
+	Secret            *string                                              `json:"secret,omitempty" url:"secret,omitempty"`
+	OauthClientSecret *string                                              `json:"oauth_client_secret,omitempty" url:"oauth_client_secret,omitempty"`
+	OauthAuthorizeUrl *string                                              `json:"oauth_authorize_url,omitempty" url:"oauth_authorize_url,omitempty"`
+	OauthTokenUrl     *string                                              `json:"oauth_token_url,omitempty" url:"oauth_token_url,omitempty"`
+	OauthScopes       *string                                              `json:"oauth_scopes,omitempty" url:"oauth_scopes,omitempty"`
+	OauthClientId     *string                                              `json:"oauth_client_id,omitempty" url:"oauth_client_id,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetCatalogId() *string {
+	if a == nil {
+		return nil
+	}
+	return a.CatalogId
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetCatalogVersion() *string {
+	if a == nil {
+		return nil
+	}
+	return a.CatalogVersion
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetName() *string {
+	if a == nil {
+		return nil
+	}
+	return a.Name
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetKind() *AddAccessGroupIntegrationRequestKind {
+	if a == nil {
+		return nil
+	}
+	return a.Kind
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetHost() *string {
+	if a == nil {
+		return nil
+	}
+	return a.Host
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetHeaderName() *string {
+	if a == nil {
+		return nil
+	}
+	return a.HeaderName
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetHeaderPrefix() *string {
+	if a == nil {
+		return nil
+	}
+	return a.HeaderPrefix
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetQueryParam() *string {
+	if a == nil {
+		return nil
+	}
+	return a.QueryParam
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetEnvName() *string {
+	if a == nil {
+		return nil
+	}
+	return a.EnvName
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetPathPrefix() *string {
+	if a == nil {
+		return nil
+	}
+	return a.PathPrefix
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetMcpUrl() *string {
+	if a == nil {
+		return nil
+	}
+	return a.McpUrl
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetMcpTransport() *AddAccessGroupIntegrationRequestMcpTransport {
+	if a == nil {
+		return nil
+	}
+	return a.McpTransport
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetStaticHeaders() map[string]string {
+	if a == nil {
+		return nil
+	}
+	return a.StaticHeaders
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetSecretHeaders() []*AddAccessGroupIntegrationRequestSecretHeadersItem {
+	if a == nil {
+		return nil
+	}
+	return a.SecretHeaders
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetUserFields() map[string]string {
+	if a == nil {
+		return nil
+	}
+	return a.UserFields
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetSecret() *string {
+	if a == nil {
+		return nil
+	}
+	return a.Secret
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetOauthClientSecret() *string {
+	if a == nil {
+		return nil
+	}
+	return a.OauthClientSecret
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetOauthAuthorizeUrl() *string {
+	if a == nil {
+		return nil
+	}
+	return a.OauthAuthorizeUrl
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetOauthTokenUrl() *string {
+	if a == nil {
+		return nil
+	}
+	return a.OauthTokenUrl
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetOauthScopes() *string {
+	if a == nil {
+		return nil
+	}
+	return a.OauthScopes
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetOauthClientId() *string {
+	if a == nil {
+		return nil
+	}
+	return a.OauthClientId
+}
+
+func (a *AddAccessGroupIntegrationRequest) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AddAccessGroupIntegrationRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler AddAccessGroupIntegrationRequest
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*a = AddAccessGroupIntegrationRequest(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *a)
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AddAccessGroupIntegrationRequest) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type AddAccessGroupIntegrationRequestKind string
+
+const (
+	AddAccessGroupIntegrationRequestKindApiKey AddAccessGroupIntegrationRequestKind = "api_key"
+	AddAccessGroupIntegrationRequestKindHeader AddAccessGroupIntegrationRequestKind = "header"
+	AddAccessGroupIntegrationRequestKindOauth  AddAccessGroupIntegrationRequestKind = "oauth"
+	AddAccessGroupIntegrationRequestKindMcp    AddAccessGroupIntegrationRequestKind = "mcp"
+)
+
+func NewAddAccessGroupIntegrationRequestKindFromString(s string) (AddAccessGroupIntegrationRequestKind, error) {
+	switch s {
+	case "api_key":
+		return AddAccessGroupIntegrationRequestKindApiKey, nil
+	case "header":
+		return AddAccessGroupIntegrationRequestKindHeader, nil
+	case "oauth":
+		return AddAccessGroupIntegrationRequestKindOauth, nil
+	case "mcp":
+		return AddAccessGroupIntegrationRequestKindMcp, nil
+	}
+	var t AddAccessGroupIntegrationRequestKind
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (a AddAccessGroupIntegrationRequestKind) Ptr() *AddAccessGroupIntegrationRequestKind {
+	return &a
+}
+
+type AddAccessGroupIntegrationRequestMcpTransport string
+
+const (
+	AddAccessGroupIntegrationRequestMcpTransportStreamableHttp AddAccessGroupIntegrationRequestMcpTransport = "streamable-http"
+	AddAccessGroupIntegrationRequestMcpTransportSse            AddAccessGroupIntegrationRequestMcpTransport = "sse"
+)
+
+func NewAddAccessGroupIntegrationRequestMcpTransportFromString(s string) (AddAccessGroupIntegrationRequestMcpTransport, error) {
+	switch s {
+	case "streamable-http":
+		return AddAccessGroupIntegrationRequestMcpTransportStreamableHttp, nil
+	case "sse":
+		return AddAccessGroupIntegrationRequestMcpTransportSse, nil
+	}
+	var t AddAccessGroupIntegrationRequestMcpTransport
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (a AddAccessGroupIntegrationRequestMcpTransport) Ptr() *AddAccessGroupIntegrationRequestMcpTransport {
+	return &a
+}
+
+type AddAccessGroupIntegrationRequestSecretHeadersItem struct {
+	Name   string  `json:"name" url:"name"`
+	Prefix *string `json:"prefix,omitempty" url:"prefix,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AddAccessGroupIntegrationRequestSecretHeadersItem) GetName() string {
+	if a == nil {
+		return ""
+	}
+	return a.Name
+}
+
+func (a *AddAccessGroupIntegrationRequestSecretHeadersItem) GetPrefix() *string {
+	if a == nil {
+		return nil
+	}
+	return a.Prefix
+}
+
+func (a *AddAccessGroupIntegrationRequestSecretHeadersItem) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AddAccessGroupIntegrationRequestSecretHeadersItem) UnmarshalJSON(data []byte) error {
+	type unmarshaler AddAccessGroupIntegrationRequestSecretHeadersItem
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*a = AddAccessGroupIntegrationRequestSecretHeadersItem(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *a)
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AddAccessGroupIntegrationRequestSecretHeadersItem) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type DeleteAccessGroupQuery struct {
+	// Confirmed Access Group id. When set, delete is refused if the name now points at a different row.
+	Id *string `json:"id,omitempty" url:"id,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (d *DeleteAccessGroupQuery) GetId() *string {
+	if d == nil {
+		return nil
+	}
+	return d.Id
+}
+
+func (d *DeleteAccessGroupQuery) GetExtraProperties() map[string]interface{} {
+	return d.extraProperties
+}
+
+func (d *DeleteAccessGroupQuery) UnmarshalJSON(data []byte) error {
+	type unmarshaler DeleteAccessGroupQuery
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*d = DeleteAccessGroupQuery(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *d)
+	if err != nil {
+		return err
+	}
+	d.extraProperties = extraProperties
+	d.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (d *DeleteAccessGroupQuery) String() string {
+	if len(d.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(d.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(d); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", d)
+}
+
 type EffectivePermissionsResponse struct {
 	CanView              bool `json:"can_view" url:"can_view"`
 	CanEdit              bool `json:"can_edit" url:"can_edit"`
@@ -2114,6 +2471,76 @@ func NewRollbackKmsEditResponseStatusFromString(s string) (RollbackKmsEditRespon
 
 func (r RollbackKmsEditResponseStatus) Ptr() *RollbackKmsEditResponseStatus {
 	return &r
+}
+
+type UpdateAccessGroupRequest struct {
+	Name           *string `json:"name,omitempty" url:"name,omitempty"`
+	StepUpRequired *bool   `json:"step_up_required,omitempty" url:"step_up_required,omitempty"`
+	AppId          *string `json:"app_id,omitempty" url:"app_id,omitempty"`
+	EnvTypeId      *string `json:"env_type_id,omitempty" url:"env_type_id,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (u *UpdateAccessGroupRequest) GetName() *string {
+	if u == nil {
+		return nil
+	}
+	return u.Name
+}
+
+func (u *UpdateAccessGroupRequest) GetStepUpRequired() *bool {
+	if u == nil {
+		return nil
+	}
+	return u.StepUpRequired
+}
+
+func (u *UpdateAccessGroupRequest) GetAppId() *string {
+	if u == nil {
+		return nil
+	}
+	return u.AppId
+}
+
+func (u *UpdateAccessGroupRequest) GetEnvTypeId() *string {
+	if u == nil {
+		return nil
+	}
+	return u.EnvTypeId
+}
+
+func (u *UpdateAccessGroupRequest) GetExtraProperties() map[string]interface{} {
+	return u.extraProperties
+}
+
+func (u *UpdateAccessGroupRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler UpdateAccessGroupRequest
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*u = UpdateAccessGroupRequest(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *u)
+	if err != nil {
+		return err
+	}
+	u.extraProperties = extraProperties
+	u.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (u *UpdateAccessGroupRequest) String() string {
+	if len(u.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(u.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(u); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", u)
 }
 
 type UpdateRoleRequest struct {

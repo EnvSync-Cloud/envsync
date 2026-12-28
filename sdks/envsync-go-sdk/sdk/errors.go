@@ -106,11 +106,11 @@ func (i *InternalServerError) Unwrap() error {
 // Device not found
 type NotFoundError struct {
 	*core.APIError
-	Body *ErrorResponse
+	Body interface{}
 }
 
 func (n *NotFoundError) UnmarshalJSON(data []byte) error {
-	var body *ErrorResponse
+	var body interface{}
 	if err := json.Unmarshal(data, &body); err != nil {
 		return err
 	}

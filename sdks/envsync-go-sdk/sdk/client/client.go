@@ -5,6 +5,7 @@ package client
 import (
 	access "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/access"
 	acme "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/acme"
+	agentaccess "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/agentaccess"
 	agentvault "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/agentvault"
 	aigateway "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/aigateway"
 	apikeys "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/apikeys"
@@ -85,6 +86,7 @@ type Client struct {
 	ChangeRequests                  *changerequests.Client
 	ServiceTokens                   *servicetokens.Client
 	AgentVault                      *agentvault.Client
+	AgentAccess                     *agentaccess.Client
 	TokenVault                      *tokenvault.Client
 	AiGateway                       *aigateway.Client
 	ByokAgent                       *byokagent.Client
@@ -142,6 +144,7 @@ func NewClient(opts ...option.RequestOption) *Client {
 		ChangeRequests:                  changerequests.NewClient(opts...),
 		ServiceTokens:                   servicetokens.NewClient(opts...),
 		AgentVault:                      agentvault.NewClient(opts...),
+		AgentAccess:                     agentaccess.NewClient(opts...),
 		TokenVault:                      tokenvault.NewClient(opts...),
 		AiGateway:                       aigateway.NewClient(opts...),
 		ByokAgent:                       byokagent.NewClient(opts...),

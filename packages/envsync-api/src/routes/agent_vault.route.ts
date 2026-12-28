@@ -172,6 +172,18 @@ app.get(
 );
 
 app.get(
+	"/connector-catalog",
+	describeRoute({
+		operationId: "getMachineVaultConnectorCatalog",
+		summary: "Pre-built connector registry",
+		description: "Versioned catalog of API and MCP connector presets. Never includes secrets.",
+		tags: ["Agent Access"],
+		responses: { 200: { description: "Connector catalog" } },
+	}),
+	AgentVaultController.getConnectorCatalog,
+);
+
+app.get(
 	"/access-groups",
 	describeRoute({
 		operationId: "listAccessGroups",
