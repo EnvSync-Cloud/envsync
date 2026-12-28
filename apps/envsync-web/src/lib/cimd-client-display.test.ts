@@ -38,7 +38,10 @@ describe("cimd client display sanitizers", () => {
     expect(sanitizeLogoUri("  vbscript:alert(1)")).toBeNull();
     expect(sanitizeLogoUri("http://mcp-client.example/logo.png")).toBeNull();
     expect(sanitizeLogoUri("https://127.0.0.1/logo.png")).toBeNull();
+    expect(sanitizeLogoUri("https://[::ffff:127.0.0.1]/logo.png")).toBeNull();
+    expect(sanitizeLogoUri("https://[::ffff:7f00:1]/logo.png")).toBeNull();
     expect(sanitizeLogoUri("https://10.0.0.8/logo.png")).toBeNull();
+    expect(sanitizeLogoUri("https://[::ffff:10.0.0.8]/x")).toBeNull();
     expect(sanitizeLogoUri("https://100.64.0.1/logo.png")).toBeNull();
     expect(sanitizeClientUri("https://mcp-client.example/app")).toBe("https://mcp-client.example/app");
     expect(sanitizeClientUri("http://mcp-client.example/app")).toBeNull();

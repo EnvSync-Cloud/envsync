@@ -302,11 +302,6 @@ func (l *mcpLoopback) director(req *http.Request) {
 		req.URL.Path = "/"
 	}
 	headers, injectedQuery := l.snapshotForward()
-	query := req.URL.Query()
-	for name, value := range injectedQuery {
-		query.Set(name, value)
-	}
-	req.URL.RawQuery = query.Encode()
 	req.Host = l.upstream.Host
 	req.Header.Del("Authorization")
 	for name, value := range headers {
@@ -318,6 +313,11 @@ func (l *mcpLoopback) director(req *http.Request) {
 			req.URL.RawQuery = parsed.RawQuery
 		}
 	}
+	query := req.URL.Query()
+	for name, value := range injectedQuery {
+		query.Set(name, value)
+	}
+	req.URL.RawQuery = query.Encode()
 }
 
 func (l *mcpLoopback) transport() http.RoundTripper {
@@ -620,18 +620,38 @@ func mcpIPBlocked(ip net.IP) bool {
 	if allowLoopbackUpstreamForTests && ip.IsLoopback() {
 		return false
 	}
-	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast() {
+	if v4 := ip.To4(); v4 != nil {
+		return mcpV4Blocked(v4)
+	}
+	if embedded := embeddedLoginV4(ip); embedded != nil {
+		return mcpV4Blocked(embedded)
+	}
+	return ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() || ip.IsLinkLocalMulticast() || ip.IsUnspecified() || ip.IsMulticast()
+}
+
+func mcpV4Blocked(v4 net.IP) bool {
+	if v4 == nil {
 		return true
 	}
-	if v4 := ip.To4(); v4 != nil {
-		if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
-			return true
-		}
-		if v4[0] >= 240 {
-			return true
-		}
+	if allowLoopbackUpstreamForTests && v4.IsLoopback() {
+		return false
 	}
-	return false
+	if v4.IsLoopback() || v4.IsPrivate() || v4.IsLinkLocalUnicast() || v4.IsLinkLocalMulticast() || v4.IsUnspecified() || v4.IsMulticast() {
+		return true
+	}
+	if v4[0] == 0 {
+		return true
+	}
+	if v4[0] == 100 && v4[1] >= 64 && v4[1] <= 127 {
+		return true
+	}
+	if v4[0] == 192 && v4[1] == 0 && v4[2] == 0 {
+		return true
+	}
+	if v4[0] == 198 && (v4[1] == 18 || v4[1] == 19) {
+		return true
+	}
+	return v4[0] >= 240
 }
 
 func randomHex(n int) string {

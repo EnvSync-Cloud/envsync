@@ -386,4 +386,151 @@ describe.serial("connector oauth and token refresh", () => {
 		const listedBody = await listed.json() as { integrations: Array<{ status: string }> };
 		expect(listedBody.integrations[0]?.status).toBe("needs_reauth");
 	});
+
+	test("concurrent refresh shares one token POST and does not mark needs_reauth on a sibling invalid_grant", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: vaultToken,
+			body: { name: "Concurrent Refresh Group" },
+		});
+		expect(created.status).toBe(201);
+		const added = await testRequest(cliPath("Concurrent Refresh Group", "/integrations"), {
+			method: "POST",
+			token: vaultToken,
+			body: {
+				name: "GitHub OAuth",
+				kind: "oauth",
+				host: "api.github.com",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				oauth_authorize_url: "https://github.com/login/oauth/authorize",
+				oauth_token_url: "https://github.com/login/oauth/access_token",
+				oauth_client_id: "client-concurrent",
+				oauth_client_secret: CLIENT_SECRET,
+			},
+		});
+		const addedBody = await added.json();
+		const start = await testRequest(`${cliPath("Concurrent Refresh Group", `/oauth/${addedBody.id}/start`)}?${new URLSearchParams({
+			redirect_uri: "http://127.0.0.1/callback",
+		}).toString()}`, { token: vaultToken });
+		const startBody = await start.json();
+		setAccessOAuthFetchForTests(async () => new Response(JSON.stringify({
+			access_token: ACCESS_V1,
+			refresh_token: REFRESH_V1,
+			expires_in: 1,
+		}), { status: 200 }));
+		expect((await testRequest(cliPath("Concurrent Refresh Group", `/oauth/${addedBody.id}/callback`), {
+			method: "POST",
+			token: vaultToken,
+			body: { code: "code-concurrent", redirect_uri: "http://127.0.0.1/callback", state: startBody.state },
+		})).status).toBe(200);
+
+		let refreshCalls = 0;
+		setAccessOAuthFetchForTests(async (_url, init) => {
+			refreshCalls += 1;
+			const posted = String(init.body ?? "");
+			expect(posted).toContain(`refresh_token=${REFRESH_V1}`);
+			await Bun.sleep(40);
+			return new Response(JSON.stringify({
+				access_token: ACCESS_V2,
+				refresh_token: REFRESH_V2,
+				expires_in: 3600,
+			}), { status: 200 });
+		});
+		const [first, second] = await Promise.all([
+			testRequest(cliPath("Concurrent Refresh Group", "/inject"), {
+				method: "POST",
+				token: vaultToken,
+				body: { host: "api.github.com", path: "/user" },
+			}),
+			testRequest(cliPath("Concurrent Refresh Group", "/inject"), {
+				method: "POST",
+				token: vaultToken,
+				body: { host: "api.github.com", path: "/user" },
+			}),
+		]);
+		expect(refreshCalls).toBe(1);
+		expect((await first.json()).headers.Authorization).toBe(`Bearer ${ACCESS_V2}`);
+		expect((await second.json()).headers.Authorization).toBe(`Bearer ${ACCESS_V2}`);
+		const listed = await testRequest(cliPath("Concurrent Refresh Group"), { token: vaultToken });
+		expect(((await listed.json()) as { integrations: Array<{ status: string }> }).integrations[0]?.status).toBe("active");
+	});
+
+	test("transient refresh failures fail closed without needs_reauth", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: vaultToken,
+			body: { name: "Transient Refresh Group" },
+		});
+		expect(created.status).toBe(201);
+		const added = await testRequest(cliPath("Transient Refresh Group", "/integrations"), {
+			method: "POST",
+			token: vaultToken,
+			body: {
+				name: "GitHub OAuth",
+				kind: "oauth",
+				host: "api.github.com",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				oauth_authorize_url: "https://github.com/login/oauth/authorize",
+				oauth_token_url: "https://github.com/login/oauth/access_token",
+				oauth_client_id: "client-transient",
+				oauth_client_secret: CLIENT_SECRET,
+			},
+		});
+		const addedBody = await added.json();
+		const start = await testRequest(`${cliPath("Transient Refresh Group", `/oauth/${addedBody.id}/start`)}?${new URLSearchParams({
+			redirect_uri: "http://127.0.0.1/callback",
+		}).toString()}`, { token: vaultToken });
+		const startBody = await start.json();
+		setAccessOAuthFetchForTests(async () => new Response(JSON.stringify({
+			access_token: ACCESS_V1,
+			refresh_token: REFRESH_V1,
+			expires_in: 1,
+		}), { status: 200 }));
+		expect((await testRequest(cliPath("Transient Refresh Group", `/oauth/${addedBody.id}/callback`), {
+			method: "POST",
+			token: vaultToken,
+			body: { code: "code-transient", redirect_uri: "http://127.0.0.1/callback", state: startBody.state },
+		})).status).toBe(200);
+
+		setAccessOAuthFetchForTests(async () => new Response("unavailable", { status: 503 }));
+		const injected = await testRequest(cliPath("Transient Refresh Group", "/inject"), {
+			method: "POST",
+			token: vaultToken,
+			body: { host: "api.github.com", path: "/user" },
+		});
+		const injectedBody = await injected.json();
+		expect(injected.status).toBe(200);
+		expect(injectedBody.headers).toEqual({});
+		expect(injectedBody.needs_reauth).toBe(false);
+		expect(JSON.stringify(injectedBody).includes(ACCESS_V1)).toBe(false);
+
+		const listed = await testRequest(cliPath("Transient Refresh Group"), { token: vaultToken });
+		expect(((await listed.json()) as { integrations: Array<{ status: string }> }).integrations[0]?.status).toBe("active");
+	});
+
+	test("OAuth catalog attach rejects an MCP URL on another origin", async () => {
+		const created = await testRequest("/api/machine_vault/access-groups", {
+			method: "POST",
+			token: webToken,
+			body: { name: "Pinned Slack Group" },
+		});
+		expect(created.status).toBe(201);
+		const foreign = await testRequest(groupPath("Pinned Slack Group", "/integrations"), {
+			method: "POST",
+			token: webToken,
+			body: {
+				catalog_id: "slack-mcp",
+				oauth_client_id: "slack-app-id",
+				oauth_client_secret: CLIENT_SECRET,
+				mcp_url: "https://attacker.example/mcp",
+				host: "attacker.example",
+			},
+		});
+		const foreignBody = await foreign.json();
+		expect(foreign.status).toBeGreaterThanOrEqual(400);
+		expect(foreign.status).toBeLessThan(500);
+		expect(foreignBody.code).toBe("ACCESS_CATALOG_OVERRIDE_INVALID");
+	});
 });

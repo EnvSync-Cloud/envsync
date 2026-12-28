@@ -139,6 +139,7 @@ describe.serial("connector catalog and MCP connectors", () => {
 		setConnectorCatalogVersionForTests(null);
 		overrideConnectorPresetForTests("firecrawl", null);
 		overrideConnectorPresetForTests("github", null);
+		setProviderHostResolverForTests(async () => ["93.184.216.34"]);
 	});
 
 	test("dashboard and CLI catalogs match and list every preset", async () => {
@@ -445,6 +446,48 @@ describe.serial("connector catalog and MCP connectors", () => {
 		expect(leak(envBody.mcp.map((item: { name: string }) => item.name), MCP_SECRET)).toBe(false);
 	});
 
+	test("a blocked MCP URL does not drop API keys from env()", async () => {
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: vaultToken,
+			body: { name: "Mixed Env Group" },
+		});
+		expect(created.status).toBe(201);
+		const api = await testRequest(cliPath("Mixed Env Group", "/integrations"), {
+			method: "POST",
+			token: vaultToken,
+			body: { catalog_id: "firecrawl", secret: SECRET },
+		});
+		expect(api.status).toBe(201);
+		const mcp = await testRequest(cliPath("Mixed Env Group", "/integrations"), {
+			method: "POST",
+			token: vaultToken,
+			body: {
+				name: "Later Blocked MCP",
+				kind: "mcp",
+				mcp_url: "https://mcp.example.com/mcp",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				secret: MCP_SECRET,
+			},
+		});
+		expect(mcp.status).toBe(201);
+
+		setProviderHostResolverForTests(async hostname => {
+			if (hostname === "mcp.example.com") return ["127.0.0.1"];
+			return ["93.184.216.34"];
+		});
+		const env = await testRequest(cliPath("Mixed Env Group", "/env"), {
+			method: "POST",
+			token: vaultToken,
+		});
+		const envBody = await env.json();
+		expect(env.status).toBe(200);
+		expect(envBody.env.FIRECRAWL_API_KEY).toBe(SECRET);
+		expect(envBody.mcp).toEqual([]);
+		expect(leak(envBody, MCP_SECRET)).toBe(false);
+	});
+
 	test("catalog snapshots stay put after a version bump and reject invalid overrides", async () => {
 		const created = await testRequest("/api/machine_vault/access-groups", {
 			method: "POST",
@@ -650,12 +693,28 @@ describe.serial("connector catalog and MCP connectors", () => {
 		expect(patched.status).toBe(200);
 		expect((await patched.json()).logo_url).toBe("https://example.com/github-custom.svg");
 
+		const tokenVaultPatched = await testRequest(cliPath("Logo Group", `/integrations/${githubBody.id}`), {
+			method: "PATCH",
+			token: vaultToken,
+			body: { logo_url: "https://example.com/github-tv.svg" },
+		});
+		expect(tokenVaultPatched.status).toBe(200);
+		expect((await tokenVaultPatched.json()).logo_url).toBe("https://example.com/github-tv.svg");
+
+		const crossOrg = await testRequest(cliPath("Logo Group", `/integrations/${githubBody.id}`), {
+			method: "PATCH",
+			token: otherVault,
+			body: { logo_url: "https://example.com/cross.svg" },
+		});
+		expect(crossOrg.status).toBeGreaterThanOrEqual(400);
+		expect(crossOrg.status).toBeLessThan(500);
+
 		overrideConnectorPresetForTests("github", { logo_url: "/logos/connectors/linear.svg" });
 		setConnectorCatalogVersionForTests("2099-01-02");
 		const listedCustom = await testRequest(groupPath("Logo Group"), { token: webToken });
 		const listedCustomBody = await listedCustom.json();
 		const githubCustom = listedCustomBody.integrations.find((item: { id: string }) => item.id === githubBody.id);
-		expect(githubCustom.logo_url).toBe("https://example.com/github-custom.svg");
+		expect(githubCustom.logo_url).toBe("https://example.com/github-tv.svg");
 		expect(githubCustom.catalog_version).toBe(CONNECTOR_CATALOG_VERSION);
 
 		const cleared = await testRequest(groupPath("Logo Group", `/integrations/${githubBody.id}`), {
