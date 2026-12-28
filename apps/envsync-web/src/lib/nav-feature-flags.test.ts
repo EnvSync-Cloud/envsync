@@ -46,6 +46,8 @@ describe("isNavItemAllowedBySnapshot", () => {
   test("hides Agent chat when agent_chat is live off", () => {
     expect(isNavItemAllowedBySnapshot("byok-agent", admin, liveChatOff)).toBe(false);
     expect(isNavItemAllowedBySnapshot("byok-agent", admin, liveChatOn)).toBe(true);
+    expect(isNavItemAllowedBySnapshot("ai-gateway", admin, liveChatOff)).toBe(false);
+    expect(isNavItemAllowedBySnapshot("ai-gateway", admin, liveChatOn)).toBe(true);
   });
 
   test("falls back to whoami entitlements when the snapshot is degraded", () => {
@@ -89,7 +91,7 @@ describe("allowedAgentAccessItemIds", () => {
   test("keeps Agent Access items in sidebar order and drops live-off flags", () => {
     expect(
       allowedAgentAccessItemIds(
-        ["agent-vault", "mcp-agents", "byok-agent", "agent-workspace"],
+        ["agent-vault", "mcp-agents", "byok-agent", "ai-gateway", "agent-workspace"],
         admin,
         {
           flags: {
@@ -100,7 +102,7 @@ describe("allowedAgentAccessItemIds", () => {
           degraded: false,
         },
       ),
-    ).toEqual(["agent-vault", "byok-agent", "agent-workspace"]);
+    ).toEqual(["agent-vault", "byok-agent", "ai-gateway", "agent-workspace"]);
   });
 
   test("returns an empty list when no Agent Access items are in scope", () => {

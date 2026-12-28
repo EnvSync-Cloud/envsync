@@ -38,6 +38,7 @@ export const orgAgentAccessGroupPath = (name: string) =>
   `${orgAgentAccessPath()}/${encodeURIComponent(name)}`;
 export const orgPreferencesPath = () => "/org/preferences";
 export const orgAgentWorkspacePath = () => "/org/agent-workspace";
+export const orgAiProvidersPath = () => "/org/ai-providers";
 export const agentPath = () => "/agent";
 export const orgSettingsPath = () => "/org";
 export const orgIntegrationsPath = () => "/organisation/integrations";

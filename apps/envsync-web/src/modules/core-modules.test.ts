@@ -93,13 +93,19 @@ describe("core web routes", () => {
       "agent-vault",
       "mcp-agents",
       "byok-agent",
+      "ai-gateway",
       "agent-workspace",
     ]);
     expect(agents?.items.find((item) => item.id === "agent-vault")?.name).toBe("Access Groups");
     expect(agents?.items.find((item) => item.id === "agent-vault")?.href).toBe("/org/agent-access");
     expect(agents?.items.find((item) => item.id === "mcp-agents")?.name).toBe("MCP Agents");
     expect(agents?.items.find((item) => item.id === "mcp-agents")?.href).toBe("/org/mcp-agents");
-    expect(agents?.items.find((item) => item.id === "byok-agent")?.name).toBe("AI Agent");
+    expect(agents?.items.find((item) => item.id === "byok-agent")?.name).toBe("Threads");
+    expect(agents?.items.find((item) => item.id === "byok-agent")?.href).toBe("/agent");
+    expect(agents?.items.find((item) => item.id === "ai-gateway")?.name).toBe("AI Providers");
+    expect(agents?.items.find((item) => item.id === "ai-gateway")?.href).toBe("/org/ai-providers");
+    expect(routes.find((route) => route.id === "ai-gateway")?.path).toBe("org/ai-providers");
+    expect(routes.find((route) => route.id === "ai-gateway")?.requiredFlag).toBe("agent_chat");
     expect(routes.find((route) => route.id === "org-agent-access")?.requiredFlag).toBe("agentic_vault");
     expect(routes.find((route) => route.id === "org-agent-access-oauth-callback")?.path).toBe(
       "org/agent-access/oauth/callback",
@@ -109,6 +115,8 @@ describe("core web routes", () => {
     expect(routes.find((route) => route.id === "org-agent-vault")?.redirectTo).toBe("/org/agent-access");
     expect(scopes["byok-agent"]?.({ features: [] } as never)).toBe(false);
     expect(scopes["byok-agent"]?.({ features: ["agent_chat"] } as never)).toBe(true);
+    expect(scopes["ai-gateway"]?.({ features: [] } as never)).toBe(false);
+    expect(scopes["ai-gateway"]?.({ features: ["agent_chat"] } as never)).toBe(true);
     expect(scopes["agent-workspace"]?.({ role: { is_admin: true }, features: [] } as never)).toBe(true);
     expect(scopes["mcp-agents"]?.({ features: [] } as never)).toBe(false);
     expect(scopes["mcp-agents"]?.({ features: ["mcp_server"] } as never)).toBe(true);

@@ -55,6 +55,7 @@ const pendingAtriumAgent: AgentAccessItem = {
   approval_status: "pending",
   kind: "agent_access",
   source: "atrium_oauth",
+  atrium_client_id: "pipeline-bot",
 };
 
 const approvedAtriumAgent: AgentAccessItem = {
@@ -64,6 +65,33 @@ const approvedAtriumAgent: AgentAccessItem = {
   approval_status: "approved",
   kind: "agent_access",
   source: "atrium_oauth",
+  atrium_client_id: "atrium-mcp",
+};
+
+const cimdAgent: AgentAccessItem = {
+  id: "agent-row-6",
+  client_id: "agent_cimd",
+  client_name: "Docs <img src=x onerror=alert(1)> Bot\u202Eevil",
+  approval_status: "approved",
+  kind: "agent_access",
+  source: "atrium_oauth",
+  atrium_client_id: "https://mcp-client.example/oauth",
+  logo_uri: "https://mcp-client.example/logo.png",
+  client_uri: "https://mcp-client.example/",
+  is_cimd: true,
+};
+
+const unsafeCimdAgent: AgentAccessItem = {
+  id: "agent-row-7",
+  client_id: "agent_cimd_unsafe",
+  client_name: "",
+  approval_status: "pending",
+  kind: "agent_access",
+  source: "atrium_oauth",
+  atrium_client_id: "https://mcp-client.example/oauth-client",
+  logo_uri: "javascript:alert(1)",
+  client_uri: "http://mcp-client.example/",
+  is_cimd: true,
 };
 
 function rowHtml(html: string, id: string) {
@@ -227,7 +255,8 @@ describe("agent access queue", () => {
 
     const pendingAtrium = rowHtml(html, "agent-row-4");
     expect(pendingAtrium).toContain('data-source="atrium_oauth"');
-    expect(pendingAtrium).toContain(">Atrium<");
+    expect(pendingAtrium).toContain(">Atrium OAuth<");
+    expect(pendingAtrium).toContain(">Unverified<");
     expect(pendingAtrium).toContain('data-testid="approve-agent-agent-row-4"');
     expect(pendingAtrium).toContain("Approve");
     expect(pendingAtrium).not.toContain('data-testid="deny-agent-agent-row-4"');
@@ -235,7 +264,8 @@ describe("agent access queue", () => {
 
     const approvedAtrium = rowHtml(html, "agent-row-5");
     expect(approvedAtrium).toContain('data-source="atrium_oauth"');
-    expect(approvedAtrium).toContain(">Atrium<");
+    expect(approvedAtrium).toContain(">Atrium OAuth<");
+    expect(approvedAtrium).toContain(">Unverified<");
     expect(approvedAtrium).not.toContain('data-testid="revoke-agent-agent-row-5"');
     expect(approvedAtrium).not.toContain("Revoke");
 
@@ -264,5 +294,42 @@ describe("agent access queue", () => {
     expect(html).not.toContain("<table");
     expect(html).not.toContain('data-testid="approve-agent-');
     expect(html).not.toContain('data-testid="copy-agent-id-');
+  });
+
+  test("renders CIMD metadata with a safe logo, escaped name, and client ID URL", () => {
+    const html = renderToStaticMarkup(
+      createElement(AgentAccessQueue, {
+        items: [cimdAgent, unsafeCimdAgent],
+        registration: "on",
+      }),
+    );
+
+    const cimdRow = rowHtml(html, "agent-row-6");
+    expect(cimdRow).toContain('data-is-cimd="true"');
+    expect(cimdRow).toContain(">CIMD<");
+    expect(cimdRow).toContain(">Atrium OAuth<");
+    expect(cimdRow).toContain(">Unverified<");
+    expect(cimdRow).toContain("Docs");
+    expect(cimdRow).toContain("Bot");
+    expect(cimdRow).not.toContain("<img src=x");
+    expect(cimdRow).toContain("&lt;img src=x onerror=alert(1)&gt;");
+    expect(cimdRow).not.toContain("\u202E");
+    expect(cimdRow).toContain("https://mcp-client.example/oauth");
+    expect(cimdRow).toContain('data-testid="agent-logo-agent-row-6"');
+    expect(cimdRow).toContain('src="https://mcp-client.example/logo.png"');
+    expect(cimdRow.toLowerCase()).toContain('referrerpolicy="no-referrer"');
+    expect(cimdRow.toLowerCase()).toContain('crossorigin="anonymous"');
+    expect(cimdRow).toContain('data-testid="agent-client-uri-agent-row-6"');
+    expect(cimdRow).toContain('href="https://mcp-client.example/"');
+    expect(cimdRow).toContain('rel="noopener noreferrer"');
+    expect(cimdRow).toContain(">https://mcp-client.example/oauth<");
+    expect(cimdRow).not.toContain(">agent_cimd<");
+
+    const unsafeRow = rowHtml(html, "agent-row-7");
+    expect(unsafeRow).toContain('data-testid="agent-logo-fallback-agent-row-7"');
+    expect(unsafeRow).not.toContain("javascript:alert(1)");
+    expect(unsafeRow).not.toContain('href="http://mcp-client.example/"');
+    expect(unsafeRow).toContain("https://mcp-client.example/oauth-client");
+    expect(unsafeRow).toContain(">CIMD<");
   });
 });

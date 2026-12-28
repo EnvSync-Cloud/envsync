@@ -24,7 +24,18 @@ mock.module("@envsync-cloud/envsync-ts-sdk", () => {
 });
 
 import { ApiRequestError } from "@/api/base";
-import { agentPostDenial, conversationIdForGateway, readAgentSse, streamConversationMessage } from "@/api/byok-agent.api";
+import {
+  AI_CHAT_COMPLETIONS_PATH,
+  AI_USAGE_PATH,
+  AI_USAGE_RECORDS_PATH,
+  agentPostDenial,
+  conversationIdForGateway,
+  orgGatewayFromApi,
+  pickOpenConversationId,
+  readAgentSse,
+  streamConversationMessage,
+  usageRecordFromApi,
+} from "@/api/byok-agent.api";
 import type { AgentStreamEvent } from "@/pages/Agent/agent-model";
 
 const ENDED = "The reply stream ended before it finished.";
@@ -63,6 +74,58 @@ describe("byok agent stream client", () => {
     expect(conversationIdForGateway(conversations, "gw-b")).toBe("newer-other");
     expect(conversationIdForGateway(conversations, "gw-missing")).toBe(null);
     expect(conversationIdForGateway([{ id: "detached", gateway_id: null }], "gw-a")).toBe(null);
+    expect(pickOpenConversationId(conversations, "gw-a")).toBe("older");
+    expect(pickOpenConversationId(conversations, null)).toBe("older");
+    expect(pickOpenConversationId([{ id: "detached", gateway_id: null }], null)).toBe(null);
+    expect(pickOpenConversationId([{ id: "detached", gateway_id: null }, { id: "bound", gateway_id: "gw-a" }], null)).toBe("bound");
+  });
+
+  test("usage mapping keeps metadata and drops key material", () => {
+    expect(AI_USAGE_PATH).toBe("/api/ai/usage");
+    expect(AI_USAGE_RECORDS_PATH).toBe("/api/ai/usage/records");
+    expect(AI_CHAT_COMPLETIONS_PATH).toBe("/api/ai/v1/chat/completions");
+    const secret = "sk-sentinel-usage-key";
+    const record = usageRecordFromApi({
+      id: "u-1",
+      gateway_id: "gw-1",
+      identity_type: "user",
+      identity_label: "Ada",
+      provider: "openai",
+      model: "gpt-4o-mini",
+      input_tokens: 12,
+      output_tokens: 4,
+      status: "ok",
+      estimated_cost: "0.000000",
+      created_at: "2026-12-28T00:00:00.000Z",
+      provider_key: secret,
+      token: secret,
+    });
+    expect(record?.id).toBe("u-1");
+    expect(record?.model).toBe("gpt-4o-mini");
+    expect(JSON.stringify(record).includes(secret)).toBe(false);
+  });
+
+  test("gateway list mapping keeps key_hint and drops key material", () => {
+    const secret = "sk-sentinel-gateway-list-key";
+    const gateway = orgGatewayFromApi({
+      id: "gw-1",
+      name: "OpenAI",
+      provider: "openai",
+      allowed_models: ["gpt-4o-mini", "gpt-4o"],
+      daily_spend_cap: "25.000000",
+      key_hint: "only",
+      provider_key: secret,
+      key: secret,
+    });
+    expect(gateway).toEqual({
+      id: "gw-1",
+      name: "OpenAI",
+      provider: "openai",
+      allowed_models: ["gpt-4o-mini", "gpt-4o"],
+      daily_spend_cap: "25.000000",
+      key_hint: "only",
+    });
+    expect(JSON.stringify(gateway).includes(secret)).toBe(false);
   });
 
   test("eof without a terminal event fails the stream", async () => {

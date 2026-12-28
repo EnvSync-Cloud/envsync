@@ -51,7 +51,7 @@ describe("production compose hygiene", () => {
 	test("prod env example pins current Atrium and documents hybrid KEM", () => {
 		const example = readFileSync(path.join(root, ".env.prod.example"), "utf8");
 		expect(example).not.toContain("ghcr.io/bravo68web/atrium:");
-		expect(example).toContain("ATRIUM_IMAGE=ghcr.io/envsync-cloud/atrium:0.2.0-rc.26");
+		expect(example).toContain("ATRIUM_IMAGE=ghcr.io/envsync-cloud/atrium:0.2.0-rc.28");
 		expect(example).toContain("MINIKMS_HYBRID_KEM_MODE=off");
 	});
 
