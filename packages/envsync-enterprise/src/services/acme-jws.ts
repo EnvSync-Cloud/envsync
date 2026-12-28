@@ -31,6 +31,10 @@ function b64urlJson(value: string) {
 	return JSON.parse(buf.toString("utf8")) as Record<string, unknown>;
 }
 
+export function decodeAcmeProtected(protectedB64: string) {
+	return b64urlJson(protectedB64);
+}
+
 export async function verifyAcmeJws(body: AcmeJws, accountJwk?: JWK) {
 	const header = b64urlJson(body.protected);
 	const nonce = typeof header.nonce === "string" ? header.nonce : undefined;

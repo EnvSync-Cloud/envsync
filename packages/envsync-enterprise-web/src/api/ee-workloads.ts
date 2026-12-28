@@ -24,12 +24,26 @@ const leaseKey = (engineId?: string) => ["enterprise", "dynamic-secret-leases", 
 const egressKey = ["enterprise", "egress-allowlist"] as const;
 const vaultPolicyKey = ["enterprise", "vault-access-policies"] as const;
 const acmeEabKey = ["enterprise", "acme-eab"] as const;
+const acmeCertKey = ["enterprise", "acme-certificates"] as const;
 
 export type AcmeEabCreated = { id: string; kid: string; hmac_key: string };
 export type AcmeEabListed = {
   id: string;
   kid: string;
   created_by: string | null;
+  created_at: string;
+};
+export type AcmeIssuedCertificate = {
+  id: string;
+  order_id: string;
+  account_id: string;
+  identifiers: Array<{ type: string; value: string }>;
+  serial_hex: string | null;
+  status: string;
+  revoked_at: string | null;
+  revocation_reason: number | null;
+  revoked_by: string | null;
+  not_after: string | null;
   created_at: string;
 };
 
@@ -265,5 +279,19 @@ export function useCreateAcmeEab() {
   return useEnterpriseMutation(
     (_: void) => getEnterpriseSDK().acme.createAcmeEab() as Promise<AcmeEabCreated>,
     acmeEabKey,
+  );
+}
+
+export function useAcmeCertificates() {
+  return useEnterpriseQuery(acmeCertKey, () =>
+    getEnterpriseSDK().acme.listAcmeCertificates() as Promise<AcmeIssuedCertificate[]>,
+  );
+}
+
+export function useRevokeAcmeCertificate() {
+  return useEnterpriseMutation(
+    ({ id, reason }: { id: string; reason?: number }) =>
+      getEnterpriseSDK().acme.revokeAcmeCertificate(id, { reason: reason ?? 0 }),
+    acmeCertKey,
   );
 }

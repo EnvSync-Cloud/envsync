@@ -17,6 +17,8 @@ type mcpAPI interface {
 	RevokeAgentAccess(ctx context.Context, id string) (*sdk.McpAgentAccessMutationResponse, error)
 	GetAgentDcr(ctx context.Context) (*sdk.McpAgentDcrResponse, error)
 	UpdateAgentDcr(ctx context.Context, req *sdk.UpdateMcpAgentDcrRequest) (*sdk.McpAgentDcrResponse, error)
+	ListChangeRequests(ctx context.Context) (*sdk.ListMcpChangeRequestsResponse, error)
+	ApproveChangeRequest(ctx context.Context, id string, value string) (*sdk.ApproveMcpChangeResponse, error)
 }
 
 type liveMcpAPI struct{}
@@ -39,6 +41,20 @@ func (liveMcpAPI) GetAgentDcr(ctx context.Context) (*sdk.McpAgentDcrResponse, er
 
 func (liveMcpAPI) UpdateAgentDcr(ctx context.Context, req *sdk.UpdateMcpAgentDcrRequest) (*sdk.McpAgentDcrResponse, error) {
 	return repository.GetManagementClient().Mcp.UpdateMcpAgentDcr(ctx, req)
+}
+
+func (liveMcpAPI) ListChangeRequests(ctx context.Context) (*sdk.ListMcpChangeRequestsResponse, error) {
+	return repository.GetManagementClient().Mcp.ListMcpChangeRequests(ctx)
+}
+
+func (liveMcpAPI) ApproveChangeRequest(ctx context.Context, id string, value string) (*sdk.ApproveMcpChangeResponse, error) {
+	var body any
+	if value != "" {
+		body = map[string]string{"value": value}
+	} else {
+		body = map[string]any{}
+	}
+	return repository.GetManagementClient().Mcp.ApproveMcpChangeRequest(ctx, id, body)
 }
 
 type McpHandler struct {
@@ -106,4 +122,27 @@ func (h *McpHandler) UpdateAgentDcr(ctx context.Context, cmd *cli.Command) error
 		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
 	}
 	return h.formatter.FormatJSON(cmd.Writer, result)
+}
+
+func (h *McpHandler) ListChangeRequests(ctx context.Context, cmd *cli.Command) error {
+	result, err := h.api.ListChangeRequests(ctx)
+	if err != nil {
+		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
+	}
+	return h.formatter.FormatJSON(cmd.Writer, result)
+}
+
+func (h *McpHandler) ApproveChangeRequest(ctx context.Context, cmd *cli.Command) error {
+	id := cmd.String("id")
+	if id == "" {
+		return h.formatter.FormatError(cmd.ErrWriter, "id is required")
+	}
+	result, err := h.api.ApproveChangeRequest(ctx, id, cmd.String("value"))
+	if err != nil {
+		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
+	}
+	if cmd.Bool("json") {
+		return h.formatter.FormatJSON(cmd.Writer, result)
+	}
+	return h.formatter.FormatSuccess(cmd.Writer, "MCP change request approved")
 }

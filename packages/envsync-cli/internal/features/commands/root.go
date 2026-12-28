@@ -139,6 +139,7 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 			DynamicSecretCommands(r.dynamicSecretHandler),
 			PitCommands(handlers.NewPitHandler()),
 			McpCommands(handlers.NewMcpHandler()),
+			AcmeCommands(handlers.NewAcmeHandler()),
 			TokenVaultCommands(handlers.NewTokenVaultHandler()),
 			AccessGroupCommands(handlers.NewAccessGroupHandler()),
 			IdentityCommands(handlers.NewIdentityHandler()),

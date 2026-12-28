@@ -43,6 +43,22 @@ func McpCommands(handler *handlers.McpHandler) *cli.Command {
 					},
 				},
 			},
+			{
+				Name:  "change-requests",
+				Usage: "List or approve agent-authored secret change requests",
+				Commands: []*cli.Command{
+					{Name: "list", Usage: "List agent secret change requests. Proposed values are omitted.", Action: handler.ListChangeRequests},
+					{
+						Name:   "approve",
+						Usage:  "Approve an agent secret change. --value is required when the change has no stored proposal.",
+						Action: handler.ApproveChangeRequest,
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "id", Usage: "Change request ID", Required: true},
+							&cli.StringFlag{Name: "value", Usage: "Secret value when the change has no stored proposal"},
+						},
+					},
+				},
+			},
 		},
 	}
 }
