@@ -32,14 +32,27 @@ export function connectGatewayBody(input: {
   model: string;
   daily_spend_cap: string;
   provider_key: string;
+  input_per_million?: string;
+  output_per_million?: string;
 }): ConnectGatewayBody {
+  const inputText = input.input_per_million?.trim() ?? "";
+  const outputText = input.output_per_million?.trim() ?? "";
+  const inputRate = Number(inputText);
+  const outputRate = Number(outputText);
+  const priced = Boolean(inputText) && Boolean(outputText)
+    && Number.isFinite(inputRate) && Number.isFinite(outputRate)
+    && inputRate >= 0 && outputRate >= 0;
   return {
     name: input.name,
     provider: input.provider,
     allowed_models: [input.model],
     provider_key: input.provider_key,
     daily_spend_cap: input.daily_spend_cap,
-    prices: [{ model: input.model, input_per_million: 0, output_per_million: 0 }],
+    prices: [{
+      model: input.model,
+      input_per_million: priced ? inputRate : 0,
+      output_per_million: priced ? outputRate : 0,
+    }],
   };
 }
 
@@ -50,6 +63,12 @@ export async function connectGateway(body: ConnectGatewayBody) {
   });
 }
 
+export type OrgAiGatewayPrice = {
+  model: string;
+  input_per_million: string;
+  output_per_million: string;
+};
+
 export type OrgAiGateway = {
   id: string;
   name: string;
@@ -57,6 +76,7 @@ export type OrgAiGateway = {
   allowed_models: string[];
   daily_spend_cap: string | null;
   key_hint: string | null;
+  prices: OrgAiGatewayPrice[];
 };
 
 export type AiProviderCatalogEntry = {
@@ -72,6 +92,18 @@ export function orgGatewayFromApi(value: unknown): OrgAiGateway | null {
   const models = Array.isArray(row.allowed_models)
     ? row.allowed_models.filter((item): item is string => typeof item === "string")
     : [];
+  const prices = Array.isArray(row.prices)
+    ? row.prices.flatMap((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+      const price = item as Record<string, unknown>;
+      if (typeof price.model !== "string" || !price.model.trim()) return [];
+      return [{
+        model: price.model,
+        input_per_million: String(price.input_per_million ?? "0"),
+        output_per_million: String(price.output_per_million ?? "0"),
+      }];
+    })
+    : [];
   return {
     id: row.id,
     name: row.name,
@@ -79,6 +111,7 @@ export function orgGatewayFromApi(value: unknown): OrgAiGateway | null {
     allowed_models: models,
     daily_spend_cap: row.daily_spend_cap == null ? null : String(row.daily_spend_cap),
     key_hint: typeof row.key_hint === "string" ? row.key_hint : null,
+    prices,
   };
 }
 
@@ -210,6 +243,17 @@ export function pickOpenConversationId(
 ): string | null {
   if (selectedGatewayId) return conversationIdForGateway(conversations, selectedGatewayId);
   return conversations.find((conversation) => typeof conversation.gateway_id === "string")?.id ?? null;
+}
+
+/** Include detached transcripts after the last gateway is removed. */
+export function pickRetainedConversationId(
+  conversations: Array<{ id: string; gateway_id?: string | null }>,
+  selectedGatewayId?: string | null,
+): string | null {
+  if (selectedGatewayId) {
+    return conversationIdForGateway(conversations, selectedGatewayId) ?? conversations[0]?.id ?? null;
+  }
+  return conversations[0]?.id ?? null;
 }
 
 export async function createConversation(input: { gateway_id: string; title?: string }) {
@@ -410,29 +454,56 @@ export async function streamConversationMessage(
   await readAgentSse(response.body, onEvent, signal);
 }
 
+function loadedThreadGatewayId(detail: {
+  conversation?: { gateway_id?: string | null };
+}): string | null | undefined {
+  if (!detail.conversation) return undefined;
+  if (typeof detail.conversation.gateway_id === "string") return detail.conversation.gateway_id;
+  if (detail.conversation.gateway_id === null) return null;
+  return undefined;
+}
+
+function conversationsWithBinding(
+  conversations: AgentThreadCard[],
+  conversationId: string,
+  gatewayId: string | null | undefined,
+): AgentThreadCard[] {
+  if (gatewayId === undefined) return conversations;
+  return conversations.map((thread) => (
+    thread.id === conversationId ? { ...thread, gateway_id: gatewayId } : thread
+  ));
+}
+
 export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceModel> {
   const probed = await probeByokAgent(gatewayId);
-  if (!probed.probeOk) return clearConnectKey({ ...probed, conversations: [] });
+  if (probed.state === "permission") return clearConnectKey({ ...probed, conversations: [] });
+  let existing: ListedByokConversation[];
   try {
-    const existing = await listConversations();
-    const conversations = threadCardsOf(existing);
-    const conversationId = pickOpenConversationId(
-      existing,
-      gatewayId ?? probed.selectedGatewayId,
-    );
-    if (!conversationId) {
-      return clearConnectKey({
-        ...probed,
-        conversations,
-        conversationId: null,
-        messages: [],
-        pinnedProjectId: null,
-      });
-    }
-    const detail = await getConversation(conversationId);
+    existing = await listConversations();
+  } catch {
+    if (!probed.probeOk) return clearConnectKey({ ...probed, conversations: [] });
+    return clearConnectKey({ ...probed, conversations: [], contextState: "error-with-retry" });
+  }
+  const conversations = threadCardsOf(existing);
+  const selectedGatewayId = gatewayId ?? probed.selectedGatewayId;
+  const conversationId = probed.probeOk
+    ? pickOpenConversationId(existing, selectedGatewayId)
+    : pickRetainedConversationId(existing, selectedGatewayId);
+  if (!conversationId) {
     return clearConnectKey({
       ...probed,
       conversations,
+      conversationId: null,
+      messages: [],
+      pinnedProjectId: null,
+    });
+  }
+  try {
+    const detail = await getConversation(conversationId);
+    const binding = loadedThreadGatewayId(detail);
+    return clearConnectKey({
+      ...probed,
+      conversations: conversationsWithBinding(conversations, conversationId, binding),
       conversationId,
       messages: messagesFromApi(detail.messages),
       pinnedProjectId: detail.conversation?.project_id ?? null,
@@ -441,6 +512,13 @@ export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceM
         ?? (typeof detail.conversation?.gateway_id === "string" ? detail.conversation.gateway_id : null),
     });
   } catch {
-    return clearConnectKey({ ...probed, conversations: [], contextState: "error-with-retry" });
+    return clearConnectKey({
+      ...probed,
+      conversations,
+      conversationId,
+      messages: [],
+      state: probed.probeOk ? "error-with-retry" : probed.state,
+      contextState: "error-with-retry",
+    });
   }
 }
