@@ -15,7 +15,7 @@
     "node": ">=18"
   },
   "scripts": {
-    "build": "tsup --config tsup.config.ts",
+    "build": "tsdown",
     "prepack": "bun run build",
     "check:pack": "npm pack --dry-run",
     "start": "ENVSYNC_DEPLOY_FORCE_EDITION=enterprise bun run src/index.ts",
@@ -46,7 +46,7 @@
   },
   "devDependencies": {
     "@envsync-cloud/deploy-core": "workspace:*",
-    "tsup": "^8.5.0",
+    "tsdown": "^0.23.11",
     "typescript": "^5.9.2"
   },
   "publishConfig": {

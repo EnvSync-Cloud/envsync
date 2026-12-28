@@ -22,7 +22,7 @@
     "dev:oss": "bun run --hot src/entrypoint.ts",
     "dev:mcp": "MCP_PORT=${MCP_PORT:-4001} MCP_PUBLIC_BASE_URL=${MCP_PUBLIC_BASE_URL:-http://127.0.0.1:${MCP_PORT:-4001}} MCP_RESOURCE_PATH=${MCP_RESOURCE_PATH:-/} MCP_TOKEN_VAULT_RESOURCE_PATH=${MCP_TOKEN_VAULT_RESOURCE_PATH:-/token_vault} bun run --hot src/entrypoint.mcp.ts",
     "start:mcp": "MCP_PORT=${MCP_PORT:-4001} MCP_PUBLIC_BASE_URL=${MCP_PUBLIC_BASE_URL:-http://127.0.0.1:${MCP_PORT:-4001}} MCP_RESOURCE_PATH=${MCP_RESOURCE_PATH:-/} MCP_TOKEN_VAULT_RESOURCE_PATH=${MCP_TOKEN_VAULT_RESOURCE_PATH:-/token_vault} bun run src/entrypoint.mcp.ts",
-    "format": "prettier --write .",
+    "format": "oxfmt && prettier --write \"**/*.{html,json}\"",
     "start": "bun run src/entrypoint.ts",
     "test": "bun test tests/mock",
     "test:mock": "bun test tests/mock --preload ./tests/mock/preload-dpop-replay.ts --timeout 10000",
@@ -97,6 +97,7 @@
     "esbuild": "^0.25.5",
     "eslint": "8",
     "glob": "^13.0.3",
+    "oxfmt": "^0.84.0",
     "prettier": "^3.5.3"
   },
   "prettier": "@bravo68web/prettier-config"

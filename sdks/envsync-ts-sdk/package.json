@@ -19,8 +19,8 @@
   ],
   "sideEffects": false,
   "scripts": {
-    "build": "tsup --config tsup.config.ts",
-    "dev": "tsup --watch --config tsup.config.ts",
+    "build": "tsdown",
+    "dev": "tsdown --watch",
     "check:pack": "npm pack --dry-run",
     "openapi": "openapi",
     "generate": "bun run generate:local && bun run build",
@@ -28,8 +28,9 @@
   },
   "devDependencies": {
     "@types/bun": "1.4.5",
+    "magic-string": "^0.30.21",
     "openapi-typescript-codegen": "^0.29.0",
-    "tsup": "^8.5.0"
+    "tsdown": "^0.23.11"
   },
   "peerDependencies": {
     "typescript": "^5"
