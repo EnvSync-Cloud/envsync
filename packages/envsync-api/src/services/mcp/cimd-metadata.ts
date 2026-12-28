@@ -127,16 +127,13 @@ function sanitizeHttpsUri(value: unknown, kind: "logo" | "link"): string | null 
 	if (typeof value !== "string") return null;
 	const raw = stripControlAndBidi(value).trim();
 	if (!raw || raw.length > OAUTH_URI_LIMIT) return null;
-	const lower = raw.toLowerCase();
-	if (lower.startsWith("data:") || lower.startsWith("javascript:") || lower.startsWith("http:")) {
-		return null;
-	}
 	let url: URL;
 	try {
 		url = new URL(raw);
 	} catch {
 		return null;
 	}
+	// Allowlist: only parsed https: URLs. javascript:, data:, vbscript:, http: fail here.
 	if (url.protocol !== "https:") return null;
 	if (url.username || url.password) return null;
 	if (url.hash) return null;

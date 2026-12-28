@@ -40,14 +40,19 @@ import {
 import { coreWebModules } from "@/modules/core-modules";
 import { getWebNavItems, getWebRoutes } from "@/modules/load-modules";
 import {
+  applyLoadIfCurrent,
   clearProviderKey,
+  connectRequiresRealRates,
   editFormFor,
+  failedProviderMutation,
   gatewayPatchFromEdit,
   initialAiProvidersModel,
   MODEL_PROXY_HEADER,
   MODEL_PROXY_PATH,
   modelProxySnippet,
   modelsLabel,
+  runGatewayDelete,
+  runGatewayUpdate,
   type AiProvidersModel,
 } from "@/pages/AiProviders/ai-providers-model";
 import { AiProvidersView } from "@/pages/AiProviders";
@@ -84,6 +89,7 @@ function listedModel(overrides: Partial<AiProvidersModel> = {}): AiProvidersMode
         allowed_models: ["gpt-4o-mini"],
         daily_spend_cap: "25.000000",
         key_hint: "only",
+        prices: [{ model: "gpt-4o-mini", input_per_million: "1", output_per_million: "2" }],
       },
     ],
     ...overrides,
@@ -158,6 +164,16 @@ describe("AI Providers settings", () => {
     });
     expect(request.provider_key).toBe(SENTINEL);
     expect(request.daily_spend_cap).toBe("40");
+    expect(request.prices).toEqual([{ model: "gpt-4o-mini", input_per_million: 0, output_per_million: 0 }]);
+    expect(connectGatewayBody({
+      name: "OpenAI",
+      provider: "openai",
+      model: "gpt-4o-mini",
+      daily_spend_cap: "40",
+      provider_key: SENTINEL,
+      input_per_million: "5",
+      output_per_million: "15",
+    }).prices).toEqual([{ model: "gpt-4o-mini", input_per_million: 5, output_per_million: 15 }]);
 
     const multi = {
       id: "gw-1",
@@ -166,6 +182,10 @@ describe("AI Providers settings", () => {
       allowed_models: ["gpt-4o-mini", "gpt-4o"],
       daily_spend_cap: "25.000000",
       key_hint: "only",
+      prices: [
+        { model: "gpt-4o-mini", input_per_million: "1", output_per_million: "2" },
+        { model: "gpt-4o", input_per_million: "5", output_per_million: "15" },
+      ],
     };
     expect(editFormFor(multi).model).toBe("gpt-4o-mini, gpt-4o");
     const keyOnly = gatewayPatchFromEdit({
@@ -174,23 +194,144 @@ describe("AI Providers settings", () => {
       daily_spend_cap: "25.000000",
       provider_key: SENTINEL,
     });
-    expect(keyOnly).toEqual({ provider_key: SENTINEL });
-    expect("prices" in keyOnly).toBe(false);
-    expect("allowed_models" in keyOnly).toBe(false);
+    expect(keyOnly).toEqual({ ok: true, patch: { provider_key: SENTINEL } });
+    if (!keyOnly.ok) throw new Error("expected key-only patch");
+    expect("prices" in keyOnly.patch).toBe(false);
+    expect("allowed_models" in keyOnly.patch).toBe(false);
     const capOnly = gatewayPatchFromEdit({
       gateway: multi,
       model: "gpt-4o-mini, gpt-4o",
       daily_spend_cap: "40",
       provider_key: "",
     });
-    expect(capOnly).toEqual({ daily_spend_cap: "40" });
+    expect(capOnly).toEqual({ ok: true, patch: { daily_spend_cap: "40" } });
     const modelsChanged = gatewayPatchFromEdit({
       gateway: multi,
       model: "gpt-4o-mini",
       daily_spend_cap: "25.000000",
       provider_key: "",
     });
-    expect(modelsChanged).toEqual({ allowed_models: ["gpt-4o-mini"] });
+    expect(modelsChanged).toEqual({ ok: true, patch: { allowed_models: ["gpt-4o-mini"] } });
+  });
+
+  test("rejects an empty model edit and comma-only cap saves keep the stored id", () => {
+    const comma = {
+      id: "gw-1",
+      name: "Custom",
+      provider: "openai",
+      allowed_models: ["custom,model"],
+      daily_spend_cap: "25.000000",
+      key_hint: "only",
+      prices: [{ model: "custom,model", input_per_million: "1", output_per_million: "2" }],
+    };
+    expect(editFormFor(comma).model).toBe("custom,model");
+    expect(gatewayPatchFromEdit({
+      gateway: comma,
+      model: "",
+      daily_spend_cap: "25.000000",
+      provider_key: "",
+    })).toEqual({ ok: false, error: "Enter at least one model." });
+    const capOnly = gatewayPatchFromEdit({
+      gateway: comma,
+      model: "custom,model",
+      daily_spend_cap: "40",
+      provider_key: "",
+    });
+    expect(capOnly).toEqual({ ok: true, patch: { daily_spend_cap: "40" } });
+    if (!capOnly.ok) throw new Error("expected cap-only patch");
+    expect("allowed_models" in capOnly.patch).toBe(false);
+  });
+
+  test("blocks a newly added model until pricing is configured and merges existing rates", () => {
+    const gateway = listedModel().gateways[0];
+    expect(gatewayPatchFromEdit({
+      gateway,
+      model: "gpt-4o-mini, gpt-4o",
+      daily_spend_cap: "25.000000",
+      provider_key: "",
+    })).toEqual({ ok: false, error: "Configure pricing for newly added models before saving." });
+    expect(gatewayPatchFromEdit({
+      gateway,
+      model: "gpt-4o-mini, gpt-4o",
+      daily_spend_cap: "25.000000",
+      provider_key: "",
+      input_per_million: "0",
+      output_per_million: "0",
+    })).toEqual({
+      ok: false,
+      error: "Newly added models need a real rate so usage counts toward the spend cap.",
+    });
+    expect(gatewayPatchFromEdit({
+      gateway,
+      model: "gpt-4o-mini, gpt-4o",
+      daily_spend_cap: "25.000000",
+      provider_key: "",
+      input_per_million: "5",
+      output_per_million: "15",
+    })).toEqual({
+      ok: true,
+      patch: {
+        allowed_models: ["gpt-4o-mini", "gpt-4o"],
+        prices: [
+          { model: "gpt-4o-mini", input_per_million: 1, output_per_million: 2 },
+          { model: "gpt-4o", input_per_million: 5, output_per_million: 15 },
+        ],
+      },
+    });
+  });
+
+  test("mutation helpers clear the key and ignore a stale reload", async () => {
+    const dirty = listedModel({
+      form: { ...initialAiProvidersModel().form, provider_key: SENTINEL },
+      edit: { ...editFormFor(listedModel().gateways[0]), provider_key: SENTINEL },
+    });
+    const failed = failedProviderMutation(dirty, "The provider could not be updated.");
+    expect(failed.form.provider_key).toBe("");
+    expect(failed.edit?.provider_key).toBe("");
+    expect(failed.state).toBe("error");
+    expect(failed.errorDetail).toBe("The provider could not be updated.");
+
+    const rejected = await runGatewayUpdate({
+      id: "gw-1",
+      patch: { daily_spend_cap: "40" },
+      update: async () => {
+        throw new Error("rotate failed");
+      },
+    });
+    expect(rejected).toEqual({ ok: false, message: "rotate failed" });
+    expect(failedProviderMutation(dirty, rejected.ok ? "" : rejected.message).form.provider_key).toBe("");
+
+    let removed = false;
+    const deleted = await runGatewayDelete({
+      id: "gw-1",
+      remove: async () => {
+        removed = true;
+      },
+    });
+    expect(deleted).toEqual({ ok: true });
+    expect(removed).toBe(true);
+
+    const applied: string[] = [];
+    expect(applyLoadIfCurrent(1, 2, "stale", (value) => applied.push(value))).toBe(false);
+    expect(applyLoadIfCurrent(2, 2, "fresh", (value) => applied.push(value))).toBe(true);
+    expect(applied).toEqual(["fresh"]);
+    expect(connectRequiresRealRates(0)).toBe(false);
+    expect(connectRequiresRealRates(1)).toBe(true);
+  });
+
+  test("edit form keeps pricing fields and warns before a second gateway", () => {
+    const gateway = listedModel().gateways[0];
+    const html = renderProviders({
+      ...listedModel(),
+      edit: editFormFor(gateway),
+      formError: "Configure pricing for newly added models before saving.",
+    });
+    expect(html).toContain('data-testid="ai-providers-edit-input-price-gw-1"');
+    expect(html).toContain('data-testid="ai-providers-edit-output-price-gw-1"');
+    expect(html).toContain('data-testid="ai-providers-form-error"');
+    expect(html).toContain("Configure pricing for newly added models before saving.");
+    expect(html).toContain('data-testid="ai-providers-second-gateway-warning"');
+    expect(html).toContain("Chat completions clients that do not name a gateway will stop routing if another provider is added.");
   });
 
   test("Model Proxy panel shows endpoint, header, auth, usage, and a secret-free snippet", () => {

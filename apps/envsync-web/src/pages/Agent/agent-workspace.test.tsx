@@ -36,10 +36,12 @@ import { getWebNavItems, getWebRoutes } from "@/modules/load-modules";
 import {
   appendStreamToken,
   applyAgentStreamEvent,
+  applyGatewayHealth,
   applyLoadedThread,
   beginGatewaySwitch,
   beginNewThread,
   beginThreadSwitch,
+  canStartNewThread,
   clearConnectKey,
   composerEnabled,
   ConversationPinQueue,
@@ -47,10 +49,14 @@ import {
   finishStream,
   initialAgentModel,
   modelFromProbe,
+  prependThreadCard,
   rejectUnstoredTurn,
   safeAuthorizeUrl,
   startUserMessage,
   streamEventApplies,
+  threadActionsLocked,
+  threadChangesGateway,
+  threadLoadRetryId,
   toolCardFromApi,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
@@ -663,6 +669,65 @@ describe("agent workspace", () => {
       ...ready,
       conversations: [{ id: "c-1", title: "Rotate keys", gateway_id: null }],
     })).toBe(false);
+
+    const detached = applyLoadedThread(ready, {
+      conversationId: "c-1",
+      messages: ready.messages,
+      pinnedProjectId: "proj-1",
+      gatewayId: null,
+    });
+    expect(detached.conversations.find((thread) => thread.id === "c-1")?.gateway_id).toBe(null);
+    expect(detached.selectedGatewayId).toBe("gw-1");
+    expect(composerEnabled(detached)).toBe(false);
+
+    expect(threadChangesGateway(ready, "gw-2")).toBe(true);
+    expect(threadChangesGateway(ready, "gw-1")).toBe(false);
+    expect(threadChangesGateway(ready, null)).toBe(false);
+    const recovered = applyLoadedThread(
+      applyGatewayHealth(
+        { ...ready, probeOk: false, state: "invalid-key" },
+        { ...ready, probeOk: true, state: "empty", selectedGatewayId: "gw-2", modelName: "gpt-4o" },
+      ),
+      {
+        conversationId: "c-2",
+        messages: [{ id: "m-2", role: "user", content: "From B", status: "complete" }],
+        pinnedProjectId: null,
+        gatewayId: "gw-2",
+      },
+    );
+    expect(recovered.probeOk).toBe(true);
+    expect(recovered.selectedGatewayId).toBe("gw-2");
+    expect(composerEnabled(recovered)).toBe(true);
+
+    const created = prependThreadCard(ready, { id: "c-new", title: "Hello", gateway_id: "gw-1" });
+    expect(created.conversations.map((thread) => thread.id)).toEqual(["c-new", "c-1", "c-2"]);
+
+    const failedLoad = {
+      ...ready,
+      state: "error-with-retry" as const,
+      contextState: "error-with-retry" as const,
+      conversationId: "c-2",
+      messages: [],
+    };
+    expect(threadLoadRetryId(failedLoad)).toBe("c-2");
+    expect(threadLoadRetryId({ ...failedLoad, conversations: [] })).toBe(null);
+    expect(threadLoadRetryId({ ...ready, state: "error-with-retry", contextState: "list" })).toBe(null);
+
+    expect(threadActionsLocked(switching)).toBe(true);
+    expect(threadActionsLocked(switchedGateway)).toBe(true);
+    expect(canStartNewThread(switchedGateway)).toBe(false);
+    expect(canStartNewThread(ready)).toBe(true);
+    const gatewaySwitchHtml = renderWorkspace(switchedGateway);
+    expect(hasDisabledAttribute(gatewaySwitchHtml.match(/<button[^>]*data-testid="agent-new-thread"[^>]*>/)?.[0] ?? "")).toBe(true);
+    expect(hasDisabledAttribute(gatewaySwitchHtml.match(/<button[^>]*data-testid="agent-thread-c-1"[^>]*>/)?.[0] ?? "")).toBe(true);
+
+    const streaming = startUserMessage(ready, "Stay on this thread");
+    expect(threadActionsLocked(streaming)).toBe(true);
+    expect(canStartNewThread(streaming)).toBe(false);
+    const streamingHtml = renderWorkspace(streaming);
+    expect(hasDisabledAttribute(streamingHtml.match(/<button[^>]*data-testid="agent-thread-c-2"[^>]*>/)?.[0] ?? "")).toBe(true);
+    expect(hasDisabledAttribute(streamingHtml.match(/<button[^>]*data-testid="agent-new-thread"[^>]*>/)?.[0] ?? "")).toBe(true);
+    expect(hasDisabledAttribute(streamingHtml.match(/<button[^>]*data-testid="agent-gateway-gw-1"[^>]*>/)?.[0] ?? "")).toBe(true);
   });
 
   test("pin writes are serialized and stay on their conversation", async () => {
@@ -769,5 +834,21 @@ describe("agent workspace", () => {
     await switched.settled();
     expect(switchResults).toEqual([]);
     expect(switched.confirmedProjectId()).toBe("b");
+
+    const queued = new ConversationPinQueue();
+    queued.reset("c1", "a");
+    const queuedSent: string[] = [];
+    const queuedResults: string[] = [];
+    queued.pin("c1", "x", async () => {
+      queuedSent.push("x");
+      return "x";
+    }, (result) => {
+      queuedResults.push(`${result.ok ? "ok" : "err"}:${result.projectId ?? ""}`);
+    });
+    queued.reset("c2", "b");
+    await queued.settled();
+    expect(queuedSent).toEqual(["x"]);
+    expect(queuedResults).toEqual([]);
+    expect(queued.confirmedProjectId()).toBe("b");
   });
 });
