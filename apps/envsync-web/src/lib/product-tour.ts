@@ -82,8 +82,8 @@ export const PRODUCT_TOUR_STEPS: readonly ProductTourStepDefinition[] = [
   },
   {
     id: "ai-gateway",
-    title: "AI Gateway usage",
-    body: "AI Gateway usage shows model calls, tokens and spend for your organization — no prompts or responses.",
+    title: "AI Providers",
+    body: "AI Providers is where admins connect organization model keys, set spend caps, and retire gateways.",
     selectors: ['[data-tour="tour-ai-gateway"]', '[data-testid="shell-nav-ai-gateway"]'],
     side: "left",
   },
