@@ -61,6 +61,8 @@ message IssueMemberCertRequest {
     string member_email = 2;
     string org_id = 3;
     string role = 4;
+    // When set, the caller keeps the member private key and key_pem is empty.
+    string csr_pem = 5;
 }
 
 message IssueMemberCertResponse {

@@ -355,6 +355,7 @@ export const MockKMSClient = {
 		memberEmail: string,
 		orgId: string,
 		_role: string,
+		csrPem?: string,
 	): Promise<{ certPem: string; keyPem: string; serialHex: string }> {
 		await beforeTenantOp(orgId, "");
 		if (!orgCAs.has(orgId)) {
@@ -362,7 +363,7 @@ export const MockKMSClient = {
 		}
 		const serialHex = nextSerial();
 		const certPem = mockCertPem(memberEmail);
-		const keyPem = mockKeyPem();
+		const keyPem = csrPem?.trim() ? "" : mockKeyPem();
 		pkiCerts.set(serialHex, {
 			serialHex,
 			orgId,
