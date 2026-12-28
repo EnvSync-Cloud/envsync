@@ -47,6 +47,23 @@ func TokenVaultCommands(handler *handlers.TokenVaultHandler) *cli.Command {
 						},
 					},
 					{
+						Name:   "update",
+						Usage:  "Update an access group",
+						Action: handler.UpdateAccess,
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "name", Usage: "Access group name", Required: true},
+							&cli.BoolFlag{Name: "step-up", Usage: "Require step-up to inject"},
+							&cli.StringFlag{Name: "app-id", Usage: "Optional project ID"},
+							&cli.StringFlag{Name: "env-type-id", Usage: "Optional environment ID"},
+						},
+					},
+					{
+						Name:   "delete",
+						Usage:  "Delete an access group",
+						Action: handler.DeleteAccess,
+						Flags:  []cli.Flag{&cli.StringFlag{Name: "name", Usage: "Access group name", Required: true}},
+					},
+					{
 						Name:   "inject",
 						Usage:  "Resolve headers and query for one host on an access group",
 						Action: handler.Inject,
@@ -68,6 +85,20 @@ func TokenVaultCommands(handler *handlers.TokenVaultHandler) *cli.Command {
 				Name:  "integration",
 				Usage: "Manage Token Vault access-group integrations",
 				Commands: []*cli.Command{
+					{
+						Name:   "add",
+						Usage:  "Add an access-group integration",
+						Action: handler.AddIntegration,
+						Flags: []cli.Flag{
+							&cli.StringFlag{Name: "name", Usage: "Access group name", Required: true},
+							&cli.StringFlag{Name: "kind", Usage: "api_key, header, oauth, or mcp", Required: true},
+							&cli.StringFlag{Name: "host", Usage: "Target host"},
+							&cli.StringFlag{Name: "secret", Usage: "Integration secret (printed never again from the API)"},
+							&cli.StringFlag{Name: "header-name", Usage: "Header name for header/api_key kinds"},
+							&cli.StringFlag{Name: "env-name", Usage: "Environment variable name"},
+							&cli.StringFlag{Name: "mcp-url", Usage: "MCP server URL"},
+						},
+					},
 					{
 						Name:   "delete",
 						Usage:  "Delete an access-group integration",

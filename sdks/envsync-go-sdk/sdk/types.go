@@ -2902,6 +2902,52 @@ func (o *OrgSecretParam) String() string {
 	return fmt.Sprintf("%#v", o)
 }
 
+type RevokeAcmeCertificateParam struct {
+	Id string `json:"id" url:"id"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (r *RevokeAcmeCertificateParam) GetId() string {
+	if r == nil {
+		return ""
+	}
+	return r.Id
+}
+
+func (r *RevokeAcmeCertificateParam) GetExtraProperties() map[string]interface{} {
+	return r.extraProperties
+}
+
+func (r *RevokeAcmeCertificateParam) UnmarshalJSON(data []byte) error {
+	type unmarshaler RevokeAcmeCertificateParam
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*r = RevokeAcmeCertificateParam(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *r)
+	if err != nil {
+		return err
+	}
+	r.extraProperties = extraProperties
+	r.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (r *RevokeAcmeCertificateParam) String() string {
+	if len(r.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(r.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(r); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", r)
+}
+
 type RoleResponse struct {
 	Id                 string  `json:"id" url:"id"`
 	Name               string  `json:"name" url:"name"`

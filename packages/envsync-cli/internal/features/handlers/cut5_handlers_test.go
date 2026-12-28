@@ -20,10 +20,11 @@ import (
 
 var (
 	pitSpec         = flagSpec{bools: []string{"json"}, strs: []string{"kind", "app-id", "env-type-id", "from", "to", "pit-id", "message"}}
-	mcpSpec         = flagSpec{bools: []string{"json", "enabled"}, strs: []string{"id"}}
+	mcpSpec         = flagSpec{bools: []string{"json", "enabled"}, strs: []string{"id", "value"}}
+	acmeSpec        = flagSpec{bools: []string{"json"}, strs: []string{"id"}, ints: []string{"reason"}}
 	apiKeySpec      = flagSpec{bools: []string{"json"}, strs: []string{"id", "name", "description"}}
 	webhookSpec     = flagSpec{bools: []string{"json"}, strs: []string{"id"}}
-	tokenVaultSpec  = flagSpec{bools: []string{"json", "enabled", "step-up"}, strs: []string{"q", "name", "host", "path", "id", "app-id", "env-type-id"}}
+	tokenVaultSpec  = flagSpec{bools: []string{"json", "enabled", "step-up"}, strs: []string{"q", "name", "host", "path", "id", "app-id", "env-type-id", "kind", "secret", "header-name", "env-name", "mcp-url"}}
 	accessGroupSpec = flagSpec{bools: []string{"json", "step-up"}, strs: []string{"name", "app-id", "env-type-id"}}
 	identitySpec    = flagSpec{bools: []string{"json"}, strs: []string{"id", "name", "kind", "device-key-file"}, ints: []string{"lifetime-seconds"}}
 	envCreateSpec   = flagSpec{bools: []string{"json", "default", "protected"}, strs: []string{"name", "app-id", "color"}}
@@ -80,11 +81,13 @@ func (f *fakePitAPI) SecretRollback(ctx context.Context, req *sdk.RollbackSecret
 }
 
 type fakeMcpAPI struct {
-	list    func(context.Context) (*sdk.ListMcpAgentAccessResponse, error)
-	approve func(context.Context, string) (*sdk.McpAgentAccessMutationResponse, error)
-	revoke  func(context.Context, string) (*sdk.McpAgentAccessMutationResponse, error)
-	getDcr  func(context.Context) (*sdk.McpAgentDcrResponse, error)
-	update  func(context.Context, *sdk.UpdateMcpAgentDcrRequest) (*sdk.McpAgentDcrResponse, error)
+	list             func(context.Context) (*sdk.ListMcpAgentAccessResponse, error)
+	approve          func(context.Context, string) (*sdk.McpAgentAccessMutationResponse, error)
+	revoke           func(context.Context, string) (*sdk.McpAgentAccessMutationResponse, error)
+	getDcr           func(context.Context) (*sdk.McpAgentDcrResponse, error)
+	update           func(context.Context, *sdk.UpdateMcpAgentDcrRequest) (*sdk.McpAgentDcrResponse, error)
+	listChanges      func(context.Context) (*sdk.ListMcpChangeRequestsResponse, error)
+	approveChange    func(context.Context, string, string) (*sdk.ApproveMcpChangeResponse, error)
 }
 
 func (f *fakeMcpAPI) ListAgentAccess(ctx context.Context) (*sdk.ListMcpAgentAccessResponse, error) {
@@ -116,6 +119,50 @@ func (f *fakeMcpAPI) UpdateAgentDcr(ctx context.Context, req *sdk.UpdateMcpAgent
 		return f.update(ctx, req)
 	}
 	return &sdk.McpAgentDcrResponse{}, nil
+}
+func (f *fakeMcpAPI) ListChangeRequests(ctx context.Context) (*sdk.ListMcpChangeRequestsResponse, error) {
+	if f.listChanges != nil {
+		return f.listChanges(ctx)
+	}
+	return &sdk.ListMcpChangeRequestsResponse{}, nil
+}
+func (f *fakeMcpAPI) ApproveChangeRequest(ctx context.Context, id, value string) (*sdk.ApproveMcpChangeResponse, error) {
+	if f.approveChange != nil {
+		return f.approveChange(ctx, id, value)
+	}
+	return &sdk.ApproveMcpChangeResponse{Id: id, Status: "approved"}, nil
+}
+
+type fakeAcmeAPI struct {
+	listEab       func(context.Context) (sdk.AcmeEabListResponse, error)
+	createEab     func(context.Context) (*sdk.AcmeEabCreatedResponse, error)
+	listCerts     func(context.Context) (sdk.AcmeCertificateListResponse, error)
+	revokeCert    func(context.Context, string, *sdk.RevokeAcmeCertificateRequest) (*sdk.RevokeAcmeCertificateResponse, error)
+}
+
+func (f *fakeAcmeAPI) ListEab(ctx context.Context) (sdk.AcmeEabListResponse, error) {
+	if f.listEab != nil {
+		return f.listEab(ctx)
+	}
+	return sdk.AcmeEabListResponse{}, nil
+}
+func (f *fakeAcmeAPI) CreateEab(ctx context.Context) (*sdk.AcmeEabCreatedResponse, error) {
+	if f.createEab != nil {
+		return f.createEab(ctx)
+	}
+	return &sdk.AcmeEabCreatedResponse{Id: "eab-1", Kid: "kid-1", HmacKey: "printed-once"}, nil
+}
+func (f *fakeAcmeAPI) ListCertificates(ctx context.Context) (sdk.AcmeCertificateListResponse, error) {
+	if f.listCerts != nil {
+		return f.listCerts(ctx)
+	}
+	return sdk.AcmeCertificateListResponse{}, nil
+}
+func (f *fakeAcmeAPI) RevokeCertificate(ctx context.Context, id string, req *sdk.RevokeAcmeCertificateRequest) (*sdk.RevokeAcmeCertificateResponse, error) {
+	if f.revokeCert != nil {
+		return f.revokeCert(ctx, id, req)
+	}
+	return &sdk.RevokeAcmeCertificateResponse{Id: id, SerialHex: "aa"}, nil
 }
 
 type fakeApiKeyAPI struct {
@@ -162,6 +209,9 @@ type fakeTokenVaultAPI struct {
 	createAccess      func(context.Context, *sdk.CreateAccessGroupRequest) (*sdk.TokenVaultAccessGroup, error)
 	inject            func(context.Context, string, *sdk.InjectTokenVaultAccessRequest) (*sdk.InjectTokenVaultAccessResponse, error)
 	resolveEnv        func(context.Context, string) (*sdk.ResolveTokenVaultAccessEnvResponse, error)
+	updateAccess      func(context.Context, string, *sdk.UpdateAccessGroupRequest) error
+	deleteAccess      func(context.Context, string) error
+	addIntegration    func(context.Context, string, *sdk.AddAccessGroupIntegrationRequest) (*sdk.AccessGroupIntegration, error)
 	deleteIntegration func(context.Context, string, string) (*sdk.DeleteTokenVaultAccessIntegrationResponse, error)
 }
 
@@ -206,6 +256,24 @@ func (f *fakeTokenVaultAPI) ResolveEnv(ctx context.Context, name string) (*sdk.R
 		return f.resolveEnv(ctx, name)
 	}
 	return &sdk.ResolveTokenVaultAccessEnvResponse{}, nil
+}
+func (f *fakeTokenVaultAPI) UpdateAccess(ctx context.Context, name string, req *sdk.UpdateAccessGroupRequest) error {
+	if f.updateAccess != nil {
+		return f.updateAccess(ctx, name, req)
+	}
+	return nil
+}
+func (f *fakeTokenVaultAPI) DeleteAccess(ctx context.Context, name string) error {
+	if f.deleteAccess != nil {
+		return f.deleteAccess(ctx, name)
+	}
+	return nil
+}
+func (f *fakeTokenVaultAPI) AddIntegration(ctx context.Context, name string, req *sdk.AddAccessGroupIntegrationRequest) (*sdk.AccessGroupIntegration, error) {
+	if f.addIntegration != nil {
+		return f.addIntegration(ctx, name, req)
+	}
+	return &sdk.AccessGroupIntegration{Id: "int-1", Name: name}, nil
 }
 func (f *fakeTokenVaultAPI) DeleteIntegration(ctx context.Context, name, id string) (*sdk.DeleteTokenVaultAccessIntegrationResponse, error) {
 	if f.deleteIntegration != nil {
@@ -470,6 +538,79 @@ func TestMcpHandlerAdmin(t *testing.T) {
 	}
 }
 
+func TestMcpHandlerChangeRequests(t *testing.T) {
+	var approvedID, approvedValue string
+	api := &fakeMcpAPI{
+		listChanges: func(context.Context) (*sdk.ListMcpChangeRequestsResponse, error) {
+			return &sdk.ListMcpChangeRequestsResponse{Items: []*sdk.McpChangeRequestItem{{Id: "cr-1", Key: "DB_PASSWORD"}}}, nil
+		},
+		approveChange: func(_ context.Context, id, value string) (*sdk.ApproveMcpChangeResponse, error) {
+			approvedID, approvedValue = id, value
+			return &sdk.ApproveMcpChangeResponse{Id: id, Status: "approved"}, nil
+		},
+	}
+	h := &McpHandler{api: api, formatter: formatters.NewBaseFormatter()}
+	out, _, err := runCLI(t, mcpSpec, h.ListChangeRequests, "--json")
+	if err != nil || !strings.Contains(out, "cr-1") {
+		t.Fatalf("list changes: err=%v out=%q", err, out)
+	}
+	if _, _, err := runCLI(t, mcpSpec, h.ApproveChangeRequest, "--id", "cr-1", "--value", "printed-once"); err != nil {
+		t.Fatalf("approve: %v", err)
+	}
+	if approvedID != "cr-1" || approvedValue != "printed-once" {
+		t.Fatalf("approve id=%s value=%s", approvedID, approvedValue)
+	}
+	if _, _, err := runCLI(t, mcpSpec, h.ApproveChangeRequest); err == nil {
+		t.Fatal("approve requires id")
+	}
+}
+
+func TestAcmeHandlerEabAndRevoke(t *testing.T) {
+	serial := "aabbcc"
+	var revokedID string
+	var revokedReason int
+	api := &fakeAcmeAPI{
+		listEab: func(context.Context) (sdk.AcmeEabListResponse, error) {
+			return sdk.AcmeEabListResponse{{Id: "eab-1", Kid: "kid-listed"}}, nil
+		},
+		createEab: func(context.Context) (*sdk.AcmeEabCreatedResponse, error) {
+			return &sdk.AcmeEabCreatedResponse{Id: "eab-2", Kid: "kid-new", HmacKey: "printed-once"}, nil
+		},
+		listCerts: func(context.Context) (sdk.AcmeCertificateListResponse, error) {
+			return sdk.AcmeCertificateListResponse{{Id: "cert-1", SerialHex: &serial, Status: "valid"}}, nil
+		},
+		revokeCert: func(_ context.Context, id string, req *sdk.RevokeAcmeCertificateRequest) (*sdk.RevokeAcmeCertificateResponse, error) {
+			revokedID = id
+			if req != nil && req.Reason != nil {
+				revokedReason = *req.Reason
+			}
+			return &sdk.RevokeAcmeCertificateResponse{Id: id, SerialHex: serial, RevokedBy: "user:1"}, nil
+		},
+	}
+	h := &AcmeHandler{api: api, formatter: formatters.NewBaseFormatter()}
+	out, _, err := runCLI(t, acmeSpec, h.ListEab)
+	if err != nil || !strings.Contains(out, "kid-listed") {
+		t.Fatalf("list eab: err=%v out=%q", err, out)
+	}
+	out, _, err = runCLI(t, acmeSpec, h.CreateEab)
+	if err != nil || !strings.Contains(out, "printed-once") {
+		t.Fatalf("create eab: err=%v out=%q", err, out)
+	}
+	out, _, err = runCLI(t, acmeSpec, h.ListCertificates)
+	if err != nil || !strings.Contains(out, "cert-1") || !strings.Contains(out, "valid") {
+		t.Fatalf("list certs: err=%v out=%q", err, out)
+	}
+	if _, _, err := runCLI(t, acmeSpec, h.RevokeCertificate, "--id", "cert-1", "--reason", "1"); err != nil {
+		t.Fatalf("revoke: %v", err)
+	}
+	if revokedID != "cert-1" || revokedReason != 1 {
+		t.Fatalf("revoke id=%s reason=%d", revokedID, revokedReason)
+	}
+	if _, _, err := runCLI(t, acmeSpec, h.RevokeCertificate); err == nil {
+		t.Fatal("revoke requires id")
+	}
+}
+
 func TestApiKeyAndWebhookHandlers(t *testing.T) {
 	var created *sdk.CreateApiKeyRequest
 	var revoked, tested string
@@ -542,6 +683,49 @@ func TestTokenVaultHandlerAdmin(t *testing.T) {
 	}
 	if _, _, err := runCLI(t, tokenVaultSpec, h.Inject, "--name", "research"); err == nil {
 		t.Fatal("inject requires host")
+	}
+}
+
+func TestTokenVaultHandlerUpdateDeleteAndIntegration(t *testing.T) {
+	var updatedName string
+	var deletedName string
+	var addedKind *sdk.AddAccessGroupIntegrationRequestKind
+	api := &fakeTokenVaultAPI{
+		updateAccess: func(_ context.Context, name string, req *sdk.UpdateAccessGroupRequest) error {
+			updatedName = name
+			if req.StepUpRequired == nil || !*req.StepUpRequired {
+				t.Fatal("expected step-up")
+			}
+			return nil
+		},
+		deleteAccess: func(_ context.Context, name string) error {
+			deletedName = name
+			return nil
+		},
+		addIntegration: func(_ context.Context, name string, req *sdk.AddAccessGroupIntegrationRequest) (*sdk.AccessGroupIntegration, error) {
+			if name != "research" {
+				t.Fatalf("name = %s", name)
+			}
+			addedKind = req.Kind
+			return &sdk.AccessGroupIntegration{Id: "int-9", Name: name}, nil
+		},
+	}
+	h := &TokenVaultHandler{api: api, formatter: formatters.NewBaseFormatter()}
+	if _, _, err := runCLI(t, tokenVaultSpec, h.UpdateAccess, "--name", "research", "--step-up"); err != nil || updatedName != "research" {
+		t.Fatalf("update: err=%v name=%s", err, updatedName)
+	}
+	if _, _, err := runCLI(t, tokenVaultSpec, h.DeleteAccess, "--name", "research"); err != nil || deletedName != "research" {
+		t.Fatalf("delete: err=%v name=%s", err, deletedName)
+	}
+	out, _, err := runCLI(t, tokenVaultSpec, h.AddIntegration, "--name", "research", "--kind", "api_key", "--host", "api.example.com", "--secret", "tok")
+	if err != nil || !strings.Contains(out, "int-9") {
+		t.Fatalf("add integration: err=%v out=%q", err, out)
+	}
+	if addedKind == nil || *addedKind != sdk.AddAccessGroupIntegrationRequestKindApiKey {
+		t.Fatalf("kind = %v", addedKind)
+	}
+	if _, _, err := runCLI(t, tokenVaultSpec, h.AddIntegration, "--name", "research", "--kind", "nope"); err == nil {
+		t.Fatal("want invalid kind")
 	}
 }
 

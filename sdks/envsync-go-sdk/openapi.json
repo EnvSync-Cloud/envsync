@@ -14665,6 +14665,218 @@
           "status"
         ]
       },
+      "AcmeEabCreatedResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "kid": {
+            "type": "string",
+            "example": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
+          },
+          "hmac_key": {
+            "type": "string",
+            "example": "base64url-hmac-key"
+          }
+        },
+        "required": [
+          "id",
+          "kid",
+          "hmac_key"
+        ]
+      },
+      "AcmeEabListResponse": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AcmeEabListedItem"
+        }
+      },
+      "AcmeEabListedItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "kid": {
+            "type": "string",
+            "example": "a1b2c3d4e5f6a7b8c9d0e1f2a3b4c5d6"
+          },
+          "created_by": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "user_123"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-12-28T00:00:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "kid",
+          "created_by",
+          "created_at"
+        ]
+      },
+      "AcmeCertificateListResponse": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/AcmeCertificateResponse"
+        }
+      },
+      "AcmeCertificateResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "order_id": {
+            "type": "string",
+            "example": "660e8400-e29b-41d4-a716-446655440000"
+          },
+          "account_id": {
+            "type": "string",
+            "example": "770e8400-e29b-41d4-a716-446655440000"
+          },
+          "identifiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "example": "dns"
+                },
+                "value": {
+                  "type": "string",
+                  "example": "app.internal"
+                }
+              },
+              "required": [
+                "type",
+                "value"
+              ]
+            }
+          },
+          "serial_hex": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "aabbccddeeff0011"
+          },
+          "status": {
+            "type": "string",
+            "example": "valid"
+          },
+          "revoked_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2026-12-28T00:00:00.000Z"
+          },
+          "revocation_reason": {
+            "type": [
+              "integer",
+              "null"
+            ]
+          },
+          "revoked_by": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "not_after": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2027-03-28T00:00:00.000Z"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-12-28T00:00:00.000Z"
+          }
+        },
+        "required": [
+          "id",
+          "order_id",
+          "account_id",
+          "identifiers",
+          "serial_hex",
+          "status",
+          "revoked_at",
+          "revocation_reason",
+          "revoked_by",
+          "not_after",
+          "created_at"
+        ]
+      },
+      "RevokeAcmeCertificateResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "serial_hex": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "const": "revoked"
+          },
+          "revoked_at": {
+            "type": "string",
+            "example": "2026-12-28T00:00:00.000Z"
+          },
+          "revocation_reason": {
+            "type": "integer"
+          },
+          "revoked_by": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "serial_hex",
+          "status",
+          "revoked_at",
+          "revocation_reason",
+          "revoked_by"
+        ]
+      },
+      "RevokeAcmeCertificateParam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "RevokeAcmeCertificateRequest": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 10,
+            "example": 0
+          }
+        }
+      },
       "SamlSsoResponse": {
         "type": "object",
         "properties": {
@@ -30464,7 +30676,24 @@
       "post": {
         "responses": {
           "201": {
-            "description": "EAB created"
+            "description": "EAB created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcmeEabCreatedResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Forbidden",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "createAcmeEab",
@@ -30477,7 +30706,14 @@
       "get": {
         "responses": {
           "200": {
-            "description": "EAB keys"
+            "description": "EAB keys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcmeEabListResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "listAcmeEab",
@@ -30486,6 +30722,95 @@
         ],
         "parameters": [],
         "summary": "List ACME EAB key ids"
+      }
+    },
+    "/api/v1/manage/acme/certificates": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Issued ACME certificates",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AcmeCertificateListResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listAcmeCertificates",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [],
+        "summary": "List issued Internal ACME certificates"
+      }
+    },
+    "/api/v1/manage/acme/certificates/{id}/revoke": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Certificate revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/RevokeAcmeCertificateResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Already revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Certificate not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "revokeAcmeCertificate",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/RevokeAcmeCertificateParam",
+            "schema": {
+              "$ref": "#/components/schemas/RevokeAcmeCertificateParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Revoke an Internal ACME certificate",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RevokeAcmeCertificateRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/saml/metadata/{orgId}": {

@@ -17,6 +17,11 @@ export type { AcceptUserInviteResponse } from './models/AcceptUserInviteResponse
 export { AccessGroupIntegration } from './models/AccessGroupIntegration';
 export type { AccountMessageResponse } from './models/AccountMessageResponse';
 export type { AccountSecurityResponse } from './models/AccountSecurityResponse';
+export type { AcmeCertificateListResponse } from './models/AcmeCertificateListResponse';
+export type { AcmeCertificateResponse } from './models/AcmeCertificateResponse';
+export type { AcmeEabCreatedResponse } from './models/AcmeEabCreatedResponse';
+export type { AcmeEabListedItem } from './models/AcmeEabListedItem';
+export type { AcmeEabListResponse } from './models/AcmeEabListResponse';
 export { AddAccessGroupIntegrationRequest } from './models/AddAccessGroupIntegrationRequest';
 export type { AddEgressHostRequest } from './models/AddEgressHostRequest';
 export type { AddTeamMemberRequest } from './models/AddTeamMemberRequest';
@@ -289,6 +294,9 @@ export type { ResolveTokenVaultAccessEnvResponse } from './models/ResolveTokenVa
 export type { RevealSecretsRequest } from './models/RevealSecretsRequest';
 export type { RevealSecretsResponse } from './models/RevealSecretsResponse';
 export { RevokeAccessRequest } from './models/RevokeAccessRequest';
+export type { RevokeAcmeCertificateParam } from './models/RevokeAcmeCertificateParam';
+export type { RevokeAcmeCertificateRequest } from './models/RevokeAcmeCertificateRequest';
+export type { RevokeAcmeCertificateResponse } from './models/RevokeAcmeCertificateResponse';
 export type { RevokeCertRequest } from './models/RevokeCertRequest';
 export type { RevokeCertResponse } from './models/RevokeCertResponse';
 export type { RevokeGpgKeyRequest } from './models/RevokeGpgKeyRequest';

@@ -12,6 +12,7 @@ import {
   useUpdateSamlProvider,
 } from "../api/hooks";
 import { isEnterpriseUiEnabled } from "../api/client";
+import { EnterprisePageFrame } from "../components/EnterprisePageFrame";
 import { SamlProviderSheet } from "../components/SamlProviderSheet";
 import {
   isSafeHttpRedirectUrl,
@@ -47,17 +48,17 @@ function copyText(value: string, label: string) {
 
 function PublishedRow({ label, value }: { label: string; value: string }) {
   return (
-    <div className="space-y-1">
-      <p className="text-xs text-muted-foreground">{label}</p>
+    <div className="space-y-1.5">
+      <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">{label}</p>
       <div className="flex items-start gap-2">
-        <code className="min-w-0 flex-1 break-all rounded-md border border-border bg-background/60 px-2 py-1 text-xs">
+        <code className="min-w-0 flex-1 break-all rounded-lg border border-border bg-background px-3 py-2 text-xs text-foreground">
           {value}
         </code>
         <Button
           type="button"
-          variant="ghost"
+          variant="outline"
           size="sm"
-          className="shrink-0 text-muted-foreground"
+          className="shrink-0 text-foreground"
           onClick={() => copyText(value, label)}
         >
           <Copy className="size-4" />
@@ -212,30 +213,15 @@ export default function OrgSso() {
     }
   };
 
-  if (!enabled) {
-    return (
-      <div className="mx-auto max-w-4xl space-y-4 px-6 py-8">
-        <h1 className="text-2xl font-semibold">SSO</h1>
-        <p className="text-sm text-muted-foreground">
-          Enterprise modules are not enabled on this dashboard build.
-        </p>
-      </div>
-    );
-  }
-
   return (
-    <div className="mx-auto max-w-5xl space-y-8 px-6 py-8">
-      <div className="flex flex-wrap items-start justify-between gap-4">
-        <div className="space-y-1">
-          <h1 className="flex items-center gap-2 text-xl font-semibold text-foreground">
-            <Fingerprint className="size-4 text-muted-foreground" />
-            SSO
-          </h1>
-          <p className="max-w-2xl text-sm text-muted-foreground">
-            Configure SAML identity providers for human login. This is not Workload OIDC.
-            Users start SSO from /login with this organization slug.
-          </p>
-        </div>
+    <EnterprisePageFrame
+      title="SSO"
+      description="Configure SAML identity providers for human login. This is not Workload OIDC. Users start SSO from /login with this organization slug."
+      icon={<Fingerprint className="size-7" />}
+      enabled={enabled}
+      isError={isError}
+      error={error}
+      actions={
         <div className="flex flex-wrap gap-2">
           <Button variant="outline" size="sm" onClick={() => void refetch()} disabled={isFetching}>
             <RefreshCw className={`size-4 ${isFetching ? "animate-spin" : ""}`} />
@@ -246,18 +232,12 @@ export default function OrgSso() {
             Add IdP
           </Button>
         </div>
-      </div>
-
-      {isError && (
-        <div className="rounded-xl border border-red-500/30 bg-red-500/10 px-4 py-3 text-sm text-red-200">
-          {error instanceof Error ? error.message : "Failed to load identity providers"}
-        </div>
-      )}
-
+      }
+    >
       {summary.enabledCount > 1 && !summary.loginDefault && (
         <div
           role="status"
-          className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-4 py-3 text-sm text-amber-950 dark:text-amber-100"
+          className="rounded-xl border border-status-warning/45 bg-status-warning/10 px-4 py-3 text-sm text-foreground"
         >
           Several IdPs are enabled and none is default. /login POSTs without a provider id and
           cannot start SSO until you set a default.
@@ -265,38 +245,41 @@ export default function OrgSso() {
       )}
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <article className="rounded-xl border border-border bg-card/50 px-4 py-3">
-          <p className="text-xs text-muted-foreground">Identity providers</p>
-          <p className="text-2xl font-semibold">{isLoading ? "…" : providers.length}</p>
-          <p className="text-xs text-muted-foreground">{summary.enabledCount} enabled</p>
+        <article className="rounded-xl border border-border bg-card px-4 py-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Identity providers</p>
+          <p className="mt-2 text-2xl font-semibold tracking-tight text-foreground">
+            {isLoading ? "…" : providers.length}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">{summary.enabledCount} enabled</p>
         </article>
-        <article className="rounded-xl border border-border bg-card/50 px-4 py-3">
-          <p className="text-xs text-muted-foreground">Default IdP</p>
-          <p className="truncate text-lg font-semibold">{summary.defaultProvider?.name ?? "None"}</p>
-          <p className="text-xs text-muted-foreground">
+        <article className="rounded-xl border border-border bg-card px-4 py-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Default IdP</p>
+          <p className="mt-2 truncate text-lg font-semibold text-foreground">
+            {summary.defaultProvider?.name ?? "None"}
+          </p>
+          <p className="mt-1 text-xs text-muted-foreground">
             Required when more than one IdP is enabled. /login does not send a provider id.
           </p>
         </article>
-        <article className="rounded-xl border border-border bg-card/50 px-4 py-3">
-          <p className="text-xs text-muted-foreground">Last SSO</p>
-          <p className="text-lg font-semibold">
+        <article className="rounded-xl border border-border bg-card px-4 py-4">
+          <p className="text-xs font-medium uppercase tracking-wide text-muted-foreground">Last SSO</p>
+          <p className="mt-2 text-lg font-semibold text-foreground">
             {summary.lastSso ? formatLastUsed(summary.lastSso) : "Never"}
           </p>
         </article>
       </div>
 
       {sp && (
-        <article className="space-y-4 rounded-xl border border-border bg-card/50 p-6">
+        <article className="space-y-5 rounded-xl border border-border bg-card p-6">
           <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-lg font-medium">Service provider</h2>
-              <p className="text-sm text-muted-foreground">
-                Publish these values in your IdP. Entity ID and metadata URL are the same path.
+            <div className="space-y-1">
+              <h2 className="text-lg font-semibold tracking-tight text-foreground">Service provider</h2>
+              <p className="max-w-2xl text-sm text-muted-foreground">
+                Publish these values in your identity provider. Entity ID and metadata URL are the same path.
               </p>
             </div>
             <Button
               type="button"
-              variant="outline"
               size="sm"
               onClick={() => void onDownloadMetadata()}
               disabled={downloadMetadata.isPending || !orgId}
@@ -305,6 +288,20 @@ export default function OrgSso() {
               Download SP metadata
             </Button>
           </div>
+          <ol className="grid gap-2 rounded-lg border border-border bg-background/60 p-4 text-sm text-muted-foreground sm:grid-cols-3">
+            <li>
+              <span className="font-medium text-foreground">1. Download metadata</span>
+              <p className="mt-1 text-xs">Import the XML file in Okta, Azure AD, or your IdP.</p>
+            </li>
+            <li>
+              <span className="font-medium text-foreground">2. Copy ACS and entity ID</span>
+              <p className="mt-1 text-xs">Use the fields below if your IdP asks for URLs instead of XML.</p>
+            </li>
+            <li>
+              <span className="font-medium text-foreground">3. Add the IdP here</span>
+              <p className="mt-1 text-xs">Paste IdP metadata XML or enter issuer, SSO URL, and certificate.</p>
+            </li>
+          </ol>
           <div className="grid gap-4 md:grid-cols-2">
             <PublishedRow label="SP entity ID" value={sp.entityId} />
             <PublishedRow label="ACS URL" value={sp.acsUrl} />
@@ -315,17 +312,22 @@ export default function OrgSso() {
       )}
 
       <section className="space-y-3">
-        <h2 className="text-lg font-medium">Identity providers</h2>
+        <div>
+          <h2 className="text-lg font-semibold tracking-tight text-foreground">Identity providers</h2>
+          <p className="text-sm text-muted-foreground">Enabled providers can start SSO. Set a default when more than one is on.</p>
+        </div>
         {isLoading ? (
-          <div className="rounded-xl border border-border bg-card/50 p-8 text-sm text-muted-foreground">
+          <div className="rounded-xl border border-border bg-card p-8 text-sm text-muted-foreground">
             Loading identity providers…
           </div>
         ) : providers.length === 0 ? (
-          <div className="rounded-xl border border-dashed border-border bg-card/30 px-6 py-10 text-center">
-            <p className="text-sm text-muted-foreground">
-              No SAML identity providers yet. Add one with metadata XML or manual fields.
+          <div className="rounded-xl border border-dashed border-border bg-card px-6 py-12 text-center">
+            <Fingerprint className="mx-auto size-8 text-muted-foreground" />
+            <p className="mt-3 text-sm font-medium text-foreground">No identity providers yet</p>
+            <p className="mx-auto mt-1 max-w-md text-sm text-muted-foreground">
+              Add one with IdP metadata XML or manual entity ID, SSO URL, and signing certificate.
             </p>
-            <Button className="mt-4" onClick={openCreate}>
+            <Button className="mt-5" onClick={openCreate}>
               <Plus className="size-4" />
               Add IdP
             </Button>
@@ -335,15 +337,17 @@ export default function OrgSso() {
             {providers.map((provider) => (
               <article
                 key={provider.id}
-                className="space-y-4 rounded-xl border border-border bg-card/50 p-5"
+                className="space-y-4 rounded-xl border border-border bg-card p-5"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
+                  <div className="space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
-                      <h3 className="text-base font-medium">{provider.name}</h3>
+                      <h3 className="text-base font-semibold text-foreground">{provider.name}</h3>
                       <Badge variant="outline">{samlProviderLabel(provider.provider_type)}</Badge>
-                      {provider.is_default && <Badge>Default</Badge>}
-                      <Badge variant={provider.enabled ? "outline" : "secondary"}>
+                      {provider.is_default && (
+                        <Badge className="border-transparent bg-accent-surface text-accent-ink">Default</Badge>
+                      )}
+                      <Badge variant={provider.enabled ? "default" : "secondary"}>
                         {provider.enabled ? "Enabled" : "Disabled"}
                       </Badge>
                     </div>
@@ -364,21 +368,25 @@ export default function OrgSso() {
                 <dl className="grid gap-3 text-sm md:grid-cols-2">
                   <div>
                     <dt className="text-xs text-muted-foreground">IdP entity ID</dt>
-                    <dd className="break-all font-mono text-xs">{provider.entity_id}</dd>
+                    <dd className="mt-1 break-all rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs text-foreground">
+                      {provider.entity_id}
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">IdP SSO URL</dt>
-                    <dd className="break-all font-mono text-xs">{provider.sso_url}</dd>
+                    <dd className="mt-1 break-all rounded-md border border-border bg-background px-2 py-1.5 font-mono text-xs text-foreground">
+                      {provider.sso_url}
+                    </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">Certificate fingerprint</dt>
-                    <dd className="break-all font-mono text-xs">
+                    <dd className="mt-1 break-all font-mono text-xs text-foreground">
                       {provider.certificate_fingerprint ?? "Unavailable"}
                     </dd>
                   </div>
                   <div>
                     <dt className="text-xs text-muted-foreground">Certificate expires</dt>
-                    <dd className="text-xs">
+                    <dd className="mt-1 text-xs text-foreground">
                       {provider.certificate_not_after
                         ? new Date(provider.certificate_not_after).toLocaleString()
                         : "Unknown"}
@@ -412,7 +420,7 @@ export default function OrgSso() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="text-destructive"
+                    className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
                     onClick={() => setDeleteTarget(provider)}
                   >
                     <Trash2 className="size-4" />
@@ -473,6 +481,6 @@ export default function OrgSso() {
           </AlertDialogFooter>
         </AlertDialogContent>
       </AlertDialog>
-    </div>
+    </EnterprisePageFrame>
   );
 }

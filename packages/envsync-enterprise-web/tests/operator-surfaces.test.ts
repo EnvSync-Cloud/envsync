@@ -34,6 +34,13 @@ describe("Cut 3 operator surface copy", () => {
     expect(src).toContain("useAcmeEabKeys");
     expect(src).toContain("skip RFC 8555 challenges");
     expect(src).toContain("hmac_key");
+    expect(src).toContain("useAcmeCertificates");
+    expect(src).toContain("useRevokeAcmeCertificate");
+    expect(src).toContain("Revoke");
+    expect(src).toContain("directory revokeCert");
+    expect(src).not.toContain("Certificate revocation is not offered.");
+    expect(src).not.toMatch(/bg-amber-50/);
+    expect(src).not.toMatch(/text-amber-950/);
     expect(src).not.toMatch(/localStorage/);
     expect(src).not.toMatch(/console\.(log|debug|info)\(/);
   });

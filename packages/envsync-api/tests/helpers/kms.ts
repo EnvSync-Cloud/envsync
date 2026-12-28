@@ -161,7 +161,7 @@ const keyVersionStore = new Map<string, { orgId: string; appId: string; wrapping
 interface PKICert {
 	serialHex: string;
 	orgId: string;
-	certType: "org_ca" | "member";
+	certType: "org_ca" | "member" | "leaf";
 	revoked: boolean;
 	revokedAt: string;
 }
@@ -182,6 +182,17 @@ function mockCertPem(cn: string): string {
 
 function mockKeyPem(): string {
 	return `-----BEGIN EC PRIVATE KEY-----\nMOCK-KEY-${randomUUID().slice(0, 8)}\n-----END EC PRIVATE KEY-----`;
+}
+
+/** Register a leaf so mock miniKMS `revokeCert` can find it. */
+export function registerMockPkiLeaf(serialHex: string, orgId: string): void {
+	pkiCerts.set(serialHex, {
+		serialHex,
+		orgId,
+		certType: "leaf",
+		revoked: false,
+		revokedAt: "",
+	});
 }
 
 /** Reset all PKI state between tests */

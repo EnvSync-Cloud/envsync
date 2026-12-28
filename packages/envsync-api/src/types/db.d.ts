@@ -565,6 +565,7 @@ export interface AcmeAccount extends BaseTable {
 	org_id: ColumnType<string>;
 	eab_id: ColumnType<string>;
 	jwk_thumbprint: ColumnType<string>;
+	jwk?: ColumnType<Record<string, unknown> | null>;
 	contacts: ColumnType<string[]>;
 }
 
@@ -576,6 +577,9 @@ export interface AcmeOrder extends BaseTable {
 	csr_pem?: ColumnType<string | null>;
 	cert_id?: ColumnType<string | null>;
 	expires_at: ColumnType<Date>;
+	revoked_at?: ColumnType<Date | null>;
+	revocation_reason?: ColumnType<number | null>;
+	revoked_by?: ColumnType<string | null>;
 }
 
 export interface SessionDevice {
