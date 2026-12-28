@@ -28,7 +28,7 @@ security:
 
 registration:
   dcr_enabled: true
-  cimd_enabled: false
+  cimd_enabled: true
   dcr_redirect_allowlist: []
   dcr_rate_limit_max: 10
   dcr_rate_limit_window_ms: 60000

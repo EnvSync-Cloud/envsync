@@ -9,6 +9,13 @@ import {
 
 import infoLogs, { LogTypes } from "@/libs/logger";
 import {
+	isCimdClientId,
+	sanitizeClientUri,
+	sanitizeDisplayName,
+	sanitizeLogoUri,
+	sanitizeOAuthClientId,
+} from "@/services/mcp/cimd-metadata";
+import {
 	discoveryConfigFromEnv,
 	mcpResourceAudiences,
 	normalizeIssuer,
@@ -76,6 +83,12 @@ export type AtriumMcpAccessToken =
 			oauthClientId: string | null;
 			/** `client_name` claim when the token carries one. Otherwise null. */
 			oauthClientName: string | null;
+			/** HTTPS `logo_uri` claim after sanitization. Otherwise null. */
+			oauthClientLogoUri: string | null;
+			/** HTTPS `client_uri` claim after sanitization. Otherwise null. */
+			oauthClientUri: string | null;
+			/** True when `oauthClientId` is an HTTPS CIMD document URL. */
+			isCimd: boolean;
 			/**
 			 * Public scopes from the `scope` claim. Atrium sends one space-separated
 			 * string. A missing claim is an empty list and still verifies.
@@ -272,13 +285,6 @@ function allowedAccessTokenTyp(typ: unknown): boolean {
 	return value === "at+jwt" || value === "application/at+jwt";
 }
 
-function claimString(value: unknown): string | null {
-	if (typeof value !== "string") return null;
-	const trimmed = value.trim();
-	if (!trimmed || trimmed.length > 256 || /[\u0000-\u001f\u007f]/.test(trimmed)) return null;
-	return trimmed;
-}
-
 /** Prefer `client_id`. Use `azp` only when `client_id` is absent or blank. */
 function readOAuthClientId(payload: JWTPayload): string | null {
 	const record = payload as Record<string, unknown>;
@@ -287,13 +293,21 @@ function readOAuthClientId(payload: JWTPayload): string | null {
 		typeof record.client_id === "string" &&
 		record.client_id.trim() !== ""
 	) {
-		return claimString(record.client_id);
+		return sanitizeOAuthClientId(record.client_id);
 	}
-	return claimString(record.azp);
+	return sanitizeOAuthClientId(record.azp);
 }
 
 function readOAuthClientName(payload: JWTPayload): string | null {
-	return claimString((payload as Record<string, unknown>).client_name);
+	return sanitizeDisplayName((payload as Record<string, unknown>).client_name);
+}
+
+function readOAuthClientLogoUri(payload: JWTPayload): string | null {
+	return sanitizeLogoUri((payload as Record<string, unknown>).logo_uri);
+}
+
+function readOAuthClientUri(payload: JWTPayload): string | null {
+	return sanitizeClientUri((payload as Record<string, unknown>).client_uri);
 }
 
 const SCOPE_NAME = /^[A-Za-z0-9_.:-]{1,128}$/;
@@ -354,12 +368,16 @@ export async function verifyAtriumMcpAccessToken(token: string): Promise<AtriumM
 		const orgId = readSingleOrg(payload);
 		const sub = typeof payload.sub === "string" ? payload.sub.trim() : "";
 		if (!orgId || !sub) return { ok: false };
+		const oauthClientId = readOAuthClientId(payload);
 		return {
 			ok: true,
 			orgId,
 			sub,
-			oauthClientId: readOAuthClientId(payload),
+			oauthClientId,
 			oauthClientName: readOAuthClientName(payload),
+			oauthClientLogoUri: readOAuthClientLogoUri(payload),
+			oauthClientUri: readOAuthClientUri(payload),
+			isCimd: oauthClientId ? isCimdClientId(oauthClientId) : false,
 			scopes: readScopes(payload),
 		};
 	} catch {

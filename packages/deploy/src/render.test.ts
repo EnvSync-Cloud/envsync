@@ -923,7 +923,7 @@ describe("registration.dcr settings", () => {
 		const runtimeEnv = buildRuntimeEnv(config, generated);
 		expect(registrationOf(runtimeEnv)).toEqual({
 			dcr_enabled: true,
-			cimd_enabled: false,
+			cimd_enabled: true,
 			dcr_redirect_allowlist: [],
 			dcr_rate_limit_max: 10,
 			dcr_rate_limit_window_ms: 60000,
@@ -949,7 +949,7 @@ describe("registration.dcr settings", () => {
 		]);
 		expect(registration.dcr_rate_limit_max).toBe(10000);
 		expect(registration.dcr_rate_limit_window_ms).toBe(86400000);
-		expect(registration.cimd_enabled).toBe(false);
+		expect(registration.cimd_enabled).toBe(true);
 	});
 
 	test("keeps the discovery flag and rendered dcr_enabled in agreement", () => {

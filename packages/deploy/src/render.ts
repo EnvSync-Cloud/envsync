@@ -795,7 +795,7 @@ function renderRegistrationBlock(runtimeEnv: RuntimeEnv): string[] {
 	return [
 		"registration:",
 		`  dcr_enabled: ${settings.enabled ? "true" : "false"}`,
-		"  cimd_enabled: false",
+		"  cimd_enabled: true",
 		...allowlist,
 		`  dcr_rate_limit_max: ${settings.rateLimitMax}`,
 		`  dcr_rate_limit_window_ms: ${settings.rateLimitWindowMs}`,
