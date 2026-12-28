@@ -42,6 +42,7 @@ Go 1.26 or newer. See [AGENTS.md](./AGENTS.md) for the internal layout.
 | `envsync export` | CI export. `--app`, `--env`, `--format dotenv\|json` |
 | `envsync run --command "..."` | Run a command with the synced environment. Alias `-c` |
 | `envsync broker` | Run a command with secrets from an access tree. `--access NAME [--proxy host:port] run -- command` |
+| `envsync model` | Model Proxy: `list` configured providers; `up --provider NAME` runs a local HTTPS proxy (`--proxy`, `--no-trust`) |
 | `envsync app` | `create`, `list`, `delete` |
 | `envsync env` | `list`, `switch`, `create`, `update`, `delete` (`environment` is the long name) |
 | `envsync config` | `get`, `set`, `reset` |
