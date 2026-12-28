@@ -727,6 +727,38 @@ describe("AI gateway", () => {
 		expect(deniedRows[0]?.status).toBe("denied");
 	});
 
+	test("provider catalog includes hosted presets and custom-url providers", async () => {
+		const listed = await testRequest("/api/ai/gateways/providers", { token: seed.masterUser.token });
+		expect(listed.status).toBe(200);
+		const body = await listed.json<{ providers: Array<{ provider: string; base_url: string }> }>();
+		const byId = Object.fromEntries(body.providers.map(row => [row.provider, row.base_url]));
+		expect(byId.openai).toBe("https://api.openai.com/v1");
+		expect(byId.anthropic).toBe("https://api.anthropic.com");
+		expect(byId.openrouter).toBe("https://openrouter.ai/api/v1");
+		expect(byId.vercel).toBe("https://ai-gateway.vercel.sh/v1");
+		expect(byId.ollama).toBe("");
+		expect(byId.bedrock).toBe("");
+
+		const missingUrl = await createGateway({
+			...GATEWAY_BODY,
+			name: "Ollama Missing URL",
+			provider: "ollama",
+			base_url: "",
+		});
+		expect(missingUrl.status).toBe(422);
+
+		const { base_url: _ignored, ...withoutUrl } = GATEWAY_BODY;
+		const openrouter = await createGateway({
+			...withoutUrl,
+			name: "OpenRouter Default",
+			provider: "openrouter",
+		});
+		expect(openrouter.status).toBe(201);
+		const created = await openrouter.json<{ gateway: { base_url: string | null; provider: string } }>();
+		expect(created.gateway.provider).toBe("openrouter");
+		expect(created.gateway.base_url).toBe("https://openrouter.ai/api/v1");
+	});
+
 	test("auth group match ignores case", async () => {
 		mockUpstream();
 		const created = await createGateway({

@@ -26,6 +26,7 @@ export type ConnectGatewayBody = {
   provider_key: string;
   daily_spend_cap: string;
   prices: Array<{ model: string; input_per_million: number; output_per_million: number }>;
+  base_url?: string;
 };
 
 /** Body for the existing gateway create route. The sheet must not keep this key. */
@@ -37,6 +38,7 @@ export function connectGatewayBody(input: {
   provider_key: string;
   input_per_million?: string;
   output_per_million?: string;
+  base_url?: string;
 }): ConnectGatewayBody {
   const inputText = input.input_per_million?.trim() ?? "";
   const outputText = input.output_per_million?.trim() ?? "";
@@ -45,6 +47,7 @@ export function connectGatewayBody(input: {
   const priced = Boolean(inputText) && Boolean(outputText)
     && Number.isFinite(inputRate) && Number.isFinite(outputRate)
     && inputRate >= 0 && outputRate >= 0;
+  const baseUrl = input.base_url?.trim() ?? "";
   return {
     name: input.name,
     provider: input.provider,
@@ -56,6 +59,7 @@ export function connectGatewayBody(input: {
       input_per_million: priced ? inputRate : 0,
       output_per_million: priced ? outputRate : 0,
     }],
+    ...(baseUrl ? { base_url: baseUrl } : {}),
   };
 }
 
@@ -80,6 +84,7 @@ export type OrgAiGateway = {
   daily_spend_cap: string | null;
   key_hint: string | null;
   prices: OrgAiGatewayPrice[];
+  base_url: string | null;
 };
 
 export type AiProviderCatalogEntry = {
@@ -115,6 +120,7 @@ export function orgGatewayFromApi(value: unknown): OrgAiGateway | null {
     daily_spend_cap: row.daily_spend_cap == null ? null : String(row.daily_spend_cap),
     key_hint: typeof row.key_hint === "string" ? row.key_hint : null,
     prices,
+    base_url: typeof row.base_url === "string" && row.base_url.trim() ? row.base_url : null,
   };
 }
 
@@ -213,6 +219,7 @@ export type AiUsageRecord = {
   input_tokens: number;
   output_tokens: number;
   status: string;
+  decision_reason: string | null;
   estimated_cost: string;
   created_at: string | null;
 };
@@ -293,6 +300,9 @@ export function usageRecordFromApi(value: unknown): AiUsageRecord | null {
     input_tokens: asCount(row.input_tokens),
     output_tokens: asCount(row.output_tokens),
     status: typeof row.status === "string" ? row.status : "",
+    decision_reason: typeof row.decision_reason === "string" && row.decision_reason.trim()
+      ? row.decision_reason
+      : null,
     estimated_cost: typeof row.estimated_cost === "string" ? row.estimated_cost : String(row.estimated_cost ?? "0.000000"),
     created_at: typeof row.created_at === "string" ? row.created_at : null,
   };
