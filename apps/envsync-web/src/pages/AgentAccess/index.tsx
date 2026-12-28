@@ -89,8 +89,8 @@ export default function AgentAccessPage() {
               MCP Agents
             </h1>
             <PageDescription>
-              Review MCP Dynamic Client Registration (DCR) and approve agents that want to connect
-              to this organization.
+              Review MCP Dynamic Client Registration (DCR) and Atrium OAuth clients that want to
+              connect to this organization.
             </PageDescription>
           </div>
         </div>

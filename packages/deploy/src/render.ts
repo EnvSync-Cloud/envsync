@@ -354,7 +354,7 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 	return publicHttpsOriginVariants(config, host).map(origin => `${origin}${urlPath}`);
 }
 
-export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.26";
+export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.28";
 export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.20";
 
 /** Official Atrium registry. Deploy keeps a persisted tag; upgrade refreshes via versionedImages. */
@@ -795,7 +795,7 @@ function renderRegistrationBlock(runtimeEnv: RuntimeEnv): string[] {
 	return [
 		"registration:",
 		`  dcr_enabled: ${settings.enabled ? "true" : "false"}`,
-		"  cimd_enabled: false",
+		"  cimd_enabled: true",
 		...allowlist,
 		`  dcr_rate_limit_max: ${settings.rateLimitMax}`,
 		`  dcr_rate_limit_window_ms: ${settings.rateLimitWindowMs}`,
