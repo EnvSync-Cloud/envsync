@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState, type FormEvent } from "react";
+import { useCallback, useEffect, useRef, useState, type FormEvent } from "react";
 
 import { ApiRequestError } from "@/api/base";
 import {
@@ -16,9 +16,11 @@ import {
 import { PageShell } from "@/components/PageShell";
 import { copyTextToClipboard } from "@/hooks/useClipboard";
 import {
+  applyLoadIfCurrent,
   clearProviderKey,
+  connectRequiresRealRates,
   editFormFor,
-  emptyProviderForm,
+  failedProviderMutation,
   FALLBACK_AI_PROVIDERS,
   gatewayPatchFromEdit,
   initialAiProvidersModel,
@@ -28,6 +30,10 @@ import {
   MODEL_PROXY_PATH,
   modelProxySnippet,
   modelsLabel,
+  parsePriceRates,
+  ratesAreZero,
+  runGatewayDelete,
+  runGatewayUpdate,
   spendCapLabel,
   type AiProviderEditForm,
   type AiProviderForm,
@@ -138,6 +144,11 @@ export function AiProvidersView({
                       onSaveEdit?.(event);
                     }}
                   >
+                    {model.formError ? (
+                      <p data-testid="ai-providers-form-error" className="text-sm text-muted-foreground">
+                        {model.formError}
+                      </p>
+                    ) : null}
                     <label className="block text-xs text-muted-foreground">
                       Model
                       <input
@@ -147,6 +158,29 @@ export function AiProvidersView({
                         className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                       />
                     </label>
+                    <label className="block text-xs text-muted-foreground">
+                      Input price per million tokens
+                      <input
+                        data-testid={`ai-providers-edit-input-price-${gateway.id}`}
+                        name="input_per_million"
+                        value={model.edit.input_per_million}
+                        onChange={(event) => onEditField?.("input_per_million", event.currentTarget.value)}
+                        className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                      />
+                    </label>
+                    <label className="block text-xs text-muted-foreground">
+                      Output price per million tokens
+                      <input
+                        data-testid={`ai-providers-edit-output-price-${gateway.id}`}
+                        name="output_per_million"
+                        value={model.edit.output_per_million}
+                        onChange={(event) => onEditField?.("output_per_million", event.currentTarget.value)}
+                        className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                      />
+                    </label>
+                    <p className="text-xs text-muted-foreground">
+                      Required when adding a model that does not already have a price.
+                    </p>
                     <label className="block text-xs text-muted-foreground">
                       Daily spend cap
                       <input
@@ -318,6 +352,16 @@ export function AiProvidersView({
           }}
         >
           <h2 className="text-sm font-medium text-foreground">Connect a provider</h2>
+          {model.gateways.length > 0 ? (
+            <p data-testid="ai-providers-second-gateway-warning" className="text-sm text-muted-foreground">
+              Chat completions clients that do not name a gateway will stop routing if another provider is added.
+            </p>
+          ) : null}
+          {model.formError && !model.edit ? (
+            <p data-testid="ai-providers-form-error" className="text-sm text-muted-foreground">
+              {model.formError}
+            </p>
+          ) : null}
           <label className="block text-xs text-muted-foreground">
             Name
             <input
@@ -357,6 +401,26 @@ export function AiProvidersView({
               name="daily_spend_cap"
               value={model.form.daily_spend_cap}
               onChange={(event) => onForm?.("daily_spend_cap", event.currentTarget.value)}
+              className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+            />
+          </label>
+          <label className="block text-xs text-muted-foreground">
+            Input price per million tokens
+            <input
+              data-testid="ai-providers-input-price"
+              name="input_per_million"
+              value={model.form.input_per_million}
+              onChange={(event) => onForm?.("input_per_million", event.currentTarget.value)}
+              className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+            />
+          </label>
+          <label className="block text-xs text-muted-foreground">
+            Output price per million tokens
+            <input
+              data-testid="ai-providers-output-price"
+              name="output_per_million"
+              value={model.form.output_per_million}
+              onChange={(event) => onForm?.("output_per_million", event.currentTarget.value)}
               className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
             />
           </label>
@@ -423,42 +487,59 @@ async function loadProviders(): Promise<AiProvidersModel> {
 
 export function AiProvidersPage() {
   const [model, setModel] = useState(initialAiProvidersModel);
+  const loadGen = useRef(0);
 
   const refresh = useCallback(() => {
-    setModel((prev) => ({ ...prev, state: "loading" }));
-    void loadProviders().then(setModel);
+    const gen = ++loadGen.current;
+    setModel((prev) => ({ ...prev, state: "loading", formError: null }));
+    void loadProviders().then((next) => {
+      applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+    });
   }, []);
 
   useEffect(() => {
-    let cancelled = false;
+    const gen = ++loadGen.current;
     void loadProviders().then((next) => {
-      if (!cancelled) setModel(next);
+      applyLoadIfCurrent(gen, loadGen.current, next, setModel);
     });
-    return () => {
-      cancelled = true;
-    };
   }, []);
 
   const onCreate = (event: FormEvent<HTMLFormElement>) => {
     const form = new FormData(event.currentTarget);
+    const inputPrice = String(form.get("input_per_million") ?? model.form.input_per_million);
+    const outputPrice = String(form.get("output_per_million") ?? model.form.output_per_million);
+    if (connectRequiresRealRates(model.gateways.length)) {
+      const rates = parsePriceRates(inputPrice, outputPrice);
+      if (!rates || ratesAreZero(rates)) {
+        setModel((prev) => ({
+          ...prev,
+          formError: "Configure a real rate before adding another provider. Zero-rate models do not count toward the spend cap.",
+        }));
+        return;
+      }
+    }
     const request = connectGatewayBody({
       name: String(form.get("name") ?? model.form.name),
       provider: String(form.get("provider") ?? model.form.provider),
       model: String(form.get("model") ?? model.form.model),
       daily_spend_cap: String(form.get("daily_spend_cap") ?? model.form.daily_spend_cap),
       provider_key: String(form.get("provider_key") ?? ""),
+      input_per_million: inputPrice,
+      output_per_million: outputPrice,
     });
-    setModel((prev) => clearProviderKey(prev));
+    const gen = ++loadGen.current;
+    setModel((prev) => clearProviderKey({ ...prev, formError: null }));
     void connectGateway(request)
       .then(() => loadProviders())
-      .then(setModel)
+      .then((next) => {
+        applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+      })
       .catch((error: unknown) => {
         setModel((prev) =>
-          clearProviderKey({
-            ...prev,
-            state: "error",
-            errorDetail: error instanceof Error ? error.message : "The provider could not be connected.",
-          }),
+          failedProviderMutation(
+            prev,
+            error instanceof Error ? error.message : "The provider could not be connected.",
+          ),
         );
       });
   };
@@ -469,25 +550,33 @@ export function AiProvidersPage() {
     const gateway = model.gateways.find((row) => row.id === edit.id);
     if (!gateway) return;
     const form = new FormData(event.currentTarget);
-    const patch = gatewayPatchFromEdit({
+    const result = gatewayPatchFromEdit({
       gateway,
       model: String(form.get("model") ?? edit.model),
       daily_spend_cap: String(form.get("daily_spend_cap") ?? edit.daily_spend_cap),
       provider_key: String(form.get("provider_key") ?? ""),
+      input_per_million: String(form.get("input_per_million") ?? edit.input_per_million),
+      output_per_million: String(form.get("output_per_million") ?? edit.output_per_million),
     });
-    setModel((prev) => clearProviderKey({ ...prev, edit: Object.keys(patch).length === 0 ? null : prev.edit }));
-    if (Object.keys(patch).length === 0) return;
-    void updateGateway(edit.id, patch)
-      .then(() => loadProviders())
-      .then(setModel)
-      .catch((error: unknown) => {
-        setModel((prev) =>
-          clearProviderKey({
-            ...prev,
-            state: "error",
-            errorDetail: error instanceof Error ? error.message : "The provider could not be updated.",
-          }),
-        );
+    if (!result.ok) {
+      setModel((prev) => ({ ...prev, formError: result.error }));
+      return;
+    }
+    if (Object.keys(result.patch).length === 0) {
+      setModel((prev) => clearProviderKey({ ...prev, edit: null, formError: null }));
+      return;
+    }
+    const gen = ++loadGen.current;
+    setModel((prev) => clearProviderKey({ ...prev, formError: null }));
+    void runGatewayUpdate({ id: edit.id, patch: result.patch, update: updateGateway })
+      .then((outcome) => {
+        if (!outcome.ok) {
+          setModel((prev) => failedProviderMutation(prev, outcome.message));
+          return;
+        }
+        return loadProviders().then((next) => {
+          applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+        });
       });
   };
 
@@ -506,23 +595,23 @@ export function AiProvidersPage() {
         }}
         onCreate={onCreate}
         onStartEdit={(gateway) => {
-          setModel((prev) => clearProviderKey({ ...prev, edit: editFormFor(gateway) }));
+          setModel((prev) => clearProviderKey({ ...prev, edit: editFormFor(gateway), formError: null }));
         }}
         onCancelEdit={() => {
-          setModel((prev) => clearProviderKey({ ...prev, edit: null }));
+          setModel((prev) => clearProviderKey({ ...prev, edit: null, formError: null }));
         }}
         onSaveEdit={onSaveEdit}
         onDelete={(id) => {
-          void deleteGateway(id)
-            .then(() => loadProviders())
-            .then(setModel)
-            .catch((error: unknown) => {
-              setModel((prev) => ({
-                ...prev,
-                state: "error",
-                errorDetail: error instanceof Error ? error.message : "The provider could not be deleted.",
-              }));
+          const gen = ++loadGen.current;
+          void runGatewayDelete({ id, remove: deleteGateway }).then((outcome) => {
+            if (!outcome.ok) {
+              setModel((prev) => failedProviderMutation(prev, outcome.message));
+              return;
+            }
+            return loadProviders().then((next) => {
+              applyLoadIfCurrent(gen, loadGen.current, next, setModel);
             });
+          });
         }}
         onRetry={refresh}
       />
