@@ -76,6 +76,7 @@ export const PRODUCT_TOUR_STEPS: readonly ProductTourStepDefinition[] = [
       '[data-testid="product-switcher-item-agent-access"]',
       '[data-testid="shell-nav-agent-vault"]',
       '[data-testid="shell-nav-agent-workspace"]',
+      '[data-testid="product-switcher-trigger"][data-agent-access-available="true"]',
     ],
     side: "right",
   },

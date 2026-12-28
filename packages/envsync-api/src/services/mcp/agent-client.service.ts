@@ -272,15 +272,33 @@ export class AgentClientService {
 		if (current.approval_status === "revoked") {
 			return { ok: false as const, status: 409, error: "Revoked agent access cannot be restored here", code: "AGENT_REVOKED" };
 		}
-		if (current.approval_status === "pending") {
-			const now = new Date();
-			await db
-				.updateTable("mcp_agent_client")
-				.set({ approval_status: "approved", approved_at: now, updated_at: now })
-				.where("id", "=", current.id)
-				.execute();
+		if (current.approval_status !== "pending") {
+			return { ok: true as const, id: current.id, approval_status: "approved" as const, kind: "agent_access" as const };
 		}
-		return { ok: true as const, id: current.id, approval_status: "approved" as const, kind: "agent_access" as const };
+		const now = new Date();
+		const updated = await db
+			.updateTable("mcp_agent_client")
+			.set({ approval_status: "approved", approved_at: now, updated_at: now })
+			.where("id", "=", current.id)
+			.where("org_id", "=", input.orgId)
+			.where("approval_status", "=", "pending")
+			.executeTakeFirst();
+		if (Number(updated.numUpdatedRows ?? 0) > 0) {
+			return { ok: true as const, id: current.id, approval_status: "approved" as const, kind: "agent_access" as const };
+		}
+		const latest = await db
+			.selectFrom("mcp_agent_client")
+			.select(["id", "approval_status"])
+			.where("id", "=", current.id)
+			.where("org_id", "=", input.orgId)
+			.executeTakeFirst();
+		if (!latest) {
+			return { ok: false as const, status: 404, error: "Agent was not found", code: "AGENT_NOT_FOUND" };
+		}
+		if (latest.approval_status === "revoked") {
+			return { ok: false as const, status: 409, error: "Revoked agent access cannot be restored here", code: "AGENT_REVOKED" };
+		}
+		return { ok: true as const, id: latest.id, approval_status: "approved" as const, kind: "agent_access" as const };
 	}
 
 	public static async revoke(input: { id: string; orgId: string; roleId: string }) {

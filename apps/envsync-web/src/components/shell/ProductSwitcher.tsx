@@ -38,15 +38,13 @@ export function ProductSwitcher({ expanded, product, projectIds }: ProductSwitch
     () => allowedAgentAccessItemIds(allowedScopes, user, flags),
     [allowedScopes, flags, user],
   );
-  const products = useMemo(
-    () => visibleProducts(agentIds, product),
-    [agentIds, product],
-  );
+  const products = useMemo(() => visibleProducts(agentIds), [agentIds]);
   const active = useMemo(
     () => PRODUCTS.find((item) => item.id === product) ?? PRODUCTS[0],
     [product],
   );
   const ActiveIcon = PRODUCT_ICONS[active.id];
+  const agentAccessAvailable = products.some((item) => item.id === "agent-access");
 
   return (
     <Popover open={open} onOpenChange={setOpen}>
@@ -54,6 +52,7 @@ export function ProductSwitcher({ expanded, product, projectIds }: ProductSwitch
         <button
           data-testid="product-switcher-trigger"
           data-tour="tour-secrets"
+          data-agent-access-available={agentAccessAvailable ? "true" : undefined}
           className={cn(
             "flex w-full items-center rounded-lg border border-sidebar-border bg-background text-left text-foreground transition-colors hover:bg-sidebar-accent",
             expanded ? "gap-2 px-3 py-2" : "justify-center p-2",

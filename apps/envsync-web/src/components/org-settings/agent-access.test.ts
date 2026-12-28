@@ -27,6 +27,7 @@ const pendingAgent: AgentAccessItem = {
   client_name: "Local agent",
   approval_status: "pending",
   kind: "agent_access",
+  source: "dcr",
 };
 
 const approvedAgent: AgentAccessItem = {
@@ -35,6 +36,7 @@ const approvedAgent: AgentAccessItem = {
   client_name: "OpenCode",
   approval_status: "approved",
   kind: "agent_access",
+  source: "dcr",
 };
 
 const revokedAgent: AgentAccessItem = {
@@ -43,7 +45,37 @@ const revokedAgent: AgentAccessItem = {
   client_name: "Revoked probe",
   approval_status: "revoked",
   kind: "agent_access",
+  source: "dcr",
 };
+
+const pendingAtriumAgent: AgentAccessItem = {
+  id: "agent-row-4",
+  client_id: "agent_atrium_pending",
+  client_name: "Pipeline Bot",
+  approval_status: "pending",
+  kind: "agent_access",
+  source: "atrium_oauth",
+};
+
+const approvedAtriumAgent: AgentAccessItem = {
+  id: "agent-row-5",
+  client_id: "agent_atrium_approved",
+  client_name: "Atrium MCP",
+  approval_status: "approved",
+  kind: "agent_access",
+  source: "atrium_oauth",
+};
+
+function rowHtml(html: string, id: string) {
+  const marker = `data-testid="agent-access-row-${id}"`;
+  const markerAt = html.indexOf(marker);
+  expect(markerAt).toBeGreaterThan(-1);
+  const start = html.lastIndexOf("<tr", markerAt);
+  expect(start).toBeGreaterThan(-1);
+  const rowEnd = html.indexOf("</tr>", markerAt);
+  expect(rowEnd).toBeGreaterThan(-1);
+  return html.slice(start, rowEnd + "</tr>".length);
+}
 
 describe("agent access queue", () => {
   test("lists agent access separately from signed-in devices", () => {
@@ -152,20 +184,70 @@ describe("agent access queue", () => {
     expect(html).toContain("Copy");
     expect(html).toContain('data-testid="agent-status-agent-row-1"');
     expect(html).toContain("text-amber-200");
-    expect(html).toContain("Pending");
     expect(html).toContain("text-accent-ink");
-    expect(html).toContain("Approved");
     expect(html).toContain("text-red-400");
-    expect(html).toContain("Revoked");
-    expect(html).toContain('data-testid="approve-agent-agent-row-1"');
-    expect(html).toContain("Approving…");
-    expect(html).toContain('data-testid="deny-agent-agent-row-1"');
-    expect(html).toContain("Deny");
-    expect(html).toContain('data-testid="revoke-agent-agent-row-2"');
-    expect(html).toContain("Revoke");
-    expect(html).not.toContain('data-testid="approve-agent-agent-row-2"');
-    expect(html).not.toContain('data-testid="revoke-agent-agent-row-3"');
+
+    const pendingRow = rowHtml(html, "agent-row-1");
+    expect(pendingRow).toContain('data-testid="agent-status-agent-row-1"');
+    expect(pendingRow).toContain(">Pending<");
+    expect(pendingRow).not.toContain(">Approved<");
+    expect(pendingRow).not.toContain(">Revoked<");
+    expect(pendingRow).toContain(">DCR<");
+    expect(pendingRow).toContain('data-testid="approve-agent-agent-row-1"');
+    expect(pendingRow).toContain("Approving…");
+    expect(pendingRow).toContain('data-testid="deny-agent-agent-row-1"');
+    expect(pendingRow).toContain("disabled");
+
+    const approvedRow = rowHtml(html, "agent-row-2");
+    expect(approvedRow).toContain('data-testid="agent-status-agent-row-2"');
+    expect(approvedRow).toContain(">Approved<");
+    expect(approvedRow).not.toContain(">Pending<");
+    expect(approvedRow).not.toContain(">Revoked<");
+    expect(approvedRow).toContain('data-testid="revoke-agent-agent-row-2"');
+    expect(approvedRow).toContain("Revoke");
+    expect(approvedRow).not.toContain('data-testid="approve-agent-agent-row-2"');
+    expect(approvedRow).toContain("disabled");
+
+    const revokedRow = rowHtml(html, "agent-row-3");
+    expect(revokedRow).toContain('data-testid="agent-status-agent-row-3"');
+    expect(revokedRow).toContain(">Revoked<");
+    expect(revokedRow).not.toContain(">Pending<");
+    expect(revokedRow).not.toContain(">Approved<");
+    expect(revokedRow).not.toContain('data-testid="revoke-agent-agent-row-3"');
     expect(html).toContain("font-mono");
+  });
+
+  test("does not offer Deny or Revoke on Atrium-linked rows", () => {
+    const html = renderToStaticMarkup(
+      createElement(AgentAccessQueue, {
+        items: [pendingAtriumAgent, approvedAtriumAgent, pendingAgent, approvedAgent],
+        registration: "on",
+      }),
+    );
+
+    const pendingAtrium = rowHtml(html, "agent-row-4");
+    expect(pendingAtrium).toContain('data-source="atrium_oauth"');
+    expect(pendingAtrium).toContain(">Atrium<");
+    expect(pendingAtrium).toContain('data-testid="approve-agent-agent-row-4"');
+    expect(pendingAtrium).toContain("Approve");
+    expect(pendingAtrium).not.toContain('data-testid="deny-agent-agent-row-4"');
+    expect(pendingAtrium).not.toContain("Deny");
+
+    const approvedAtrium = rowHtml(html, "agent-row-5");
+    expect(approvedAtrium).toContain('data-source="atrium_oauth"');
+    expect(approvedAtrium).toContain(">Atrium<");
+    expect(approvedAtrium).not.toContain('data-testid="revoke-agent-agent-row-5"');
+    expect(approvedAtrium).not.toContain("Revoke");
+
+    const pendingDcr = rowHtml(html, "agent-row-1");
+    expect(pendingDcr).toContain('data-source="dcr"');
+    expect(pendingDcr).toContain(">DCR<");
+    expect(pendingDcr).toContain('data-testid="deny-agent-agent-row-1"');
+    expect(pendingDcr).toContain("Deny");
+
+    const approvedDcr = rowHtml(html, "agent-row-2");
+    expect(approvedDcr).toContain('data-testid="revoke-agent-agent-row-2"');
+    expect(approvedDcr).toContain("Revoke");
   });
 
   test("shows an empty state when no MCP agents are registered", () => {

@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { Cable, RefreshCw } from "lucide-react";
 
 import { apiRequest } from "@/api";
@@ -28,15 +28,22 @@ export default function AgentAccessPage() {
   const [refreshing, setRefreshing] = useState(false);
   const [registrationPending, setRegistrationPending] = useState(false);
   const [pendingAction, setPendingAction] = useState<AgentAccessPendingAction | null>(null);
+  const loadGeneration = useRef(0);
 
   const load = useCallback(async () => {
-    const [queue, flag] = await Promise.all([
-      apiRequest<QueueResponse>("/api/mcp/agent-access"),
-      apiRequest<FlagResponse>("/api/mcp/agent-dcr"),
-    ]);
-    setItems(Array.isArray(queue.items) ? queue.items : []);
-    setRegistration(flag.agent_dcr_registration ? "on" : "off");
-    setError(null);
+    const generation = ++loadGeneration.current;
+    try {
+      const [queue, flag] = await Promise.all([
+        apiRequest<QueueResponse>("/api/mcp/agent-access"),
+        apiRequest<FlagResponse>("/api/mcp/agent-dcr"),
+      ]);
+      if (generation !== loadGeneration.current) return;
+      setItems(Array.isArray(queue.items) ? queue.items : []);
+      setRegistration(flag.agent_dcr_registration ? "on" : "off");
+    } catch (err) {
+      if (generation !== loadGeneration.current) return;
+      throw err;
+    }
   }, []);
 
   useEffect(() => {
@@ -93,6 +100,7 @@ export default function AgentAccessPage() {
           data-testid="mcp-agents-refresh"
           disabled={busy}
           onClick={() => {
+            setError(null);
             setRefreshing(true);
             void load()
               .catch((err: unknown) => {
@@ -113,6 +121,7 @@ export default function AgentAccessPage() {
         registration={registration}
         registrationPending={registrationPending}
         pendingAction={pendingAction}
+        actionsDisabled={busy}
         onToggle={(enabled) => {
           setRegistrationPending(true);
           setError(null);

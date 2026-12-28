@@ -17,12 +17,15 @@ import { copyTextToClipboard } from "@/hooks/useClipboard";
 import { orgMcpAgentsPath } from "@/lib/app-routes";
 import { cn } from "@/lib/utils";
 
+export type AgentAccessSource = "atrium_oauth" | "dcr";
+
 export type AgentAccessItem = {
   id: string;
   client_id: string;
   client_name: string;
   approval_status: string;
   kind: "agent_access";
+  source?: AgentAccessSource;
 };
 
 export type AgentAccessPendingAction = {
@@ -59,8 +62,13 @@ export function AgentAccessSettingsLink() {
   );
 }
 
+function agentSource(item: AgentAccessItem): AgentAccessSource {
+  return item.source === "atrium_oauth" ? "atrium_oauth" : "dcr";
+}
+
 function CopyAgentIdButton({ itemId, value }: { itemId: string; value: string }) {
   const [copied, setCopied] = useState(false);
+  const [failed, setFailed] = useState(false);
 
   return (
     <Button
@@ -69,16 +77,23 @@ function CopyAgentIdButton({ itemId, value }: { itemId: string; value: string })
       variant="ghost"
       className="h-8 px-2 text-muted-foreground"
       data-testid={`copy-agent-id-${itemId}`}
-      aria-label={copied ? "Agent ID copied" : "Copy agent ID"}
+      aria-label={failed ? "Copy failed" : copied ? "Agent ID copied" : "Copy agent ID"}
       onClick={() => {
-        void copyTextToClipboard(value).then(() => {
-          setCopied(true);
-          window.setTimeout(() => setCopied(false), 1500);
-        });
+        setFailed(false);
+        void copyTextToClipboard(value).then(
+          () => {
+            setCopied(true);
+            window.setTimeout(() => setCopied(false), 1500);
+          },
+          () => {
+            setCopied(false);
+            setFailed(true);
+          },
+        );
       }}
     >
       {copied ? <Check className="size-3.5" /> : <Copy className="size-3.5" />}
-      {copied ? "Copied" : "Copy"}
+      {failed ? "Copy failed" : copied ? "Copied" : "Copy"}
     </Button>
   );
 }
@@ -92,6 +107,7 @@ export function AgentAccessQueue({
   onDeny,
   registrationPending,
   pendingAction,
+  actionsDisabled,
 }: {
   items: AgentAccessItem[];
   registration: "off" | "on";
@@ -101,9 +117,11 @@ export function AgentAccessQueue({
   onDeny?: (id: string) => void;
   registrationPending?: boolean;
   pendingAction?: AgentAccessPendingAction | null;
+  actionsDisabled?: boolean;
 }) {
   const enabled = registration === "on";
   const toggleDisabled = Boolean(registrationPending);
+  const actionsLocked = Boolean(actionsDisabled || pendingAction);
 
   return (
     <section data-testid="agent-access-queue" data-kind="agent_access" className="space-y-6">
@@ -158,7 +176,8 @@ export function AgentAccessQueue({
         <CardHeader>
           <CardTitle className="text-base font-medium text-foreground">Registered agents</CardTitle>
           <CardDescription>
-            Pending agents wait here until someone approves them. Revoke access at any time.
+            Pending DCR agents wait here until someone approves them. Revoke DCR access at any time.
+            Atrium clients are listed for visibility.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -186,17 +205,31 @@ export function AgentAccessQueue({
               </TableHeader>
               <TableBody>
                 {items.map((item) => {
-                  const rowBusy = pendingAction?.id === item.id;
+                  const thisPending = pendingAction?.id === item.id;
                   const status = item.approval_status;
+                  const source = agentSource(item);
+                  const dcr = source === "dcr";
                   return (
                     <TableRow
                       key={item.id}
                       className="border-border"
                       data-kind="agent_access"
                       data-client-id={item.client_id}
+                      data-source={source}
                       data-testid={`agent-access-row-${item.id}`}
                     >
-                      <TableCell className="font-medium text-foreground">{item.client_name}</TableCell>
+                      <TableCell>
+                        <div className="flex flex-col gap-1">
+                          <span className="font-medium text-foreground">{item.client_name}</span>
+                          <Badge
+                            variant="outline"
+                            data-testid={`agent-source-${item.id}`}
+                            className="w-fit font-normal text-muted-foreground"
+                          >
+                            {source === "atrium_oauth" ? "Atrium" : "DCR"}
+                          </Badge>
+                        </div>
+                      </TableCell>
                       <TableCell>
                         <div className="flex min-w-0 items-center gap-1.5">
                           <code
@@ -225,35 +258,37 @@ export function AgentAccessQueue({
                                 type="button"
                                 size="sm"
                                 data-testid={`approve-agent-${item.id}`}
-                                disabled={rowBusy}
+                                disabled={actionsLocked}
                                 onClick={() => onApprove?.(item.id)}
                               >
-                                {rowBusy && pendingAction?.type === "approve" ? "Approving…" : "Approve"}
+                                {thisPending && pendingAction?.type === "approve" ? "Approving…" : "Approve"}
                               </Button>
-                              <Button
-                                type="button"
-                                size="sm"
-                                variant="outline"
-                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                data-testid={`deny-agent-${item.id}`}
-                                disabled={rowBusy}
-                                onClick={() => onDeny?.(item.id)}
-                              >
-                                {rowBusy && pendingAction?.type === "deny" ? "Denying…" : "Deny"}
-                              </Button>
+                              {dcr ? (
+                                <Button
+                                  type="button"
+                                  size="sm"
+                                  variant="outline"
+                                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                  data-testid={`deny-agent-${item.id}`}
+                                  disabled={actionsLocked}
+                                  onClick={() => onDeny?.(item.id)}
+                                >
+                                  {thisPending && pendingAction?.type === "deny" ? "Denying…" : "Deny"}
+                                </Button>
+                              ) : null}
                             </>
                           ) : null}
-                          {status === "approved" ? (
+                          {status === "approved" && dcr ? (
                             <Button
                               type="button"
                               size="sm"
                               variant="outline"
                               className="text-destructive hover:bg-destructive/10 hover:text-destructive"
                               data-testid={`revoke-agent-${item.id}`}
-                              disabled={rowBusy}
+                              disabled={actionsLocked}
                               onClick={() => onRevoke?.(item.id)}
                             >
-                              {rowBusy && pendingAction?.type === "revoke" ? "Revoking…" : "Revoke"}
+                              {thisPending && pendingAction?.type === "revoke" ? "Revoking…" : "Revoke"}
                             </Button>
                           ) : null}
                         </div>

@@ -112,7 +112,6 @@ describe("shell context", () => {
     ]);
     expect(visibleProducts([], "agent-access").map((item) => item.id)).toEqual([
       "secrets",
-      "agent-access",
       "organization",
     ]);
   });

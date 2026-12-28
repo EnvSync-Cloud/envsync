@@ -121,11 +121,12 @@ export function agentAccessHomeHref(allowedNavIds: readonly string[] = []) {
 
 export function visibleProducts(
   allowedNavIds: readonly string[],
-  currentProduct?: ProductId,
+  _currentProduct?: ProductId,
 ): ProductDefinition[] {
+  // Agent Access appears in the menu only when at least one of its nav items is allowed.
+  // The switcher trigger can still show the active product name from PRODUCTS.
   return PRODUCTS.filter((item) => {
     if (item.id !== "agent-access") return true;
-    if (currentProduct === "agent-access") return true;
     return AGENT_ACCESS_NAV_ITEMS.some((nav) => allowedNavIds.includes(nav.id));
   });
 }
