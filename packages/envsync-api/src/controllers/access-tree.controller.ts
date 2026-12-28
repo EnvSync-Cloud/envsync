@@ -156,6 +156,7 @@ export class AccessTreeController {
 				callerFrom(c),
 				c.req.param("name"),
 				c.req.param("integration"),
+				{ redirect_uri: c.req.query("redirect_uri") },
 			);
 			return c.json(started);
 		} catch (error) {

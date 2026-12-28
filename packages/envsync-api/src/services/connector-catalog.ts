@@ -1,9 +1,10 @@
+import { type ConnectorOAuthConfig } from "@/helpers/oauth-grant";
 import { assertSafeMcpUrl } from "@/helpers/provider-url";
 import { ValidationError } from "@/libs/errors";
 import type { TokenVaultIntegrationKind } from "@/types/db";
 
 export const CONNECTOR_CATALOG_ID = "envsync-prebuilt";
-export const CONNECTOR_CATALOG_VERSION = "2026-12-28";
+export const CONNECTOR_CATALOG_VERSION = "2026-12-28.1";
 
 export const CONNECTOR_CATEGORIES = [
 	"Developer tools",
@@ -16,7 +17,7 @@ export const CONNECTOR_CATEGORIES = [
 
 export type ConnectorCategory = (typeof CONNECTOR_CATEGORIES)[number];
 export type ConnectorCatalogKind = "api" | "mcp";
-export type ConnectorAuthScheme = "bearer" | "header" | "query" | "none";
+export type ConnectorAuthScheme = "bearer" | "header" | "query" | "none" | "oauth";
 export type McpTransport = "streamable-http" | "sse";
 
 export type ConnectorUserField = {
@@ -47,6 +48,7 @@ export type ConnectorCatalogEntry = {
 	static_headers: Record<string, string>;
 	secret_headers: ConnectorSecretHeader[];
 	user_fields: ConnectorUserField[];
+	oauth_requires_client: boolean;
 };
 
 export type ConnectorCatalogResponse = {
@@ -55,10 +57,53 @@ export type ConnectorCatalogResponse = {
 	connectors: ConnectorCatalogEntry[];
 };
 
-type InternalPreset = ConnectorCatalogEntry & {
+type InternalPreset = Omit<ConnectorCatalogEntry, "oauth_requires_client"> & {
 	integration_kind: TokenVaultIntegrationKind;
 	host_template?: string;
+	oauth_authorize_url?: string;
+	oauth_token_url?: string;
+	oauth_scopes?: string;
+	oauth_config?: ConnectorOAuthConfig;
+	oauth_requires_client?: boolean;
 };
+
+/** Slack MCP scopes from https://mcp.slack.com/.well-known/oauth-authorization-server (`scope=` on v2_user/authorize). */
+const SLACK_MCP_USER_SCOPES = [
+	"canvases:read",
+	"canvases:write",
+	"channels:history",
+	"channels:read",
+	"channels:write",
+	"chat:write",
+	"emoji:read",
+	"files:read",
+	"files:write",
+	"groups:history",
+	"groups:read",
+	"groups:write",
+	"im:history",
+	"im:read",
+	"im:write",
+	"lists:read",
+	"lists:write",
+	"mpim:history",
+	"mpim:read",
+	"mpim:write",
+	"pins:read",
+	"pins:write",
+	"reactions:read",
+	"reactions:write",
+	"search:read.files",
+	"search:read.im",
+	"search:read.mpim",
+	"search:read.private",
+	"search:read.public",
+	"search:read.users",
+	"todos:read",
+	"todos:write",
+	"users:read",
+	"users:read.email",
+].join(",");
 
 let catalogVersion = CONNECTOR_CATALOG_VERSION;
 const presetOverrides = new Map<string, Partial<InternalPreset>>();
@@ -394,6 +439,59 @@ const PRESETS: InternalPreset[] = [
 		user_fields: [],
 		integration_kind: "mcp",
 	},
+	{
+		id: "slack-mcp",
+		name: "Slack MCP",
+		kind: "mcp",
+		category: "Communication",
+		host: "mcp.slack.com",
+		endpoint: "https://mcp.slack.com/mcp",
+		mcp_transport: "streamable-http",
+		auth_scheme: "oauth",
+		header_name: "Authorization",
+		header_prefix: "Bearer ",
+		query_param: null,
+		env_name: null,
+		static_headers: {},
+		secret_headers: [],
+		user_fields: [],
+		integration_kind: "mcp",
+		oauth_authorize_url: "https://slack.com/oauth/v2_user/authorize",
+		oauth_token_url: "https://slack.com/api/oauth.v2.user.access",
+		oauth_scopes: SLACK_MCP_USER_SCOPES,
+		oauth_config: {
+			token_auth: "client_secret_post",
+		},
+		oauth_requires_client: true,
+	},
+	{
+		id: "notion-mcp",
+		name: "Notion MCP",
+		kind: "mcp",
+		category: "Communication",
+		host: "mcp.notion.com",
+		endpoint: "https://mcp.notion.com/mcp",
+		mcp_transport: "streamable-http",
+		auth_scheme: "oauth",
+		header_name: "Authorization",
+		header_prefix: "Bearer ",
+		query_param: null,
+		env_name: null,
+		static_headers: {},
+		secret_headers: [],
+		user_fields: [],
+		integration_kind: "mcp",
+		oauth_authorize_url: "https://mcp.notion.com/authorize",
+		oauth_token_url: "https://mcp.notion.com/token",
+		oauth_scopes: "default",
+		oauth_config: {
+			resource: "https://mcp.notion.com",
+			dcr: true,
+			token_auth: "none",
+			registration_endpoint: "https://mcp.notion.com/register",
+		},
+		oauth_requires_client: false,
+	},
 ];
 
 function withOverrides(preset: InternalPreset): InternalPreset {
@@ -401,13 +499,29 @@ function withOverrides(preset: InternalPreset): InternalPreset {
 	return patch ? { ...preset, ...patch } : preset;
 }
 
+function presetRequiresOAuthClient(preset: InternalPreset): boolean {
+	if (preset.auth_scheme !== "oauth") return false;
+	if (preset.oauth_requires_client === false) return false;
+	if (preset.oauth_requires_client === true) return true;
+	return preset.oauth_config?.dcr !== true;
+}
+
 function publicEntry(preset: InternalPreset): ConnectorCatalogEntry {
+	const resolved = withOverrides(preset);
 	const {
 		integration_kind: _kind,
 		host_template: _template,
+		oauth_authorize_url: _authorize,
+		oauth_token_url: _token,
+		oauth_scopes: _scopes,
+		oauth_config: _config,
+		oauth_requires_client: _requires,
 		...entry
-	} = withOverrides(preset);
-	return entry;
+	} = resolved;
+	return {
+		...entry,
+		oauth_requires_client: presetRequiresOAuthClient(resolved),
+	};
 }
 
 export function listConnectorPresets(): InternalPreset[] {
@@ -446,6 +560,7 @@ export type ResolvedConnectorAttach = {
 	oauth_token_url: string | null;
 	oauth_scopes: string;
 	oauth_client_id: string | null;
+	oauth_config: ConnectorOAuthConfig | null;
 	secret: string;
 	clientSecret: string;
 	authNone: boolean;
@@ -631,12 +746,74 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 
 	const authorizeUrl = clean(body.oauth_authorize_url, 500);
 	const tokenUrl = clean(body.oauth_token_url, 500);
-	const oauthScopes = typeof body.oauth_scopes === "string" ? body.oauth_scopes.slice(0, 500) : "";
+	const oauthScopes = typeof body.oauth_scopes === "string" ? body.oauth_scopes.slice(0, 2000) : "";
 	const oauthClientId = clean(body.oauth_client_id, 200);
 	const secret = typeof body.secret === "string" ? body.secret : "";
 	const clientSecret = typeof body.oauth_client_secret === "string" ? body.oauth_client_secret : "";
+	const oauthPreset = preset?.auth_scheme === "oauth";
 
 	if (resolvedKind === "mcp") {
+		if (oauthPreset && preset) {
+			if (provided(body, "oauth_authorize_url") || provided(body, "oauth_token_url") || provided(body, "oauth_scopes")) {
+				throw overrideInvalid();
+			}
+			if (!preset.endpoint) {
+				throw new ValidationError("An MCP URL is required.", "ACCESS_MCP_URL_INVALID");
+			}
+			const presetUrl = await assertSafeMcpUrl(preset.endpoint, "mcp_url");
+			let url = presetUrl;
+			if (provided(body, "mcp_url")) {
+				if (!mcpUrl) {
+					throw new ValidationError("An MCP URL is required.", "ACCESS_MCP_URL_INVALID");
+				}
+				url = await assertSafeMcpUrl(mcpUrl, "mcp_url");
+				if (url.origin !== presetUrl.origin) {
+					throw overrideInvalid();
+				}
+			}
+			const urlHost = hostOf(url.hostname);
+			if (host && hostOf(host) !== urlHost) {
+				throw overrideInvalid("Host must match the MCP URL host.");
+			}
+			if (!preset.oauth_authorize_url || !preset.oauth_token_url) {
+				throw new ValidationError("OAuth authorize and token URLs are required.", "ACCESS_INTEGRATION_INVALID");
+			}
+			const requiresClient = presetRequiresOAuthClient(preset);
+			if (requiresClient) {
+				if (!oauthClientId || clientSecret.length < 1) {
+					throw new ValidationError("An OAuth client id and secret are required.", "ACCESS_INTEGRATION_INVALID");
+				}
+			} else if (clientSecret.length > 0) {
+				throw new ValidationError("This connector does not accept a client secret.", "ACCESS_AUTH_CONFLICT");
+			}
+			if (secret.length > 0) {
+				throw new ValidationError("This connector does not accept a secret.", "ACCESS_AUTH_CONFLICT");
+			}
+			return {
+				name: resolvedName,
+				kind: "mcp",
+				host: urlHost,
+				header_name: headerName ?? "Authorization",
+				header_prefix: headerPrefix ?? "Bearer ",
+				query_param: null,
+				env_name: null,
+				path_prefix: pathPrefix,
+				mcp_url: url.toString(),
+				mcp_transport: mcpTransport ?? "streamable-http",
+				static_headers: staticHeaders,
+				secret_headers: secretHeaders,
+				catalog_id: catalogId,
+				catalog_version: catalogVersionStamp,
+				oauth_authorize_url: preset.oauth_authorize_url,
+				oauth_token_url: preset.oauth_token_url,
+				oauth_scopes: (preset.oauth_scopes ?? "").slice(0, 2000),
+				oauth_client_id: requiresClient ? oauthClientId : null,
+				oauth_config: preset.oauth_config ?? {},
+				secret: "",
+				clientSecret: requiresClient ? clientSecret : "",
+				authNone: false,
+			};
+		}
 		if (authorizeUrl || tokenUrl || clientSecret || oauthClientId) {
 			throw new ValidationError("OAuth fields cannot be used with an MCP connector.", "ACCESS_AUTH_CONFLICT");
 		}
@@ -685,6 +862,7 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 			oauth_token_url: null,
 			oauth_scopes: "",
 			oauth_client_id: null,
+			oauth_config: null,
 			secret: authNone ? "" : secret,
 			clientSecret: "",
 			authNone,
@@ -726,6 +904,7 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 		oauth_token_url: tokenUrl,
 		oauth_scopes: oauthScopes,
 		oauth_client_id: oauthClientId,
+		oauth_config: null,
 		secret,
 		clientSecret,
 		authNone: false,

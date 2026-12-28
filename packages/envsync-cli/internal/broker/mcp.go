@@ -25,11 +25,12 @@ import (
 const mcpConfigEnv = "ENVSYNC_MCP_CONFIG"
 
 var (
-	errMcpUnauthenticated     = errors.New("mcp loopback request is unauthenticated")
-	errMcpCrossOriginRedirect = errors.New("mcp upstream redirected to another origin")
-	errMcpUnsafeUpstream      = errors.New("mcp upstream is not a safe https URL")
-	errMcpEndpointOrigin      = errors.New("mcp sse endpoint is not the stream origin")
-	errMcpEndpointUnknown     = errors.New("mcp sse message endpoint was not advertised")
+	errMcpUnauthenticated         = errors.New("mcp loopback request is unauthenticated")
+	errMcpCrossOriginRedirect     = errors.New("mcp upstream redirected to another origin")
+	errMcpUnsafeUpstream          = errors.New("mcp upstream is not a safe https URL")
+	errMcpEndpointOrigin          = errors.New("mcp sse endpoint is not the stream origin")
+	errMcpEndpointUnknown         = errors.New("mcp sse message endpoint was not advertised")
+	errMcpCredentialUnavailable   = errors.New("mcp credential is unavailable")
 )
 
 // allowLoopbackUpstreamForTests lets fixture servers on 127.0.0.1 stand in for
@@ -74,6 +75,15 @@ func (r *McpRuntime) ConfigPath() string {
 	return r.configPath
 }
 
+func (r *McpRuntime) SetRefresh(fn mcpHeaderRefresh) {
+	if r == nil {
+		return
+	}
+	for _, server := range r.servers {
+		server.refresh = fn
+	}
+}
+
 func (r *McpRuntime) Close() error {
 	if r == nil {
 		return nil
@@ -93,6 +103,8 @@ func (r *McpRuntime) Close() error {
 	return first
 }
 
+type mcpHeaderRefresh func(ctx context.Context, id string) (*McpConnector, error)
+
 type mcpLoopback struct {
 	connector  McpConnector
 	token      string
@@ -101,6 +113,8 @@ type mcpLoopback struct {
 	server     *http.Server
 	mu         sync.Mutex
 	advertised map[string]string
+	refresh    mcpHeaderRefresh
+	hadAuth    bool
 }
 
 func (l *mcpLoopback) close() error {
@@ -194,6 +208,7 @@ func startMcpLoopback(ctx context.Context, connector McpConnector) (*mcpLoopback
 		upstream:   upstream,
 		listener:   listener,
 		advertised: map[string]string{},
+		hadAuth:    connector.Headers["Authorization"] != "",
 	}
 	proxy := &httputil.ReverseProxy{
 		Director:       loop.director,
@@ -210,6 +225,10 @@ func startMcpLoopback(ctx context.Context, connector McpConnector) (*mcpLoopback
 		Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 			if !loop.authorized(r) {
 				http.Error(w, "unauthorized", http.StatusUnauthorized)
+				return
+			}
+			if err := loop.refreshUpstream(r.Context()); err != nil {
+				http.Error(w, "mcp credential unavailable", http.StatusForbidden)
 				return
 			}
 			if err := assertSafeMcpUpstream(loop.upstream.String()); err != nil {
@@ -243,6 +262,38 @@ func (l *mcpLoopback) authorized(r *http.Request) bool {
 	return diff == 0
 }
 
+func (l *mcpLoopback) refreshUpstream(ctx context.Context) error {
+	if l.refresh == nil {
+		return nil
+	}
+	next, err := l.refresh(ctx, l.connector.ID)
+	if err != nil || next == nil {
+		return errMcpCredentialUnavailable
+	}
+	if l.hadAuth && next.Headers["Authorization"] == "" {
+		return errMcpCredentialUnavailable
+	}
+	l.mu.Lock()
+	l.connector.Headers = next.Headers
+	l.connector.Query = next.Query
+	l.mu.Unlock()
+	return nil
+}
+
+func (l *mcpLoopback) snapshotForward() (map[string]string, map[string]string) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	headers := map[string]string{}
+	for name, value := range l.connector.Headers {
+		headers[name] = value
+	}
+	query := map[string]string{}
+	for name, value := range l.connector.Query {
+		query[name] = value
+	}
+	return headers, query
+}
+
 func (l *mcpLoopback) director(req *http.Request) {
 	req.URL.Scheme = l.upstream.Scheme
 	req.URL.Host = l.upstream.Host
@@ -250,9 +301,10 @@ func (l *mcpLoopback) director(req *http.Request) {
 	if req.URL.Path == "" {
 		req.URL.Path = "/"
 	}
+	headers, injectedQuery := l.snapshotForward()
 	req.Host = l.upstream.Host
 	req.Header.Del("Authorization")
-	for name, value := range l.connector.Headers {
+	for name, value := range headers {
 		req.Header.Set(name, value)
 	}
 	if advertised, ok := l.lookupAdvertised(req); ok {
@@ -262,7 +314,7 @@ func (l *mcpLoopback) director(req *http.Request) {
 		}
 	}
 	query := req.URL.Query()
-	for name, value := range l.connector.Query {
+	for name, value := range injectedQuery {
 		query.Set(name, value)
 	}
 	req.URL.RawQuery = query.Encode()

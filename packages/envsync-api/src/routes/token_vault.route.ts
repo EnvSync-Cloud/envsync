@@ -12,6 +12,8 @@ import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import {
 	addAccessGroupIntegrationRequestSchema,
 	deleteAccessGroupQuerySchema,
+	oauthCallbackRequestSchema,
+	oauthStartQuerySchema,
 	updateAccessGroupRequestSchema,
 } from "@/validators/agent_vault.validator";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
@@ -195,8 +197,30 @@ app.post(
 app.delete("/access/:name/integrations/:id", AccessTreeController.removeIntegration);
 app.post("/access/:name/inject", AccessTreeController.inject);
 app.post("/access/:name/env", AccessTreeController.env);
-app.get("/access/:name/oauth/:integration/start", AccessTreeController.oauthStart);
-app.post("/access/:name/oauth/:integration/callback", AccessTreeController.oauthCallback);
+app.get(
+	"/access/:name/oauth/:integration/start",
+	describeRoute({
+		operationId: "startTokenVaultAccessOAuth",
+		summary: "Start connector OAuth",
+		description: "Creates a PKCE transaction and returns the provider authorize URL. Never includes tokens or client secrets.",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Authorize URL" } },
+	}),
+	zValidator("query", oauthStartQuerySchema),
+	AccessTreeController.oauthStart,
+);
+app.post(
+	"/access/:name/oauth/:integration/callback",
+	describeRoute({
+		operationId: "completeTokenVaultAccessOAuth",
+		summary: "Complete connector OAuth",
+		description: "Exchanges the authorization code for tokens and stores them in the vault. The response never includes tokens.",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Grant stored" } },
+	}),
+	zValidator("json", oauthCallbackRequestSchema),
+	AccessTreeController.oauthCallback,
+);
 
 app.post(
 	"/mcp",

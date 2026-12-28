@@ -13,6 +13,8 @@ import {
 	deleteAccessGroupQuerySchema,
 	machineAuditQuerySchema,
 	machineIdentityPolicyRequestSchema,
+	oauthCallbackRequestSchema,
+	oauthStartQuerySchema,
 	openBrokerSessionRequestSchema,
 	updateAccessGroupRequestSchema,
 } from "@/validators/agent_vault.validator";
@@ -276,6 +278,32 @@ app.delete(
 		responses: { 200: { description: "Connector removed" } },
 	}),
 	AgentVaultController.deleteAccessGroupIntegration,
+);
+
+app.get(
+	"/access-groups/:name/oauth/:integration/start",
+	describeRoute({
+		operationId: "startAccessGroupOAuth",
+		summary: "Start connector OAuth from the dashboard",
+		description: "Same PKCE start as the CLI. Cookie sessions do not need the token_vault scope. Never includes tokens or client secrets.",
+		tags: ["Agent Access"],
+		responses: { 200: { description: "Authorize URL" } },
+	}),
+	zValidator("query", oauthStartQuerySchema),
+	AgentVaultController.startAccessGroupOAuth,
+);
+
+app.post(
+	"/access-groups/:name/oauth/:integration/callback",
+	describeRoute({
+		operationId: "completeAccessGroupOAuth",
+		summary: "Complete connector OAuth from the dashboard",
+		description: "Exchanges the authorization code and stores the grant. The response never includes tokens.",
+		tags: ["Agent Access"],
+		responses: { 200: { description: "Grant stored" } },
+	}),
+	zValidator("json", oauthCallbackRequestSchema),
+	AgentVaultController.completeAccessGroupOAuth,
 );
 
 app.post(

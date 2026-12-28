@@ -7762,13 +7762,49 @@
           },
           "oauth_scopes": {
             "type": "string",
-            "maxLength": 500
+            "maxLength": 2000
           },
           "oauth_client_id": {
             "type": "string",
             "maxLength": 200
           }
         }
+      },
+      "OAuthStartQuery": {
+        "type": "object",
+        "properties": {
+          "redirect_uri": {
+            "type": "string",
+            "maxLength": 500,
+            "example": "http://127.0.0.1:18765/callback",
+            "description": "CLI loopback or dashboard OAuth callback. Required for DCR providers."
+          }
+        }
+      },
+      "OAuthCallbackRequest": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 8000,
+            "example": "auth-code"
+          },
+          "redirect_uri": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "state-id"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ]
       },
       "SystemStatusResponse": {
         "type": "object",
@@ -20542,6 +20578,88 @@
         "summary": "Remove a connector from an Access Group"
       }
     },
+    "/api/machine_vault/access-groups/{name}/oauth/{integration}/start": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Authorize URL"
+          }
+        },
+        "operationId": "startAccessGroupOAuth",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/OAuthStartQuery",
+            "schema": {
+              "$ref": "#/components/schemas/OAuthStartQuery"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "integration",
+            "required": true
+          }
+        ],
+        "summary": "Start connector OAuth from the dashboard",
+        "description": "Same PKCE start as the CLI. Cookie sessions do not need the token_vault scope. Never includes tokens or client secrets."
+      }
+    },
+    "/api/machine_vault/access-groups/{name}/oauth/{integration}/callback": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Grant stored"
+          }
+        },
+        "operationId": "completeAccessGroupOAuth",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "integration",
+            "required": true
+          }
+        ],
+        "summary": "Complete connector OAuth from the dashboard",
+        "description": "Exchanges the authorization code and stores the grant. The response never includes tokens.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthCallbackRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/machine_vault/step-up": {
       "post": {
         "responses": {
@@ -20879,6 +20997,88 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AddAccessGroupIntegrationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/token_vault/access/{name}/oauth/{integration}/start": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Authorize URL"
+          }
+        },
+        "operationId": "startTokenVaultAccessOAuth",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/OAuthStartQuery",
+            "schema": {
+              "$ref": "#/components/schemas/OAuthStartQuery"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "integration",
+            "required": true
+          }
+        ],
+        "summary": "Start connector OAuth",
+        "description": "Creates a PKCE transaction and returns the provider authorize URL. Never includes tokens or client secrets."
+      }
+    },
+    "/api/token_vault/access/{name}/oauth/{integration}/callback": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Grant stored"
+          }
+        },
+        "operationId": "completeTokenVaultAccessOAuth",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "integration",
+            "required": true
+          }
+        ],
+        "summary": "Complete connector OAuth",
+        "description": "Exchanges the authorization code for tokens and stores them in the vault. The response never includes tokens.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/OAuthCallbackRequest"
               }
             }
           }

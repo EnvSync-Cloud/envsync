@@ -451,6 +451,86 @@ func TestMcpRuntimeCloseDeletesConfig(t *testing.T) {
 	}
 }
 
+func TestMcpRefreshFailClosedDoesNotForwardStaleToken(t *testing.T) {
+	withLoopbackMCP(t)
+	var mu sync.Mutex
+	var seenAuth string
+	upstream := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		seenAuth = r.Header.Get("Authorization")
+		mu.Unlock()
+		w.WriteHeader(http.StatusNoContent)
+	}))
+	defer upstream.Close()
+
+	stale := "stale-oauth-access-token"
+	fresh := "fresh-oauth-access-token"
+	runtime, err := StartMcpRuntime(context.Background(), []McpConnector{{
+		ID:        "slack-mcp",
+		Name:      "Slack MCP",
+		URL:       upstream.URL + "/mcp",
+		Transport: "streamable-http",
+		Headers:   map[string]string{"Authorization": "Bearer " + stale},
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer runtime.Close()
+	raw, _ := os.ReadFile(runtime.ConfigPath())
+	if strings.Contains(string(raw), stale) || strings.Contains(string(raw), fresh) {
+		t.Fatal("oauth access token leaked into mcpServers file")
+	}
+
+	runtime.SetRefresh(func(context.Context, string) (*McpConnector, error) {
+		return nil, errMcpCredentialUnavailable
+	})
+	entry := readMcpConfig(t, runtime.ConfigPath()).McpServers["Slack MCP"]
+	sessionToken := strings.TrimPrefix(entry.Headers["Authorization"], "Bearer ")
+	req, err := http.NewRequest(http.MethodPost, entry.URL, strings.NewReader(`{"jsonrpc":"2.0"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+sessionToken)
+	res, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusForbidden {
+		t.Fatalf("fail-closed status = %d", res.StatusCode)
+	}
+	mu.Lock()
+	if seenAuth != "" {
+		t.Fatalf("stale token was forwarded: %q", seenAuth)
+	}
+	mu.Unlock()
+
+	runtime.SetRefresh(func(context.Context, string) (*McpConnector, error) {
+		return &McpConnector{
+			ID:      "slack-mcp",
+			Headers: map[string]string{"Authorization": "Bearer " + fresh},
+		}, nil
+	})
+	req, err = http.NewRequest(http.MethodPost, entry.URL, strings.NewReader(`{"jsonrpc":"2.0"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+sessionToken)
+	res, err = http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	res.Body.Close()
+	if res.StatusCode != http.StatusNoContent {
+		t.Fatalf("refreshed status = %d", res.StatusCode)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if seenAuth != "Bearer "+fresh {
+		t.Fatalf("upstream auth = %q", seenAuth)
+	}
+}
+
 func TestChildEnvSetsMcpConfigAndDropsParent(t *testing.T) {
 	env := ChildEnv(
 		[]string{"PATH=/usr/bin", "ENVSYNC_MCP_CONFIG=/tmp/old.json"},

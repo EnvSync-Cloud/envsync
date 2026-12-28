@@ -107,6 +107,9 @@ describe("core web routes", () => {
     expect(routes.find((route) => route.id === "ai-gateway")?.path).toBe("org/ai-providers");
     expect(routes.find((route) => route.id === "ai-gateway")?.requiredFlag).toBe("agent_chat");
     expect(routes.find((route) => route.id === "org-agent-access")?.requiredFlag).toBe("agentic_vault");
+    expect(routes.find((route) => route.id === "org-agent-access-oauth-callback")?.path).toBe(
+      "org/agent-access/oauth/callback",
+    );
     expect(routes.find((route) => route.id === "org-mcp-agents")?.path).toBe("org/mcp-agents");
     expect(routes.find((route) => route.id === "org-mcp-agents")?.requiredFlag).toBe("mcp_server");
     expect(routes.find((route) => route.id === "org-agent-vault")?.redirectTo).toBe("/org/agent-access");

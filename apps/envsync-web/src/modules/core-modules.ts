@@ -214,6 +214,13 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/ChangeRequests"),
       },
       {
+        id: "org-agent-access-oauth-callback",
+        layout: "root",
+        path: "org/agent-access/oauth/callback",
+        loadComponent: () => import("@/pages/AgentVault/OAuthCallback"),
+        requiredFlag: "agentic_vault",
+      },
+      {
         id: "org-agent-access",
         layout: "root",
         path: orgAgentAccessPath().slice(1),

@@ -5,6 +5,8 @@
 import type { AddAccessGroupIntegrationRequest } from '../models/AddAccessGroupIntegrationRequest';
 import type { CreateAccessGroupRequest } from '../models/CreateAccessGroupRequest';
 import type { DeleteAccessGroupQuery } from '../models/DeleteAccessGroupQuery';
+import type { OAuthCallbackRequest } from '../models/OAuthCallbackRequest';
+import type { OAuthStartQuery } from '../models/OAuthStartQuery';
 import type { UpdateAccessGroupRequest } from '../models/UpdateAccessGroupRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
@@ -161,6 +163,57 @@ export class AgentAccessService {
                 'name': name,
                 'id': id,
             },
+        });
+    }
+    /**
+     * Start connector OAuth from the dashboard
+     * Same PKCE start as the CLI. Cookie sessions do not need the token_vault scope. Never includes tokens or client secrets.
+     * @param name
+     * @param integration
+     * @param componentsSchemasOAuthStartQuery
+     * @returns any Authorize URL
+     * @throws ApiError
+     */
+    public startAccessGroupOAuth(
+        name: string,
+        integration: string,
+        componentsSchemasOAuthStartQuery?: OAuthStartQuery,
+    ): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/machine_vault/access-groups/{name}/oauth/{integration}/start',
+            path: {
+                'name': name,
+                'integration': integration,
+            },
+            query: {
+                '#/components/schemas/OAuthStartQuery': componentsSchemasOAuthStartQuery,
+            },
+        });
+    }
+    /**
+     * Complete connector OAuth from the dashboard
+     * Exchanges the authorization code and stores the grant. The response never includes tokens.
+     * @param name
+     * @param integration
+     * @param requestBody
+     * @returns any Grant stored
+     * @throws ApiError
+     */
+    public completeAccessGroupOAuth(
+        name: string,
+        integration: string,
+        requestBody?: OAuthCallbackRequest,
+    ): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/machine_vault/access-groups/{name}/oauth/{integration}/callback',
+            path: {
+                'name': name,
+                'integration': integration,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
         });
     }
 }

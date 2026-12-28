@@ -14,3 +14,7 @@ type CreateAccessGroupRequest struct {
 type DeleteAccessGroupRequest struct {
 	ComponentsSchemasDeleteAccessGroupQuery *DeleteAccessGroupQuery `json:"-" url:"#/components/schemas/DeleteAccessGroupQuery,omitempty"`
 }
+
+type StartAccessGroupOAuthRequest struct {
+	ComponentsSchemasOAuthStartQuery *OAuthStartQuery `json:"-" url:"#/components/schemas/OAuthStartQuery,omitempty"`
+}

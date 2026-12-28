@@ -499,6 +499,97 @@ func (c *Client) AddTokenVaultAccessIntegration(
 	return nil
 }
 
+// Creates a PKCE transaction and returns the provider authorize URL. Never includes tokens or client secrets.
+func (c *Client) StartTokenVaultAccessOAuth(
+	ctx context.Context,
+	name string,
+	integration string,
+	request *sdk.StartTokenVaultAccessOAuthRequest,
+	opts ...option.RequestOption,
+) error {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/token_vault/access/%v/oauth/%v/start",
+		name,
+		integration,
+	)
+	queryParams, err := internal.QueryValues(request)
+	if err != nil {
+		return err
+	}
+	if len(queryParams) > 0 {
+		endpointURL += "?" + queryParams.Encode()
+	}
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodGet,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+		},
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
+// Exchanges the authorization code for tokens and stores them in the vault. The response never includes tokens.
+func (c *Client) CompleteTokenVaultAccessOAuth(
+	ctx context.Context,
+	name string,
+	integration string,
+	request *sdk.OAuthCallbackRequest,
+	opts ...option.RequestOption,
+) error {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/token_vault/access/%v/oauth/%v/callback",
+		name,
+		integration,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+		},
+	); err != nil {
+		return err
+	}
+	return nil
+}
+
 func (c *Client) CallTokenVaultMcp(
 	ctx context.Context,
 	opts ...option.RequestOption,

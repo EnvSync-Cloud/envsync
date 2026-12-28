@@ -4,6 +4,8 @@
 /* eslint-disable */
 import type { AddAccessGroupIntegrationRequest } from '../models/AddAccessGroupIntegrationRequest';
 import type { DeleteAccessGroupQuery } from '../models/DeleteAccessGroupQuery';
+import type { OAuthCallbackRequest } from '../models/OAuthCallbackRequest';
+import type { OAuthStartQuery } from '../models/OAuthStartQuery';
 import type { UpdateAccessGroupRequest } from '../models/UpdateAccessGroupRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
@@ -197,6 +199,57 @@ export class TokenVaultService {
             url: '/api/token_vault/access/{name}/integrations',
             path: {
                 'name': name,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * Start connector OAuth
+     * Creates a PKCE transaction and returns the provider authorize URL. Never includes tokens or client secrets.
+     * @param name
+     * @param integration
+     * @param componentsSchemasOAuthStartQuery
+     * @returns any Authorize URL
+     * @throws ApiError
+     */
+    public startTokenVaultAccessOAuth(
+        name: string,
+        integration: string,
+        componentsSchemasOAuthStartQuery?: OAuthStartQuery,
+    ): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/token_vault/access/{name}/oauth/{integration}/start',
+            path: {
+                'name': name,
+                'integration': integration,
+            },
+            query: {
+                '#/components/schemas/OAuthStartQuery': componentsSchemasOAuthStartQuery,
+            },
+        });
+    }
+    /**
+     * Complete connector OAuth
+     * Exchanges the authorization code for tokens and stores them in the vault. The response never includes tokens.
+     * @param name
+     * @param integration
+     * @param requestBody
+     * @returns any Grant stored
+     * @throws ApiError
+     */
+    public completeTokenVaultAccessOAuth(
+        name: string,
+        integration: string,
+        requestBody?: OAuthCallbackRequest,
+    ): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/token_vault/access/{name}/oauth/{integration}/callback',
+            path: {
+                'name': name,
+                'integration': integration,
             },
             body: requestBody,
             mediaType: 'application/json',

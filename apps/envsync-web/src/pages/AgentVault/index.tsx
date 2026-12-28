@@ -41,6 +41,12 @@ import { orgAgentAccessPath } from "@/lib/app-routes";
 import { formatDate } from "@/lib/utils";
 
 import { AddConnectorDialog } from "./AddConnectorDialog";
+import {
+  connectorConnectionLabel,
+  connectorNeedsAuthorization,
+  connectorOAuthCallbackUrl,
+  storeConnectorOAuthReturn,
+} from "./connector-oauth";
 import { CreateAccessGroupDialog } from "./CreateAccessGroupDialog";
 import { StepUpNotice } from "./StepUpNotice";
 import {
@@ -115,6 +121,11 @@ export const AgentVault = () => {
     if (consumeStepUpCompleted()) {
       toast.success("Step-up complete.");
     }
+  }, []);
+
+  useEffect(() => {
+    const group = new URLSearchParams(window.location.search).get("group");
+    if (group) setSelectedName(group);
   }, []);
 
   const groupsQuery = api.agentVault.accessGroups({ enabled: authEnabled });
@@ -219,6 +230,15 @@ export const AgentVault = () => {
       setStepUpUrl(null);
       refreshGroups();
       toast.success("Connector attached");
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
+  const startOAuth = api.agentVault.startAccessGroupOAuth({
+    onSuccess: ({ data, variables }) => {
+      setStepUpUrl(null);
+      storeConnectorOAuthReturn(data.state, variables.groupName, variables.integrationId);
+      window.location.assign(data.authorize_url);
     },
     onError: ({ error }) => handleError(error),
   });
@@ -332,16 +352,36 @@ export const AgentVault = () => {
                         <TableCell className="font-medium">{integration.name}</TableCell>
                         <TableCell>{integration.kind}</TableCell>
                         <TableCell className="font-mono text-xs">{integration.host}</TableCell>
-                        <TableCell>{integration.status}</TableCell>
+                        <TableCell data-testid="connector-status">{connectorConnectionLabel(integration.status)}</TableCell>
                         <TableCell className="text-right">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            data-testid="remove-connector"
-                            onClick={() => setPendingRemoveIntegration(integration.id)}
-                          >
-                            Remove
-                          </Button>
+                          <div className="flex justify-end gap-2">
+                            {connectorNeedsAuthorization(integration.status) ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid="authorize-connector"
+                                disabled={startOAuth.isPending}
+                                onClick={() =>
+                                  startOAuth.mutate({
+                                    groupName: detail.name,
+                                    integrationId: integration.id,
+                                    redirect_uri: connectorOAuthCallbackUrl(),
+                                  })
+                                }
+                              >
+                                <KeyRound className="mr-1.5 size-3.5" />
+                                Authorize
+                              </Button>
+                            ) : null}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              data-testid="remove-connector"
+                              onClick={() => setPendingRemoveIntegration(integration.id)}
+                            >
+                              Remove
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}

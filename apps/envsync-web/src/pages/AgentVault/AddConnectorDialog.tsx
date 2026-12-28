@@ -62,7 +62,11 @@ export function filterConnectorCatalog(
 }
 
 export function connectorNeedsSecret(entry: ConnectorCatalogEntry) {
-  return entry.auth_scheme !== "none";
+  return entry.auth_scheme !== "none" && entry.auth_scheme !== "oauth";
+}
+
+export function connectorNeedsOAuthClient(entry: ConnectorCatalogEntry) {
+  return entry.auth_scheme === "oauth" && Boolean(entry.oauth_requires_client);
 }
 
 type AddConnectorDialogProps = {
@@ -156,6 +160,11 @@ export function AddConnectorDialog({
     setEnvName(entry.env_name ?? "");
     setSecret("");
     setUserFields({});
+    setOauthClientId("");
+    setOauthClientSecret("");
+    setOauthAuthorizeUrl("");
+    setOauthTokenUrl("");
+    setOauthScopes("");
     setAdvancedOpen(initialAdvancedOpen);
     setStep("configure");
   };
@@ -192,6 +201,9 @@ export function AddConnectorDialog({
     if (isSubmitting) return false;
     if (preset) {
       if (!userFieldsReady) return false;
+      if (connectorNeedsOAuthClient(preset)) {
+        return Boolean(oauthClientId.trim() && oauthClientSecret);
+      }
       return connectorNeedsSecret(preset) ? Boolean(secret) : true;
     }
     if (!isCustom) return false;
@@ -216,6 +228,10 @@ export function AddConnectorDialog({
         catalog_id: preset.id,
       };
       if (connectorNeedsSecret(preset)) input.secret = secret;
+      if (connectorNeedsOAuthClient(preset)) {
+        input.oauth_client_id = oauthClientId.trim();
+        input.oauth_client_secret = oauthClientSecret;
+      }
       if (Object.values(userFields).some((value) => value.trim())) {
         input.user_fields = Object.fromEntries(
           Object.entries(userFields).filter(([, value]) => value.trim()),
@@ -266,7 +282,11 @@ export function AddConnectorDialog({
           <DialogDescription>
             {step === "pick"
               ? `Choose a pre-built connector for ${groupName}, or attach a custom API or remote MCP server.`
-              : "The secret stays in the vault and is never shown again."}
+              : preset?.auth_scheme === "oauth"
+                ? connectorNeedsOAuthClient(preset)
+                  ? "Enter the OAuth app credentials from the provider. Users authorize after attach."
+                  : "No app credentials are required. Users authorize after attach."
+                : "The secret stays in the vault and is never shown again."}
           </DialogDescription>
         </DialogHeader>
 
@@ -420,6 +440,32 @@ export function AddConnectorDialog({
                   onChange={(event) => setSecret(event.target.value)}
                 />
               </div>
+            ) : null}
+
+            {preset && connectorNeedsOAuthClient(preset) ? (
+              <>
+                <div className="space-y-2">
+                  <Label htmlFor="connector-oauth-client">OAuth client id</Label>
+                  <Input
+                    id="connector-oauth-client"
+                    data-testid="connector-oauth-client"
+                    value={oauthClientId}
+                    onChange={(event) => setOauthClientId(event.target.value)}
+                    autoComplete="off"
+                  />
+                </div>
+                <div className="space-y-2">
+                  <Label htmlFor="connector-oauth-secret">OAuth client secret</Label>
+                  <Input
+                    id="connector-oauth-secret"
+                    data-testid="connector-oauth-secret"
+                    type="password"
+                    autoComplete="off"
+                    value={oauthClientSecret}
+                    onChange={(event) => setOauthClientSecret(event.target.value)}
+                  />
+                </div>
+              </>
             ) : null}
 
             {isCustom && kind === "oauth" ? (
