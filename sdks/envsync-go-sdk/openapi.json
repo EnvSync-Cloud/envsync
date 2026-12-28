@@ -24680,6 +24680,194 @@
         }
       }
     },
+    "/api/ai/anthropic/v1/messages": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Message or SSE stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied by policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gateway not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Gateway required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "aiAnthropicMessages",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Anthropic messages through an AI gateway",
+        "description": "Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway."
+      }
+    },
+    "/api/ai/anthropic/v1/messages/count_tokens": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Token count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied by policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "aiAnthropicCountTokens",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Anthropic count_tokens through an AI gateway",
+        "description": "Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway."
+      }
+    },
+    "/api/ai/model/{path}": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Upstream response or SSE stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied by policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gateway not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Gateway required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "aiModelProxy",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "path",
+            "required": true
+          }
+        ],
+        "summary": "Generic model provider proxy",
+        "description": "Generic model-provider proxy. Forwards the path after /api/ai/model to the gateway base URL with stored credentials (Bearer or provider-specific). Preserves query string, method, content-type, status, and SSE. x-envsync-gateway or body.gateway selects a gateway."
+      }
+    },
     "/api/ai/policies": {
       "get": {
         "responses": {

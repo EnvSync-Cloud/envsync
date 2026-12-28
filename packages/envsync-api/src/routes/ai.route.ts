@@ -289,6 +289,91 @@ app.post(
 	AiController.chat,
 );
 
+const anthropicProxyDescription =
+	"Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. "
+	+ "Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. "
+	+ "JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. "
+	+ "x-envsync-gateway or body.gateway selects a gateway.";
+
+app.post(
+	"/anthropic/v1/messages",
+	describeRoute({
+		operationId: "aiAnthropicMessages",
+		summary: "Anthropic messages through an AI gateway",
+		description: anthropicProxyDescription,
+		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Message or SSE stream",
+				content: {
+					"application/json": { schema: resolver(aiChatCompletionsResponseSchema) },
+					"text/event-stream": { schema: resolver(aiChatCompletionsResponseSchema) },
+				},
+			},
+			401: jsonError("Authentication failed"),
+			403: jsonError("Denied by policy"),
+			404: jsonError("Gateway not found"),
+			422: jsonError("Gateway required"),
+		},
+	}),
+	AiController.anthropicProxy,
+);
+
+app.post(
+	"/anthropic/v1/messages/count_tokens",
+	describeRoute({
+		operationId: "aiAnthropicCountTokens",
+		summary: "Anthropic count_tokens through an AI gateway",
+		description: anthropicProxyDescription,
+		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Token count",
+				content: { "application/json": { schema: resolver(aiChatCompletionsResponseSchema) } },
+			},
+			401: jsonError("Authentication failed"),
+			403: jsonError("Denied by policy"),
+		},
+	}),
+	AiController.anthropicProxy,
+);
+
+app.all("/anthropic", AiController.anthropicProxy);
+app.all("/anthropic/*", AiController.anthropicProxy);
+
+const modelProxyDescription =
+	"Generic model-provider proxy. Forwards the path after /api/ai/model to the gateway base URL "
+	+ "with stored credentials (Bearer or provider-specific). Preserves query string, method, "
+	+ "content-type, status, and SSE. x-envsync-gateway or body.gateway selects a gateway.";
+
+app.post(
+	"/model/:path{.+}",
+	describeRoute({
+		operationId: "aiModelProxy",
+		summary: "Generic model provider proxy",
+		description: modelProxyDescription,
+		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Upstream response or SSE stream",
+				content: {
+					"application/json": { schema: resolver(aiChatCompletionsResponseSchema) },
+					"text/event-stream": { schema: resolver(aiChatCompletionsResponseSchema) },
+				},
+			},
+			401: jsonError("Authentication failed"),
+			403: jsonError("Denied by policy"),
+			404: jsonError("Gateway not found"),
+			422: jsonError("Gateway required"),
+		},
+	}),
+	AiController.modelProxy,
+);
+
+app.all("/model", AiController.modelProxy);
+app.all("/model/:path{.+}", AiController.modelProxy);
+app.all("/model/*", AiController.modelProxy);
+
 app.get(
 	"/policies",
 	describeRoute({
