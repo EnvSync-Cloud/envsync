@@ -137,6 +137,13 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 			ServiceTokenCommands(r.serviceTokenHandler),
 			RotationCommands(r.rotationHandler),
 			DynamicSecretCommands(r.dynamicSecretHandler),
+			PitCommands(handlers.NewPitHandler()),
+			McpCommands(handlers.NewMcpHandler()),
+			TokenVaultCommands(handlers.NewTokenVaultHandler()),
+			AccessGroupCommands(handlers.NewAccessGroupHandler()),
+			IdentityCommands(handlers.NewIdentityHandler()),
+			ApiKeyCommands(handlers.NewApiKeyHandler()),
+			WebhookCommands(handlers.NewWebhookHandler()),
 		},
 	}
 	return observe(root, "")

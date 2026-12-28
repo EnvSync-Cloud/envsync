@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"time"
 
@@ -28,20 +29,38 @@ var (
 	resolvedToken string
 )
 
+func cliCommandName() string {
+	if len(os.Args) > 1 {
+		return os.Args[1]
+	}
+	return ""
+}
+
+// applyRequestHeaders sets Content-Type, X-CLI-CMD, and the selected
+// organization on bearer requests. Tests call this directly because
+// config.New() is a process-wide singleton.
+func applyRequestHeaders(headers http.Header, cfg config.AppConfig, cliCmd string) {
+	if headers == nil {
+		return
+	}
+	headers.Set("Content-Type", "application/json")
+	if cliCmd != "" {
+		headers.Set("X-CLI-CMD", cliCmd)
+	}
+	if orgID := strings.TrimSpace(cfg.AuthConfig.OrgID); orgID != "" {
+		headers.Set("X-EnvSync-Org-Id", orgID)
+	}
+}
+
 // createSDKClient initializes and returns a new SDK client with proper authentication
 // and configuration for API requests.
 func createSDKClient() *sdkclient.Client {
 	cfg := config.New()
 	apiKey, hasAPIKey := os.LookupEnv("API_KEY")
-
-	var cliCmd string
-	if len(os.Args) > 1 {
-		cliCmd = os.Args[1]
-	}
+	cliCmd := cliCommandName()
 
 	headers := http.Header{}
-	headers.Set("Content-Type", "application/json")
-	headers.Set("X-CLI-CMD", cliCmd)
+	applyRequestHeaders(headers, cfg, cliCmd)
 
 	transport := http.RoundTripper(telemetry.NewInstrumentedTransport(http.DefaultTransport))
 	if !(hasAPIKey && apiKey != "") {
@@ -66,23 +85,22 @@ func createSDKClient() *sdkclient.Client {
 // createHTTPClient initializes and returns a new HTTP client with proper authentication
 // and configuration for API requests. Used only for auth login flows.
 func createHTTPClient() *resty.Client {
-	var cfg config.AppConfig
-	var cliCmd string
-
 	apiKey, hasAPIKey := os.LookupEnv("API_KEY")
+	cfg := config.New()
+	cliCmd := cliCommandName()
 
-	cfg = config.New()
-
-	if len(os.Args) > 1 {
-		cliCmd = os.Args[1]
-	}
+	headers := http.Header{}
+	applyRequestHeaders(headers, cfg, cliCmd)
 
 	client := resty.New().
 		SetLoggerWarnLevel(false).
 		SetBaseURL(cfg.BackendURL).
-		SetHeader("Content-Type", "application/json").
-		SetHeader("X-CLI-CMD", cliCmd).
 		SetTransport(telemetry.NewInstrumentedTransport(http.DefaultTransport))
+	for key, values := range headers {
+		if len(values) > 0 {
+			client.SetHeader(key, values[0])
+		}
+	}
 
 	if hasAPIKey && apiKey != "" {
 		client.SetHeader("X-API-Key", apiKey)

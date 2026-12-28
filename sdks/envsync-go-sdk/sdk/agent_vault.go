@@ -8,6 +8,13 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type CompleteCliMachineVaultStepUpRequest struct {
+	State      string `json:"state" url:"-"`
+	DeviceCode string `json:"device_code" url:"-"`
+	// Step-up access token bound to the CLI DPoP key.
+	AccessToken string `json:"access_token" url:"-"`
+}
+
 type CreateMachineIdentityRequest struct {
 	Name string                           `json:"name" url:"-"`
 	Kind CreateMachineIdentityRequestKind `json:"kind" url:"-"`
@@ -15,6 +22,12 @@ type CreateMachineIdentityRequest struct {
 	DeviceKey string `json:"device_key" url:"-"`
 	// Default 900s. Values above 3600 are clamped to 3600.
 	LifetimeSeconds *int `json:"lifetime_seconds,omitempty" url:"-"`
+}
+
+type ExchangeMachineVaultStepUpRequest struct {
+	Code      string  `json:"code" url:"-"`
+	State     string  `json:"state" url:"-"`
+	DpopProof *string `json:"dpop_proof,omitempty" url:"-"`
 }
 
 type ListMachineIdentityAuditRequest struct {
@@ -123,6 +136,52 @@ func NewMachineAuditQueryDecisionFromString(s string) (MachineAuditQueryDecision
 
 func (m MachineAuditQueryDecision) Ptr() *MachineAuditQueryDecision {
 	return &m
+}
+
+type MachineVaultStepUpCompleteResponse struct {
+	ElevatedUntil string `json:"elevated_until" url:"elevated_until"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (m *MachineVaultStepUpCompleteResponse) GetElevatedUntil() string {
+	if m == nil {
+		return ""
+	}
+	return m.ElevatedUntil
+}
+
+func (m *MachineVaultStepUpCompleteResponse) GetExtraProperties() map[string]interface{} {
+	return m.extraProperties
+}
+
+func (m *MachineVaultStepUpCompleteResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler MachineVaultStepUpCompleteResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*m = MachineVaultStepUpCompleteResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *m)
+	if err != nil {
+		return err
+	}
+	m.extraProperties = extraProperties
+	m.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (m *MachineVaultStepUpCompleteResponse) String() string {
+	if len(m.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(m.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(m); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", m)
 }
 
 type CreateMachineIdentityRequestKind string

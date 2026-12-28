@@ -209,6 +209,69 @@ export class WebhookService {
         await invalidateCache(CacheKeys.webhook(id));
     };
 
+    public static sendTest = async (
+        webhook: {
+            id: string;
+            name: string;
+            url: string;
+            webhook_type: WebhookType;
+            linked_to: "org" | "app";
+            app_id: string | null;
+            last_triggered_at: Date | null;
+        },
+        actor: { org_id: string; user_id: string },
+    ): Promise<{ id: string; delivered: boolean; last_triggered_at: string | null }> => {
+        const db = await DB.getInstance();
+        const org = await db
+            .selectFrom("orgs")
+            .select(["name"])
+            .where("id", "=", actor.org_id)
+            .executeTakeFirstOrThrow();
+        const user = await db
+            .selectFrom("users")
+            .select(["full_name", "email"])
+            .where("id", "=", actor.user_id)
+            .executeTakeFirstOrThrow();
+        const timestamp = new Date();
+        const body = auditWebhookBody({
+            event_type: "webhook_triggered",
+            org_id: actor.org_id,
+            user_id: actor.user_id,
+            app_id: webhook.app_id ?? undefined,
+            message: `Test delivery for webhook ${webhook.name}.`,
+            org_name: org.name,
+            app_name: "",
+            user_name: user.full_name || user.email,
+            webhook_name: webhook.name,
+            linked_to_entity: webhook.linked_to,
+            timestamp: timestamp.toISOString(),
+            url_for_entity_in_question: urlSetMap.base,
+        });
+
+        try {
+            await WebhookHandler.triggerWebhook(webhook.url, body, webhook.webhook_type);
+            await db
+                .updateTable("webhook_store")
+                .set({ last_triggered_at: timestamp })
+                .where("id", "=", webhook.id)
+                .execute();
+            await invalidateCache(CacheKeys.webhook(webhook.id));
+            return {
+                id: webhook.id,
+                delivered: true,
+                last_triggered_at: timestamp.toISOString(),
+            };
+        } catch {
+            return {
+                id: webhook.id,
+                delivered: false,
+                last_triggered_at: webhook.last_triggered_at
+                    ? new Date(webhook.last_triggered_at).toISOString()
+                    : null,
+            };
+        }
+    };
+
     public static triggerWebhook = async (
         payload: {
             event_type: AuditActions;

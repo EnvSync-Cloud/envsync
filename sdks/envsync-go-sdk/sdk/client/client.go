@@ -29,6 +29,7 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 	license "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/license"
 	logforwarding "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/logforwarding"
+	mcp "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/mcp"
 	oidcproviders "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/oidcproviders"
 	onboard "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/onboard"
 	onboarding "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/onboarding"
@@ -93,6 +94,7 @@ type Client struct {
 	System                          *system.Client
 	Setup                           *setup.Client
 	Platform                        *platform.Client
+	Mcp                             *mcp.Client
 	License                         *license.Client
 	Enterprise                      *enterprise.Client
 	OidcProviders                   *oidcproviders.Client
@@ -151,6 +153,7 @@ func NewClient(opts ...option.RequestOption) *Client {
 		System:                          system.NewClient(opts...),
 		Setup:                           setup.NewClient(opts...),
 		Platform:                        platform.NewClient(opts...),
+		Mcp:                             mcp.NewClient(opts...),
 		License:                         license.NewClient(opts...),
 		Enterprise:                      enterprise.NewClient(opts...),
 		OidcProviders:                   oidcproviders.NewClient(opts...),

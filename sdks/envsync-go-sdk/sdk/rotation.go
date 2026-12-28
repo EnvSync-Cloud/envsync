@@ -228,7 +228,6 @@ type RotationPolicyResponseEngineType string
 const (
 	RotationPolicyResponseEngineTypePostgres RotationPolicyResponseEngineType = "postgres"
 	RotationPolicyResponseEngineTypeMysql    RotationPolicyResponseEngineType = "mysql"
-	RotationPolicyResponseEngineTypeMongodb  RotationPolicyResponseEngineType = "mongodb"
 	RotationPolicyResponseEngineTypeAwsIam   RotationPolicyResponseEngineType = "aws-iam"
 )
 
@@ -238,8 +237,6 @@ func NewRotationPolicyResponseEngineTypeFromString(s string) (RotationPolicyResp
 		return RotationPolicyResponseEngineTypePostgres, nil
 	case "mysql":
 		return RotationPolicyResponseEngineTypeMysql, nil
-	case "mongodb":
-		return RotationPolicyResponseEngineTypeMongodb, nil
 	case "aws-iam":
 		return RotationPolicyResponseEngineTypeAwsIam, nil
 	}
@@ -527,7 +524,6 @@ type CreateRotationPolicyRequestEngineType string
 const (
 	CreateRotationPolicyRequestEngineTypePostgres CreateRotationPolicyRequestEngineType = "postgres"
 	CreateRotationPolicyRequestEngineTypeMysql    CreateRotationPolicyRequestEngineType = "mysql"
-	CreateRotationPolicyRequestEngineTypeMongodb  CreateRotationPolicyRequestEngineType = "mongodb"
 	CreateRotationPolicyRequestEngineTypeAwsIam   CreateRotationPolicyRequestEngineType = "aws-iam"
 )
 
@@ -537,8 +533,6 @@ func NewCreateRotationPolicyRequestEngineTypeFromString(s string) (CreateRotatio
 		return CreateRotationPolicyRequestEngineTypePostgres, nil
 	case "mysql":
 		return CreateRotationPolicyRequestEngineTypeMysql, nil
-	case "mongodb":
-		return CreateRotationPolicyRequestEngineTypeMongodb, nil
 	case "aws-iam":
 		return CreateRotationPolicyRequestEngineTypeAwsIam, nil
 	}

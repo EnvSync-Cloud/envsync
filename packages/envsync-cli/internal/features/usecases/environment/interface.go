@@ -18,3 +18,11 @@ type SwitchEnvUseCase interface {
 type DeleteEnvUseCase interface {
 	Execute(context.Context, string) error
 }
+
+type CreateEnvUseCase interface {
+	Execute(context.Context, domain.EnvType) (domain.EnvType, error)
+}
+
+type UpdateEnvUseCase interface {
+	Execute(context.Context, domain.EnvType) (domain.EnvType, error)
+}

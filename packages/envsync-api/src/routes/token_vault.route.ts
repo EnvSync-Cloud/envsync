@@ -13,12 +13,29 @@ import {
 	accessGroupIntegrationSchema,
 	addAccessGroupIntegrationRequestSchema,
 	connectorCatalogSchema,
+	createAccessGroupRequestSchema,
 	deleteAccessGroupQuerySchema,
 	oauthCallbackRequestSchema,
 	oauthStartQuerySchema,
 	updateAccessGroupIntegrationRequestSchema,
 	updateAccessGroupRequestSchema,
 } from "@/validators/agent_vault.validator";
+import {
+	accessGroupSchema,
+	createTokenVaultAttachmentRequestSchema,
+	deleteTokenVaultAccessIntegrationResponseSchema,
+	injectTokenVaultAccessRequestSchema,
+	injectTokenVaultAccessResponseSchema,
+	listTokenVaultAccessQuerySchema,
+	listTokenVaultAccessResponseSchema,
+	resolveTokenVaultAccessEnvResponseSchema,
+	setTokenVaultEnabledRequestSchema,
+	storeTokenVaultCollectionRequestSchema,
+	storeTokenVaultSessionRequestSchema,
+	tokenVaultAttachmentSchema,
+	tokenVaultFlagsSchema,
+	tokenVaultPublicItemSchema,
+} from "@/validators/token_vault.validator";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
 import { mcpTransportMethodNotAllowed } from "@/services/mcp/streamable-http";
 import { atriumTokenVaultAlias } from "@/services/mcp/token-vault-alias";
@@ -55,7 +72,12 @@ app.get(
 		operationId: "getTokenVaultSettings",
 		summary: "Get Token Vault settings",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Token vault flag and approval policy state" } },
+		responses: {
+			200: {
+				description: "Token vault flag and approval policy state",
+				content: { "application/json": { schema: resolver(tokenVaultFlagsSchema) } },
+			},
+		},
 	}),
 	TokenVaultController.getSettings,
 );
@@ -66,8 +88,14 @@ app.put(
 		operationId: "setTokenVaultEnabled",
 		summary: "Update Token Vault settings",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Updated token vault flag and approval policy state" } },
+		responses: {
+			200: {
+				description: "Updated token vault flag and approval policy state",
+				content: { "application/json": { schema: resolver(tokenVaultFlagsSchema) } },
+			},
+		},
 	}),
+	zValidator("json", setTokenVaultEnabledRequestSchema),
 	// Enable/loosen requires agentic_vault inside TokenVaultService.updateSettings.
 	// Disable/tighten stays available after the flag is revoked.
 	TokenVaultController.setEnabled,
@@ -101,8 +129,14 @@ app.post(
 		operationId: "createTokenVaultAttachment",
 		summary: "Attach a project scope to Token Vault",
 		tags: ["Token Vault"],
-		responses: { 201: { description: "Attachment created" } },
+		responses: {
+			201: {
+				description: "Attachment created",
+				content: { "application/json": { schema: resolver(tokenVaultAttachmentSchema) } },
+			},
+		},
 	}),
+	zValidator("json", createTokenVaultAttachmentRequestSchema),
 	TokenVaultController.addAttachment,
 );
 
@@ -134,8 +168,14 @@ app.post(
 		operationId: "storeTokenVaultCollection",
 		summary: "Store a collected token vault item",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Reference stored" } },
+		responses: {
+			200: {
+				description: "Reference stored",
+				content: { "application/json": { schema: resolver(tokenVaultPublicItemSchema) } },
+			},
+		},
 	}),
+	zValidator("json", storeTokenVaultCollectionRequestSchema),
 	TokenVaultController.storeCollection,
 );
 
@@ -145,8 +185,14 @@ app.post(
 		operationId: "storeTokenVaultSession",
 		summary: "Store a session token vault item",
 		tags: ["Token Vault"],
-		responses: { 201: { description: "Session reference stored" } },
+		responses: {
+			201: {
+				description: "Session reference stored",
+				content: { "application/json": { schema: resolver(tokenVaultPublicItemSchema) } },
+			},
+		},
 	}),
+	zValidator("json", storeTokenVaultSessionRequestSchema),
 	TokenVaultController.storeSession,
 );
 
@@ -166,9 +212,53 @@ app.get(
 	}),
 	AccessTreeController.catalog,
 );
-app.get("/access", AccessTreeController.list);
-app.get("/access/:name", AccessTreeController.get);
-app.post("/access", AccessTreeController.create);
+app.get(
+	"/access",
+	describeRoute({
+		operationId: "listTokenVaultAccess",
+		summary: "List Token Vault access groups",
+		tags: ["Token Vault"],
+		responses: {
+			200: {
+				description: "Access groups",
+				content: { "application/json": { schema: resolver(listTokenVaultAccessResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("query", listTokenVaultAccessQuerySchema),
+	AccessTreeController.list,
+);
+app.get(
+	"/access/:name",
+	describeRoute({
+		operationId: "getTokenVaultAccess",
+		summary: "Get a Token Vault access group",
+		tags: ["Token Vault"],
+		responses: {
+			200: {
+				description: "Access group",
+				content: { "application/json": { schema: resolver(accessGroupSchema) } },
+			},
+		},
+	}),
+	AccessTreeController.get,
+);
+app.post(
+	"/access",
+	describeRoute({
+		operationId: "createTokenVaultAccess",
+		summary: "Create a Token Vault access group",
+		tags: ["Token Vault"],
+		responses: {
+			201: {
+				description: "Access group created",
+				content: { "application/json": { schema: resolver(accessGroupSchema) } },
+			},
+		},
+	}),
+	zValidator("json", createAccessGroupRequestSchema),
+	AccessTreeController.create,
+);
 app.patch(
 	"/access/:name",
 	describeRoute({
@@ -223,9 +313,54 @@ app.patch(
 	zValidator("json", updateAccessGroupIntegrationRequestSchema),
 	AccessTreeController.updateIntegration,
 );
-app.delete("/access/:name/integrations/:id", AccessTreeController.removeIntegration);
-app.post("/access/:name/inject", AccessTreeController.inject);
-app.post("/access/:name/env", AccessTreeController.env);
+app.delete(
+	"/access/:name/integrations/:id",
+	describeRoute({
+		operationId: "deleteTokenVaultAccessIntegration",
+		summary: "Remove a connector from a Token Vault access group",
+		tags: ["Token Vault"],
+		responses: {
+			200: {
+				description: "Connector removed",
+				content: { "application/json": { schema: resolver(deleteTokenVaultAccessIntegrationResponseSchema) } },
+			},
+		},
+	}),
+	AccessTreeController.removeIntegration,
+);
+app.post(
+	"/access/:name/inject",
+	describeRoute({
+		operationId: "injectTokenVaultAccess",
+		summary: "Inject Token Vault access for a host",
+		description: "Resolve headers and query for one host on an access group. Requires host.",
+		tags: ["Token Vault"],
+		responses: {
+			200: {
+				description: "Injection result",
+				content: { "application/json": { schema: resolver(injectTokenVaultAccessResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("json", injectTokenVaultAccessRequestSchema),
+	AccessTreeController.inject,
+);
+app.post(
+	"/access/:name/env",
+	describeRoute({
+		operationId: "resolveTokenVaultAccessEnv",
+		summary: "Resolve Token Vault access environment",
+		description: "Return env vars and MCP connector material for an access group. Body is unused.",
+		tags: ["Token Vault"],
+		responses: {
+			200: {
+				description: "Resolved environment",
+				content: { "application/json": { schema: resolver(resolveTokenVaultAccessEnvResponseSchema) } },
+			},
+		},
+	}),
+	AccessTreeController.env,
+);
 app.get(
 	"/access/:name/oauth/:integration/start",
 	describeRoute({

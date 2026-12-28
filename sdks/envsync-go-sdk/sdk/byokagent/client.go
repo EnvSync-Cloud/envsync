@@ -4,6 +4,7 @@ package byokagent
 
 import (
 	context "context"
+	sdk "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk"
 	core "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/core"
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 	option "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/option"
@@ -33,8 +34,9 @@ func NewClient(opts ...option.RequestOption) *Client {
 // Check the selected BYOK gateway. Responses carry key_hint only. The provider key is never returned.
 func (c *Client) ProbeByokAgent(
 	ctx context.Context,
+	request *sdk.ByokProbeRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.ByokProbeResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -46,7 +48,9 @@ func (c *Client) ProbeByokAgent(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.ByokProbeResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -57,18 +61,20 @@ func (c *Client) ProbeByokAgent(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // List gateway hints and projects for the member workspace. No key material.
 func (c *Client) GetByokAgentContext(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.ByokContextResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -81,6 +87,7 @@ func (c *Client) GetByokAgentContext(
 		options.ToHeader(),
 	)
 
+	var response *sdk.ByokContextResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -91,18 +98,19 @@ func (c *Client) GetByokAgentContext(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Conversations for the signed-in member. Each row stores a gateway id, never a provider key.
 func (c *Client) ListByokConversations(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.ByokConversationsEnvelope, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -115,6 +123,7 @@ func (c *Client) ListByokConversations(
 		options.ToHeader(),
 	)
 
+	var response *sdk.ByokConversationsEnvelope
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -125,18 +134,20 @@ func (c *Client) ListByokConversations(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Store a conversation against one gateway. One gateway is selected automatically.
 func (c *Client) CreateByokConversation(
 	ctx context.Context,
+	request *sdk.ByokCreateConversationRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.ByokConversationEnvelope, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -148,7 +159,9 @@ func (c *Client) CreateByokConversation(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.ByokConversationEnvelope
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -159,11 +172,13 @@ func (c *Client) CreateByokConversation(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Messages for the signed-in member. Another member receives 404. No key material.
@@ -171,7 +186,7 @@ func (c *Client) GetByokConversation(
 	ctx context.Context,
 	id string,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.ByokConversationDetailResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -186,7 +201,15 @@ func (c *Client) GetByokConversation(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	errorCodes := internal.ErrorCodes{
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+	}
 
+	var response *sdk.ByokConversationDetailResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -197,15 +220,17 @@ func (c *Client) GetByokConversation(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
-// Stores project_id for the signed-in member. Another member receives 404. The body is the project id only.
-func (c *Client) PinByokConversationProject(
+// Delete a conversation owned by the signed-in member. Another member receives 404. Messages cascade.
+func (c *Client) DeleteByokConversation(
 	ctx context.Context,
 	id string,
 	opts ...option.RequestOption,
@@ -229,7 +254,7 @@ func (c *Client) PinByokConversationProject(
 		ctx,
 		&internal.CallParams{
 			URL:             endpointURL,
-			Method:          http.MethodPatch,
+			Method:          http.MethodDelete,
 			Headers:         headers,
 			MaxAttempts:     options.MaxAttempts,
 			BodyProperties:  options.BodyProperties,
@@ -242,10 +267,54 @@ func (c *Client) PinByokConversationProject(
 	return nil
 }
 
-// The member must own the conversation. The response is an SSE stream of token events, read-only project tool events, and a final done event. The provider key is attached server-side and is never written to a frame.
+// Stores project_id for the signed-in member. Another member receives 404. The body is the project id only. Inference uses the pin for read-only project tools.
+func (c *Client) PinByokConversationProject(
+	ctx context.Context,
+	id string,
+	request *sdk.ByokPinProjectRequest,
+	opts ...option.RequestOption,
+) (*sdk.ByokConversationEnvelope, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/ai/agent/conversations/%v",
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+
+	var response *sdk.ByokConversationEnvelope
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPatch,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// The member must own the conversation. The response is an SSE stream of token events, read-only project tool events, a follow-up completion after tool results, and a final done event. Optional body.model must be in the gateway allowed_models list. The provider key is attached server-side and is never written to a frame.
 func (c *Client) StreamByokMessage(
 	ctx context.Context,
 	id string,
+	request *sdk.ByokStreamMessageRequest,
 	opts ...option.RequestOption,
 ) error {
 	options := core.NewRequestOptions(opts...)
@@ -262,6 +331,7 @@ func (c *Client) StreamByokMessage(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
 	if err := c.caller.Call(
 		ctx,
@@ -273,6 +343,7 @@ func (c *Client) StreamByokMessage(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
 		},
 	); err != nil {
 		return err

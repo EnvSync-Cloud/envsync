@@ -19,6 +19,8 @@ func GpgKeyCommands(handler *handlers.GpgKeyHandler) *cli.Command {
 			gpgRevokeCommand(handler),
 			gpgRotateCommand(handler),
 			gpgExtendExpiryCommand(handler),
+			gpgImportCommand(handler),
+			gpgTrustCommand(handler),
 			gpgDeleteCommand(handler),
 		},
 	}
@@ -186,6 +188,32 @@ func gpgRotateCommand(handler *handlers.GpgKeyHandler) *cli.Command {
 			&cli.IntFlag{Name: "expires-in-days", Usage: "New key expiry in days", Value: 365},
 			&cli.BoolFlag{Name: "revoke-previous", Usage: "Revoke the previous key after rotation", Value: false},
 			&cli.BoolFlag{Name: "set-new-default", Usage: "Set the new key as default", Value: true},
+		},
+	}
+}
+
+func gpgImportCommand(handler *handlers.GpgKeyHandler) *cli.Command {
+	return &cli.Command{
+		Name:   "import",
+		Usage:  "Import an existing armored GPG key",
+		Action: handler.Import,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "name", Usage: "Key name", Required: true},
+			&cli.StringFlag{Name: "public-key-file", Usage: "Path to the armored public key", Required: true},
+			&cli.StringFlag{Name: "private-key-file", Usage: "Optional path to the armored private key"},
+			&cli.StringFlag{Name: "passphrase", Usage: "Optional private-key passphrase"},
+		},
+	}
+}
+
+func gpgTrustCommand(handler *handlers.GpgKeyHandler) *cli.Command {
+	return &cli.Command{
+		Name:   "trust",
+		Usage:  "Set GPG key trust level",
+		Action: handler.Trust,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "key-id", Usage: "GPG key ID", Required: true},
+			&cli.StringFlag{Name: "level", Usage: "unknown, never, marginal, full, or ultimate", Required: true},
 		},
 	}
 }

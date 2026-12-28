@@ -151,6 +151,60 @@ func (l LogForwardingResponseProviderType) Ptr() *LogForwardingResponseProviderT
 	return &l
 }
 
+type LogForwardingTestResponse struct {
+	Ok    bool    `json:"ok" url:"ok"`
+	Error *string `json:"error,omitempty" url:"error,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (l *LogForwardingTestResponse) GetOk() bool {
+	if l == nil {
+		return false
+	}
+	return l.Ok
+}
+
+func (l *LogForwardingTestResponse) GetError() *string {
+	if l == nil {
+		return nil
+	}
+	return l.Error
+}
+
+func (l *LogForwardingTestResponse) GetExtraProperties() map[string]interface{} {
+	return l.extraProperties
+}
+
+func (l *LogForwardingTestResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler LogForwardingTestResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*l = LogForwardingTestResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *l)
+	if err != nil {
+		return err
+	}
+	l.extraProperties = extraProperties
+	l.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (l *LogForwardingTestResponse) String() string {
+	if len(l.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(l.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(l); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", l)
+}
+
 type LogForwardingsResponse = []*LogForwardingResponse
 
 type CreateLogForwardingRequestProviderType string
@@ -185,4 +239,9 @@ func NewCreateLogForwardingRequestProviderTypeFromString(s string) (CreateLogFor
 
 func (c CreateLogForwardingRequestProviderType) Ptr() *CreateLogForwardingRequestProviderType {
 	return &c
+}
+
+type UpdateLogForwardingRequest struct {
+	Name    *string `json:"name,omitempty" url:"-"`
+	Enabled *bool   `json:"enabled,omitempty" url:"-"`
 }

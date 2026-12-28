@@ -516,8 +516,9 @@ func (c *Client) BeginMachineVaultStepUp(
 // Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it.
 func (c *Client) CompleteCliMachineVaultStepUp(
 	ctx context.Context,
+	request *sdk.CompleteCliMachineVaultStepUpRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.MachineVaultStepUpCompleteResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -529,6 +530,7 @@ func (c *Client) CompleteCliMachineVaultStepUp(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 	errorCodes := internal.ErrorCodes{
 		400: func(apiError *core.APIError) error {
 			return &sdk.BadRequestError{
@@ -547,6 +549,7 @@ func (c *Client) CompleteCliMachineVaultStepUp(
 		},
 	}
 
+	var response *sdk.MachineVaultStepUpCompleteResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -557,19 +560,22 @@ func (c *Client) CompleteCliMachineVaultStepUp(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.
 func (c *Client) ExchangeMachineVaultStepUp(
 	ctx context.Context,
+	request *sdk.ExchangeMachineVaultStepUpRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.MachineVaultStepUpCompleteResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -581,6 +587,7 @@ func (c *Client) ExchangeMachineVaultStepUp(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 	errorCodes := internal.ErrorCodes{
 		400: func(apiError *core.APIError) error {
 			return &sdk.BadRequestError{
@@ -599,6 +606,7 @@ func (c *Client) ExchangeMachineVaultStepUp(
 		},
 	}
 
+	var response *sdk.MachineVaultStepUpCompleteResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -609,10 +617,12 @@ func (c *Client) ExchangeMachineVaultStepUp(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }

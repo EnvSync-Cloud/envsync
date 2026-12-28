@@ -1,4 +1,5 @@
 import { type Context } from "hono";
+import { decodeJwt } from "jose";
 
 import { UserService } from "@/services/user.service";
 import { enforceBetaDevice, OrgService } from "@/services/org.service";
@@ -14,8 +15,13 @@ import {
 	readRefreshToken,
 	setActiveMembershipCookie,
 } from "@/helpers/web-auth";
+import {
+	revokeDirectoryToken,
+	type DirectoryOAuthClient,
+} from "@/helpers/identity";
 import { AuditLogService } from "@/services/audit_log.service";
 import { SessionDeviceService } from "@/services/session-device.service";
+import { config } from "@/utils/env";
 
 export type SessionAuthType = "jwt" | "saml" | "oidc" | "api_key";
 
@@ -99,6 +105,23 @@ async function buildSessionPayload(userId: string, options?: { authType?: Sessio
 
 function hasBrowserSession(c: Context) {
 	return Boolean(readAccessToken(c) || readRefreshToken(c));
+}
+
+function directoryClientForAccessToken(accessToken: string): DirectoryOAuthClient {
+	try {
+		const payload = decodeJwt(accessToken) as Record<string, unknown>;
+		const clientId = typeof payload.client_id === "string" ? payload.client_id : "";
+		if (clientId === config.ATRIUM_WEB_CLIENT_ID) {
+			return { clientId, clientSecret: config.ATRIUM_WEB_CLIENT_SECRET };
+		}
+		if (clientId === config.ATRIUM_API_CLIENT_ID) {
+			return { clientId, clientSecret: config.ATRIUM_API_CLIENT_SECRET };
+		}
+		if (clientId) return { clientId };
+	} catch {
+		// Unverified or opaque tokens still revoke as the public CLI client.
+	}
+	return { clientId: config.ATRIUM_CLI_CLIENT_ID };
 }
 
 export class AuthController {
@@ -278,6 +301,74 @@ export class AuthController {
 		setActiveMembershipCookie(c, result.user_id);
 		return c.json(
 			await buildSessionPayload(result.user_id, { authType: c.get("auth_type") ?? "jwt" }),
+		);
+	};
+
+	/**
+	 * CLI bearer logout. Uses the already-verified DPoP thumbprint from auth
+	 * middleware so a second proof is not consumed (replay).
+	 */
+	public static readonly logoutCliSession = async (c: Context) => {
+		const authorization = c.req.header("Authorization") ?? "";
+		const accessToken = authorization.replace(/^(?:Bearer|DPoP)\s+/i, "").trim();
+		const body = c.req.valid("json") as { refresh_token?: string };
+		const refreshToken = typeof body?.refresh_token === "string" ? body.refresh_token : "";
+
+		const directoryUserId = c.get("directory_user_id") ?? "";
+		const jkt = c.get("dpop_jkt") ?? "";
+		let deviceRevoked = false;
+		if (directoryUserId && jkt) {
+			await SessionDeviceService.revokeThumbprint(directoryUserId, jkt);
+			deviceRevoked = true;
+		}
+
+		const client = directoryClientForAccessToken(accessToken);
+		let directoryRevoked = true;
+		if (refreshToken) {
+			try {
+				await revokeDirectoryToken(refreshToken, "refresh_token", client);
+			} catch {
+				directoryRevoked = false;
+			}
+		}
+		if (accessToken) {
+			try {
+				await revokeDirectoryToken(accessToken, "access_token", client);
+			} catch {
+				directoryRevoked = false;
+			}
+		}
+
+		await AuditLogService.notifyAuditSystem({
+			action: "session_device_revoked",
+			org_id: c.get("org_id"),
+			user_id: c.get("user_id"),
+			message: "Signed out a CLI session",
+			details: {
+				device_revoked: deviceRevoked,
+				directory_revoked: directoryRevoked,
+			},
+		});
+
+		if (!directoryRevoked) {
+			return c.json(
+				{
+					error: "Directory token revoke failed",
+					code: "DIRECTORY_REVOKE_FAILED",
+					directory_revoked: false,
+					device_revoked: deviceRevoked,
+				},
+				502,
+			);
+		}
+
+		return c.json(
+			{
+				revoked: true,
+				directory_revoked: true,
+				device_revoked: deviceRevoked,
+			},
+			200,
 		);
 	};
 }

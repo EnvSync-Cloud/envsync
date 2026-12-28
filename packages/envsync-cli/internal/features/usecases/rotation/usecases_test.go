@@ -12,6 +12,9 @@ import (
 type mockRotationService struct {
 	listPoliciesFn       func(ctx context.Context, req *sdk.GetRotationPoliciesRequest) (sdk.RotationPoliciesResponse, error)
 	getPolicyFn          func(ctx context.Context, id string) (*sdk.RotationPolicyResponse, error)
+	createPolicyFn       func(ctx context.Context, req *sdk.CreateRotationPolicyRequest) (*sdk.RotationPolicyResponse, error)
+	updatePolicyFn       func(ctx context.Context, id string, req *sdk.UpdateRotationPolicyRequest) (*sdk.RotationPolicyResponse, error)
+	deletePolicyFn       func(ctx context.Context, id string) error
 	triggerRotationFn    func(ctx context.Context, id string) (*sdk.TriggerRotationResponse, error)
 	getRotationStatesFn  func(ctx context.Context, id string) (sdk.RotationStatesResponse, error)
 	revokeExpiredCredsFn func(ctx context.Context) (*sdk.RevokeOldCredentialResponse, error)
@@ -23,6 +26,27 @@ func (m *mockRotationService) ListPolicies(ctx context.Context, req *sdk.GetRota
 
 func (m *mockRotationService) GetPolicy(ctx context.Context, id string) (*sdk.RotationPolicyResponse, error) {
 	return m.getPolicyFn(ctx, id)
+}
+
+func (m *mockRotationService) CreatePolicy(ctx context.Context, req *sdk.CreateRotationPolicyRequest) (*sdk.RotationPolicyResponse, error) {
+	if m.createPolicyFn != nil {
+		return m.createPolicyFn(ctx, req)
+	}
+	return &sdk.RotationPolicyResponse{Id: "pol-new"}, nil
+}
+
+func (m *mockRotationService) UpdatePolicy(ctx context.Context, id string, req *sdk.UpdateRotationPolicyRequest) (*sdk.RotationPolicyResponse, error) {
+	if m.updatePolicyFn != nil {
+		return m.updatePolicyFn(ctx, id, req)
+	}
+	return &sdk.RotationPolicyResponse{Id: id}, nil
+}
+
+func (m *mockRotationService) DeletePolicy(ctx context.Context, id string) error {
+	if m.deletePolicyFn != nil {
+		return m.deletePolicyFn(ctx, id)
+	}
+	return nil
 }
 
 func (m *mockRotationService) TriggerRotation(ctx context.Context, id string) (*sdk.TriggerRotationResponse, error) {
@@ -515,5 +539,18 @@ func TestNewServiceError(t *testing.T) {
 	}
 	if !errors.Is(err, cause) {
 		t.Error("expected error to wrap the cause")
+	}
+}
+
+func TestCreatePolicyUseCase_Execute(t *testing.T) {
+	uc := &createPolicyUseCase{rotationService: &mockRotationService{}}
+	if _, err := uc.Execute(context.Background(), &sdk.CreateRotationPolicyRequest{}); err == nil {
+		t.Fatal("want validation error")
+	}
+	got, err := uc.Execute(context.Background(), &sdk.CreateRotationPolicyRequest{
+		AppId: "app-1", EnvTypeId: "env-1", VariableKey: "DB_PASSWORD", ScheduleCron: "0 * * * *",
+	})
+	if err != nil || got == nil || got.Id != "pol-new" {
+		t.Fatalf("create: err=%v got=%v", err, got)
 	}
 }

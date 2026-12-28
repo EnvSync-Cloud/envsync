@@ -18,6 +18,8 @@ type EnvironmentHandler struct {
 	getEnvUseCase    environment.GetEnvUseCase
 	switchEnvUseCase environment.SwitchEnvUseCase
 	deleteEnvUseCase environment.DeleteEnvUseCase
+	createEnvUseCase environment.CreateEnvUseCase
+	updateEnvUseCase environment.UpdateEnvUseCase
 	formatter        *formatters.EnvFormatter
 	tui              *factory.EnvFactory
 }
@@ -33,6 +35,8 @@ func NewEnvironmentHandler(
 		getEnvUseCase:    getEnvUseCase,
 		switchEnvUseCase: switchEnvUseCase,
 		deleteEnvUseCase: deleteEnvUseCase,
+		createEnvUseCase: environment.NewCreateEnvUseCase(),
+		updateEnvUseCase: environment.NewUpdateEnvUseCase(),
 		formatter:        formatter,
 		tui:              tui,
 	}
@@ -92,6 +96,42 @@ func (h *EnvironmentHandler) GetAllEnvironments(ctx context.Context, cmd *cli.Co
 	}
 
 	return h.formatter.FormatEnvTable(cmd.Writer, envs)
+}
+
+func (h *EnvironmentHandler) CreateEnvironment(ctx context.Context, cmd *cli.Command) error {
+	env := domain.EnvType{
+		Name:        cmd.String("name"),
+		AppID:       cmd.String("app-id"),
+		Color:       cmd.String("color"),
+		IsDefault:   cmd.Bool("default"),
+		IsProtected: cmd.Bool("protected"),
+	}
+	created, err := h.createEnvUseCase.Execute(ctx, env)
+	if err != nil {
+		return h.formatUseCaseError(cmd, err)
+	}
+	if cmd.Bool("json") {
+		return h.formatter.FormatJSON(cmd.Writer, created)
+	}
+	return h.formatter.FormatSuccess(cmd.Writer, "Environment created: "+created.ID)
+}
+
+func (h *EnvironmentHandler) UpdateEnvironment(ctx context.Context, cmd *cli.Command) error {
+	env := domain.EnvType{
+		ID:          cmd.String("id"),
+		Name:        cmd.String("name"),
+		Color:       cmd.String("color"),
+		IsDefault:   cmd.Bool("default"),
+		IsProtected: cmd.Bool("protected"),
+	}
+	updated, err := h.updateEnvUseCase.Execute(ctx, env)
+	if err != nil {
+		return h.formatUseCaseError(cmd, err)
+	}
+	if cmd.Bool("json") {
+		return h.formatter.FormatJSON(cmd.Writer, updated)
+	}
+	return h.formatter.FormatSuccess(cmd.Writer, "Environment updated: "+updated.ID)
 }
 
 func (h *EnvironmentHandler) DeleteEnvironment(ctx context.Context, cmd *cli.Command) error {

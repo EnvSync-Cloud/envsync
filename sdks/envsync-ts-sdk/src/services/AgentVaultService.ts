@@ -2,9 +2,12 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { CompleteCliMachineVaultStepUpRequest } from '../models/CompleteCliMachineVaultStepUpRequest';
 import type { CreateMachineIdentityRequest } from '../models/CreateMachineIdentityRequest';
+import type { ExchangeMachineVaultStepUpRequest } from '../models/ExchangeMachineVaultStepUpRequest';
 import type { MachineAuditQuery } from '../models/MachineAuditQuery';
 import type { MachineIdentityPolicyRequest } from '../models/MachineIdentityPolicyRequest';
+import type { MachineVaultStepUpCompleteResponse } from '../models/MachineVaultStepUpCompleteResponse';
 import type { OpenBrokerSessionRequest } from '../models/OpenBrokerSessionRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
@@ -226,13 +229,18 @@ export class AgentVaultService {
     /**
      * Complete a CLI broker step-up
      * Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it.
-     * @returns any Elevation recorded for the CLI device
+     * @param requestBody
+     * @returns MachineVaultStepUpCompleteResponse Elevation recorded for the CLI device
      * @throws ApiError
      */
-    public completeCliMachineVaultStepUp(): CancelablePromise<any> {
+    public completeCliMachineVaultStepUp(
+        requestBody?: CompleteCliMachineVaultStepUpRequest,
+    ): CancelablePromise<MachineVaultStepUpCompleteResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/machine_vault/step-up/cli',
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 400: `STEP_UP_STATE_INVALID`,
                 401: `Authentication required or the token was rejected`,
@@ -243,13 +251,18 @@ export class AgentVaultService {
     /**
      * Complete an Agent Vault step-up
      * Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.
-     * @returns any Elevation recorded
+     * @param requestBody
+     * @returns MachineVaultStepUpCompleteResponse Elevation recorded
      * @throws ApiError
      */
-    public exchangeMachineVaultStepUp(): CancelablePromise<any> {
+    public exchangeMachineVaultStepUp(
+        requestBody?: ExchangeMachineVaultStepUpRequest,
+    ): CancelablePromise<MachineVaultStepUpCompleteResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/machine_vault/step-up/exchange',
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 400: `STEP_UP_STATE_INVALID`,
                 401: `Authentication required or the code exchange failed`,

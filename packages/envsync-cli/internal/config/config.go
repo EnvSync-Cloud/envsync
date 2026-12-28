@@ -26,6 +26,9 @@ type AuthConfig struct {
 	// again for the refresh grant.
 	ClientID string `json:"client_id"`
 	TokenURL string `json:"token_url"`
+	// OrgID is the organization selected by `envsync auth switch`. Bearer
+	// requests send it as X-EnvSync-Org-Id.
+	OrgID string `json:"org_id,omitempty"`
 	// DeviceRegistrationPending is true when refreshed credentials were stored
 	// before the device row was recorded. The next command records the device
 	// before using that access token.

@@ -14,6 +14,18 @@ type GetPolicyUseCase interface {
 	Execute(ctx context.Context, id string) (*sdk.RotationPolicyResponse, error)
 }
 
+type CreatePolicyUseCase interface {
+	Execute(ctx context.Context, req *sdk.CreateRotationPolicyRequest) (*sdk.RotationPolicyResponse, error)
+}
+
+type UpdatePolicyUseCase interface {
+	Execute(ctx context.Context, id string, req *sdk.UpdateRotationPolicyRequest) (*sdk.RotationPolicyResponse, error)
+}
+
+type DeletePolicyUseCase interface {
+	Execute(ctx context.Context, id string) error
+}
+
 type TriggerRotationUseCase interface {
 	Execute(ctx context.Context, id string) (*sdk.TriggerRotationResponse, error)
 }

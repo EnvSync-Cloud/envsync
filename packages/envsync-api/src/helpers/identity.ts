@@ -271,17 +271,30 @@ export async function exchangeAuthorizationCode(
 	}), dpopProof);
 }
 
-export async function revokeDirectoryToken(token: string, hint: "access_token" | "refresh_token" = "refresh_token") {
-	const body = new URLSearchParams({
+export type DirectoryOAuthClient = {
+	clientId: string;
+	clientSecret?: string;
+};
+
+export async function revokeDirectoryToken(
+	token: string,
+	hint: "access_token" | "refresh_token" = "refresh_token",
+	client?: DirectoryOAuthClient,
+) {
+	const clientId = client?.clientId ?? config.ATRIUM_WEB_CLIENT_ID;
+	const clientSecret = client ? client.clientSecret : config.ATRIUM_WEB_CLIENT_SECRET;
+	const params = new URLSearchParams({
 		token,
 		token_type_hint: hint,
-		client_id: config.ATRIUM_WEB_CLIENT_ID,
-		client_secret: config.ATRIUM_WEB_CLIENT_SECRET,
+		client_id: clientId,
 	});
+	if (clientSecret) {
+		params.set("client_secret", clientSecret);
+	}
 	const res = await fetch(`${internalBase()}/oauth/revoke`, {
 		method: "POST",
 		headers: { "Content-Type": "application/x-www-form-urlencoded" },
-		body,
+		body: params,
 		signal: AbortSignal.timeout(10_000),
 	});
 	if (!res.ok) {

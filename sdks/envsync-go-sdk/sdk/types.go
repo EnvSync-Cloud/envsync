@@ -521,6 +521,98 @@ func (a *AddAccessGroupIntegrationRequestSecretHeadersItem) String() string {
 	return fmt.Sprintf("%#v", a)
 }
 
+type AiGatewayIdParam struct {
+	Id string `json:"id" url:"id"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AiGatewayIdParam) GetId() string {
+	if a == nil {
+		return ""
+	}
+	return a.Id
+}
+
+func (a *AiGatewayIdParam) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AiGatewayIdParam) UnmarshalJSON(data []byte) error {
+	type unmarshaler AiGatewayIdParam
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*a = AiGatewayIdParam(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *a)
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AiGatewayIdParam) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type ByokConversationIdParam struct {
+	Id string `json:"id" url:"id"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (b *ByokConversationIdParam) GetId() string {
+	if b == nil {
+		return ""
+	}
+	return b.Id
+}
+
+func (b *ByokConversationIdParam) GetExtraProperties() map[string]interface{} {
+	return b.extraProperties
+}
+
+func (b *ByokConversationIdParam) UnmarshalJSON(data []byte) error {
+	type unmarshaler ByokConversationIdParam
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*b = ByokConversationIdParam(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *b)
+	if err != nil {
+		return err
+	}
+	b.extraProperties = extraProperties
+	b.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (b *ByokConversationIdParam) String() string {
+	if len(b.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(b.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(b); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", b)
+}
+
 type ConnectorCatalog struct {
 	CatalogId  string                   `json:"catalog_id" url:"catalog_id"`
 	Version    string                   `json:"version" url:"version"`
@@ -931,6 +1023,78 @@ func (c *ConnectorCatalogEntryUserFieldsItem) UnmarshalJSON(data []byte) error {
 }
 
 func (c *ConnectorCatalogEntryUserFieldsItem) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
+type CreateAccessGroupRequest struct {
+	Name           string `json:"name" url:"name"`
+	StepUpRequired *bool  `json:"step_up_required,omitempty" url:"step_up_required,omitempty"`
+	// Optional same-org project id.
+	AppId *string `json:"app_id,omitempty" url:"app_id,omitempty"`
+	// Optional environment id. Requires app_id.
+	EnvTypeId *string `json:"env_type_id,omitempty" url:"env_type_id,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *CreateAccessGroupRequest) GetName() string {
+	if c == nil {
+		return ""
+	}
+	return c.Name
+}
+
+func (c *CreateAccessGroupRequest) GetStepUpRequired() *bool {
+	if c == nil {
+		return nil
+	}
+	return c.StepUpRequired
+}
+
+func (c *CreateAccessGroupRequest) GetAppId() *string {
+	if c == nil {
+		return nil
+	}
+	return c.AppId
+}
+
+func (c *CreateAccessGroupRequest) GetEnvTypeId() *string {
+	if c == nil {
+		return nil
+	}
+	return c.EnvTypeId
+}
+
+func (c *CreateAccessGroupRequest) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *CreateAccessGroupRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler CreateAccessGroupRequest
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = CreateAccessGroupRequest(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *CreateAccessGroupRequest) String() string {
 	if len(c.rawJSON) > 0 {
 		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
 			return value

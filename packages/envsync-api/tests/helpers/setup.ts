@@ -12,6 +12,7 @@ import net from "node:net";
 import fs from "node:fs";
 import path from "node:path";
 import { mock } from "bun:test";
+import { mockRevokeDirectoryToken } from "./identity-mock";
 import { assertLocalMockDatabaseHost } from "./mock-database-host";
 import { resolveMockDatabaseName } from "./mock-database-name";
 
@@ -244,7 +245,7 @@ if (!isE2E) {
 					expires_in: 900,
 					refresh_expires_in: 86400,
 				}),
-				revokeDirectoryToken: async () => {},
+				revokeDirectoryToken: mockRevokeDirectoryToken,
 				startCliStepUpDeviceAuthorization: async () => {
 					throw new Error("startCliStepUpDeviceAuthorization is not stubbed");
 				},

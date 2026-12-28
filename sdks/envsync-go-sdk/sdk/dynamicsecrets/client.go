@@ -712,6 +712,62 @@ func (c *Client) DeleteVaultAccessPolicy(
 	return response, nil
 }
 
+// Update a deny-by-default vault access policy for dynamic-secret engines. Distinct from Agent Vault machine-identity policies.
+func (c *Client) UpdateVaultAccessPolicy(
+	ctx context.Context,
+	policyId string,
+	request *sdk.UpdateVaultPolicyRequest,
+	opts ...option.RequestOption,
+) (*sdk.VaultPolicyResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/v1/manage/dynamic_secret/policies/%v",
+		policyId,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		422: func(apiError *core.APIError) error {
+			return &sdk.UnprocessableEntityError{
+				APIError: apiError,
+			}
+		},
+		500: func(apiError *core.APIError) error {
+			return &sdk.InternalServerError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.VaultPolicyResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPatch,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 // List the hosts this organization's dynamic and rotation engines may dial
 func (c *Client) ListEgressAllowlistHosts(
 	ctx context.Context,

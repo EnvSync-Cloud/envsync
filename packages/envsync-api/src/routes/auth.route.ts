@@ -7,6 +7,8 @@ import { AuthController } from "@/controllers/auth.controller";
 import {
 	approveSessionDeviceResponseSchema,
 	createOrganizationRequestSchema,
+	logoutCliRequestSchema,
+	logoutCliResponseSchema,
 	revokeSessionDeviceResponseSchema,
 	sessionDeviceListSchema,
 	switchOrgRequestSchema,
@@ -234,6 +236,29 @@ app.post(
 	}),
 	zValidator("json", switchOrgRequestSchema),
 	AuthController.switchOrg,
+);
+
+app.post(
+	"/logout",
+	describeRoute({
+		operationId: "logoutCliSession",
+		summary: "Revoke CLI Session",
+		description:
+			"Revoke the caller's directory access and refresh tokens and the DPoP session_devices row. Local CLI cleanup still runs if this call fails.",
+		tags: ["Authentication"],
+		responses: {
+			200: {
+				description: "Directory token and device row revoked",
+				content: { "application/json": { schema: resolver(logoutCliResponseSchema) } },
+			},
+			502: {
+				description: "Directory token revoke failed; device row may still be revoked",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("json", logoutCliRequestSchema),
+	AuthController.logoutCliSession,
 );
 
 export default app;

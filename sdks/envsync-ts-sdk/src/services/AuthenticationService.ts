@@ -3,6 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { ApproveSessionDeviceResponse } from '../models/ApproveSessionDeviceResponse';
+import type { LogoutCliRequest } from '../models/LogoutCliRequest';
+import type { LogoutCliResponse } from '../models/LogoutCliResponse';
 import type { RevokeSessionDeviceResponse } from '../models/RevokeSessionDeviceResponse';
 import type { SessionDeviceList } from '../models/SessionDeviceList';
 import type { WhoAmIResponse } from '../models/WhoAmIResponse';
@@ -125,6 +127,26 @@ export class AuthenticationService {
                 400: `Invalid request`,
                 401: `Cookie session required`,
                 403: `User does not belong to the requested organization`,
+            },
+        });
+    }
+    /**
+     * Revoke CLI Session
+     * Revoke the caller's directory access and refresh tokens and the DPoP session_devices row. Local CLI cleanup still runs if this call fails.
+     * @param requestBody
+     * @returns LogoutCliResponse Directory token and device row revoked
+     * @throws ApiError
+     */
+    public logoutCliSession(
+        requestBody?: LogoutCliRequest,
+    ): CancelablePromise<LogoutCliResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/auth/logout',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                502: `Directory token revoke failed; device row may still be revoked`,
             },
         });
     }

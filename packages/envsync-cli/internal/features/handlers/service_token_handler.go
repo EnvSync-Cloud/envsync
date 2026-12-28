@@ -21,6 +21,7 @@ type ServiceTokenHandler struct {
 	listUseCase   service_token.ListServiceTokensUseCase
 	getUseCase    service_token.GetServiceTokenUseCase
 	deleteUseCase service_token.DeleteServiceTokenUseCase
+	rotateUseCase service_token.RotateServiceTokenUseCase
 	listApps      app.ListAppsUseCase
 	getEnvs       environment.GetEnvUseCase
 	formatter     *formatters.ServiceTokenFormatter
@@ -42,6 +43,7 @@ func NewServiceTokenHandler(
 		listUseCase:   listUseCase,
 		getUseCase:    getUseCase,
 		deleteUseCase: deleteUseCase,
+		rotateUseCase: service_token.NewRotateServiceTokenUseCase(),
 		listApps:      listApps,
 		getEnvs:       getEnvs,
 		formatter:     formatter,
@@ -319,6 +321,26 @@ func (h *ServiceTokenHandler) Delete(ctx context.Context, cmd *cli.Command) erro
 	}
 
 	return h.formatter.FormatDeleteSuccessMessage(cmd.Writer, id)
+}
+
+func (h *ServiceTokenHandler) Rotate(ctx context.Context, cmd *cli.Command) error {
+	id := cmd.String("id")
+	if id == "" {
+		return h.formatUseCaseError(cmd, service_token.NewServiceTokenValidationError("id is required", service_token.ErrTokenIDRequired))
+	}
+	var graceHours *int
+	if cmd.IsSet("grace-hours") {
+		hours := int(cmd.Int("grace-hours"))
+		graceHours = &hours
+	}
+	token, err := h.rotateUseCase.Execute(ctx, id, graceHours)
+	if err != nil {
+		return h.formatUseCaseError(cmd, err)
+	}
+	if cmd.Bool("json") {
+		return h.formatter.FormatJSON(cmd.Writer, token)
+	}
+	return h.formatter.FormatCreateSuccessMessage(cmd.Writer, token)
 }
 
 func (h *ServiceTokenHandler) formatUseCaseError(cmd *cli.Command, err error) error {

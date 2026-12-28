@@ -12,6 +12,7 @@ import (
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/formatters"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/spinner"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/presentation/tui/factory"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/repository/requests"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/services"
 )
 
@@ -390,6 +391,57 @@ func (h *GpgKeyHandler) ExtendExpiry(ctx context.Context, cmd *cli.Command) erro
 		return h.formatter.FormatJSON(cmd.Writer, key)
 	}
 	return h.formatter.FormatSuccess(cmd.Writer, "GPG key expiry extended: "+key.ID)
+}
+
+func (h *GpgKeyHandler) Import(ctx context.Context, cmd *cli.Command) error {
+	name := cmd.String("name")
+	publicPath := cmd.String("public-key-file")
+	if name == "" || publicPath == "" {
+		return h.formatError(cmd, gpg_key.NewValidationError("name and public-key-file are required", gpg_key.ErrNameRequired))
+	}
+	publicKey, err := os.ReadFile(publicPath)
+	if err != nil {
+		return h.formatError(cmd, gpg_key.NewIOError("failed to read public key file", err))
+	}
+	req := requests.ImportGpgKeyRequest{
+		Name:             name,
+		ArmoredPublicKey: string(publicKey),
+	}
+	if privatePath := cmd.String("private-key-file"); privatePath != "" {
+		privateKey, err := os.ReadFile(privatePath)
+		if err != nil {
+			return h.formatError(cmd, gpg_key.NewIOError("failed to read private key file", err))
+		}
+		value := string(privateKey)
+		req.ArmoredPrivateKey = &value
+	}
+	if passphrase := cmd.String("passphrase"); passphrase != "" {
+		req.Passphrase = &passphrase
+	}
+	key, err := h.service.ImportKey(ctx, req)
+	if err != nil {
+		return h.formatError(cmd, err)
+	}
+	if cmd.Bool("json") {
+		return h.formatter.FormatJSON(cmd.Writer, key)
+	}
+	return h.formatter.FormatSuccess(cmd.Writer, "GPG key imported: "+key.ID)
+}
+
+func (h *GpgKeyHandler) Trust(ctx context.Context, cmd *cli.Command) error {
+	keyID := cmd.String("key-id")
+	level := cmd.String("level")
+	if keyID == "" || level == "" {
+		return h.formatError(cmd, gpg_key.NewValidationError("key-id and level are required", gpg_key.ErrKeyIDRequired))
+	}
+	key, err := h.service.UpdateTrust(ctx, keyID, level)
+	if err != nil {
+		return h.formatError(cmd, err)
+	}
+	if cmd.Bool("json") {
+		return h.formatter.FormatJSON(cmd.Writer, key)
+	}
+	return h.formatter.FormatSuccess(cmd.Writer, "GPG trust updated: "+key.ID)
 }
 
 func (h *GpgKeyHandler) formatError(cmd *cli.Command, err error) error {

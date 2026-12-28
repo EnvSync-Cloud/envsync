@@ -1567,8 +1567,68 @@ func (u *UpdateDynamicSecretEngineRequestConfigZeroSuperuser) String() string {
 	return fmt.Sprintf("%#v", u)
 }
 
+type UpdateVaultPolicyRequestAction string
+
+const (
+	UpdateVaultPolicyRequestActionIssue  UpdateVaultPolicyRequestAction = "issue"
+	UpdateVaultPolicyRequestActionUse    UpdateVaultPolicyRequestAction = "use"
+	UpdateVaultPolicyRequestActionRevoke UpdateVaultPolicyRequestAction = "revoke"
+	UpdateVaultPolicyRequestActionRotate UpdateVaultPolicyRequestAction = "rotate"
+	UpdateVaultPolicyRequestActionInject UpdateVaultPolicyRequestAction = "inject"
+)
+
+func NewUpdateVaultPolicyRequestActionFromString(s string) (UpdateVaultPolicyRequestAction, error) {
+	switch s {
+	case "issue":
+		return UpdateVaultPolicyRequestActionIssue, nil
+	case "use":
+		return UpdateVaultPolicyRequestActionUse, nil
+	case "revoke":
+		return UpdateVaultPolicyRequestActionRevoke, nil
+	case "rotate":
+		return UpdateVaultPolicyRequestActionRotate, nil
+	case "inject":
+		return UpdateVaultPolicyRequestActionInject, nil
+	}
+	var t UpdateVaultPolicyRequestAction
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (u UpdateVaultPolicyRequestAction) Ptr() *UpdateVaultPolicyRequestAction {
+	return &u
+}
+
+type UpdateVaultPolicyRequestEffect string
+
+const (
+	UpdateVaultPolicyRequestEffectAllow UpdateVaultPolicyRequestEffect = "allow"
+	UpdateVaultPolicyRequestEffectDeny  UpdateVaultPolicyRequestEffect = "deny"
+)
+
+func NewUpdateVaultPolicyRequestEffectFromString(s string) (UpdateVaultPolicyRequestEffect, error) {
+	switch s {
+	case "allow":
+		return UpdateVaultPolicyRequestEffectAllow, nil
+	case "deny":
+		return UpdateVaultPolicyRequestEffectDeny, nil
+	}
+	var t UpdateVaultPolicyRequestEffect
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (u UpdateVaultPolicyRequestEffect) Ptr() *UpdateVaultPolicyRequestEffect {
+	return &u
+}
+
 type UpdateDynamicSecretEngineRequest struct {
 	Name    *string                                 `json:"name,omitempty" url:"-"`
 	Config  *UpdateDynamicSecretEngineRequestConfig `json:"config,omitempty" url:"-"`
 	Enabled *bool                                   `json:"enabled,omitempty" url:"-"`
+}
+
+type UpdateVaultPolicyRequest struct {
+	Subject  *string                         `json:"subject,omitempty" url:"-"`
+	Action   *UpdateVaultPolicyRequestAction `json:"action,omitempty" url:"-"`
+	Resource *string                         `json:"resource,omitempty" url:"-"`
+	Effect   *UpdateVaultPolicyRequestEffect `json:"effect,omitempty" url:"-"`
 }

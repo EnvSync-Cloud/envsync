@@ -67,7 +67,7 @@ func (s flagSpec) build() []cli.Flag {
 
 var (
 	configSpec      = flagSpec{bools: []string{"json"}}
-	authSpec        = flagSpec{bools: []string{"json", "no-browser", "no-wait"}}
+	authSpec        = flagSpec{bools: []string{"json", "no-browser", "no-wait", "list"}, strs: []string{"org-id"}}
 	appCreateSpec   = flagSpec{bools: []string{"json", "enable-secret", "default-types"}, strs: []string{"name", "description", "public-key"}, slices: []string{"metadata"}}
 	appDeleteSpec   = flagSpec{bools: []string{"json"}, strs: []string{"id", "name"}}
 	appListSpec     = flagSpec{bools: []string{"json"}}
@@ -88,7 +88,7 @@ var (
 	teamDeleteSpec  = flagSpec{strs: []string{"id"}}
 	teamMemberSpec  = flagSpec{strs: []string{"id", "user-id"}}
 	teamRoleSpec    = flagSpec{strs: []string{"id", "role-id"}}
-	crDirectSpec    = flagSpec{bools: []string{"json"}, strs: []string{"app-id", "target-env-type-id", "title", "message", "env-key", "env-operation", "env-value", "secret-key", "secret-operation", "secret-value"}}
+	crDirectSpec    = flagSpec{bools: []string{"json"}, strs: []string{"app-id", "target-env-type-id", "title", "message", "env-key", "env-operation", "env-value", "secret-key", "secret-operation", "secret-value", "from-file"}, slices: []string{"env", "secret"}}
 	crPromoSpec     = flagSpec{bools: []string{"json"}, strs: []string{"app-id", "source-env-type-id", "target-env-type-id", "title", "message"}}
 	crListSpec      = flagSpec{bools: []string{"json"}}
 	crIDSpec        = flagSpec{bools: []string{"json"}, strs: []string{"id"}}
@@ -212,6 +212,25 @@ func (f *fakeWhoami) Execute(ctx context.Context) (*authUseCase.WhoamiResponse, 
 		return f.execute(ctx)
 	}
 	return &authUseCase.WhoamiResponse{IsLoggedIn: true}, nil
+}
+
+type fakeSwitchOrg struct {
+	list     func(context.Context) (*authUseCase.SwitchOrgResponse, error)
+	switchFn func(context.Context, string) (*authUseCase.SwitchOrgResponse, error)
+}
+
+func (f *fakeSwitchOrg) List(ctx context.Context) (*authUseCase.SwitchOrgResponse, error) {
+	if f.list != nil {
+		return f.list(ctx)
+	}
+	return &authUseCase.SwitchOrgResponse{}, nil
+}
+
+func (f *fakeSwitchOrg) Switch(ctx context.Context, orgID string) (*authUseCase.SwitchOrgResponse, error) {
+	if f.switchFn != nil {
+		return f.switchFn(ctx, orgID)
+	}
+	return &authUseCase.SwitchOrgResponse{SelectedOrgID: orgID}, nil
 }
 
 type fakeCreateApp struct {
@@ -735,7 +754,7 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 				UserInfo: &domain.UserInfo{UserId: "user-1", Email: "dev@example.com", Org: "acme", Role: "admin"},
 			}, nil
 		}}
-		h := NewAuthHandler(login, &fakeLogout{}, &fakeWhoami{}, formatters.NewAuthFormatter())
+		h := NewAuthHandler(login, &fakeLogout{}, &fakeWhoami{}, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 
 		out, _, err := runCLI(t, authSpec, h.Login, "--no-browser", "--no-wait")
 		if err != nil || !strings.Contains(out, "Welcome back") {
@@ -753,7 +772,7 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 		loginNoInfo := &fakeLogin{executeWithOptions: func(context.Context, authUseCase.LoginOptions) (*authUseCase.LoginResponse, error) {
 			return &authUseCase.LoginResponse{Success: true, Message: "device flow"}, nil
 		}}
-		h2 := NewAuthHandler(loginNoInfo, &fakeLogout{}, &fakeWhoami{}, formatters.NewAuthFormatter())
+		h2 := NewAuthHandler(loginNoInfo, &fakeLogout{}, &fakeWhoami{}, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 		out, _, err = runCLI(t, authSpec, h2.Login)
 		if err != nil || !strings.Contains(out, "device flow") {
 			t.Fatalf("login without user info: err=%v out=%q", err, out)
@@ -762,7 +781,7 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 		loginFail := &fakeLogin{executeWithOptions: func(context.Context, authUseCase.LoginOptions) (*authUseCase.LoginResponse, error) {
 			return &authUseCase.LoginResponse{Success: false, Message: "denied"}, nil
 		}}
-		h3 := NewAuthHandler(loginFail, &fakeLogout{}, &fakeWhoami{}, formatters.NewAuthFormatter())
+		h3 := NewAuthHandler(loginFail, &fakeLogout{}, &fakeWhoami{}, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 		if _, _, err := runCLI(t, authSpec, h3.Login); err != nil {
 			t.Fatalf("login failure response should not error: %v", err)
 		}
@@ -790,7 +809,7 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 				login := &fakeLogin{executeWithOptions: func(context.Context, authUseCase.LoginOptions) (*authUseCase.LoginResponse, error) {
 					return nil, tc.err
 				}}
-				h := NewAuthHandler(login, &fakeLogout{}, &fakeWhoami{}, formatters.NewAuthFormatter())
+				h := NewAuthHandler(login, &fakeLogout{}, &fakeWhoami{}, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 				out, errOut, err := runCLI(t, authSpec, h.Login)
 				if tc.wantErr && err == nil {
 					t.Fatal("want login error")
@@ -809,14 +828,14 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 	})
 
 	t.Run("Logout", func(t *testing.T) {
-		h := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, &fakeWhoami{}, formatters.NewAuthFormatter())
+		h := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, &fakeWhoami{}, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 		out, _, err := runCLI(t, authSpec, h.Logout)
 		if err != nil || !strings.Contains(out, "Logout successful") {
 			t.Fatalf("logout: err=%v out=%q", err, out)
 		}
 
 		logoutErr := &fakeLogout{execute: func(context.Context) error { return authUseCase.NewNetworkError("offline", nil) }}
-		hErr := NewAuthHandler(&fakeLogin{}, logoutErr, &fakeWhoami{}, formatters.NewAuthFormatter())
+		hErr := NewAuthHandler(&fakeLogin{}, logoutErr, &fakeWhoami{}, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 		_, errOut, err := runCLI(t, authSpec, hErr.Logout)
 		if err == nil || !strings.Contains(errOut, "Network error") {
 			t.Fatalf("logout error: err=%v stderr=%q", err, errOut)
@@ -830,7 +849,7 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 				UserInfo:   &domain.UserInfo{UserId: "user-1", Email: "dev@example.com", Org: "acme", Role: "admin"},
 			}, nil
 		}}
-		h := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, who, formatters.NewAuthFormatter())
+		h := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, who, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 
 		out, _, err := runCLI(t, authSpec, h.Whoami)
 		if err != nil || !strings.Contains(out, "You are logged in") {
@@ -840,7 +859,7 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 		anon := &fakeWhoami{execute: func(context.Context) (*authUseCase.WhoamiResponse, error) {
 			return &authUseCase.WhoamiResponse{IsLoggedIn: false}, nil
 		}}
-		hAnon := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, anon, formatters.NewAuthFormatter())
+		hAnon := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, anon, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 		out, _, err = runCLI(t, authSpec, hAnon.Whoami)
 		if err != nil || !strings.Contains(out, "not logged in") {
 			t.Fatalf("whoami anonymous: err=%v out=%q", err, out)
@@ -849,7 +868,7 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 		bare := &fakeWhoami{execute: func(context.Context) (*authUseCase.WhoamiResponse, error) {
 			return &authUseCase.WhoamiResponse{IsLoggedIn: true}, nil
 		}}
-		hBare := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, bare, formatters.NewAuthFormatter())
+		hBare := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, bare, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 		if _, _, err := runCLI(t, authSpec, hBare.Whoami); err != nil {
 			t.Fatalf("whoami without user info: %v", err)
 		}
@@ -857,10 +876,43 @@ func TestAuthHandlerLoginLogoutWhoami(t *testing.T) {
 		whoErr := &fakeWhoami{execute: func(context.Context) (*authUseCase.WhoamiResponse, error) {
 			return nil, authUseCase.NewTokenExpiredError("expired", nil)
 		}}
-		hErr := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, whoErr, formatters.NewAuthFormatter())
+		hErr := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, whoErr, &fakeSwitchOrg{}, formatters.NewAuthFormatter())
 		_, errOut, err := runCLI(t, authSpec, hErr.Whoami, "--json")
 		if err == nil || !strings.Contains(errOut, "Token expired") {
 			t.Fatalf("whoami error: err=%v stderr=%q", err, errOut)
+		}
+	})
+
+	t.Run("Switch", func(t *testing.T) {
+		var selected string
+		sw := &fakeSwitchOrg{
+			list: func(context.Context) (*authUseCase.SwitchOrgResponse, error) {
+				return &authUseCase.SwitchOrgResponse{
+					SelectedOrgID: "org-a",
+					Memberships: []domain.OrgMembership{
+						{OrgID: "org-a", OrgName: "Acme", RoleName: "admin", IsCurrent: true},
+						{OrgID: "org-b", OrgName: "Beta", RoleName: "viewer"},
+					},
+				}, nil
+			},
+			switchFn: func(_ context.Context, orgID string) (*authUseCase.SwitchOrgResponse, error) {
+				selected = orgID
+				return &authUseCase.SwitchOrgResponse{
+					SelectedOrgID: orgID,
+					Memberships: []domain.OrgMembership{
+						{OrgID: "org-b", OrgName: "Beta", RoleName: "viewer"},
+					},
+				}, nil
+			},
+		}
+		h := NewAuthHandler(&fakeLogin{}, &fakeLogout{}, &fakeWhoami{}, sw, formatters.NewAuthFormatter())
+		out, _, err := runCLI(t, authSpec, h.Switch, "--list")
+		if err != nil || !strings.Contains(out, "org-a") || !strings.Contains(out, "org-b") {
+			t.Fatalf("switch list: err=%v out=%q", err, out)
+		}
+		out, _, err = runCLI(t, authSpec, h.Switch, "--org-id", "org-b")
+		if err != nil || selected != "org-b" || !strings.Contains(out, "org-b") {
+			t.Fatalf("switch select: err=%v selected=%q out=%q", err, selected, out)
 		}
 	})
 }
@@ -1906,6 +1958,36 @@ func TestRequestHandlerLifecycle(t *testing.T) {
 		}}
 		if _, _, err := runCLI(t, crDirectSpec, newHandler(createErr).CreateDirect, "--app-id", "app-1"); err == nil {
 			t.Fatal("want create error")
+		}
+	})
+
+	t.Run("CreateDirectMultiEntry", func(t *testing.T) {
+		var got map[string]any
+		repo := &fakeChangeRequestRepo{createDirect: func(_ context.Context, payload map[string]any) (repository.ChangeRequestResponse, error) {
+			got = payload
+			return repository.ChangeRequestResponse{ID: "cr-multi"}, nil
+		}}
+		h := newHandler(repo)
+		out, _, err := runCLI(t, crDirectSpec, h.CreateDirect,
+			"--app-id", "app-1", "--target-env-type-id", "env-1", "--title", "batch", "--message", "please",
+			"--env", "API_URL=https://api.example.com", "--env", "LOG_LEVEL=info",
+			"--secret", "TOKEN_TTL=placeholder-value")
+		if err != nil || !strings.Contains(out, "cr-multi") {
+			t.Fatalf("multi create: err=%v out=%q", err, out)
+		}
+		envs, _ := got["envs"].([]map[string]any)
+		secrets, _ := got["secrets"].([]map[string]any)
+		if len(envs) != 2 || len(secrets) != 1 {
+			t.Fatalf("want 2 envs and 1 secret, got payload=%v", got)
+		}
+		_, errOut, err := runCLI(t, crDirectSpec, h.CreateDirect,
+			"--app-id", "app-1", "--target-env-type-id", "env-1", "--title", "batch", "--message", "please",
+			"--secret", "not-a-pair")
+		if err == nil || !strings.Contains(err.Error(), "invalid --secret entry") {
+			t.Fatalf("want invalid secret error, got err=%v stderr=%q", err, errOut)
+		}
+		if strings.Contains(err.Error(), "not-a-pair") || strings.Contains(errOut, "not-a-pair") {
+			t.Fatalf("secret pair must not be echoed: err=%v stderr=%q", err, errOut)
 		}
 	})
 

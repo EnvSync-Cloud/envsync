@@ -18,6 +18,7 @@ import type { EgressHostsResponse } from '../models/EgressHostsResponse';
 import type { ErrorResponse } from '../models/ErrorResponse';
 import type { RevokeLeaseResponse } from '../models/RevokeLeaseResponse';
 import type { UpdateDynamicSecretEngineRequest } from '../models/UpdateDynamicSecretEngineRequest';
+import type { UpdateVaultPolicyRequest } from '../models/UpdateVaultPolicyRequest';
 import type { VaultPoliciesResponse } from '../models/VaultPoliciesResponse';
 import type { VaultPolicyResponse } from '../models/VaultPolicyResponse';
 import type { CancelablePromise } from '../core/CancelablePromise';
@@ -269,6 +270,32 @@ export class DynamicSecretsService {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/v1/manage/dynamic_secret/policies',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                422: `Validation error`,
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Update Vault Access Policy
+     * Update a deny-by-default vault access policy for dynamic-secret engines. Distinct from Agent Vault machine-identity policies.
+     * @param policyId
+     * @param requestBody
+     * @returns VaultPolicyResponse Policy updated successfully
+     * @throws ApiError
+     */
+    public updateVaultAccessPolicy(
+        policyId: string,
+        requestBody?: UpdateVaultPolicyRequest,
+    ): CancelablePromise<VaultPolicyResponse> {
+        return this.httpRequest.request({
+            method: 'PATCH',
+            url: '/api/v1/manage/dynamic_secret/policies/{policyId}',
+            path: {
+                'policyId': policyId,
+            },
             body: requestBody,
             mediaType: 'application/json',
             errors: {

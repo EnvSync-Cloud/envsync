@@ -14,6 +14,7 @@ type ServiceTokenService interface {
 	GetAllServiceTokens(ctx context.Context) ([]domain.ServiceToken, error)
 	GetServiceToken(ctx context.Context, id string) (domain.ServiceToken, error)
 	DeleteServiceToken(ctx context.Context, id string) error
+	RotateServiceToken(ctx context.Context, id string, graceHours *int) (domain.ServiceToken, error)
 }
 
 type serviceTokenService struct {
@@ -75,4 +76,15 @@ func (s *serviceTokenService) DeleteServiceToken(ctx context.Context, id string)
 	defer end(&err)
 
 	return s.repo.Delete(ctx, id)
+}
+
+func (s *serviceTokenService) RotateServiceToken(ctx context.Context, id string, graceHours *int) (result domain.ServiceToken, err error) {
+	ctx, end := telemetry.StartSpan(ctx, "svc.service_token.rotate_service_token")
+	defer end(&err)
+
+	res, err := s.repo.Rotate(ctx, id, graceHours)
+	if err != nil {
+		return domain.ServiceToken{}, err
+	}
+	return mappers.ServiceTokenResponseToDomain(res), nil
 }
