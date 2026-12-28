@@ -599,10 +599,13 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   PII mode
                   <select
                     value={draft.piiRedactionMode}
-                    onChange={(event) => setDraft((prev) => ({
-                      ...prev,
-                      piiRedactionMode: event.currentTarget.value as PolicyDraft["piiRedactionMode"],
-                    }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({
+                        ...prev,
+                        piiRedactionMode: value as PolicyDraft["piiRedactionMode"],
+                      }));
+                    }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   >
                     <option value="redact">Redact</option>
@@ -623,10 +626,13 @@ export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDe
                   Capture retention
                   <select
                     value={String(draft.promptCaptureRetentionDays)}
-                    onChange={(event) => setDraft((prev) => ({
-                      ...prev,
-                      promptCaptureRetentionDays: Number(event.currentTarget.value),
-                    }))}
+                    onChange={(event) => {
+                      const { value } = event.currentTarget;
+                      setDraft((prev) => ({
+                        ...prev,
+                        promptCaptureRetentionDays: Number(value),
+                      }));
+                    }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   >
                     {RESET_DAY_OPTIONS.map((days) => (

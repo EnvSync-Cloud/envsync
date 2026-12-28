@@ -720,6 +720,16 @@ describe("AI Providers settings", () => {
     const saved = policyWriteFromDraft(fromStored);
     expect(saved.ok).toBe(true);
 
+    const unconstrained = draftFromPolicy(
+      samplePolicy({ allowed_models: [] }),
+      listedModel().gateways[0],
+    );
+    expect(unconstrained.models).toBe("");
+    const unconstrainedWrite = policyWriteFromDraft({ ...unconstrained, name: "Open models" });
+    expect(unconstrainedWrite.ok).toBe(true);
+    if (unconstrainedWrite.ok === false) throw new Error("expected write body");
+    expect(unconstrainedWrite.body.allowed_models).toEqual([]);
+
     const secret = "sk-sentinel-policy-key";
     const mapped = policyFromApi({
       ...samplePolicy(),

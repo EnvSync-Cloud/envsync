@@ -431,6 +431,54 @@ describe("AI gateway policies", () => {
 		expect(hidden.status).toBe(403);
 	});
 
+	test("role-scoped policies match only that role and group spend stays in-role", async () => {
+		mockUpstream();
+		const gateway = await createGateway("Role Scope Gateway");
+		const manager = await seedUser(seed.org.id, seed.roles.manager.id);
+		const tokenPolicy = await createPolicy({
+			gateway_id: gateway.id,
+			name: "Master tokens",
+			source_scope: "roles",
+			source_ids: [seed.roles.master.id],
+			individual_token_limit: 1000,
+			token_reset_days: 1,
+		});
+		expect(tokenPolicy.status).toBe(201);
+
+		const first = await chatCall({ token: seed.masterUser.token, gateway: gateway.id });
+		expect(first.status).toBe(200);
+		const second = await chatCall({ token: seed.masterUser.token, gateway: gateway.id });
+		expect(second.status).toBe(429);
+		expect((await second.json<{ code: string }>()).code).toBe("token_limit_exceeded");
+
+		seen = [];
+		mockUpstream();
+		const managerFirst = await chatCall({ token: manager.token, gateway: gateway.id });
+		expect(managerFirst.status).toBe(200);
+		const managerSecond = await chatCall({ token: manager.token, gateway: gateway.id });
+		expect(managerSecond.status).toBe(200);
+
+		const budgetGateway = await createGateway("Role Group Budget Gateway");
+		const budgetPolicy = await createPolicy({
+			gateway_id: budgetGateway.id,
+			name: "Master group budget",
+			source_scope: "roles",
+			source_ids: [seed.roles.master.id],
+			group_budget_limit: 0.001,
+			budget_reset_days: 30,
+		});
+		expect(budgetPolicy.status).toBe(201);
+		seen = [];
+		mockUpstream();
+		const managerSpend = await chatCall({ token: manager.token, gateway: budgetGateway.id });
+		expect(managerSpend.status).toBe(200);
+		const masterSpend = await chatCall({ token: seed.masterUser.token, gateway: budgetGateway.id });
+		expect(masterSpend.status).toBe(200);
+		const masterOver = await chatCall({ token: seed.masterUser.token, gateway: budgetGateway.id });
+		expect(masterOver.status).toBe(429);
+		expect((await masterOver.json<{ code: string }>()).code).toBe("budget_limit_exceeded");
+	});
+
 	test("disabled policies do not enforce and the most restrictive matching limit wins", async () => {
 		mockUpstream();
 		const gateway = await createGateway("Merge Gateway");

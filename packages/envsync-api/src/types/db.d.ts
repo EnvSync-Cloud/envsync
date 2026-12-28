@@ -937,6 +937,7 @@ export interface AiGatewayUsage extends BaseTable {
 	identity_type: ColumnType<AiGatewayIdentityType>;
 	identity_id: ColumnType<string>;
 	identity_label: ColumnType<string | null>;
+	role_id: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 	provider: ColumnType<string>;
 	model: ColumnType<string>;
 	input_tokens: ColumnType<number, number | undefined, number | undefined>;

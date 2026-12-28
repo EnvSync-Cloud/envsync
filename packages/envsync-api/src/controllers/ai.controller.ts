@@ -94,6 +94,7 @@ async function callerOf(c: Context): Promise<AiChatCaller | null> {
 			label: await identityLabel(c, authType),
 			appId: identityAppId,
 			envTypeId: identityEnvTypeId,
+			roleId,
 		},
 	};
 }

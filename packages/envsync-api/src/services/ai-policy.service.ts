@@ -325,6 +325,33 @@ function windowStart(days: number, now = new Date()): Date {
 	return new Date(now.getTime() - ms);
 }
 
+export type UsageWindowFilter = {
+	identityId?: string | null;
+	identityIds?: string[];
+	roleIds?: string[];
+};
+
+function applyUsageWindowFilter<T extends { where: (col: string, op: string, val: unknown) => T }>(
+	query: T,
+	filter?: UsageWindowFilter,
+): T {
+	let next = query;
+	if (filter?.identityId) next = next.where("identity_id", "=", filter.identityId);
+	if (filter?.identityIds && filter.identityIds.length > 0) {
+		next = next.where("identity_id", "in", filter.identityIds);
+	}
+	if (filter?.roleIds && filter.roleIds.length > 0) {
+		next = next.where("role_id", "in", filter.roleIds);
+	}
+	return next;
+}
+
+export function groupUsageFilter(policy: AiPolicyPublic): UsageWindowFilter {
+	if (policy.source_scope === "roles") return { roleIds: policy.source_ids };
+	if (policy.source_scope === "agents") return { identityIds: policy.source_ids };
+	return {};
+}
+
 export class AiPolicyService {
 	public static async create(
 		caller: AiGatewayCaller,
@@ -529,28 +556,31 @@ export class AiPolicyService {
 	}
 
 	public static async windowSpend(
+		orgId: string,
 		gatewayId: string,
 		days: number,
-		identityId?: string | null,
+		filter?: { identityId?: string | null; identityIds?: string[]; roleIds?: string[] },
 	): Promise<number> {
 		const db = await DB.getInstance();
 		const since = windowStart(days);
 		let query = db
 			.selectFrom("ai_gateway_usage")
 			.select(({ fn }) => fn.sum("estimated_cost").as("spent"))
+			.where("org_id", "=", orgId)
 			.where("gateway_id", "=", gatewayId)
 			.where("created_at", ">=", since)
 			.where("status", "=", "ok");
-		if (identityId) query = query.where("identity_id", "=", identityId);
+		query = applyUsageWindowFilter(query, filter);
 		const row = await query.executeTakeFirst();
 		const spent = Number(row?.spent ?? 0);
 		return Number.isFinite(spent) && spent > 0 ? spent : 0;
 	}
 
 	public static async windowTokens(
+		orgId: string,
 		gatewayId: string,
 		days: number,
-		identityId?: string | null,
+		filter?: { identityId?: string | null; identityIds?: string[]; roleIds?: string[] },
 	): Promise<number> {
 		const db = await DB.getInstance();
 		const since = windowStart(days);
@@ -560,10 +590,11 @@ export class AiPolicyService {
 				sql<string>`coalesce(sum(input_tokens), 0)`.as("input"),
 				sql<string>`coalesce(sum(output_tokens), 0)`.as("output"),
 			])
+			.where("org_id", "=", orgId)
 			.where("gateway_id", "=", gatewayId)
 			.where("created_at", ">=", since)
 			.where("status", "=", "ok");
-		if (identityId) query = query.where("identity_id", "=", identityId);
+		query = applyUsageWindowFilter(query, filter);
 		const row = await query.executeTakeFirst();
 		const input = Number(row?.input ?? 0);
 		const output = Number(row?.output ?? 0);

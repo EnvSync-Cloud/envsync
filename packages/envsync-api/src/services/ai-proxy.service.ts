@@ -8,6 +8,7 @@ import {
 } from "@/services/ai-gateway.service";
 import {
 	AiPolicyService,
+	groupUsageFilter,
 	mergeGuardrails,
 	type AiPolicyPublic,
 	type EffectiveGuardrails,
@@ -183,12 +184,19 @@ function deny(
 
 async function policyLimitDenial(
 	matching: AiPolicyPublic[],
+	orgId: string,
 	gatewayId: string,
 	identityId: string,
 ): Promise<{ reason: string; result: AiChatResult } | null> {
 	for (const policy of matching) {
+		const groupFilter = groupUsageFilter(policy);
 		if (policy.group_budget_limit != null) {
-			const spent = await AiPolicyService.windowSpend(gatewayId, policy.budget_reset_days);
+			const spent = await AiPolicyService.windowSpend(
+				orgId,
+				gatewayId,
+				policy.budget_reset_days,
+				groupFilter,
+			);
 			if (spent >= Number(policy.group_budget_limit)) {
 				return deny(
 					"budget_limit_exceeded",
@@ -201,9 +209,10 @@ async function policyLimitDenial(
 		}
 		if (policy.individual_budget_limit != null) {
 			const spent = await AiPolicyService.windowSpend(
+				orgId,
 				gatewayId,
 				policy.budget_reset_days,
-				identityId,
+				{ identityId },
 			);
 			if (spent >= Number(policy.individual_budget_limit)) {
 				return deny(
@@ -216,7 +225,12 @@ async function policyLimitDenial(
 			}
 		}
 		if (policy.group_token_limit != null) {
-			const tokens = await AiPolicyService.windowTokens(gatewayId, policy.token_reset_days);
+			const tokens = await AiPolicyService.windowTokens(
+				orgId,
+				gatewayId,
+				policy.token_reset_days,
+				groupFilter,
+			);
 			if (tokens >= policy.group_token_limit) {
 				return deny(
 					"token_limit_exceeded",
@@ -229,9 +243,10 @@ async function policyLimitDenial(
 		}
 		if (policy.individual_token_limit != null) {
 			const tokens = await AiPolicyService.windowTokens(
+				orgId,
 				gatewayId,
 				policy.token_reset_days,
-				identityId,
+				{ identityId },
 			);
 			if (tokens >= policy.individual_token_limit) {
 				return deny(
@@ -435,7 +450,7 @@ export class AiProxyService {
 			return denied(deny("model_not_allowed", "The requested model is not allowed.", "model_not_allowed"));
 		}
 
-		const overLimit = await policyLimitDenial(matching, gateway.id, identity.id);
+		const overLimit = await policyLimitDenial(matching, caller.orgId, gateway.id, identity.id);
 		if (overLimit) return denied(overLimit);
 
 		let outbound = body;

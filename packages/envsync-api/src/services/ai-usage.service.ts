@@ -18,6 +18,7 @@ export type AiUsageIdentity = {
 	label: string | null;
 	appId?: string | null;
 	envTypeId?: string | null;
+	roleId?: string | null;
 };
 
 export type AiUsageRecordInput = {
@@ -96,6 +97,7 @@ export class AiUsageService {
 				identity_type: input.identity.type,
 				identity_id: input.identity.id,
 				identity_label: input.identity.label,
+				role_id: input.identity.roleId ?? null,
 				provider: input.provider,
 				model: input.model,
 				input_tokens: Math.max(0, Math.round(input.inputTokens)),

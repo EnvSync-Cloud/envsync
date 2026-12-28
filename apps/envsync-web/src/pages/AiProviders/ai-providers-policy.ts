@@ -217,7 +217,7 @@ export function emptyPolicyDraft(gateway?: OrgAiGateway | null): PolicyDraft {
   };
 }
 
-export function draftFromPolicy(policy: AiGatewayPolicy, gateway?: OrgAiGateway | null): PolicyDraft {
+export function draftFromPolicy(policy: AiGatewayPolicy, _gateway?: OrgAiGateway | null): PolicyDraft {
   return {
     id: policy.id,
     gatewayId: policy.gateway_id,
@@ -232,7 +232,7 @@ export function draftFromPolicy(policy: AiGatewayPolicy, gateway?: OrgAiGateway 
     groupTokens: policy.group_token_limit == null ? "" : String(policy.group_token_limit),
     individualTokens: policy.individual_token_limit == null ? "" : String(policy.individual_token_limit),
     tokenResetDays: policy.token_reset_days,
-    models: policy.allowed_models.join(", ") || gateway?.allowed_models.join(", ") || "",
+    models: policy.allowed_models.join(", "),
     piiRedactionEnabled: policy.pii_redaction_enabled,
     piiRedactionMode: policy.pii_redaction_mode,
     promptCaptureEnabled: policy.prompt_capture_enabled,
