@@ -6,7 +6,18 @@ import {
 	callerCanUseAiGateway,
 	type AiGatewayCaller,
 } from "@/services/ai-gateway.service";
+import {
+	AiPolicyService,
+	mergeGuardrails,
+	type AiPolicyPublic,
+	type EffectiveGuardrails,
+} from "@/services/ai-policy.service";
 import { AiUsageService, estimateCost, type AiUsageIdentity } from "@/services/ai-usage.service";
+import {
+	extractPromptText,
+	extractResponseSummary,
+	redactChatBody,
+} from "@/services/pii-redactor";
 import { RoleService } from "@/services/role.service";
 import { pinnedProviderFetch, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
 import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
@@ -16,9 +27,12 @@ import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
  *
  * EnvSync attaches the sealed provider key and forwards the request to the
  * gateway's upstream. The caller never receives the key. Policy checks —
- * project scope, auth group, step-up, allowed model, safe base URL — run
- * before any outbound request, and every call (allowed or denied) writes one
- * metadata-only usage row. No prompt or response content is ever stored.
+ * project scope, auth group, step-up, allowed model, safe base URL, then
+ * matching `ai_gateway_policy` rows — run before any outbound request, and
+ * every call (allowed or denied) writes one metadata-only usage row.
+ *
+ * Prompt text is stored only when a matching policy enables prompt capture,
+ * always after PII redaction, on `ai_gateway_prompt_capture`.
  *
  * Cut 15 Dec, Item 6: `stream: true` is rejected, an upstream body over 1 MiB
  * is dropped, an upstream 3xx fails closed (never followed), and a missing
@@ -156,14 +170,105 @@ function deny(
 	error: string,
 	code: string,
 	extra: Record<string, unknown> = {},
+	status = 403,
 ): { reason: string; result: AiChatResult } {
 	return {
 		reason,
 		result: {
-			status: 403,
+			status,
 			body: { error, code, ...extra },
 		},
 	};
+}
+
+async function policyLimitDenial(
+	matching: AiPolicyPublic[],
+	gatewayId: string,
+	identityId: string,
+): Promise<{ reason: string; result: AiChatResult } | null> {
+	for (const policy of matching) {
+		if (policy.group_budget_limit != null) {
+			const spent = await AiPolicyService.windowSpend(gatewayId, policy.budget_reset_days);
+			if (spent >= Number(policy.group_budget_limit)) {
+				return deny(
+					"budget_limit_exceeded",
+					"The group budget limit has been reached.",
+					"budget_limit_exceeded",
+					{},
+					429,
+				);
+			}
+		}
+		if (policy.individual_budget_limit != null) {
+			const spent = await AiPolicyService.windowSpend(
+				gatewayId,
+				policy.budget_reset_days,
+				identityId,
+			);
+			if (spent >= Number(policy.individual_budget_limit)) {
+				return deny(
+					"budget_limit_exceeded",
+					"The individual budget limit has been reached.",
+					"budget_limit_exceeded",
+					{},
+					429,
+				);
+			}
+		}
+		if (policy.group_token_limit != null) {
+			const tokens = await AiPolicyService.windowTokens(gatewayId, policy.token_reset_days);
+			if (tokens >= policy.group_token_limit) {
+				return deny(
+					"token_limit_exceeded",
+					"The group token limit has been reached.",
+					"token_limit_exceeded",
+					{},
+					429,
+				);
+			}
+		}
+		if (policy.individual_token_limit != null) {
+			const tokens = await AiPolicyService.windowTokens(
+				gatewayId,
+				policy.token_reset_days,
+				identityId,
+			);
+			if (tokens >= policy.individual_token_limit) {
+				return deny(
+					"token_limit_exceeded",
+					"The individual token limit has been reached.",
+					"token_limit_exceeded",
+					{},
+					429,
+				);
+			}
+		}
+	}
+	return null;
+}
+
+async function maybeCapture(input: {
+	guardrails: EffectiveGuardrails;
+	orgId: string;
+	gatewayId: string;
+	usageId: string | null;
+	identityId: string | null;
+	model: string;
+	promptText: string;
+	responseSummary: string | null;
+}): Promise<void> {
+	if (!input.guardrails.captureEnabled) return;
+	await AiPolicyService.capturePrompt({
+		orgId: input.orgId,
+		gatewayId: input.gatewayId,
+		policyId: input.guardrails.capturePolicyId,
+		usageId: input.usageId,
+		identityId: input.identityId,
+		model: input.model,
+		promptText: input.promptText,
+		responseSummary: input.responseSummary,
+		retentionDays: input.guardrails.captureRetentionDays,
+	});
 }
 
 export class AiProxyService {
@@ -324,6 +429,38 @@ export class AiProxyService {
 			return denied(deny("model_not_allowed", "The requested model is not allowed.", "model_not_allowed"));
 		}
 
+		const matching = await AiPolicyService.matchingForCall(caller.orgId, gateway.id, caller);
+		const guardrails = mergeGuardrails(matching);
+		if (guardrails.allowedModels && !guardrails.allowedModels.includes(model)) {
+			return denied(deny("model_not_allowed", "The requested model is not allowed.", "model_not_allowed"));
+		}
+
+		const overLimit = await policyLimitDenial(matching, gateway.id, identity.id);
+		if (overLimit) return denied(overLimit);
+
+		let outbound = body;
+		if (guardrails.piiEnabled) {
+			const redacted = redactChatBody(body);
+			if (redacted.detected && guardrails.piiMode === "block") {
+				const blocked = await denied(
+					deny("pii_detected", "The request contains PII and was blocked.", "pii_detected", {}, 400),
+				);
+				await maybeCapture({
+					guardrails,
+					orgId: caller.orgId,
+					gatewayId: gateway.id,
+					usageId: null,
+					identityId: identity.id,
+					model,
+					promptText: extractPromptText(redacted.body),
+					responseSummary: null,
+				});
+				return blocked;
+			}
+			outbound = redacted.body;
+		}
+		const promptText = extractPromptText(outbound);
+
 		// Price policy (Cut 15 Dec, Item 6): no price row means no call, so
 		// every call can be priced and counted against the spend ceiling.
 		const prices = await loadPrices(gateway.id);
@@ -377,7 +514,7 @@ export class AiProxyService {
 					"content-type": "application/json",
 					authorization: `Bearer ${providerKey}`,
 				},
-				body: JSON.stringify(body),
+				body: JSON.stringify(outbound),
 				redirect: "manual",
 			};
 			const allowlisted = await AiProxyService.hostAllowlisted(caller.orgId, target.hostname);
@@ -453,7 +590,7 @@ export class AiProxyService {
 			decisionReason = "upstream_body_dropped";
 		}
 
-		await AiUsageService.record({
+		const usageId = await AiUsageService.record({
 			orgId: caller.orgId,
 			gatewayId: gateway.id,
 			identity,
@@ -466,6 +603,22 @@ export class AiProxyService {
 			decisionReason,
 			estimatedCost,
 		});
+
+		if (status === "ok") {
+			const responseBody = responseWithoutProviderKey(payload, providerKey);
+			const responseSummary = extractResponseSummary(responseBody);
+			await maybeCapture({
+				guardrails,
+				orgId: caller.orgId,
+				gatewayId: gateway.id,
+				usageId,
+				identityId: identity.id,
+				model,
+				promptText,
+				responseSummary,
+			});
+			return { status: upstreamStatus, body: responseBody };
+		}
 
 		// The caller never receives the provider key, even when the upstream echoes it.
 		return {

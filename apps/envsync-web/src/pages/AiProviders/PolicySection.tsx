@@ -1,7 +1,7 @@
 import { useMemo, useState } from "react";
 import { Plus, Search } from "lucide-react";
 
-import type { OrgAiGateway } from "@/api/byok-agent.api";
+import type { AiGatewayPolicy, OrgAiGateway } from "@/api/byok-agent.api";
 import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { Badge } from "@/components/ui/badge";
 import {
@@ -28,25 +28,24 @@ import {
   accessLogStatusLabel,
   accessLogTime,
   accessLogTone,
+  draftFromPolicy,
+  emptyPolicyDraft,
   filterPolicies,
-  policiesFromGateways,
+  policyWriteFromDraft,
+  RESET_DAY_OPTIONS,
+  routePoliciesFromApi,
   tokenTotal,
-  POLICY_PERSISTENCE_NOTE,
-  type DerivedPolicy,
+  type PolicyDraft,
+  type RoutePolicy,
 } from "@/pages/AiProviders/ai-providers-policy";
 import type { AiProvidersModel } from "@/pages/AiProviders/ai-providers-model";
-
-type PolicySaveInput = {
-  id: string;
-  name: string;
-  model: string;
-  daily_spend_cap: string;
-};
 
 type PolicySectionProps = {
   model: AiProvidersModel;
   write: boolean;
-  onSavePolicy?: (input: PolicySaveInput) => void;
+  onSavePolicy?: (input: { id: string | null; body: Extract<ReturnType<typeof policyWriteFromDraft>, { ok: true }>["body"] }) => void;
+  onTogglePolicy?: (id: string, enabled: boolean) => void;
+  onDeletePolicy?: (id: string) => void;
 };
 
 function toneClass(tone: ReturnType<typeof accessLogTone>) {
@@ -55,7 +54,7 @@ function toneClass(tone: ReturnType<typeof accessLogTone>) {
   return "border-border text-muted-foreground";
 }
 
-function AccessLogTable({ policy }: { policy: DerivedPolicy }) {
+function AccessLogTable({ policy }: { policy: RoutePolicy }) {
   if (policy.records.length === 0) {
     return (
       <p data-testid={`ai-providers-policy-log-empty-${policy.id}`} className="text-xs text-muted-foreground">
@@ -99,7 +98,19 @@ function AccessLogTable({ policy }: { policy: DerivedPolicy }) {
   );
 }
 
-function PolicyCard({ policy }: { policy: DerivedPolicy }) {
+function PolicyCard({
+  policy,
+  write,
+  onEdit,
+  onToggle,
+  onDelete,
+}: {
+  policy: RoutePolicy;
+  write: boolean;
+  onEdit?: (policy: RoutePolicy) => void;
+  onToggle?: (id: string, enabled: boolean) => void;
+  onDelete?: (id: string) => void;
+}) {
   return (
     <article
       data-testid={`ai-providers-policy-${policy.id}`}
@@ -108,6 +119,9 @@ function PolicyCard({ policy }: { policy: DerivedPolicy }) {
       <div className="flex flex-wrap items-start justify-between gap-2">
         <div className="min-w-0">
           <p className="text-sm text-foreground">{policy.name}</p>
+          {policy.description ? (
+            <p className="mt-0.5 text-xs text-muted-foreground">{policy.description}</p>
+          ) : null}
           <div className="mt-1 flex flex-wrap items-center gap-1.5">
             <Badge variant="outline" className="font-normal">
               {policy.sourceLabel}
@@ -119,15 +133,38 @@ function PolicyCard({ policy }: { policy: DerivedPolicy }) {
             </Badge>
           </div>
         </div>
-        <label className="flex items-center gap-2 text-xs text-muted-foreground">
-          Active
-          <Switch
-            checked
-            disabled
-            onCheckedChange={() => undefined}
-            aria-label="Connected routes stay active until deleted"
-          />
-        </label>
+        <div className="flex flex-wrap items-center gap-2">
+          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+            Active
+            <Switch
+              checked={policy.enabled}
+              disabled={!write}
+              onCheckedChange={(checked) => onToggle?.(policy.id, checked)}
+              aria-label={policy.enabled ? "Disable policy" : "Enable policy"}
+              data-testid={`ai-providers-policy-toggle-${policy.id}`}
+            />
+          </label>
+          {write ? (
+            <>
+              <button
+                type="button"
+                data-testid={`ai-providers-policy-edit-${policy.id}`}
+                className="rounded-md border border-border px-2 py-1 text-xs text-foreground"
+                onClick={() => onEdit?.(policy)}
+              >
+                Edit
+              </button>
+              <button
+                type="button"
+                data-testid={`ai-providers-policy-delete-${policy.id}`}
+                className="rounded-md border border-border px-2 py-1 text-xs text-foreground"
+                onClick={() => onDelete?.(policy.id)}
+              >
+                Delete
+              </button>
+            </>
+          ) : null}
+        </div>
       </div>
 
       <div>
@@ -144,15 +181,15 @@ function PolicyCard({ policy }: { policy: DerivedPolicy }) {
           <TableBody>
             <TableRow>
               <TableCell className="px-2 py-1.5 text-xs text-foreground">Budget limit</TableCell>
-              <TableCell className="px-2 py-1.5 text-xs">{policy.budgetLabel}</TableCell>
-              <TableCell className="px-2 py-1.5 text-xs text-muted-foreground">—</TableCell>
+              <TableCell className="px-2 py-1.5 text-xs">{policy.budgetGroupLabel}</TableCell>
+              <TableCell className="px-2 py-1.5 text-xs">{policy.budgetIndividualLabel}</TableCell>
               <TableCell className="px-2 py-1.5 text-xs">{policy.budgetReset}</TableCell>
             </TableRow>
             <TableRow>
               <TableCell className="px-2 py-1.5 text-xs text-foreground">Token limit</TableCell>
-              <TableCell className="px-2 py-1.5 text-xs text-muted-foreground">Not available</TableCell>
-              <TableCell className="px-2 py-1.5 text-xs text-muted-foreground">—</TableCell>
-              <TableCell className="px-2 py-1.5 text-xs text-muted-foreground">—</TableCell>
+              <TableCell className="px-2 py-1.5 text-xs">{policy.tokenGroupLabel}</TableCell>
+              <TableCell className="px-2 py-1.5 text-xs">{policy.tokenIndividualLabel}</TableCell>
+              <TableCell className="px-2 py-1.5 text-xs">{policy.tokenReset}</TableCell>
             </TableRow>
           </TableBody>
         </Table>
@@ -168,11 +205,19 @@ function PolicyCard({ policy }: { policy: DerivedPolicy }) {
               </Badge>
             ))
           ) : (
-            <span className="text-xs text-muted-foreground">No model allowlist</span>
+            <span className="text-xs text-muted-foreground">No extra model allowlist</span>
           )}
+          <Badge variant="outline" className="font-normal" data-testid={`ai-providers-policy-pii-${policy.id}`}>
+            {policy.piiRedactionEnabled
+              ? `PII ${policy.piiRedactionMode === "block" ? "block" : "redact"}`
+              : "PII off"}
+          </Badge>
+          <Badge variant="outline" className="font-normal" data-testid={`ai-providers-policy-capture-${policy.id}`}>
+            {policy.promptCaptureEnabled
+              ? `Prompt capture ${policy.promptCaptureRetentionDays}d`
+              : "Prompt capture off"}
+          </Badge>
         </div>
-        <p className="mt-2 text-xs text-muted-foreground">Prompt capture: not stored</p>
-        <p className="text-xs text-muted-foreground">PII redaction: not stored</p>
       </div>
 
       <div>
@@ -183,39 +228,90 @@ function PolicyCard({ policy }: { policy: DerivedPolicy }) {
   );
 }
 
-export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps) {
+function SourcePicker({
+  draft,
+  model,
+  onChange,
+}: {
+  draft: PolicyDraft;
+  model: AiProvidersModel;
+  onChange: (ids: string[]) => void;
+}) {
+  const options = draft.sourceScope === "roles" ? (model.live.roles ?? []) : (model.live.agents ?? []);
+  if (draft.sourceScope === "all") return null;
+  if (options.length === 0) {
+    return (
+      <p className="text-xs text-muted-foreground">
+        {draft.sourceScope === "roles" ? "No roles loaded." : "No agents loaded."}
+      </p>
+    );
+  }
+  return (
+    <fieldset className="space-y-1 rounded-md border border-border px-2 py-2">
+      <legend className="text-xs text-muted-foreground">
+        {draft.sourceScope === "roles" ? "Roles" : "Agents"}
+      </legend>
+      {options.map((option) => {
+        const checked = draft.sourceIds.includes(option.id);
+        return (
+          <label key={option.id} className="flex items-center gap-2 text-xs text-foreground">
+            <input
+              type="checkbox"
+              checked={checked}
+              onChange={() => {
+                onChange(
+                  checked
+                    ? draft.sourceIds.filter((id) => id !== option.id)
+                    : [...draft.sourceIds, option.id],
+                );
+              }}
+            />
+            {option.name}
+          </label>
+        );
+      })}
+    </fieldset>
+  );
+}
+
+export function PolicySection({ model, write, onSavePolicy, onTogglePolicy, onDeletePolicy }: PolicySectionProps) {
   const [query, setQuery] = useState("");
   const [open, setOpen] = useState(false);
   const [tab, setTab] = useState("policy");
-  const [draft, setDraft] = useState({
-    id: "",
-    name: "",
-    description: "",
-    source: "organization",
-    model: "",
-    daily_spend_cap: "",
-  });
+  const [draft, setDraft] = useState<PolicyDraft>(emptyPolicyDraft(model.gateways[0]));
+  const [draftError, setDraftError] = useState<string | null>(null);
 
   const policies = useMemo(
-    () => filterPolicies(policiesFromGateways(model.gateways, model.records), query),
-    [model.gateways, model.records, query],
+    () => filterPolicies(
+      routePoliciesFromApi({
+        policies: model.policies,
+        gateways: model.gateways,
+        records: model.records,
+        roles: model.live.roles ?? [],
+        agents: model.live.agents ?? [],
+      }),
+      query,
+    ),
+    [model.policies, model.gateways, model.records, model.live.roles, model.live.agents, query],
   );
 
   const openCreate = (gateway?: OrgAiGateway) => {
-    const selected = gateway ?? model.gateways[0];
-    setDraft({
-      id: selected?.id ?? "",
-      name: selected?.name ?? "",
-      description: "",
-      source: "organization",
-      model: selected?.allowed_models.join(", ") ?? "",
-      daily_spend_cap: selected?.daily_spend_cap ?? "",
-    });
+    setDraft(emptyPolicyDraft(gateway ?? model.gateways[0]));
+    setDraftError(null);
     setTab("policy");
     setOpen(true);
   };
 
-  const canSave = Boolean(draft.id) && write;
+  const openEdit = (policy: RoutePolicy) => {
+    const stored = model.policies.find((row) => row.id === policy.id);
+    const gateway = model.gateways.find((row) => row.id === policy.gatewayId);
+    setDraft(stored ? draftFromPolicy(stored, gateway) : emptyPolicyDraft(gateway));
+    setDraftError(null);
+    setTab("policy");
+    setOpen(true);
+  };
+
+  const canSave = Boolean(draft.gatewayId) && write;
 
   return (
     <section data-testid="ai-providers-policies" className="space-y-3 rounded-xl border border-border bg-card p-4">
@@ -223,7 +319,7 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
         <div>
           <h2 className="text-sm font-medium text-foreground">Route policies</h2>
           <p className="text-xs text-muted-foreground">
-            Derived from connected providers. Token limits and capture settings are not stored yet.
+            Token limits, budget limits, PII redaction, and prompt capture for the model proxy.
           </p>
         </div>
         {write ? (
@@ -253,14 +349,16 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
         <span className="rounded-md border border-border px-2 py-1 text-xs text-muted-foreground">Filters</span>
       </div>
 
-      {model.gateways.length === 0 && model.state !== "loading" ? (
+      {policies.length === 0 ? (
         <div
           data-testid="ai-providers-policy-empty"
           className="flex flex-col items-start gap-2 rounded-md border border-dashed border-border px-4 py-8"
         >
           <p className="text-sm text-foreground">Create your first policy</p>
           <p className="text-xs text-muted-foreground">
-            Connect a provider to derive a route policy from its models and daily spend cap.
+            {model.gateways.length === 0
+              ? "Connect a provider, then add a route policy for limits and guardrails."
+              : "Add a route policy to set token limits, budget limits, and guardrails."}
           </p>
           {write ? (
             <button
@@ -275,7 +373,14 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
       ) : (
         <div className="space-y-3">
           {policies.map((policy) => (
-            <PolicyCard key={policy.id} policy={policy} />
+            <PolicyCard
+              key={policy.id}
+              policy={policy}
+              write={write}
+              onEdit={openEdit}
+              onToggle={onTogglePolicy}
+              onDelete={onDeletePolicy}
+            />
           ))}
         </div>
       )}
@@ -283,9 +388,16 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
       <Dialog open={open} onOpenChange={setOpen}>
         <DialogContent className="max-w-xl">
           <DialogHeader>
-            <DialogTitle>Create policy</DialogTitle>
-            <DialogDescription>{POLICY_PERSISTENCE_NOTE}</DialogDescription>
+            <DialogTitle>{draft.id ? "Edit policy" : "Create policy"}</DialogTitle>
+            <DialogDescription>
+              Source, provider, limits, and guardrails save to this organization.
+            </DialogDescription>
           </DialogHeader>
+          {draftError ? (
+            <p data-testid="ai-providers-policy-form-error" className="text-sm text-muted-foreground">
+              {draftError}
+            </p>
+          ) : null}
           <Tabs value={tab} onValueChange={setTab}>
             <TabsList className="grid w-full grid-cols-3">
               <TabsTrigger value="policy">Policy</TabsTrigger>
@@ -306,43 +418,48 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
                 <textarea
                   value={draft.description}
                   onChange={(event) => setDraft((prev) => ({ ...prev, description: event.currentTarget.value }))}
-                  placeholder="Not stored yet"
+                  placeholder="Optional"
                   className="mt-1 min-h-[4rem] w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                />
+              </label>
+              <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                Enabled
+                <Switch
+                  checked={draft.enabled}
+                  onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, enabled: checked }))}
+                  aria-label="Enable policy"
                 />
               </label>
               <div className="grid gap-3 sm:grid-cols-2">
                 <label className="block text-xs text-muted-foreground">
                   Source
                   <select
-                    value={draft.source}
-                    onChange={(event) => setDraft((prev) => ({ ...prev, source: event.currentTarget.value }))}
+                    value={draft.sourceScope}
+                    onChange={(event) => {
+                      const sourceScope = event.currentTarget.value as PolicyDraft["sourceScope"];
+                      setDraft((prev) => ({ ...prev, sourceScope, sourceIds: [] }));
+                    }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                   >
-                    <option value="organization">Organization</option>
-                    {model.live.roleCount != null ? (
-                      <option value="roles">Org roles ({model.live.roleCount})</option>
-                    ) : (
-                      <option value="roles">Org roles</option>
-                    )}
-                    {model.live.agentCount != null ? (
-                      <option value="agents">MCP Agents ({model.live.agentCount})</option>
-                    ) : (
-                      <option value="agents">MCP Agents</option>
-                    )}
+                    <option value="all">All</option>
+                    <option value="roles">
+                      {model.live.roleCount != null ? `Roles (${model.live.roleCount})` : "Roles"}
+                    </option>
+                    <option value="agents">
+                      {model.live.agentCount != null ? `Agents (${model.live.agentCount})` : "Agents"}
+                    </option>
                   </select>
                 </label>
                 <label className="block text-xs text-muted-foreground">
                   Provider
                   <select
-                    value={draft.id}
+                    value={draft.gatewayId}
                     onChange={(event) => {
                       const gateway = model.gateways.find((row) => row.id === event.currentTarget.value);
                       setDraft((prev) => ({
                         ...prev,
-                        id: event.currentTarget.value,
-                        name: gateway?.name ?? prev.name,
-                        model: gateway?.allowed_models.join(", ") ?? prev.model,
-                        daily_spend_cap: gateway?.daily_spend_cap ?? prev.daily_spend_cap,
+                        gatewayId: event.currentTarget.value,
+                        models: prev.models || gateway?.allowed_models.join(", ") || "",
                       }));
                     }}
                     className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
@@ -356,36 +473,137 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
                   </select>
                 </label>
               </div>
+              <SourcePicker
+                draft={draft}
+                model={model}
+                onChange={(sourceIds) => setDraft((prev) => ({ ...prev, sourceIds }))}
+              />
             </TabsContent>
             <TabsContent value="limits" className="space-y-3">
-              <label className="block text-xs text-muted-foreground">
-                Daily spend cap
-                <input
-                  value={draft.daily_spend_cap}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, daily_spend_cap: event.currentTarget.value }))}
-                  className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
-                />
-              </label>
-              <label className="block text-xs text-muted-foreground">
-                Token limit
-                <input
-                  disabled
-                  placeholder="Not available yet"
-                  className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
-                />
-              </label>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs text-muted-foreground">
+                  Group budget limit
+                  <input
+                    value={draft.groupBudget}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, groupBudget: event.currentTarget.value }))}
+                    placeholder="Unlimited"
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                  />
+                </label>
+                <label className="block text-xs text-muted-foreground">
+                  Individual budget limit
+                  <input
+                    value={draft.individualBudget}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, individualBudget: event.currentTarget.value }))}
+                    placeholder="Unlimited"
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                  />
+                </label>
+                <label className="block text-xs text-muted-foreground">
+                  Budget resets every
+                  <select
+                    value={String(draft.budgetResetDays)}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, budgetResetDays: Number(event.currentTarget.value) }))}
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                  >
+                    {RESET_DAY_OPTIONS.map((days) => (
+                      <option key={days} value={days}>{days}d</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
+              <div className="grid gap-3 sm:grid-cols-2">
+                <label className="block text-xs text-muted-foreground">
+                  Group token limit
+                  <input
+                    value={draft.groupTokens}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, groupTokens: event.currentTarget.value }))}
+                    placeholder="Unlimited"
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                  />
+                </label>
+                <label className="block text-xs text-muted-foreground">
+                  Individual token limit
+                  <input
+                    value={draft.individualTokens}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, individualTokens: event.currentTarget.value }))}
+                    placeholder="Unlimited"
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                  />
+                </label>
+                <label className="block text-xs text-muted-foreground">
+                  Token resets every
+                  <select
+                    value={String(draft.tokenResetDays)}
+                    onChange={(event) => setDraft((prev) => ({ ...prev, tokenResetDays: Number(event.currentTarget.value) }))}
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                  >
+                    {RESET_DAY_OPTIONS.map((days) => (
+                      <option key={days} value={days}>{days}d</option>
+                    ))}
+                  </select>
+                </label>
+              </div>
             </TabsContent>
             <TabsContent value="guardrails" className="space-y-3">
               <label className="block text-xs text-muted-foreground">
                 Model allowlist
                 <input
-                  value={draft.model}
-                  onChange={(event) => setDraft((prev) => ({ ...prev, model: event.currentTarget.value }))}
+                  value={draft.models}
+                  onChange={(event) => setDraft((prev) => ({ ...prev, models: event.currentTarget.value }))}
+                  placeholder="Comma-separated models"
                   className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                 />
               </label>
-              <p className="text-xs text-muted-foreground">Prompt capture is not stored on EnvSync.</p>
-              <p className="text-xs text-muted-foreground">PII redaction is not stored yet.</p>
+              <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                PII redaction
+                <Switch
+                  checked={draft.piiRedactionEnabled}
+                  onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, piiRedactionEnabled: checked }))}
+                  aria-label="Enable PII redaction"
+                />
+              </label>
+              {draft.piiRedactionEnabled ? (
+                <label className="block text-xs text-muted-foreground">
+                  PII mode
+                  <select
+                    value={draft.piiRedactionMode}
+                    onChange={(event) => setDraft((prev) => ({
+                      ...prev,
+                      piiRedactionMode: event.currentTarget.value as PolicyDraft["piiRedactionMode"],
+                    }))}
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                  >
+                    <option value="redact">Redact</option>
+                    <option value="block">Block</option>
+                  </select>
+                </label>
+              ) : null}
+              <label className="flex items-center justify-between gap-2 text-xs text-muted-foreground">
+                Prompt capture
+                <Switch
+                  checked={draft.promptCaptureEnabled}
+                  onCheckedChange={(checked) => setDraft((prev) => ({ ...prev, promptCaptureEnabled: checked }))}
+                  aria-label="Enable prompt capture"
+                />
+              </label>
+              {draft.promptCaptureEnabled ? (
+                <label className="block text-xs text-muted-foreground">
+                  Capture retention
+                  <select
+                    value={String(draft.promptCaptureRetentionDays)}
+                    onChange={(event) => setDraft((prev) => ({
+                      ...prev,
+                      promptCaptureRetentionDays: Number(event.currentTarget.value),
+                    }))}
+                    className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                  >
+                    {RESET_DAY_OPTIONS.map((days) => (
+                      <option key={days} value={days}>{days}d</option>
+                    ))}
+                  </select>
+                </label>
+              ) : null}
             </TabsContent>
           </Tabs>
           <DialogFooter>
@@ -393,16 +611,16 @@ export function PolicySection({ model, write, onSavePolicy }: PolicySectionProps
               type="button"
               data-testid="ai-providers-policy-save"
               disabled={!canSave}
-              title={canSave ? POLICY_PERSISTENCE_NOTE : "Connect a provider first. Policies are derived from connected providers."}
+              title={canSave ? "Save this policy" : "Connect a provider first."}
               className="rounded-md bg-foreground px-3 py-1.5 text-sm text-background disabled:opacity-50"
               onClick={() => {
                 if (!canSave) return;
-                onSavePolicy?.({
-                  id: draft.id,
-                  name: draft.name,
-                  model: draft.model,
-                  daily_spend_cap: draft.daily_spend_cap,
-                });
+                const result = policyWriteFromDraft(draft);
+                if (result.ok === false) {
+                  setDraftError(result.error);
+                  return;
+                }
+                onSavePolicy?.({ id: draft.id, body: result.body });
                 setOpen(false);
               }}
             >

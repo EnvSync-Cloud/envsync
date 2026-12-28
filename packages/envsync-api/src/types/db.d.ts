@@ -947,6 +947,49 @@ export interface AiGatewayUsage extends BaseTable {
 	estimated_cost: ColumnType<string, string | undefined, string | undefined>;
 }
 
+export type AiGatewayPolicySourceScope = "all" | "roles" | "agents";
+export type AiGatewayPiiRedactionMode = "redact" | "block";
+
+export interface AiGatewayPolicy extends BaseTable {
+	org_id: ColumnType<string>;
+	gateway_id: ColumnType<string>;
+	name: ColumnType<string>;
+	description: ColumnType<string | null>;
+	enabled: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	source_scope: ColumnType<AiGatewayPolicySourceScope>;
+	source_ids: ColumnType<string[], string[] | undefined, string[] | undefined>;
+	allowed_models: ColumnType<string[], string[] | undefined, string[] | undefined>;
+	group_budget_limit: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	individual_budget_limit: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	budget_reset_days: ColumnType<number, number | undefined, number | undefined>;
+	group_token_limit: ColumnType<number | null, number | string | null | undefined, number | string | null | undefined>;
+	individual_token_limit: ColumnType<number | null, number | string | null | undefined, number | string | null | undefined>;
+	token_reset_days: ColumnType<number, number | undefined, number | undefined>;
+	pii_redaction_enabled: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	pii_redaction_mode: ColumnType<AiGatewayPiiRedactionMode, AiGatewayPiiRedactionMode | undefined, AiGatewayPiiRedactionMode | undefined>;
+	prompt_capture_enabled: ColumnType<boolean, boolean | undefined, boolean | undefined>;
+	prompt_capture_retention_days: ColumnType<number, number | undefined, number | undefined>;
+	created_by: ColumnType<string>;
+}
+
+/**
+ * Bounded, redacted prompt/response capture. Never store unredacted PII.
+ * Usage rows stay metadata-only; this table is the only prompt store.
+ */
+export interface AiGatewayPromptCapture {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	gateway_id: ColumnType<string | null>;
+	policy_id: ColumnType<string | null>;
+	usage_id: ColumnType<string | null>;
+	identity_id: ColumnType<string | null>;
+	model: ColumnType<string>;
+	prompt_text: ColumnType<string>;
+	response_summary: ColumnType<string | null>;
+	expires_at: ColumnType<Date>;
+	created_at: ColumnType<Date>;
+}
+
 export interface AiGatewayHostAllowlist extends BaseTable {
 	org_id: ColumnType<string>;
 	host: ColumnType<string>;
@@ -1102,6 +1145,8 @@ export interface BaseDatabase {
 	ai_gateway_price: AiGatewayPrice;
 	ai_gateway_usage: AiGatewayUsage;
 	ai_gateway_host_allowlist: AiGatewayHostAllowlist;
+	ai_gateway_policy: AiGatewayPolicy;
+	ai_gateway_prompt_capture: AiGatewayPromptCapture;
 	byok_conversation: ByokConversation;
 	byok_message: ByokMessage;
 	mcp_agent_client: McpAgentClient;

@@ -228,7 +228,10 @@ type AiGatewayAuditActions =
 	| "ai_gateway_created"
 	| "ai_gateway_updated"
 	| "ai_gateway_deleted"
-	| "ai_gateway_allowlist_host_added";
+	| "ai_gateway_allowlist_host_added"
+	| "ai_gateway_policy_created"
+	| "ai_gateway_policy_updated"
+	| "ai_gateway_policy_deleted";
 
 type KmsAuditActions =
 	| "kms_source_changed"

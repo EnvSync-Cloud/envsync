@@ -1,4 +1,5 @@
 import type {
+  AiGatewayPolicy,
   AiProviderCatalogEntry,
   AiUsageRecord,
   AiUsageReport,
@@ -38,6 +39,7 @@ export type AiProvidersModel = {
   state: AiProvidersState;
   canManage: boolean;
   gateways: OrgAiGateway[];
+  policies: AiGatewayPolicy[];
   providers: AiProviderCatalogEntry[];
   form: AiProviderForm;
   edit: AiProviderEditForm | null;
@@ -107,6 +109,7 @@ export function initialAiProvidersModel(): AiProvidersModel {
     state: "loading",
     canManage: false,
     gateways: [],
+    policies: [],
     providers: FALLBACK_AI_PROVIDERS,
     form: emptyProviderForm(),
     edit: null,

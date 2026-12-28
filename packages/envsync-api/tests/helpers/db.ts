@@ -12,6 +12,12 @@ import type { Database } from "@/types/db";
 const TABLES_IN_ORDER = [
 	"signup_otps",
 	"onboard_sessions",
+	"ai_gateway_prompt_capture",
+	"ai_gateway_policy",
+	"ai_gateway_usage",
+	"ai_gateway_price",
+	"ai_gateway_host_allowlist",
+	"ai_gateway",
 	"byok_message",
 	"byok_conversation",
 	"acme_orders",

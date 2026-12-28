@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useState } from "react";
 import { ChevronDown } from "lucide-react";
 
-import type { OrgAiGateway } from "@/api/byok-agent.api";
+import type { AiGatewayPolicy, OrgAiGateway } from "@/api/byok-agent.api";
 import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { cn } from "@/lib/utils";
 import {
@@ -53,15 +53,16 @@ function statusDotClass(status: PlaneStatus) {
 type TrafficRoutingPlaneProps = {
   gateways: OrgAiGateway[];
   live: RoutingLiveCounts;
+  policies?: AiGatewayPolicy[];
   selectedNodeId?: string | null;
 };
 
-export function TrafficRoutingPlane({ gateways, live, selectedNodeId }: TrafficRoutingPlaneProps) {
+export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNodeId }: TrafficRoutingPlaneProps) {
   const [open, setOpen] = useState(true);
   const [internalSelected, setInternalSelected] = useState<string | null>(null);
   const selected = selectedNodeId !== undefined ? selectedNodeId : internalSelected;
 
-  const graph = useMemo(() => buildTrafficPlane({ gateways, live }), [gateways, live]);
+  const graph = useMemo(() => buildTrafficPlane({ gateways, live, policies }), [gateways, live, policies]);
   const height = Math.max(
     220,
     72 + Math.max(graph.sources.length, graph.routes.length, Math.max(graph.targets.length, 1)) * 64,
@@ -84,7 +85,7 @@ export function TrafficRoutingPlane({ gateways, live, selectedNodeId }: TrafficR
     return () => window.removeEventListener("keydown", onKey);
   }, [selectedNodeId]);
 
-  const readout = planeReadout(graph, selected, gateways);
+  const readout = planeReadout(graph, selected, gateways, policies);
 
   return (
     <section

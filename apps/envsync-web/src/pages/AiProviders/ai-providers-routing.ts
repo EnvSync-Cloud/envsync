@@ -1,4 +1,4 @@
-import type { OrgAiGateway } from "@/api/byok-agent.api";
+import type { AiGatewayPolicy, OrgAiGateway } from "@/api/byok-agent.api";
 import { providerLabel, providerLogoUrl } from "@/pages/AiProviders/ai-providers-catalog";
 
 export type PlaneNodeKind = "source" | "route" | "target";
@@ -34,15 +34,20 @@ export type RoutingConnector = {
   logoUrl: string | null;
 };
 
+export type RoutingRole = { id: string; name: string };
+export type RoutingAgent = { id: string; name: string };
+
 export type RoutingLiveCounts = {
   roleCount: number | null;
   agentCount: number | null;
   threadCount: number | null;
   connectors: RoutingConnector[];
+  roles?: RoutingRole[];
+  agents?: RoutingAgent[];
 };
 
 export function emptyLiveCounts(): RoutingLiveCounts {
-  return { roleCount: null, agentCount: null, threadCount: null, connectors: [] };
+  return { roleCount: null, agentCount: null, threadCount: null, connectors: [], roles: [], agents: [] };
 }
 
 export function compactCapLabel(cap: string | null): string {
@@ -65,11 +70,37 @@ function countLabel(count: number | null): string | undefined {
 
 const EMPTY_ROUTE_ID = "route-empty";
 
+function policyMatchesSource(policy: AiGatewayPolicy, sourceId: string): boolean {
+  if (policy.source_scope === "all") return true;
+  if (sourceId === "source-users") return policy.source_scope === "roles";
+  if (sourceId === "source-agents") return policy.source_scope === "agents";
+  return false;
+}
+
+function policyRouteStatus(policy: AiGatewayPolicy, gateway?: OrgAiGateway): PlaneStatus {
+  if (!policy.enabled) return "inactive";
+  if (gateway) return gatewayPlaneStatus(gateway);
+  return "warning";
+}
+
+function policySublabel(policy: AiGatewayPolicy): string {
+  const parts: string[] = [];
+  if (policy.group_budget_limit) parts.push(compactCapLabel(policy.group_budget_limit).replace(" cap", ""));
+  if (policy.group_token_limit != null) parts.push(`${policy.group_token_limit} tok`);
+  if (policy.pii_redaction_enabled) parts.push(policy.pii_redaction_mode === "block" ? "PII block" : "PII redact");
+  if (parts.length === 0) parts.push("HTTPS Proxy");
+  return parts.join(" · ");
+}
+
 export function buildTrafficPlane(input: {
   gateways: OrgAiGateway[];
   live?: RoutingLiveCounts;
+  policies?: AiGatewayPolicy[];
 }): TrafficPlaneGraph {
   const live = input.live ?? emptyLiveCounts();
+  const policies = (input.policies ?? []).filter((policy) => input.gateways.some((row) => row.id === policy.gateway_id));
+  const defaultRouteIds = input.gateways.map((gateway) => gateway.id);
+
   const sources: PlaneNode[] = [
     {
       id: "source-users",
@@ -77,7 +108,9 @@ export function buildTrafficPlane(input: {
       label: "Users / Org roles",
       sublabel: countLabel(live.roleCount),
       status: "active",
-      routeIds: input.gateways.map((gateway) => gateway.id),
+      routeIds: policies.length > 0
+        ? policies.filter((policy) => policyMatchesSource(policy, "source-users")).map((policy) => policy.gateway_id)
+        : defaultRouteIds,
     },
     {
       id: "source-agents",
@@ -85,7 +118,9 @@ export function buildTrafficPlane(input: {
       label: "MCP Agents",
       sublabel: countLabel(live.agentCount),
       status: "active",
-      routeIds: input.gateways.map((gateway) => gateway.id),
+      routeIds: policies.length > 0
+        ? policies.filter((policy) => policyMatchesSource(policy, "source-agents")).map((policy) => policy.gateway_id)
+        : defaultRouteIds,
     },
     {
       id: "source-threads",
@@ -93,11 +128,26 @@ export function buildTrafficPlane(input: {
       label: "EnvSync Threads",
       sublabel: countLabel(live.threadCount),
       status: "active",
-      routeIds: input.gateways.map((gateway) => gateway.id),
+      routeIds: policies.length > 0
+        ? policies.filter((policy) => policy.source_scope === "all").map((policy) => policy.gateway_id)
+        : defaultRouteIds,
     },
   ];
 
-  const routes: PlaneNode[] = input.gateways.length > 0
+  const routes: PlaneNode[] = policies.length > 0
+    ? policies.map((policy) => {
+      const gateway = input.gateways.find((row) => row.id === policy.gateway_id);
+      return {
+        id: `route-${policy.id}`,
+        kind: "route" as const,
+        label: policy.name,
+        sublabel: policySublabel(policy),
+        status: policyRouteStatus(policy, gateway),
+        logoUrl: gateway ? providerLogoUrl(gateway.provider) : null,
+        routeIds: [policy.gateway_id],
+      };
+    })
+    : input.gateways.length > 0
     ? input.gateways.map((gateway) => ({
       id: `route-${gateway.id}`,
       kind: "route" as const,
@@ -141,6 +191,14 @@ export function buildTrafficPlane(input: {
   const edges: PlaneEdge[] = [];
   for (const source of sources) {
     for (const route of routes) {
+      if (policies.length > 0) {
+        const policy = policies.find((row) => route.id === `route-${row.id}`);
+        if (!policy) continue;
+        const matches = source.id === "source-threads"
+          ? policy.source_scope === "all"
+          : policyMatchesSource(policy, source.id);
+        if (!matches) continue;
+      }
       const routeIds = route.routeIds.length > 0
         ? route.routeIds
         : source.routeIds;
@@ -226,6 +284,7 @@ export function planeReadout(
   graph: TrafficPlaneGraph,
   selectedId: string | null,
   gateways: OrgAiGateway[],
+  policies: AiGatewayPolicy[] = [],
 ): string {
   if (!selectedId) {
     if (gateways.length === 0) {
@@ -235,7 +294,9 @@ export function planeReadout(
   }
   const selected = allPlaneNodes(graph).find((node) => node.id === selectedId);
   if (!selected) return "Select a source, route, or target to see how traffic flows.";
-  const gateway = gateways.find((row) => selected.routeIds.includes(row.id));
+  const policy = policies.find((row) => selected.id === `route-${row.id}`);
+  const gateway = gateways.find((row) => selected.routeIds.includes(row.id))
+    ?? gateways.find((row) => row.id === policy?.gateway_id);
   if (selected.id.startsWith("target-connector-")) {
     return `MCP Agents → Agent Access → ${selected.label}`;
   }
@@ -245,15 +306,16 @@ export function planeReadout(
     }
     return "Connect a provider to finish this route.";
   }
-  const model = gateway.allowed_models[0] ?? "allowed models";
+  const model = (policy?.allowed_models[0] ?? gateway.allowed_models[0]) ?? "allowed models";
   const target = providerLabel(gateway.provider);
+  const routeName = policy?.name ?? gateway.name;
   if (selected.kind === "source") {
-    return `${selected.label} → ${gateway.name} (${compactCapLabel(gateway.daily_spend_cap)}) → ${target} · ${model}`;
+    return `${selected.label} → ${routeName} (${compactCapLabel(gateway.daily_spend_cap)}) → ${target} · ${model}`;
   }
   if (selected.kind === "route") {
-    return `Users / Agents / Threads → ${gateway.name} · HTTPS Proxy · ${compactCapLabel(gateway.daily_spend_cap)} → ${target}`;
+    return `Users / Agents / Threads → ${routeName} · HTTPS Proxy · ${compactCapLabel(gateway.daily_spend_cap)} → ${target}`;
   }
-  return `Organization traffic → ${gateway.name} → ${target} · ${model}`;
+  return `Organization traffic → ${routeName} → ${target} · ${model}`;
 }
 
 
