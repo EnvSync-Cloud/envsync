@@ -12,7 +12,15 @@ import {
 	type AtriumMcpAccessToken,
 } from "@/services/mcp/atrium-access-token";
 import { atriumAgentDcrAllows, atriumAgentDcrClientView, readBasicCredentials, registrarMatches } from "@/services/mcp/atrium-dcr";
+import {
+	dcrPolicyForConfig,
+	registrationHasRfc7591Fields,
+	reviewDcrRegistration,
+	type DcrRateLimiter,
+} from "@/services/mcp/dcr-policy";
+import { listAgentChangeRefs } from "@/services/mcp/mcp-read.service";
 import { applyMcpChange } from "@/services/mcp/mcp-apply.service";
+import { config } from "@/utils/env";
 import { agentGuideResources, readAgentGuide } from "@/services/mcp/mcp-guide";
 import { tokenHasMcpScope } from "@/services/mcp/mcp-scopes";
 import { callMcpTool, MCP_TOOLS, type McpGrant } from "@/services/mcp/mcp-tool.service";
@@ -35,9 +43,24 @@ import { TokenVaultService } from "@/services/token-vault.service";
 
 type VerifiedAtrium = Extract<AtriumMcpAccessToken, { ok: true }>;
 
-function jsonError(c: Context, status: 400 | 401 | 403 | 404 | 409, error: string, code: string) {
-	return c.json({ error, code }, status);
+function jsonError(
+	c: Context,
+	status: number,
+	error: string,
+	code: string,
+	extra?: Record<string, unknown>,
+) {
+	return c.json(
+		{ error, code, ...extra },
+		status as 400 | 401 | 403 | 404 | 409 | 422 | 429,
+	);
 }
+
+/** Trusted Atrium registrar is already authenticated; IP buckets stay for public RFC 7591. */
+const registrarDcrLimiter: DcrRateLimiter = {
+	take: () => ({ ok: true }),
+	reset() {},
+};
 
 async function readObject(c: Context) {
 	try {
@@ -156,6 +179,39 @@ export class McpController {
 		const rejected = requireRegistrar(c);
 		if (rejected) return rejected;
 		const body = await readObject(c);
+		const policy = dcrPolicyForConfig({
+			MCP_DCR_ENABLED: config.MCP_DCR_ENABLED === true,
+			MCP_DCR_REDIRECT_ALLOWLIST:
+				typeof config.MCP_DCR_REDIRECT_ALLOWLIST === "string"
+					? config.MCP_DCR_REDIRECT_ALLOWLIST
+					: undefined,
+			MCP_DCR_RATE_LIMIT_MAX:
+				typeof config.MCP_DCR_RATE_LIMIT_MAX === "string" ? config.MCP_DCR_RATE_LIMIT_MAX : undefined,
+			MCP_DCR_RATE_LIMIT_WINDOW_MS:
+				typeof config.MCP_DCR_RATE_LIMIT_WINDOW_MS === "string"
+					? config.MCP_DCR_RATE_LIMIT_WINDOW_MS
+					: undefined,
+		});
+		if (!policy.enabled) {
+			return jsonError(
+				c,
+				403,
+				"Dynamic client registration is disabled.",
+				"registration_disabled",
+			);
+		}
+		if (registrationHasRfc7591Fields(body)) {
+			const review = reviewDcrRegistration(body, policy, registrarDcrLimiter, "registrar", Date.now());
+			if (!review.ok) {
+				if (review.status === 429) {
+					c.header("Retry-After", String(review.retry_after_seconds ?? 1));
+				}
+				return jsonError(c, review.status, review.error_description, review.error, {
+					error_description: review.error_description,
+					...(review.retry_after_seconds ? { retry_after_seconds: review.retry_after_seconds } : {}),
+				});
+			}
+		}
 		const created = await AgentClientService.register({
 			orgId: typeof body?.org_id === "string" ? body.org_id : "",
 			clientName: body?.client_name,
@@ -168,6 +224,7 @@ export class McpController {
 				client_secret: created.client_secret,
 				client_name: created.client_name,
 				approval_status: created.approval_status,
+				consent_required: true as const,
 			},
 			201,
 		);
@@ -221,9 +278,10 @@ export class McpController {
 		if (atrium && !atrium.ok) {
 			return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
 		}
-		let agent: AgentRecord | null;
+		let agent: AgentRecord | null = null;
+		let linkedOrgId: string | null = null;
 		if (atrium?.ok) {
-			const linkedOrgId = await resolveLinkedEnvSyncOrgId(atrium.orgId);
+			linkedOrgId = await resolveLinkedEnvSyncOrgId(atrium.orgId);
 			if (!linkedOrgId) {
 				return jsonError(c, 403, "This organization is not linked to a tenant", "MCP_ORG_UNLINKED");
 			}
@@ -239,27 +297,22 @@ export class McpController {
 			if (membership !== "active") {
 				return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
 			}
-			agent = {
-				id: `atrium:${atrium.sub}`,
-				org_id: linkedOrgId,
-				client_id: "atrium",
-				client_name: atrium.oauthClientName ?? "Atrium",
-				approval_status: "approved",
-				atrium: {
-					sub: atrium.sub,
-					oauthClientId: atrium.oauthClientId,
-					oauthClientName: atrium.oauthClientName,
-					oauthClientLogoUri: atrium.oauthClientLogoUri,
-					oauthClientUri: atrium.oauthClientUri,
-				},
-			};
+			if (!atrium.oauthClientId) {
+				return jsonError(
+					c,
+					400,
+					"Access token is missing a client_id or azp claim",
+					"MCP_AUTHOR_CLIENT_REQUIRED",
+				);
+			}
 		} else {
 			agent = await AgentClientService.findByAccessToken(presented);
 		}
-		if (!agent) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
+		const orgId = agent?.org_id ?? linkedOrgId;
+		if (!orgId) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
 		try {
 			const { EntitlementService } = await import("@/services/entitlement.service");
-			await EntitlementService.assertOrgFeature(agent.org_id, "mcp_server");
+			await EntitlementService.assertOrgFeature(orgId, "mcp_server");
 		} catch (error) {
 			const { ForbiddenError } = await import("@/libs/errors");
 			if (error instanceof ForbiddenError) {
@@ -273,22 +326,36 @@ export class McpController {
 			return jsonError(c, 400, "MCP request is invalid", "MCP_INVALID");
 		}
 		const id = "id" in body ? body.id : null;
-		if (atrium?.ok && requestTargetsOtherOrg(agent.org_id, c.req.header("X-EnvSync-Org-Id"), body)) {
+		if (atrium?.ok && requestTargetsOtherOrg(orgId, c.req.header("X-EnvSync-Org-Id"), body)) {
 			return jsonError(c, 403, "Token is bound to a different organization", "MCP_ORG_FORBIDDEN");
 		}
-		if (atrium?.ok && atrium.oauthClientId) {
-			try {
-				await AgentClientService.syncAtriumClientName({
-					orgId: agent.org_id,
-					atriumClientId: atrium.oauthClientId,
-					claimName: atrium.oauthClientName,
-					claimLogoUri: atrium.oauthClientLogoUri,
-					claimClientUri: atrium.oauthClientUri,
-				});
-			} catch {
-				// Registered-name lookup must not block authentication or tool calls.
-			}
+		if (atrium?.ok && linkedOrgId && atrium.oauthClientId) {
+			const bound = await AgentClientService.bindAtriumClient({
+				orgId: linkedOrgId,
+				atriumClientId: atrium.oauthClientId,
+				clientName: atrium.oauthClientName,
+				logoUri: atrium.oauthClientLogoUri,
+				clientUri: atrium.oauthClientUri,
+			});
+			agent = {
+				id: bound.id,
+				org_id: linkedOrgId,
+				client_id: bound.client_id,
+				client_name: bound.client_name,
+				approval_status:
+					bound.approval_status === "approved" || bound.approval_status === "revoked"
+						? bound.approval_status
+						: "pending",
+				atrium: {
+					sub: atrium.sub,
+					oauthClientId: atrium.oauthClientId,
+					oauthClientName: atrium.oauthClientName,
+					oauthClientLogoUri: atrium.oauthClientLogoUri,
+					oauthClientUri: atrium.oauthClientUri,
+				},
+			};
 		}
+		if (!agent) return jsonError(c, 401, "MCP client authentication failed", "AGENT_AUTH_REJECTED");
 		if (agent.approval_status === "revoked") {
 			return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
 		}
@@ -426,6 +493,15 @@ export class McpController {
 		return c.json({ agent_dcr_registration: updated.agent_dcr_registration });
 	};
 
+	public static readonly listChanges = async (c: Context) => {
+		const current = actor(c);
+		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
+		const denied = await mcpFlagDenied(c, current.orgId);
+		if (denied) return denied;
+		const listed = await listAgentChangeRefs(current.orgId);
+		return c.json({ items: listed.agent_changes });
+	};
+
 	public static readonly approveChange = async (c: Context) => {
 		const current = actor(c);
 		if (!current) return jsonError(c, 401, "Authentication failed", "AUTH_INVALID");
@@ -433,7 +509,14 @@ export class McpController {
 		if (!allowed) {
 			return jsonError(c, 403, "Only an admin or manager can approve this change", "AGENT_DCR_FORBIDDEN");
 		}
-		const applied = await applyMcpChange({ id: c.req.param("id"), orgId: current.orgId });
+		const body = await readObject(c);
+		const value = typeof body?.value === "string" ? body.value : undefined;
+		const applied = await applyMcpChange({
+			id: c.req.param("id"),
+			orgId: current.orgId,
+			reviewerUserId: current.userId,
+			value,
+		});
 		if (!applied.ok) return jsonError(c, applied.status, applied.error, applied.code);
 		return c.json({
 			id: applied.id,

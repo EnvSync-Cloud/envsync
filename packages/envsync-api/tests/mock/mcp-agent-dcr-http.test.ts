@@ -215,6 +215,56 @@ describe("agent DCR register and token", () => {
 		expect(await clientCount(unknownOrgId)).toBe(0);
 	});
 
+	test("register reviews RFC 7591 fields and still accepts a simple registrar body", async () => {
+		const seed = await seedOrg();
+		await enableRegistration(seed.masterUser.token);
+
+		const simple = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: registrarHeaders(),
+			body: { client_name: "Simple registrar", org_id: seed.org.id },
+		});
+		expect(simple.status).toBe(201);
+		expect((await simple.json()).consent_required).toBe(true);
+
+		const skipped = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: registrarHeaders(),
+			body: { client_name: "Skip consent", org_id: seed.org.id, skip_consent: true },
+		});
+		expect(skipped.status).toBe(400);
+		expect((await skipped.json()).code).toBe("invalid_client_metadata");
+
+		const badRedirect = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: registrarHeaders(),
+			body: {
+				client_name: "Bad redirect",
+				org_id: seed.org.id,
+				redirect_uris: ["https://evil.example/cb"],
+				code_challenge_method: "S256",
+				token_endpoint_auth_method: "none",
+			},
+		});
+		expect(badRedirect.status).toBe(400);
+		expect((await badRedirect.json()).code).toBe("invalid_redirect_uri");
+
+		const okRfc = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: registrarHeaders(),
+			body: {
+				client_name: "Rfc client",
+				org_id: seed.org.id,
+				redirect_uris: ["http://127.0.0.1:8787/cb"],
+				code_challenge_method: "S256",
+				token_endpoint_auth_method: "none",
+			},
+		});
+		expect(okRfc.status).toBe(201);
+		expect((await okRfc.json()).consent_required).toBe(true);
+		expect(await clientCount(seed.org.id)).toBe(2);
+	});
+
 	test("register then token returns the secret only once", async () => {
 		const seed = await seedOrg();
 		await enableRegistration(seed.masterUser.token);
@@ -233,6 +283,7 @@ describe("agent DCR register and token", () => {
 		expect(occurrences(JSON.stringify(created), secret)).toBe(1);
 		expect(typeof created.client_id).toBe("string");
 		expect(created.approval_status).toBe("pending");
+		expect(created.consent_required).toBe(true);
 		if (typeof created.client_id !== "string") return;
 		const clientId = created.client_id;
 
@@ -438,13 +489,12 @@ describe("agent DCR register and token", () => {
 						atriumClientId: plainClientId,
 						claimName: "Ignored Claim",
 					});
-					const resolved = await AgentClientService.resolveAtriumAuthor({
+					const bound = await AgentClientService.bindAtriumClient({
 						orgId: seed.org.id,
 						atriumClientId: registeredClientId,
 						clientName: "Ignored Claim",
 					});
-					expect(resolved.ok).toBe(true);
-					if (resolved.ok) expect(resolved.client_name).toBe(storedDesk);
+					expect(bound.client_name).toBe(storedDesk);
 				},
 			);
 		});
@@ -512,32 +562,27 @@ describe("agent DCR register and token", () => {
 					},
 				});
 				try {
-					const resolved = await AgentClientService.resolveAtriumAuthor({
+					const bound = await AgentClientService.bindAtriumClient({
 						orgId: seed.org.id,
 						atriumClientId,
 						clientName: "Claim Fallback",
 					});
-					expect(resolved.ok).toBe(true);
-					if (resolved.ok) expect(resolved.client_name).toBe("Claim Fallback");
+					expect(bound.client_name).toBe("Claim Fallback");
 
-					const longName = await AgentClientService.resolveAtriumAuthor({
+					const longName = await AgentClientService.bindAtriumClient({
 						orgId: seed.org.id,
 						atriumClientId: longId,
 						clientName: null,
 					});
-					expect(longName.ok).toBe(true);
-					if (longName.ok) expect(longName.client_name).toBe(longId.slice(0, 100));
+					expect(longName.client_name).toBe(longId.slice(0, 100));
 
-					const dirtyName = await AgentClientService.resolveAtriumAuthor({
+					const dirtyName = await AgentClientService.bindAtriumClient({
 						orgId: seed.org.id,
 						atriumClientId: dirtyId,
 						clientName: null,
 					});
-					expect(dirtyName.ok).toBe(true);
-					if (dirtyName.ok) {
-						expect(dirtyName.client_name).toBe("Atrium client");
-						expect(dirtyName.client_name).not.toMatch(/[\u0000-\u001f\u007f]/);
-					}
+					expect(dirtyName.client_name).toBe("Atrium client");
+					expect(dirtyName.client_name).not.toMatch(/[\u0000-\u001f\u007f]/);
 				} finally {
 					resetAtriumRegisteredNameForTests();
 				}

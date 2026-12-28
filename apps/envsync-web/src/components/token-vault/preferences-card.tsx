@@ -41,6 +41,7 @@ export function TokenVaultPreferences({
   saving,
   onRetry,
   onEnabledChange,
+  onAutoApproveChange,
   availableSections = ALL_PREFERENCE_SECTIONS,
 }: {
   isAdmin: boolean;
@@ -50,6 +51,7 @@ export function TokenVaultPreferences({
   saving?: boolean;
   onRetry?: () => void;
   onEnabledChange?: (enabled: boolean) => void;
+  onAutoApproveChange?: (autoApprove: boolean) => void;
   availableSections?: readonly PreferenceSectionId[];
 }) {
   if (!isAdmin) {
@@ -176,7 +178,8 @@ export function TokenVaultPreferences({
                 </div>
                 <Switch
                   checked={readAutoApproveNonProtected(settings)}
-                  disabled
+                  disabled={Boolean(saving) || !onAutoApproveChange}
+                  onCheckedChange={onAutoApproveChange}
                   data-testid="approval-policy-non-protected"
                   aria-label="Non-protected environments auto-approve"
                 />

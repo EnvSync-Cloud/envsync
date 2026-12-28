@@ -68,6 +68,68 @@ async function identities() {
 	return db.selectFrom("machine_identity").selectAll().where("org_id", "=", seed.org.id).execute();
 }
 
+/** Bind the tree to an app and allow inject/read at `/` so deny-by-default tests can still assert a 200 path. */
+async function allowBrokerTree(accessName: string, identityId: string) {
+	const db = await getDB();
+	const tree = await db
+		.selectFrom("token_vault_access")
+		.select(["id", "app_id"])
+		.where("org_id", "=", seed.org.id)
+		.where("name", "=", accessName)
+		.executeTakeFirstOrThrow();
+	let projectId = tree.app_id;
+	if (!projectId) {
+		projectId = randomUUID();
+		await db
+			.insertInto("app")
+			.values({
+				id: projectId,
+				org_id: seed.org.id,
+				name: `Broker App ${accessName}`,
+				description: "",
+				enable_secrets: false,
+				is_managed_secret: false,
+				metadata: {},
+				created_at: new Date(),
+				updated_at: new Date(),
+			})
+			.execute();
+		await db
+			.updateTable("token_vault_access")
+			.set({ app_id: projectId })
+			.where("id", "=", tree.id)
+			.execute();
+	}
+	const now = new Date();
+	for (const action of ["inject", "read"] as const) {
+		const already = await db
+			.selectFrom("machine_identity_policy")
+			.select("id")
+			.where("identity_id", "=", identityId)
+			.where("project_id", "=", projectId)
+			.where("env_id", "=", "*")
+			.where("path_prefix", "=", "/")
+			.where("action", "=", action)
+			.executeTakeFirst();
+		if (already) continue;
+		await db
+			.insertInto("machine_identity_policy")
+			.values({
+				id: randomUUID(),
+				org_id: seed.org.id,
+				identity_id: identityId,
+				project_id: projectId,
+				env_id: "*",
+				path_prefix: "/",
+				action,
+				created_by: seed.masterUser.id,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+	}
+}
+
 describe.serial("broker agent sessions", () => {
 	beforeAll(async () => {
 		process.env.TOKEN_VAULT = "on";
@@ -147,7 +209,7 @@ describe.serial("broker agent sessions", () => {
 		expect(rows.filter(row => row.device_key_hash === device.jkt)).toHaveLength(2);
 	});
 
-	test("env and inject before a session are denied and succeed by default after it", async () => {
+	test("env and inject before a session are denied and stay denied until a policy exists", async () => {
 		const created = await testRequest("/api/token_vault/access", {
 			method: "POST",
 			token: await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" }),
@@ -162,22 +224,27 @@ describe.serial("broker agent sessions", () => {
 		expect(opened.status).toBe(200);
 		const openedBody = await opened.json();
 		const env = await cliCall("POST", "/api/token_vault/access/fresh-tree/env", {});
-		expect(env.status).toBe(200);
-		expect(await env.json()).toEqual({ env: {}, mcp: [] });
+		expect(env.status).toBe(403);
+		const envBody = await env.json();
+		expect(envBody.code).toBe("MACHINE_POLICY_DENIED");
+		expect(envBody.reason).toBe("no_policies");
 		const inject = await cliCall("POST", "/api/token_vault/access/fresh-tree/inject", {
 			host: "api.fixture.test",
 			path: "/",
 		});
-		expect(inject.status).toBe(200);
+		expect(inject.status).toBe(403);
+		const injectBody = await inject.json();
+		expect(injectBody.code).toBe("MACHINE_POLICY_DENIED");
+		expect(injectBody.reason).toBe("no_policies");
 		const db = await getDB();
-		const allows = await db
+		const denials = await db
 			.selectFrom("machine_identity_audit")
 			.selectAll()
 			.where("identity_id", "=", openedBody.id)
-			.where("decision", "=", "allow")
-			.where("reason", "=", "default_allow")
+			.where("decision", "=", "deny")
+			.where("reason", "=", "no_policies")
 			.execute();
-		expect(allows.length).toBeGreaterThanOrEqual(2);
+		expect(denials.length).toBeGreaterThanOrEqual(2);
 
 		const untouched = await testRequest("/api/token_vault/access", {
 			method: "POST",
@@ -190,7 +257,7 @@ describe.serial("broker agent sessions", () => {
 		expect((await other.json()).code).toBe("BROKER_SESSION_REQUIRED");
 	});
 
-	test("a dashboard policy narrows the default allow", async () => {
+	test("a dashboard policy allows matching inject and denies the rest", async () => {
 		const db = await getDB();
 		const row = (await identities()).find(item => item.access_name === "fresh-tree");
 		expect(row?.id).toBeString();
@@ -289,6 +356,7 @@ describe.serial("broker agent sessions", () => {
 		const restarted = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
 		expect(restarted.status).toBe(200);
 		expect((await restarted.json()).id).toBe(row?.id);
+		await allowBrokerTree("research-tooling", row!.id);
 		const allowed = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
 			host: "api.fixture.test",
 			path: "/allowed",
@@ -384,6 +452,7 @@ describe.serial("broker agent sessions", () => {
 		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "oauth-tree" });
 		expect(opened.status).toBe(200);
 		const agentId = (await opened.json()).id as string;
+		await allowBrokerTree("oauth-tree", agentId);
 		const db = await getDB();
 		const allows = () =>
 			db
@@ -618,6 +687,8 @@ describe.serial("broker agent sessions", () => {
 
 		const opened = await call("POST", "/api/machine_vault/broker-sessions", { access: treeName });
 		expect(opened.status).toBe(200);
+		const openedBody = await opened.json();
+		await allowBrokerTree(treeName, openedBody.id as string);
 		const before = await call("POST", `/api/token_vault/access/${treeName}/env`, {});
 		expect(before.status).toBe(200);
 
@@ -691,7 +762,9 @@ describe.serial("broker agent sessions", () => {
 			access: "Research Group",
 		});
 		expect(researchSession.status).toBe(200);
-		expect((await researchSession.json()).token).toBeUndefined();
+		const researchSessionBody = await researchSession.json();
+		expect(researchSessionBody.token).toBeUndefined();
+		await allowBrokerTree("Research Group", researchSessionBody.id as string);
 
 		const matched = await cliCall("POST", "/api/token_vault/access/Research%20Group/inject", {
 			host: "api.firecrawl.dev",
@@ -717,6 +790,8 @@ describe.serial("broker agent sessions", () => {
 			access: "Coding Agent Group",
 		});
 		expect(codingSession.status).toBe(200);
+		const codingSessionBody = await codingSession.json();
+		await allowBrokerTree("Coding Agent Group", codingSessionBody.id as string);
 		const codingEnv = await cliCall("POST", "/api/token_vault/access/Coding%20Agent%20Group/env", {});
 		expect(codingEnv.status).toBe(200);
 		const codingEnvBody = await codingEnv.json();

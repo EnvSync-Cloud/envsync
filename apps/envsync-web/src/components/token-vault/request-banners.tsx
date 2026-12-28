@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { Link } from "react-router-dom";
 
 import {
@@ -32,7 +33,7 @@ export function PendingRequestBanners({
   requests: TokenVaultRequestItem[];
   settings: TokenVaultSettings | null;
   providingId?: string | null;
-  onProvide?: (reference: string) => void;
+  onProvide?: (reference: string, value?: string) => void;
 }) {
   if (requests.length === 0) {
     return (
@@ -107,18 +108,53 @@ export function PendingRequestBanners({
               </div>
             </div>
             {state.showProvide ? (
-              <Button
-                type="button"
-                data-testid={`provide-${request.reference}`}
-                disabled={providingId === request.reference}
-                onClick={() => onProvide?.(request.reference)}
-              >
-                Provide
-              </Button>
+              <ProvideControls
+                reference={request.reference}
+                providing={providingId === request.reference}
+                onProvide={onProvide}
+              />
             ) : null}
           </div>
         );
       })}
+    </div>
+  );
+}
+
+function ProvideControls({
+  reference,
+  providing,
+  onProvide,
+}: {
+  reference: string;
+  providing: boolean;
+  onProvide?: (reference: string, value?: string) => void;
+}) {
+  const [value, setValue] = useState("");
+  return (
+    <div className="flex shrink-0 flex-col items-end gap-2 sm:flex-row sm:items-center">
+      <label className="sr-only" htmlFor={`collect-${reference}`}>
+        New secret value
+      </label>
+      <input
+        id={`collect-${reference}`}
+        type="password"
+        autoComplete="off"
+        data-testid={`collect-${reference}`}
+        placeholder="New value (optional)"
+        value={value}
+        disabled={providing}
+        onChange={(event) => setValue(event.target.value)}
+        className="h-9 w-44 rounded-md border border-border bg-background px-2 font-mono text-xs text-foreground"
+      />
+      <Button
+        type="button"
+        data-testid={`provide-${reference}`}
+        disabled={providing}
+        onClick={() => onProvide?.(reference, value)}
+      >
+        Provide
+      </Button>
     </div>
   );
 }
@@ -138,8 +174,8 @@ export function AuthorizedRequestTable({
         Authorized requests
       </h2>
       <p className="mt-1 text-sm text-muted-foreground">
-        Requests authorized for agents. Values come from mini KMS; nobody types
-        them here.
+        Authorized references. This table shows a stub only. Provide can
+        authorize a standing key or store a collected value.
       </p>
       <table className="mt-3 w-full text-left text-sm">
         <thead>
@@ -193,7 +229,7 @@ export function AgentWorkspaceView({
   requests: TokenVaultRequestItem[];
   providingId?: string | null;
   onRetry?: () => void;
-  onProvide?: (reference: string) => void;
+  onProvide?: (reference: string, value?: string) => void;
 }) {
   if (!isAdmin) {
     return (

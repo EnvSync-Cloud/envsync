@@ -12,6 +12,7 @@ import {
 	verifyAtriumMcpAccessToken,
 	type AtriumMcpAccessToken,
 } from "@/services/mcp/atrium-access-token";
+import { AgentClientService } from "@/services/mcp/agent-client.service";
 import { tokenVaultScopeDenied } from "@/services/mcp/oauth-discovery";
 import { TOKEN_VAULT_OAUTH_SCOPE } from "@/services/token-vault.contract";
 import {
@@ -87,6 +88,22 @@ async function respondAtriumTokenVaultAlias(c: Context, atrium: VerifiedAtrium):
 	}
 	if (requestTargetsOtherOrg(linkedOrgId, c.req.header("X-EnvSync-Org-Id"), body)) {
 		return jsonError(c, 403, "Token is bound to a different organization", "MCP_ORG_FORBIDDEN");
+	}
+	if (!atrium.oauthClientId) {
+		return jsonError(c, 400, "Access token is missing a client_id or azp claim", "MCP_AUTHOR_CLIENT_REQUIRED");
+	}
+	const bound = await AgentClientService.bindAtriumClient({
+		orgId: linkedOrgId,
+		atriumClientId: atrium.oauthClientId,
+		clientName: atrium.oauthClientName,
+		logoUri: atrium.oauthClientLogoUri,
+		clientUri: atrium.oauthClientUri,
+	});
+	if (bound.approval_status === "revoked") {
+		return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
+	}
+	if (bound.approval_status !== "approved") {
+		return jsonError(c, 403, "Approval required", "AGENT_NOT_APPROVED");
 	}
 
 	const method = body.method;

@@ -1,11 +1,13 @@
 import { useCallback, useEffect, useState } from "react";
 import { toast } from "sonner";
 
+import { ApiRequestError } from "@/api/base";
 import {
   authorizeTokenVaultRequest,
   getTokenVaultSettings,
   isTokenVaultEnabled,
   listTokenVaultRequests,
+  storeTokenVaultCollection,
   type TokenVaultRequestItem,
   type TokenVaultSettings,
 } from "@/api/token-vault.api";
@@ -68,24 +70,39 @@ export function AgentWorkspacePage() {
     void load();
   }, [isAdmin, load]);
 
-  async function onProvide(reference: string) {
+  async function onProvide(reference: string, value?: string) {
     const request = requests.find((item) => item.reference === reference);
+    const collected = typeof value === "string" ? value.trim() : "";
     setProvidingId(reference);
     try {
-      await authorizeTokenVaultRequest(reference);
+      if (collected) {
+        await storeTokenVaultCollection(reference, collected);
+        toast.success(
+          request?.secret_name
+            ? `Stored a new value for ${request.secret_name}. The agent can use this reference.`
+            : "Stored a new value. The agent can use this reference.",
+        );
+      } else {
+        await authorizeTokenVaultRequest(reference);
+        toast.success(
+          request?.secret_name
+            ? `Authorized. ${request.secret_name} is available to the agent.`
+            : "Authorized. The reference is available to the agent.",
+        );
+      }
       setRequests((current) =>
         current.map((item) =>
           item.reference === reference ? { ...item, status: "active" } : item,
         ),
       );
-      toast.success(
-        request?.secret_name
-          ? `Authorized. ${request.secret_name} is available to the agent.`
-          : "Authorized. The reference is available to the agent.",
-      );
     } catch (err) {
+      const code = err instanceof ApiRequestError ? err.code : "";
       toast.error(
-        err instanceof Error ? err.message : "The request was not authorized",
+        code === "TOKEN_VAULT_NOT_READY"
+          ? "No standing key exists for this name. Enter a new value to store it."
+          : err instanceof Error
+            ? err.message
+            : "The request was not provided",
       );
     } finally {
       setProvidingId(null);
@@ -104,8 +121,8 @@ export function AgentWorkspacePage() {
       onRetry={() => {
         void load();
       }}
-      onProvide={(reference) => {
-        void onProvide(reference);
+      onProvide={(reference, value) => {
+        void onProvide(reference, value);
       }}
     />
   );

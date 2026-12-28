@@ -12,6 +12,7 @@ import { Hono } from "hono";
 import { exportJWK, generateKeyPair, SignJWT, type JWK, type JWTPayload } from "jose";
 
 import { createMcpApp } from "@/app/mcp";
+import { isUniqueViolation } from "@/helpers/postgres";
 import {
 	resetAtriumMcpAccessTokenForTests,
 	setAtriumMcpAccessTokenForTests,
@@ -59,10 +60,16 @@ let rsaPublicJwk: JWK;
 let jwksUrl = "";
 let server: ReturnType<typeof Bun.serve>;
 let app: Awaited<ReturnType<typeof createMcpApp>>;
+let autoBindClientId = true;
+let autoApproveAtriumClient = true;
 
 async function signAccessToken(claims: Record<string, unknown>, sub: string) {
 	const now = Math.floor(Date.now() / 1000);
-	return new SignJWT(claims as JWTPayload)
+	const next = { ...claims };
+	if (autoBindClientId && next.client_id == null && next.azp == null) {
+		next.client_id = `test-client-${sub}`;
+	}
+	return new SignJWT(next as JWTPayload)
 		.setProtectedHeader({ alg: "RS256", kid: "kid-a", typ: "at+jwt" })
 		.setIssuer(ISSUER)
 		.setAudience(AUDIENCE)
@@ -72,12 +79,100 @@ async function signAccessToken(claims: Record<string, unknown>, sub: string) {
 		.sign(rsaPrivate);
 }
 
+function oauthClientIdFromAccessToken(token: string): string | null {
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
+		for (const key of ["client_id", "azp"] as const) {
+			const value = payload[key];
+			if (typeof value === "string" && value.trim()) return value.trim();
+		}
+		return null;
+	} catch {
+		return null;
+	}
+}
+
+function claimFromAccessToken(token: string): string | null {
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		const payload = JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
+		const value = payload.org_id;
+		return typeof value === "string" && value.trim() ? value.trim() : null;
+	} catch {
+		return null;
+	}
+}
+
+async function ensureApprovedAtriumClient(token: string) {
+	if (!autoApproveAtriumClient) return;
+	const clientId = oauthClientIdFromAccessToken(token);
+	if (!clientId) return;
+	const claim = claimFromAccessToken(token);
+	if (!claim) return;
+	const db = await getDB();
+	const linked = await db
+		.selectFrom("atrium_org_link")
+		.select(["org_id", "status"])
+		.where("atrium_org_id", "=", claim)
+		.executeTakeFirst();
+	const orgId = linked?.status === "linked" ? linked.org_id : null;
+	if (!orgId) return;
+	const existing = await db
+		.selectFrom("mcp_agent_client")
+		.select(["id", "approval_status"])
+		.where("org_id", "=", orgId)
+		.where("atrium_client_id", "=", clientId)
+		.executeTakeFirst();
+	const now = new Date();
+	if (existing) {
+		if (existing.approval_status !== "approved") {
+			await db
+				.updateTable("mcp_agent_client")
+				.set({ approval_status: "approved", approved_at: now, updated_at: now, revoked_at: null })
+				.where("id", "=", existing.id)
+				.execute();
+		}
+		return;
+	}
+	try {
+		await db
+			.insertInto("mcp_agent_client")
+			.values({
+				id: randomUUID(),
+				org_id: orgId,
+				client_id: `agent_${randomUUID().replaceAll("-", "")}`,
+				client_name: clientId.slice(0, 80),
+				synced_client_name: clientId.slice(0, 80),
+				secret_hash: randomUUID(),
+				approval_status: "approved",
+				approved_at: now,
+				revoked_at: null,
+				created_at: now,
+				updated_at: now,
+				atrium_client_id: clientId,
+			})
+			.execute();
+	} catch (error) {
+		if (!isUniqueViolation(error)) throw error;
+		await db
+			.updateTable("mcp_agent_client")
+			.set({ approval_status: "approved", approved_at: now, updated_at: now, revoked_at: null })
+			.where("org_id", "=", orgId)
+			.where("atrium_client_id", "=", clientId)
+			.execute();
+	}
+}
+
 async function postVault(
 	path: (typeof VAULT_PATHS)[number],
 	token: string | null,
 	body: Record<string, unknown>,
 	headers?: Record<string, string>,
 ) {
+	if (token) await ensureApprovedAtriumClient(token);
 	const response = await app.request(`https://mcp.envsync.cloud${path}`, {
 		method: "POST",
 		headers: {
@@ -188,6 +283,8 @@ describe.serial("token vault alias", () => {
 		config.MCP_PUBLIC_BASE_URL = AUDIENCE;
 		config.MCP_RESOURCE_PATH = "/";
 		config.MCP_ATRIUM_ORG_CLAIM = "org_id";
+		autoBindClientId = true;
+		autoApproveAtriumClient = true;
 		resetAtriumMcpAccessTokenForTests();
 		setAtriumMcpAccessTokenForTests({ jwksUrl });
 	});
@@ -199,6 +296,25 @@ describe.serial("token vault alias", () => {
 		config.MCP_PUBLIC_BASE_URL = previousConfig.base;
 		config.MCP_RESOURCE_PATH = previousConfig.path;
 		config.MCP_ATRIUM_ORG_CLAIM = previousConfig.claim;
+	});
+
+	test("alias refuses a missing client_id and a pending Atrium client", async () => {
+		const org = await seedAliasOrg("Alias Consent Org", "alias-consent-1", "active");
+		autoBindClientId = false;
+		const missing = await signAccessToken({ org_id: org.claim }, org.sub);
+		const denied = await postVault("/token_vault", missing, toolsListBody());
+		expect(denied.status).toBe(400);
+		expect(denied.json?.code).toBe("MCP_AUTHOR_CLIENT_REQUIRED");
+
+		autoBindClientId = true;
+		autoApproveAtriumClient = false;
+		const pending = await signAccessToken(
+			{ org_id: org.claim, client_id: `pending-${randomUUID()}` },
+			org.sub,
+		);
+		const blocked = await postVault("/token_vault", pending, toolsListBody());
+		expect(blocked.status).toBe(403);
+		expect(blocked.json?.code).toBe("AGENT_NOT_APPROVED");
 	});
 
 	test("alias rejects unlinked inactive and non-member", async () => {
@@ -442,6 +558,7 @@ describe.serial("token vault alias", () => {
 		// A verified Atrium token is handled by the alias instead.
 		const org = await seedAliasOrg("Alias Fallthrough Org", "alias-fallthrough-1", "active");
 		const token = await signAccessToken({ org_id: org.claim }, org.sub);
+		await ensureApprovedAtriumClient(token);
 		const handled = await call("POST", token);
 		expect(handled.status).toBe(403);
 		expect((await handled.json() as RpcBody).code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");

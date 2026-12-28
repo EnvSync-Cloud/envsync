@@ -3,7 +3,9 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 
 import { sessionClientRequiresDpop } from "@/helpers/dpop";
+import { generateKeyPair } from "@/helpers/key-store";
 import { AgentClientService } from "@/services/mcp/agent-client.service";
+import { SecretStorePiTService } from "@/services/secret_store_pit.service";
 import {
 	AGENT_ACCESS_QUEUE_PATH,
 	AGENT_CHECK_ACCESS_PENDING,
@@ -21,6 +23,8 @@ import {
 import { config } from "@/utils/env";
 
 import { getDB, seedApp, seedEnvType, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
+import { MockFGAClient, setupUserOrgTuples } from "../helpers/fga";
+import { resetVaultStore } from "../helpers/kms";
 import { testRequest } from "../helpers/request";
 
 function registrarHeaders() {
@@ -70,40 +74,31 @@ async function flagAudits(orgId: string) {
 	return rows.filter(row => String(row.details ?? "").includes("agent_dcr_registration"));
 }
 
-async function insertMcpSecret(
+async function insertProductSecret(
 	orgId: string,
 	appId: string,
 	envTypeId: string,
 	key: string,
 	value: string,
+	userId: string,
 ) {
-	const db = await getDB();
-	const now = new Date();
-	await db
-		.insertInto("mcp_secret")
-		.values({
-			id: randomUUID(),
-			org_id: orgId,
-			app_id: appId,
-			env_type_id: envTypeId,
-			key,
-			value,
-			created_at: now,
-			updated_at: now,
-		})
-		.execute();
+	await SecretStorePiTService.createSecretStorePiT({
+		org_id: orgId,
+		app_id: appId,
+		env_type_id: envTypeId,
+		change_request_message: `MCP seed ${key}`,
+		user_id: userId,
+		envs: [{ key, value, operation: "CREATE" }],
+	});
 }
 
 async function storedDigest(orgId: string, appId: string, envTypeId: string, key: string) {
-	const db = await getDB();
-	const row = await db
-		.selectFrom("mcp_secret")
-		.select(["value"])
-		.where("org_id", "=", orgId)
-		.where("app_id", "=", appId)
-		.where("env_type_id", "=", envTypeId)
-		.where("key", "=", key)
-		.executeTakeFirst();
+	const rows = await SecretStorePiTService.getCurrentSecretState({
+		org_id: orgId,
+		app_id: appId,
+		env_type_id: envTypeId,
+	});
+	const row = rows.find(item => item.key === key);
 	return row ? digestOf(row.value) : "";
 }
 
@@ -513,7 +508,7 @@ describe("mcp exposure", () => {
 		});
 		expect(forbidden.status).toBe(422);
 		expect((await forbidden.json()).code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
-		await insertMcpSecret(seed.org.id, app.id, envType.id, "DB_PASSWORD", raw);
+		await insertProductSecret(seed.org.id, app.id, envType.id, "DB_PASSWORD", raw, seed.masterUser.id);
 
 		const read = await callTool(agent.accessToken, "get_secret", {
 			app_id: app.id,
@@ -550,9 +545,26 @@ describe("mcp exposure", () => {
 		expect(stageSource.includes("vault_entry")).toBe(false);
 
 		const seed = await seedOrg();
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
 		const developer = await seedUser(seed.org.id, seed.roles.developer.id);
-		const app = await seedApp(seed.org.id);
+		const keys = generateKeyPair();
+		const app = await seedApp(seed.org.id, {
+			enableSecrets: true,
+			isManagedSecret: true,
+			publicKey: keys.publicKey,
+			privateKey: keys.privateKey,
+		});
 		const envType = await seedEnvType(seed.org.id, app.id);
+		await MockFGAClient.writeTuples([
+			{ user: `app:${app.id}`, relation: "app", object: `env_type:${envType.id}` },
+			{ user: `org:${seed.org.id}`, relation: "org", object: `env_type:${envType.id}` },
+			{ user: `org:${seed.org.id}`, relation: "org", object: `app:${app.id}` },
+		]);
 		const raw = generatedValue();
 		const agent = await provision(seed, "Writer");
 		await testRequest(`/api/mcp/agent-access/${agent.id}/approve`, {
@@ -612,9 +624,17 @@ describe("mcp exposure", () => {
 		expect(developerApply.status).toBe(403);
 		expect(await secretCount(seed.org.id)).toBe(0);
 
+		const emptyApply = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect(emptyApply.status).toBe(422);
+		expect((await emptyApply.json()).code).toBe("MCP_SECRET_VALUE_REQUIRED");
+
 		const applied = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
 			method: "POST",
 			token: seed.masterUser.token,
+			body: { value: raw },
 		});
 		expect(applied.status).toBe(200);
 		const appliedBody = await applied.json();
@@ -622,13 +642,25 @@ describe("mcp exposure", () => {
 		expect(Object.prototype.hasOwnProperty.call(appliedBody, "proposed_value")).toBe(false);
 		expect(JSON.stringify(appliedBody).includes(raw)).toBe(false);
 		expect(await secretCount(seed.org.id)).toBe(0);
+		expect(await storedDigest(seed.org.id, app.id, envType.id, "API_TOKEN")).toBe(digestOf(raw));
+
+		const listed = await callTool(agent.accessToken, "list_secrets", {
+			app_id: app.id,
+			env_type_id: envType.id,
+		});
+		expect(listed.status).toBe(200);
+		const listedBody = JSON.stringify(await listed.json());
+		expect(listedBody.includes(raw)).toBe(false);
+		expect(listedBody.includes("API_TOKEN")).toBe(true);
 
 		const again = await testRequest(`/api/mcp/change-requests/${changeId}/approve`, {
 			method: "POST",
 			token: seed.masterUser.token,
+			body: { value: raw },
 		});
 		expect(again.status).toBe(200);
 		expect(await secretCount(seed.org.id)).toBe(0);
+		resetVaultStore();
 	});
 
 	test("AC-10 returns a stub and keeps the raw value out of the result and logs", async () => {
@@ -650,7 +682,7 @@ describe("mcp exposure", () => {
 			method: "POST",
 			token: seed.masterUser.token,
 		});
-		await insertMcpSecret(seed.org.id, app.id, envType.id, "CACHE_SECRET", raw);
+		await insertProductSecret(seed.org.id, app.id, envType.id, "CACHE_SECRET", raw, seed.masterUser.id);
 
 		clearMcpCallLogs();
 		const read = await callTool(agent.accessToken, "get_secret", {

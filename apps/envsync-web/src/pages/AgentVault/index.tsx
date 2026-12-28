@@ -4,7 +4,7 @@ import { ArrowLeft, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from "lucide-rea
 import { toast } from "sonner";
 
 import { api, sdk } from "@/api";
-import type { AccessGroup, AccessGroupIntegration } from "@/api/agent-vault.api";
+import type { AccessGroup, AccessGroupIntegration, MachineIdentity } from "@/api/agent-vault.api";
 import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
@@ -50,6 +50,9 @@ import {
   storeConnectorOAuthReturn,
 } from "./connector-oauth";
 import { CreateAccessGroupDialog } from "./CreateAccessGroupDialog";
+import { CreateIdentityDialog } from "./CreateIdentityDialog";
+import { PolicyEditorDialog } from "./PolicyEditorDialog";
+import { RevealMachineTokenDialog } from "./RevealMachineTokenDialog";
 import { StepUpNotice } from "./StepUpNotice";
 import {
   BROKER_AGENT_COMMAND,
@@ -119,6 +122,10 @@ export const AgentVault = () => {
   const [auditIdentity, setAuditIdentity] = useState<string>(ALL_FILTER_VALUE);
   const [auditAction, setAuditAction] = useState<string>(ALL_FILTER_VALUE);
   const [auditDecision, setAuditDecision] = useState<string>(ALL_FILTER_VALUE);
+  const [createIdentityOpen, setCreateIdentityOpen] = useState(false);
+  const [policyIdentity, setPolicyIdentity] = useState<MachineIdentity | null>(null);
+  const [revealedToken, setRevealedToken] = useState<string | null>(null);
+  const [revealMode, setRevealMode] = useState<"created" | "rotated">("created");
 
   useEffect(() => {
     if (consumeStepUpCompleted()) {
@@ -260,6 +267,26 @@ export const AgentVault = () => {
       setPendingRemoveIntegration(null);
       refreshGroups();
       toast.success("Connector removed");
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
+  const rotateIdentity = api.agentVault.rotateMachineIdentity({
+    onSuccess: ({ data }) => {
+      setRevealMode("rotated");
+      setRevealedToken(data.token);
+      setStepUpUrl(null);
+      identitiesQuery.refetch();
+      toast.success("Machine token rotated");
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
+  const revokeIdentity = api.agentVault.revokeMachineIdentity({
+    onSuccess: () => {
+      setStepUpUrl(null);
+      identitiesQuery.refetch();
+      toast.success("Machine identity revoked");
     },
     onError: ({ error }) => handleError(error),
   });
@@ -600,6 +627,86 @@ export const AgentVault = () => {
       )}
 
       {!selectedName ? (
+        <Card className="border-border bg-card text-card-foreground" data-testid="machine-identities">
+          <CardHeader className="flex flex-row items-center justify-between space-y-0">
+            <div>
+              <CardTitle className="text-base font-medium text-foreground">Machine identities</CardTitle>
+              <p className="mt-1 text-sm text-muted-foreground">
+                Create, rotate, and reveal device-bound tokens. Access is deny by default until you add a policy.
+              </p>
+            </div>
+            <Button onClick={() => setCreateIdentityOpen(true)} data-testid="create-machine-identity">
+              <Plus className="mr-1.5 size-3.5" />
+              Create identity
+            </Button>
+          </CardHeader>
+          <CardContent>
+            {identities.length === 0 ? (
+              <p className="text-sm text-muted-foreground" data-testid="machine-identities-empty">
+                No machine identities yet.
+              </p>
+            ) : (
+              <Table>
+                <TableHeader>
+                  <TableRow>
+                    <TableHead>Name</TableHead>
+                    <TableHead>Kind</TableHead>
+                    <TableHead>Status</TableHead>
+                    <TableHead>Expires</TableHead>
+                    <TableHead className="text-right">Actions</TableHead>
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {identities.map((identity) => (
+                    <TableRow key={identity.id} data-testid="machine-identity-row">
+                      <TableCell className="font-medium">{identity.name}</TableCell>
+                      <TableCell>{identity.kind}</TableCell>
+                      <TableCell>{identity.status}</TableCell>
+                      <TableCell>{formatDate(identity.token_expires_at)}</TableCell>
+                      <TableCell className="text-right">
+                        <div className="flex justify-end gap-2">
+                          <Button
+                            size="sm"
+                            variant="outline"
+                            data-testid="edit-machine-policy"
+                            onClick={() => setPolicyIdentity(identity)}
+                          >
+                            Policies
+                          </Button>
+                          {identity.status === "active" ? (
+                            <>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid="rotate-machine-identity"
+                                disabled={rotateIdentity.isPending}
+                                onClick={() => rotateIdentity.mutate(identity.id)}
+                              >
+                                Rotate
+                              </Button>
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid="revoke-machine-identity"
+                                disabled={revokeIdentity.isPending}
+                                onClick={() => revokeIdentity.mutate(identity.id)}
+                              >
+                                Revoke
+                              </Button>
+                            </>
+                          ) : null}
+                        </div>
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      ) : null}
+
+      {!selectedName ? (
         <Card className="border-border bg-card text-card-foreground" id="agent-access-audit">
           <CardHeader className="gap-3 sm:flex-row sm:items-center sm:justify-between sm:space-y-0">
             <CardTitle className="flex items-center gap-2 text-base font-medium text-foreground">
@@ -697,6 +804,40 @@ export const AgentVault = () => {
             </Table>
           </CardContent>
         </Card>
+      ) : null}
+
+      {createIdentityOpen ? (
+        <CreateIdentityDialog
+          open
+          onOpenChange={setCreateIdentityOpen}
+          onCreated={(token) => {
+            setRevealMode("created");
+            setRevealedToken(token);
+            identitiesQuery.refetch();
+          }}
+        />
+      ) : null}
+
+      {policyIdentity ? (
+        <PolicyEditorDialog
+          open
+          onOpenChange={(open) => !open && setPolicyIdentity(null)}
+          identityId={policyIdentity.id}
+          identityName={policyIdentity.name}
+          credential={policyIdentity.credential}
+          accessName={policyIdentity.access_name}
+        />
+      ) : null}
+
+      {revealedToken ? (
+        <RevealMachineTokenDialog
+          open
+          onOpenChange={(open) => {
+            if (!open) setRevealedToken(null);
+          }}
+          token={revealedToken}
+          mode={revealMode}
+        />
       ) : null}
 
       {createOpen ? (

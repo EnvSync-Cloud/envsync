@@ -34,7 +34,8 @@ export const TOKEN_VAULT_TOOLS: Array<{
 	},
 	{
 		name: "token_vault_exec",
-		description: "Inject a reference into a child process via the token_vault_exec MCP tool.",
+		description:
+			"Run a command on the EnvSync API host with a resolved Token Vault reference. The child environment is PATH plus one env var or stdin, and is SIGKILL'd after 4000ms. This does not run on the operator laptop; use `envsync broker --access <NAME> run` for laptop exec.",
 		inputSchema: {
 			type: "object",
 			properties: {

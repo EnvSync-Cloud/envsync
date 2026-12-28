@@ -2,7 +2,9 @@ import { apiRequest } from "./base";
 import {
   authorizeTokenVaultRequest as authorizeTokenVaultRequestWith,
   listTokenVaultRequests as listTokenVaultRequestsWith,
+  saveTokenVaultAutoApprove as saveTokenVaultAutoApproveWith,
   saveTokenVaultEnabled as saveTokenVaultEnabledWith,
+  storeTokenVaultCollection as storeTokenVaultCollectionWith,
   type TokenVaultSettings,
 } from "@/lib/token-vault-client";
 
@@ -31,4 +33,12 @@ export function listTokenVaultRequests() {
 
 export function authorizeTokenVaultRequest(reference: string) {
   return authorizeTokenVaultRequestWith(reference, apiRequest);
+}
+
+export function saveTokenVaultAutoApprove(autoApprove: boolean) {
+  return saveTokenVaultAutoApproveWith(autoApprove, apiRequest);
+}
+
+export function storeTokenVaultCollection(reference: string, value: string) {
+  return storeTokenVaultCollectionWith(reference, value, apiRequest);
 }

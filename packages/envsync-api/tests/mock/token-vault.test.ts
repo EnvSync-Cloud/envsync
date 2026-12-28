@@ -22,7 +22,7 @@ import {
 	tokenVaultProcessEnabled,
 } from "@/services/token-vault.contract";
 import { setTokenVaultLogSink } from "@/services/token-vault.log";
-import { config } from "@/utils/env";
+import { BaseEnvSchema, config } from "@/utils/env";
 import { getDB, seedApp, seedEnvType, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { MockFGAClient, setupUserOrgTuples } from "../helpers/fga";
 import { testRequest, type TestResponse } from "../helpers/request";
@@ -312,6 +312,8 @@ describe.serial("token vault", () => {
 		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "on" })).toBe(true);
 		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: " TRUE " })).toBe(true);
 		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "1" })).toBe(true);
+		expect(BaseEnvSchema.shape.TOKEN_VAULT).toBeDefined();
+		expect(BaseEnvSchema.shape.TOKEN_VAULT_REQUIRE_SCOPE).toBeDefined();
 		expect(scrubSecrets("alpha-secret-tail", ["alpha-secret-tail"])).toBe(TOKEN_VAULT_STUB);
 	});
 

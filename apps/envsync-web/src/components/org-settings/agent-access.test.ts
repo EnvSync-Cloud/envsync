@@ -245,7 +245,7 @@ describe("agent access queue", () => {
     expect(html).toContain("font-mono");
   });
 
-  test("does not offer Deny or Revoke on Atrium-linked rows", () => {
+  test("offers Deny and Revoke on Atrium-linked rows", () => {
     const html = renderToStaticMarkup(
       createElement(AgentAccessQueue, {
         items: [pendingAtriumAgent, approvedAtriumAgent, pendingAgent, approvedAgent],
@@ -256,18 +256,18 @@ describe("agent access queue", () => {
     const pendingAtrium = rowHtml(html, "agent-row-4");
     expect(pendingAtrium).toContain('data-source="atrium_oauth"');
     expect(pendingAtrium).toContain(">Atrium OAuth<");
-    expect(pendingAtrium).toContain(">Unverified<");
+    expect(pendingAtrium).toContain(">Unverified metadata<");
     expect(pendingAtrium).toContain('data-testid="approve-agent-agent-row-4"');
     expect(pendingAtrium).toContain("Approve");
-    expect(pendingAtrium).not.toContain('data-testid="deny-agent-agent-row-4"');
-    expect(pendingAtrium).not.toContain("Deny");
+    expect(pendingAtrium).toContain('data-testid="deny-agent-agent-row-4"');
+    expect(pendingAtrium).toContain("Deny");
 
     const approvedAtrium = rowHtml(html, "agent-row-5");
     expect(approvedAtrium).toContain('data-source="atrium_oauth"');
     expect(approvedAtrium).toContain(">Atrium OAuth<");
-    expect(approvedAtrium).toContain(">Unverified<");
-    expect(approvedAtrium).not.toContain('data-testid="revoke-agent-agent-row-5"');
-    expect(approvedAtrium).not.toContain("Revoke");
+    expect(approvedAtrium).toContain(">Unverified metadata<");
+    expect(approvedAtrium).toContain('data-testid="revoke-agent-agent-row-5"');
+    expect(approvedAtrium).toContain("Revoke");
 
     const pendingDcr = rowHtml(html, "agent-row-1");
     expect(pendingDcr).toContain('data-source="dcr"');
@@ -308,7 +308,7 @@ describe("agent access queue", () => {
     expect(cimdRow).toContain('data-is-cimd="true"');
     expect(cimdRow).toContain(">CIMD<");
     expect(cimdRow).toContain(">Atrium OAuth<");
-    expect(cimdRow).toContain(">Unverified<");
+    expect(cimdRow).toContain(">Unverified metadata<");
     expect(cimdRow).toContain("Docs");
     expect(cimdRow).toContain("Bot");
     expect(cimdRow).not.toContain("<img src=x");

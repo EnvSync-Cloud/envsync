@@ -5,7 +5,10 @@ import {
   authorizeTokenVaultRequestInit,
   listTokenVaultRequests,
   normalizeTokenVaultRequest,
+  saveTokenVaultAutoApprove,
   saveTokenVaultEnabled,
+  storeTokenVaultCollection,
+  storeTokenVaultCollectionInit,
   tokenVaultEnabledPutBody,
 } from "@/lib/token-vault-client";
 
@@ -42,6 +45,33 @@ describe("token vault client", () => {
       "/api/token_vault/requests/tv_ref_9d41/authorize",
     );
     expect(calls[0]?.init?.body).toBe("{}");
+  });
+
+  test("saves auto-approve through token vault settings", async () => {
+    const calls: Array<{ path: string; init?: RequestInit }> = [];
+    const saved = await saveTokenVaultAutoApprove(true, async (path, init) => {
+      calls.push({ path, init });
+      return { auto_approve_non_protected: true, protected_requires_approval: true };
+    });
+    expect(saved.auto_approve_non_protected).toBe(true);
+    expect(calls[0]?.path).toBe("/api/token_vault/settings");
+    expect(calls[0]?.init?.method).toBe("PUT");
+    expect(calls[0]?.init?.body).toBe(JSON.stringify({ auto_approve_non_protected: true }));
+  });
+
+  test("stores a collected value on the collection endpoint", async () => {
+    const call = storeTokenVaultCollectionInit("ref/1", "new-secret");
+    expect(call.path).toBe("/api/token_vault/collections/ref%2F1");
+    expect(call.init.method).toBe("POST");
+    expect(call.init.body).toBe(JSON.stringify({ value: "new-secret" }));
+
+    const calls: Array<{ path: string; init?: RequestInit }> = [];
+    await storeTokenVaultCollection("tv_ref_9d41", "collected", async (path, init) => {
+      calls.push({ path, init });
+      return { reference: "tv_ref_9d41", status: "active", stub: "********" };
+    });
+    expect(calls[0]?.path).toBe("/api/token_vault/collections/tv_ref_9d41");
+    expect(calls[0]?.init?.body).toBe(JSON.stringify({ value: "collected" }));
   });
 
   test("drops material fields when normalizing a request", async () => {

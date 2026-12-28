@@ -152,6 +152,7 @@ async function actingMember(agent: AgentRecord): Promise<LinkedMember> {
 
 /** Active or pending agent client row. Revoked clients are not an identity. */
 async function registeredService(agent: AgentRecord): Promise<boolean> {
+	if (agent.atrium) return false;
 	if (!agent.id || agent.id.startsWith("atrium:")) return false;
 	const db = await DB.getInstance();
 	const row = await db

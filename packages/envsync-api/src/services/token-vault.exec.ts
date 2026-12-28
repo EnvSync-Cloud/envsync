@@ -9,8 +9,8 @@ export type ChildRunResult = {
 };
 
 /**
- * Run a command with a minimal environment.
- * The resolved value is passed only as one env var or as stdin.
+ * Spawn on this API host. PATH plus one env var, or stdin. SIGKILL after 4000ms.
+ * Laptop exec is `envsync broker --access <NAME> run`.
  */
 export function runReferenceChild(input: {
 	command: string[];

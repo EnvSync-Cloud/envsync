@@ -48,11 +48,14 @@ export function tokenVaultScopeAllowsTools(grant: TokenVaultScopeGrant, env: Nod
 
 export const TOKEN_VAULT_RESOURCE_TEXT = `EnvSync Token Vault piped execution
 
-The model supplies only an opaque reference id. Pass a reference, not a value.
+token_vault_exec runs the child process on the EnvSync API host. It does not run on the operator laptop.
 
-Use the MCP tool token_vault_exec with a reference, command, and env name.
+The model supplies only an opaque reference id. Pass a reference, not a value.
 EnvSync resolves the reference and injects the value into the child process at execution.
-The value is placed in the named environment variable, or on the child standard input when stdin is requested.
+
+The child environment is PATH plus one named variable, or the value on standard input when stdin is requested.
+The process is sent SIGKILL after 4000 milliseconds.
+
 The value is not placed in model context and is not returned by the tool.
 
 To run a command on the operator laptop with injected secrets from an access tree, use:

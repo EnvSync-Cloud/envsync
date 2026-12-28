@@ -90,6 +90,35 @@ export function saveTokenVaultEnabled(
   }) as Promise<TokenVaultSettings>;
 }
 
+export function saveTokenVaultAutoApprove(
+  autoApprove: boolean,
+  request: TokenVaultRequestFn,
+) {
+  return request("/api/token_vault/settings", {
+    method: "PUT",
+    body: JSON.stringify({ auto_approve_non_protected: autoApprove }),
+  }) as Promise<TokenVaultSettings>;
+}
+
+export function storeTokenVaultCollectionInit(reference: string, value: string) {
+  return {
+    path: `/api/token_vault/collections/${encodeURIComponent(reference)}`,
+    init: {
+      method: "POST",
+      body: JSON.stringify({ value }),
+    } satisfies RequestInit,
+  };
+}
+
+export function storeTokenVaultCollection(
+  reference: string,
+  value: string,
+  request: TokenVaultRequestFn,
+) {
+  const call = storeTokenVaultCollectionInit(reference, value);
+  return request(call.path, call.init) as Promise<Record<string, unknown>>;
+}
+
 export function authorizeTokenVaultRequest(
   reference: string,
   request: TokenVaultRequestFn,

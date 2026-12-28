@@ -24,7 +24,11 @@ import { config } from "@/utils/env";
 
 import { isUniqueViolation } from "@/helpers/postgres";
 
+import { generateKeyPair as generateVaultKeyPair } from "@/helpers/key-store";
+import { SecretStorePiTService } from "@/services/secret_store_pit.service";
 import { getDB, seedApp, seedEnvType, seedOrg } from "../helpers/db";
+import { MockFGAClient, setupUserOrgTuples } from "../helpers/fga";
+import { resetVaultStore } from "../helpers/kms";
 import { testRequest } from "../helpers/request";
 
 const ISSUER = "https://auth.envsync.cloud";
@@ -92,6 +96,10 @@ let otherPrivate: CryptoKey;
 let autoBindClaims = true;
 /** Insert a fixture membership for the token subject when the claim is linked. */
 let autoBindMembers = true;
+/** Default a client_id claim so JWT RPC can bind mcp_agent_client. */
+let autoBindClientId = true;
+/** Pre-approve the bound Atrium client so success paths reach tools. */
+let autoApproveAtriumClient = true;
 
 const originalFetch = globalThis.fetch.bind(globalThis);
 
@@ -142,7 +150,11 @@ async function signAccessToken(input: {
 		kid: input.kid ?? "kid-a",
 	};
 	if (input.typ !== null) header.typ = input.typ ?? "at+jwt";
-	const jwt = new SignJWT(input.claims ?? { org_id: randomUUID() })
+	const claims = { ...(input.claims ?? { org_id: randomUUID() }) };
+	if (autoBindClientId && claims.client_id == null && claims.azp == null) {
+		claims.client_id = `test-client-${input.sub ?? "atrium-user"}`;
+	}
+	const jwt = new SignJWT(claims)
 		.setProtectedHeader(header)
 		.setIssuer(input.issuer ?? ISSUER)
 		.setAudience(input.audience ?? AUDIENCE)
@@ -168,6 +180,35 @@ function claimFromAccessToken(token: string): string | null {
 	} catch {
 		return null;
 	}
+}
+
+function payloadFromAccessToken(token: string): Record<string, unknown> | null {
+	const parts = token.split(".");
+	if (parts.length !== 3) return null;
+	try {
+		return JSON.parse(Buffer.from(parts[1], "base64url").toString("utf8")) as Record<string, unknown>;
+	} catch {
+		return null;
+	}
+}
+
+function oauthClientIdFromAccessToken(token: string): string | null {
+	const payload = payloadFromAccessToken(token);
+	if (!payload) return null;
+	for (const key of ["client_id", "azp"] as const) {
+		const value = payload[key];
+		if (typeof value === "string" && value.trim()) return value.trim();
+	}
+	return null;
+}
+
+function oauthClientNameFromAccessToken(token: string): string | null {
+	const payload = payloadFromAccessToken(token);
+	const value = payload?.client_name;
+	if (typeof value !== "string") return null;
+	const name = value.trim();
+	if (!name) return null;
+	return name.length > 100 ? name.slice(0, 100) : name;
 }
 
 function subjectFromAccessToken(token: string): string | null {
@@ -307,6 +348,7 @@ async function bindClaimIdentityForTests(token: string) {
 			const sub = subjectFromAccessToken(token);
 			if (sub) await ensureFixtureMember(byAtrium.org_id, sub);
 		}
+		await ensureApprovedAtriumClient(token);
 		return;
 	}
 	const byOrg = await db
@@ -319,6 +361,7 @@ async function bindClaimIdentityForTests(token: string) {
 			const sub = subjectFromAccessToken(token);
 			if (sub) await ensureFixtureMember(byOrg.org_id, sub);
 		}
+		await ensureApprovedAtriumClient(token);
 		return;
 	}
 	const now = new Date();
@@ -347,9 +390,84 @@ async function bindClaimIdentityForTests(token: string) {
 			.executeTakeFirst();
 		if (!row) throw error;
 	}
-	if (!autoBindMembers) return;
-	const sub = subjectFromAccessToken(token);
-	if (sub) await ensureFixtureMember(claim, sub);
+	if (autoBindMembers) {
+		const sub = subjectFromAccessToken(token);
+		if (sub) await ensureFixtureMember(claim, sub);
+	}
+	await ensureApprovedAtriumClient(token);
+}
+
+async function ensureApprovedAtriumClient(token: string) {
+	if (!autoApproveAtriumClient) return;
+	const clientId = oauthClientIdFromAccessToken(token);
+	if (!clientId) return;
+	const claim = claimFromAccessToken(token);
+	if (!claim) return;
+	const db = await getDB();
+	const byAtrium = await db
+		.selectFrom("atrium_org_link")
+		.select(["org_id", "status"])
+		.where("atrium_org_id", "=", claim)
+		.executeTakeFirst();
+	const orgId =
+		byAtrium?.status === "linked"
+			? byAtrium.org_id
+			: (
+					await db
+						.selectFrom("atrium_org_link")
+						.select(["org_id", "status"])
+						.where("org_id", "=", claim)
+						.executeTakeFirst()
+				)?.status === "linked"
+				? claim
+				: null;
+	if (!orgId) return;
+	const existing = await db
+		.selectFrom("mcp_agent_client")
+		.select(["id", "approval_status"])
+		.where("org_id", "=", orgId)
+		.where("atrium_client_id", "=", clientId)
+		.executeTakeFirst();
+	const now = new Date();
+	if (existing) {
+		if (existing.approval_status === "revoked" || existing.approval_status === "approved") return;
+		await db
+			.updateTable("mcp_agent_client")
+			.set({ approval_status: "approved", approved_at: now, updated_at: now, revoked_at: null })
+			.where("id", "=", existing.id)
+			.where("approval_status", "=", "pending")
+			.execute();
+		return;
+	}
+	const displayName = oauthClientNameFromAccessToken(token) ?? clientId.slice(0, 100);
+	try {
+		await db
+			.insertInto("mcp_agent_client")
+			.values({
+				id: randomUUID(),
+				org_id: orgId,
+				client_id: `agent_${randomUUID().replaceAll("-", "")}`,
+				client_name: displayName,
+				synced_client_name: displayName,
+				secret_hash: randomUUID(),
+				approval_status: "approved",
+				approved_at: now,
+				revoked_at: null,
+				created_at: now,
+				updated_at: now,
+				atrium_client_id: clientId,
+			})
+			.execute();
+	} catch (error) {
+		if (!isUniqueViolation(error)) throw error;
+		await db
+			.updateTable("mcp_agent_client")
+			.set({ approval_status: "approved", approved_at: now, updated_at: now, revoked_at: null })
+			.where("org_id", "=", orgId)
+			.where("atrium_client_id", "=", clientId)
+			.where("approval_status", "=", "pending")
+			.execute();
+	}
 }
 
 async function postMcp(
@@ -546,6 +664,8 @@ describe.serial("mcp atrium access token", () => {
 		config.MCP_ATRIUM_ORG_CLAIM = "org_id";
 		autoBindClaims = true;
 		autoBindMembers = true;
+		autoBindClientId = true;
+		autoApproveAtriumClient = true;
 		resetAtriumMcpAccessTokenForTests();
 		setAtriumMcpAccessTokenForTests({
 			now: () => clock,
@@ -1377,13 +1497,32 @@ describe.serial("mcp atrium access token", () => {
 
 	test("AC-3 Atrium writes stage a pending change request authored by the OAuth client", async () => {
 		const bound = await seedOrg({ orgName: "Author Org" });
-		const app = await seedApp(bound.org.id, { name: "Author project" });
+		setupUserOrgTuples(bound.masterUser.id, bound.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		const keys = generateVaultKeyPair();
+		const app = await seedApp(bound.org.id, {
+			name: "Author project",
+			enableSecrets: true,
+			isManagedSecret: true,
+			publicKey: keys.publicKey,
+			privateKey: keys.privateKey,
+		});
 		const envType = await seedEnvType(bound.org.id, app.id);
+		await MockFGAClient.writeTuples([
+			{ user: `app:${app.id}`, relation: "app", object: `env_type:${envType.id}` },
+			{ user: `org:${bound.org.id}`, relation: "org", object: `env_type:${envType.id}` },
+			{ user: `org:${bound.org.id}`, relation: "org", object: `app:${app.id}` },
+		]);
 		const oauthClientId = `oauth-${randomUUID()}`;
 		const otherParty = `azp-${randomUUID()}`;
 		const clientName = "Docs Bot";
 		const sub = "writer-user";
 		const forbiddenValue = generatedValue();
+		const storedValue = "operator-supplied-secret";
 		const token = await signAccessToken({
 			claims: {
 				org_id: bound.org.id,
@@ -1399,10 +1538,11 @@ describe.serial("mcp atrium access token", () => {
 		const db = await getDB();
 		const before = await db
 			.selectFrom("mcp_agent_client")
-			.select("id")
+			.select(["id", "approval_status"])
 			.where("org_id", "=", bound.org.id)
 			.execute();
-		expect(before).toHaveLength(0);
+		expect(before).toHaveLength(1);
+		expect(before[0]?.approval_status).toBe("approved");
 
 		const rejected = await postMcp(
 			"/",
@@ -1473,7 +1613,7 @@ describe.serial("mcp atrium access token", () => {
 		const author = authors[0];
 		expect(author?.atrium_client_id).toBe(oauthClientId);
 		expect(author?.client_name).toBe(clientName);
-		expect(author?.approval_status).toBe("pending");
+		expect(author?.approval_status).toBe("approved");
 		expect(author?.client_id.startsWith("agent_")).toBe(true);
 		expect(author?.client_id).not.toBe(oauthClientId);
 
@@ -1512,9 +1652,17 @@ describe.serial("mcp atrium access token", () => {
 			.execute();
 		expect(secretsBefore).toHaveLength(0);
 
+		const emptyApply = await testRequest(`/api/mcp/change-requests/${createRow?.id}/approve`, {
+			method: "POST",
+			token: bound.masterUser.token,
+		});
+		expect(emptyApply.status).toBe(422);
+		expect((await emptyApply.json()).code).toBe("MCP_SECRET_VALUE_REQUIRED");
+
 		const applied = await testRequest(`/api/mcp/change-requests/${createRow?.id}/approve`, {
 			method: "POST",
 			token: bound.masterUser.token,
+			body: { value: storedValue },
 		});
 		expect(applied.status).toBe(200);
 		const secretsAfter = await db
@@ -1523,6 +1671,22 @@ describe.serial("mcp atrium access token", () => {
 			.where("org_id", "=", bound.org.id)
 			.execute();
 		expect(secretsAfter).toHaveLength(0);
+		const pit = await SecretStorePiTService.getCurrentSecretState({
+			org_id: bound.org.id,
+			app_id: app.id,
+			env_type_id: envType.id,
+		});
+		expect(pit.map(row => row.key)).toEqual(["CREATE_KEY"]);
+		expect(JSON.stringify(await applied.json()).includes(storedValue)).toBe(false);
+
+		const listedSecrets = await postMcp(
+			"/",
+			token,
+			toolBody("list_secrets", { app_id: app.id, env_type_id: envType.id }),
+		);
+		expect(listedSecrets.status).toBe(200);
+		expect(JSON.stringify(listedSecrets.json).includes("CREATE_KEY")).toBe(true);
+		expect(JSON.stringify(listedSecrets.json).includes(storedValue)).toBe(false);
 
 		const stillPending = await db
 			.selectFrom("mcp_change_request")
@@ -1531,6 +1695,7 @@ describe.serial("mcp atrium access token", () => {
 			.executeTakeFirst();
 		expect(stillPending?.status).toBe("pending");
 		assertTokenNotForwarded(token);
+		resetVaultStore();
 	});
 
 	test("AC-3 reuses one agent client for the same OAuth client and org", async () => {
@@ -1606,15 +1771,14 @@ describe.serial("mcp atrium access token", () => {
 		const raceClientId = `oauth-race-${randomUUID()}`;
 		const resolved = await Promise.all(
 			Array.from({ length: 8 }, () =>
-				AgentClientService.resolveAtriumAuthor({
+				AgentClientService.bindAtriumClient({
 					orgId: bound.org.id,
 					atriumClientId: raceClientId,
 					clientName: "Race Bot",
 				}),
 			),
 		);
-		expect(resolved.every(item => item.ok)).toBe(true);
-		const raceIds = new Set(resolved.map(item => (item.ok ? item.id : "")));
+		const raceIds = new Set(resolved.map(item => item.id));
 		expect(raceIds.size).toBe(1);
 		const afterRace = await db
 			.selectFrom("mcp_agent_client")
@@ -1650,10 +1814,49 @@ describe.serial("mcp atrium access token", () => {
 		expect(otherAuthors).toHaveLength(1);
 		expect(otherAuthors[0]?.id).not.toBe(authors[0]?.id);
 		expect(otherAuthors[0]?.client_name).toBe(oauthClientId);
-		expect(otherAuthors[0]?.approval_status).toBe("pending");
+		expect(otherAuthors[0]?.approval_status).toBe("approved");
+	});
+
+	test("resolveAtriumAuthor refuses pending and revoked clients", async () => {
+		const bound = await seedOrg({ orgName: "Author Gate Org" });
+		const pendingClientId = `pending-${randomUUID()}`;
+		const pending = await AgentClientService.resolveAtriumAuthor({
+			orgId: bound.org.id,
+			atriumClientId: pendingClientId,
+			clientName: "Pending Bot",
+		});
+		expect(pending.ok).toBe(false);
+		if (!pending.ok) {
+			expect(pending.status).toBe(403);
+			expect(pending.code).toBe("AGENT_NOT_APPROVED");
+		}
+
+		const revokedClientId = `revoked-${randomUUID()}`;
+		const boundRow = await AgentClientService.bindAtriumClient({
+			orgId: bound.org.id,
+			atriumClientId: revokedClientId,
+			clientName: "Revoke Bot",
+		});
+		const db = await getDB();
+		await db
+			.updateTable("mcp_agent_client")
+			.set({ approval_status: "revoked", revoked_at: new Date(), updated_at: new Date() })
+			.where("id", "=", boundRow.id)
+			.execute();
+		const revoked = await AgentClientService.resolveAtriumAuthor({
+			orgId: bound.org.id,
+			atriumClientId: revokedClientId,
+			clientName: "Revoke Bot",
+		});
+		expect(revoked.ok).toBe(false);
+		if (!revoked.ok) {
+			expect(revoked.status).toBe(403);
+			expect(revoked.code).toBe("AGENT_REVOKED");
+		}
 	});
 
 	test("AC-3 rejects a write with no client_id or azp and stores nothing", async () => {
+		autoBindClientId = false;
 		const bound = await seedOrg({ orgName: "No Client Org" });
 		const app = await seedApp(bound.org.id);
 		const envType = await seedEnvType(bound.org.id, app.id);
@@ -1662,7 +1865,8 @@ describe.serial("mcp atrium access token", () => {
 			sub: "no-client-user",
 		});
 		const listed = await postMcp("/", token, toolBody("list_projects"));
-		expect(listed.status).toBe(200);
+		expect(listed.status).toBe(400);
+		expect(listed.json?.code).toBe("MCP_AUTHOR_CLIENT_REQUIRED");
 
 		const rejected = await postMcp(
 			"/",
@@ -1699,6 +1903,7 @@ describe.serial("mcp atrium access token", () => {
 	});
 
 	test("AC-3 cross-org Atrium write stores nothing", async () => {
+		autoApproveAtriumClient = false;
 		const bound = await seedOrg({ orgName: "Cross Bound" });
 		const other = await seedOrg({ orgName: "Cross Other" });
 		const app = await seedApp(bound.org.id, { name: "Cross project" });
@@ -2067,11 +2272,15 @@ describe.serial("mcp atrium access token", () => {
 
 		const oauthClientId = `oauth-queue-${randomUUID()}`;
 		clientLookup = { kind: "json", body: { name: "Pipeline Bot" } };
+		autoApproveAtriumClient = false;
 		const token = await signAccessToken({
 			claims: { org_id: bound.org.id, client_id: oauthClientId, client_name: "Claim Bot" },
 			sub: "queue-user",
 		});
-		const staged = await postMcp(
+		const pendingCall = await postMcp("/", token, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+		expect(pendingCall.status).toBe(403);
+		expect(pendingCall.json?.code).toBe("AGENT_NOT_APPROVED");
+		const pendingTool = await postMcp(
 			"/",
 			token,
 			toolBody("create_secret", {
@@ -2080,12 +2289,8 @@ describe.serial("mcp atrium access token", () => {
 				key: "QUEUE_KEY",
 			}),
 		);
-		expect(staged.status).toBe(200);
-		const tools = await postMcp("/", token, { jsonrpc: "2.0", id: 2, method: "tools/list" });
-		expect(tools.status).toBe(200);
-		const toolNames = JSON.stringify(tools.json);
-		expect(toolNames.includes("create_secret")).toBe(true);
-		expect(toolNames.includes("update_secret")).toBe(false);
+		expect(pendingTool.status).toBe(403);
+		expect(pendingTool.json?.code).toBe("AGENT_NOT_APPROVED");
 
 		type AccessItem = {
 			id: string;
@@ -2097,45 +2302,33 @@ describe.serial("mcp atrium access token", () => {
 			source: string;
 		};
 		const listed = await postMcp("/", token, toolBody("list_agent_access"));
-		expect(listed.status).toBe(200);
-		const listedResult = (
-			listed.json as {
-				result?: {
-					content?: Array<{ type?: string; text?: string }>;
-					structuredContent?: { queue?: string; items?: AccessItem[] };
-				};
-			} | null
-		)?.result;
-		expect(listedResult?.content?.[0]?.type).toBe("text");
-		expect(JSON.parse(listedResult?.content?.[0]?.text ?? "{}")).toEqual(listedResult?.structuredContent);
-		const mcpItems = listedResult?.structuredContent?.items ?? [];
+		expect(listed.status).toBe(403);
+		expect(listed.json?.code).toBe("AGENT_NOT_APPROVED");
 		const admin = await testRequest("/api/mcp/agent-access", { token: bound.masterUser.token });
 		expect(admin.status).toBe(200);
 		const adminBody = (await admin.json()) as { queue?: string; items?: AccessItem[] };
 		expect(adminBody.queue).toBe("agent_access");
+		const items = adminBody.items ?? [];
+		expect(items).toHaveLength(2);
+		const manual = items.find(item => item.client_id === dcr.client_id);
+		const linked = items.find(item => item.client_name === "Pipeline Bot");
+		expect(manual).toMatchObject({
+			id: dcr.id,
+			client_id: dcr.client_id,
+			client_name: "Desk Agent",
+			approval_status: "pending",
+			kind: "agent_access",
+			status: "pending",
+			source: "dcr",
+		});
+		expect(linked?.source).toBe("atrium_oauth");
+		expect(linked?.approval_status).toBe("pending");
+		expect(linked?.status).toBe("pending");
+		expect(linked?.kind).toBe("agent_access");
+		expect(linked?.client_id.startsWith("agent_")).toBe(true);
+		expect(linked?.client_id).not.toBe(oauthClientId);
 
-		for (const items of [mcpItems, adminBody.items ?? []]) {
-			expect(items).toHaveLength(2);
-			const manual = items.find(item => item.client_id === dcr.client_id);
-			const linked = items.find(item => item.client_name === "Pipeline Bot");
-			expect(manual).toMatchObject({
-				id: dcr.id,
-				client_id: dcr.client_id,
-				client_name: "Desk Agent",
-				approval_status: "pending",
-				kind: "agent_access",
-				status: "pending",
-				source: "dcr",
-			});
-			expect(linked?.source).toBe("atrium_oauth");
-			expect(linked?.approval_status).toBe("pending");
-			expect(linked?.status).toBe("pending");
-			expect(linked?.kind).toBe("agent_access");
-			expect(linked?.client_id.startsWith("agent_")).toBe(true);
-			expect(linked?.client_id).not.toBe(oauthClientId);
-		}
-
-		const linkedId = mcpItems.find(item => item.source === "atrium_oauth")?.id ?? "";
+		const linkedId = items.find(item => item.source === "atrium_oauth")?.id ?? "";
 		const approved = await testRequest(`/api/mcp/agent-access/${linkedId}/approve`, {
 			method: "POST",
 			token: bound.masterUser.token,
@@ -2149,6 +2342,11 @@ describe.serial("mcp atrium access token", () => {
 			status: "active",
 			source: "atrium_oauth",
 		});
+		const tools = await postMcp("/", token, { jsonrpc: "2.0", id: 3, method: "tools/list" });
+		expect(tools.status).toBe(200);
+		const toolNames = JSON.stringify(tools.json);
+		expect(toolNames.includes("create_secret")).toBe(true);
+		expect(toolNames.includes("update_secret")).toBe(false);
 
 		const revoked = await testRequest(`/api/mcp/agent-access/${linkedId}/revoke`, {
 			method: "POST",
@@ -2174,6 +2372,9 @@ describe.serial("mcp atrium access token", () => {
 			client_uri: null,
 			is_cimd: false,
 		});
+		const revokedCall = await postMcp("/", token, { jsonrpc: "2.0", id: 4, method: "tools/list" });
+		expect(revokedCall.status).toBe(403);
+		expect(revokedCall.json?.code).toBe("AGENT_REVOKED");
 	});
 
 	test("a CIMD token with mcp:projects.read lists projects and is denied on create", async () => {

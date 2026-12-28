@@ -42,7 +42,6 @@ interface PolicyEditorDialogProps {
   onOpenChange: (open: boolean) => void;
   identityId: string | null;
   identityName: string;
-  /** `dpop` broker agents allow their named tree until a policy narrows it. */
   credential?: string | null;
   accessName?: string | null;
 }
@@ -51,31 +50,17 @@ const DENY_BY_DEFAULT_DESCRIPTION =
   "Deny by default. Only the project, environment, path and action combinations listed here are allowed; everything else is denied and audited.";
 
 /**
- * Token identities stay deny-by-default. A DPoP broker with no policy rows may
- * use its named access tree; adding a policy narrows that tree.
+ * Token and DPoP broker identities are deny-by-default, matching OpenAPI and
+ * `evaluatePolicies` (`no_policies`).
  */
-export function policyDialogCopy(input: {
+export function policyDialogCopy(_input?: {
   credential?: string | null;
   accessName?: string | null;
   hasPolicies: boolean;
 }): { description: string; empty: string } {
-  if (input.credential !== "dpop") {
-    return {
-      description: DENY_BY_DEFAULT_DESCRIPTION,
-      empty: "No policies — everything is denied.",
-    };
-  }
-  const tree = input.accessName?.trim() || "its access tree";
-  const empty = `No policies — ${tree} is allowed. A policy narrows that access.`;
-  if (input.hasPolicies) {
-    return {
-      description: `Policies narrow ${tree} to the listed project, environment, path and action combinations. Anything else is denied and audited.`,
-      empty,
-    };
-  }
   return {
-    description: `This broker may use ${tree} when no policy is set. A policy narrows that access to the listed combinations.`,
-    empty,
+    description: DENY_BY_DEFAULT_DESCRIPTION,
+    empty: "No policies — everything is denied.",
   };
 }
 

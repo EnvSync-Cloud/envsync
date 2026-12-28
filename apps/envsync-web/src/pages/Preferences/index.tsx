@@ -3,6 +3,7 @@ import { toast } from "sonner";
 
 import {
   getTokenVaultSettings,
+  saveTokenVaultAutoApprove,
   saveTokenVaultEnabled,
   type TokenVaultSettings,
 } from "@/api/token-vault.api";
@@ -76,6 +77,25 @@ export function PreferencesPage() {
     }
   }
 
+  async function onAutoApproveChange(autoApprove: boolean) {
+    setSaving(true);
+    try {
+      const next = await saveTokenVaultAutoApprove(autoApprove);
+      setSettings(next);
+      toast.success(
+        autoApprove
+          ? "Non-protected environments auto-approve."
+          : "Non-protected environments need approval.",
+      );
+    } catch (err) {
+      toast.error(
+        err instanceof Error ? err.message : "Approval policy was not updated",
+      );
+    } finally {
+      setSaving(false);
+    }
+  }
+
   return (
     <TokenVaultPreferences
       isAdmin={isAdmin}
@@ -89,6 +109,9 @@ export function PreferencesPage() {
       }}
       onEnabledChange={(enabled) => {
         void onEnabledChange(enabled);
+      }}
+      onAutoApproveChange={(autoApprove) => {
+        void onAutoApproveChange(autoApprove);
       }}
     />
   );
