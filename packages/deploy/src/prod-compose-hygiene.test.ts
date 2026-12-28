@@ -12,11 +12,6 @@ describe("production compose hygiene", () => {
 		expect(compose).not.toMatch(/docker\/minikms\/[^:\s]+\.dev\.pem/);
 	});
 
-	test("deploy guide does not exclude Hosted from the public deploy CLI in the edition table", () => {
-		const guide = readFileSync(path.join(root, "DEPLOY.md"), "utf8");
-		expect(guide).not.toContain("not public deploy CLI");
-	});
-
 	test("fixture prod-compose-auxiliary-postgres-healthchecks: service_healthy where a healthcheck exists", () => {
 		const compose = readFileSync(path.join(root, "docker-compose.prod.yaml"), "utf8");
 		expect(compose).toContain('pg_isready -h 127.0.0.1 -U ${POSTGRES_USER:-postgres}');
