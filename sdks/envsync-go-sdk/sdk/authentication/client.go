@@ -325,3 +325,50 @@ func (c *Client) SwitchOrg(
 	}
 	return response, nil
 }
+
+// Revoke the caller's directory access and refresh tokens and the DPoP session_devices row. Local CLI cleanup still runs if this call fails.
+func (c *Client) LogoutCliSession(
+	ctx context.Context,
+	request *sdk.LogoutCliRequest,
+	opts ...option.RequestOption,
+) (*sdk.LogoutCliResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/auth/logout"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		502: func(apiError *core.APIError) error {
+			return &sdk.BadGatewayError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.LogoutCliResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}

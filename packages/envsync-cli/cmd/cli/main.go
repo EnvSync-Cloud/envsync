@@ -171,6 +171,7 @@ func buildDependencyContainer() *Container {
 		loginUseCase,
 		logoutUseCase,
 		whoamiUseCase,
+		authUseCases.NewSwitchOrgUseCase(),
 		authFormatter,
 	)
 

@@ -231,6 +231,47 @@ func (h *AccessHandler) GrantsApp(ctx context.Context, cmd *cli.Command) error {
 	return nil
 }
 
+func (h *AccessHandler) GrantEnv(ctx context.Context, cmd *cli.Command) error {
+	envTypeID := cmd.String("env-type-id")
+	subjectID := cmd.String("subject-id")
+	subjectType := cmd.String("subject-type")
+	relation := cmd.String("relation")
+	if envTypeID == "" || subjectID == "" || subjectType == "" || relation == "" {
+		return h.formatter.FormatError(cmd.ErrWriter, "env-type-id, subject-id, subject-type and relation are required")
+	}
+	if resolved, ok := domain.ResolveAccessSubjectType(subjectType); ok {
+		subjectType = resolved
+	}
+	if resolved, ok := domain.ResolveAccessRelation(relation); ok {
+		relation = resolved
+	}
+	if err := h.repo.GrantEnvTypeAccess(ctx, envTypeID, subjectID, subjectType, relation); err != nil {
+		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
+	}
+	return h.formatter.FormatSuccess(cmd.Writer, "Environment access granted")
+}
+
+func (h *AccessHandler) RevokeEnv(ctx context.Context, cmd *cli.Command) error {
+	if err := h.repo.RevokeEnvTypeAccess(ctx, cmd.String("env-type-id"), cmd.String("subject-id"), cmd.String("subject-type"), cmd.String("relation")); err != nil {
+		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
+	}
+	return h.formatter.FormatSuccess(cmd.Writer, "Environment access revoked")
+}
+
+func (h *AccessHandler) GrantsEnv(ctx context.Context, cmd *cli.Command) error {
+	grants, err := h.repo.ListEnvTypeGrants(ctx, cmd.String("env-type-id"))
+	if err != nil {
+		return h.formatter.FormatError(cmd.ErrWriter, err.Error())
+	}
+	if cmd.Bool("json") {
+		return h.formatter.FormatJSON(cmd.Writer, grants)
+	}
+	for _, grant := range grants {
+		fmt.Fprintf(cmd.Writer, "%s\t%s\t%s\n", grant.SubjectType, grant.SubjectID, grant.Relation)
+	}
+	return nil
+}
+
 func (h *AccessHandler) EffectiveApp(ctx context.Context, cmd *cli.Command) error {
 	entries, err := h.repo.EffectiveAppAccess(ctx, cmd.String("app-id"))
 	if err != nil {

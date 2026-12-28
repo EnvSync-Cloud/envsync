@@ -3,6 +3,7 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { CreateWebhookRequest } from '../models/CreateWebhookRequest';
+import type { TestWebhookResponse } from '../models/TestWebhookResponse';
 import type { UpdateWebhookRequest } from '../models/UpdateWebhookRequest';
 import type { WebhookResponse } from '../models/WebhookResponse';
 import type { WebhooksResponse } from '../models/WebhooksResponse';
@@ -108,6 +109,28 @@ export class WebhooksService {
                 'id': id,
             },
             errors: {
+                500: `Internal server error`,
+            },
+        });
+    }
+    /**
+     * Test Webhook
+     * Send a test webhook_triggered payload to the configured URL. Does not include secrets.
+     * @param id
+     * @returns TestWebhookResponse Test delivery attempted
+     * @throws ApiError
+     */
+    public testWebhook(
+        id: string,
+    ): CancelablePromise<TestWebhookResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/webhook/{id}/test',
+            path: {
+                'id': id,
+            },
+            errors: {
+                403: `Webhook does not belong to your organization`,
                 500: `Internal server error`,
             },
         });

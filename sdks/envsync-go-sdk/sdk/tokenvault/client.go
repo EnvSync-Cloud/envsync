@@ -34,7 +34,7 @@ func NewClient(opts ...option.RequestOption) *Client {
 func (c *Client) GetTokenVaultSettings(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.TokenVaultFlags, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -47,6 +47,7 @@ func (c *Client) GetTokenVaultSettings(
 		options.ToHeader(),
 	)
 
+	var response *sdk.TokenVaultFlags
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -57,17 +58,19 @@ func (c *Client) GetTokenVaultSettings(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 func (c *Client) SetTokenVaultEnabled(
 	ctx context.Context,
+	request *sdk.SetTokenVaultEnabledRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.TokenVaultFlags, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -79,7 +82,9 @@ func (c *Client) SetTokenVaultEnabled(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.TokenVaultFlags
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -90,11 +95,13 @@ func (c *Client) SetTokenVaultEnabled(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 func (c *Client) ListTokenVaultRequests(
@@ -169,8 +176,9 @@ func (c *Client) AuthorizeTokenVaultRequest(
 
 func (c *Client) CreateTokenVaultAttachment(
 	ctx context.Context,
+	request *sdk.CreateTokenVaultAttachmentRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.TokenVaultAttachment, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -182,7 +190,9 @@ func (c *Client) CreateTokenVaultAttachment(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.TokenVaultAttachment
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -193,11 +203,13 @@ func (c *Client) CreateTokenVaultAttachment(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 func (c *Client) ListTokenVaultReferences(
@@ -273,8 +285,9 @@ func (c *Client) GetTokenVaultReference(
 func (c *Client) StoreTokenVaultCollection(
 	ctx context.Context,
 	reference string,
+	request *sdk.StoreTokenVaultCollectionRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.TokenVaultPublicItem, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -289,7 +302,9 @@ func (c *Client) StoreTokenVaultCollection(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.TokenVaultPublicItem
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -300,17 +315,20 @@ func (c *Client) StoreTokenVaultCollection(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 func (c *Client) StoreTokenVaultSession(
 	ctx context.Context,
+	request *sdk.StoreTokenVaultSessionRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.TokenVaultPublicItem, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -322,7 +340,9 @@ func (c *Client) StoreTokenVaultSession(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.TokenVaultPublicItem
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -333,11 +353,13 @@ func (c *Client) StoreTokenVaultSession(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Same versioned catalog as the dashboard. Never includes secrets.
@@ -358,6 +380,126 @@ func (c *Client) GetTokenVaultConnectorCatalog(
 	)
 
 	var response *sdk.ConnectorCatalog
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodGet,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func (c *Client) ListTokenVaultAccess(
+	ctx context.Context,
+	request *sdk.ListTokenVaultAccessRequest,
+	opts ...option.RequestOption,
+) (*sdk.ListTokenVaultAccessResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/token_vault/access"
+	queryParams, err := internal.QueryValues(request)
+	if err != nil {
+		return nil, err
+	}
+	if len(queryParams) > 0 {
+		endpointURL += "?" + queryParams.Encode()
+	}
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	var response *sdk.ListTokenVaultAccessResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodGet,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func (c *Client) CreateTokenVaultAccess(
+	ctx context.Context,
+	request *sdk.CreateAccessGroupRequest,
+	opts ...option.RequestOption,
+) (*sdk.TokenVaultAccessGroup, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/token_vault/access"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+
+	var response *sdk.TokenVaultAccessGroup
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+func (c *Client) GetTokenVaultAccess(
+	ctx context.Context,
+	name string,
+	opts ...option.RequestOption,
+) (*sdk.TokenVaultAccessGroup, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/token_vault/access/%v",
+		name,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	var response *sdk.TokenVaultAccessGroup
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -503,6 +645,47 @@ func (c *Client) AddTokenVaultAccessIntegration(
 	return response, nil
 }
 
+func (c *Client) DeleteTokenVaultAccessIntegration(
+	ctx context.Context,
+	name string,
+	id string,
+	opts ...option.RequestOption,
+) (*sdk.DeleteTokenVaultAccessIntegrationResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/token_vault/access/%v/integrations/%v",
+		name,
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	var response *sdk.DeleteTokenVaultAccessIntegrationResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodDelete,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 func (c *Client) UpdateTokenVaultAccessIntegration(
 	ctx context.Context,
 	name string,
@@ -539,6 +722,89 @@ func (c *Client) UpdateTokenVaultAccessIntegration(
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
 			Request:         request,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Resolve headers and query for one host on an access group. Requires host.
+func (c *Client) InjectTokenVaultAccess(
+	ctx context.Context,
+	name string,
+	request *sdk.InjectTokenVaultAccessRequest,
+	opts ...option.RequestOption,
+) (*sdk.InjectTokenVaultAccessResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/token_vault/access/%v/inject",
+		name,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+
+	var response *sdk.InjectTokenVaultAccessResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Return env vars and MCP connector material for an access group. Body is unused.
+func (c *Client) ResolveTokenVaultAccessEnv(
+	ctx context.Context,
+	name string,
+	opts ...option.RequestOption,
+) (*sdk.ResolveTokenVaultAccessEnvResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/token_vault/access/%v/env",
+		name,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	var response *sdk.ResolveTokenVaultAccessEnvResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
 			Response:        &response,
 		},
 	); err != nil {

@@ -11,6 +11,7 @@ import (
 
 type EnvTypeService interface {
 	CreateEnvType(ctx context.Context, envType *domain.EnvType) (domain.EnvType, error)
+	UpdateEnvType(ctx context.Context, envType *domain.EnvType) (domain.EnvType, error)
 	GetEnvTypeByID(ctx context.Context, id string) (domain.EnvType, error)
 	GetEnvTypesByAppID(ctx context.Context, appID string) ([]domain.EnvType, error)
 	DeleteEnvType(ctx context.Context, id string) error
@@ -39,6 +40,19 @@ func (e *envTypeService) CreateEnvType(ctx context.Context, envType *domain.EnvT
 		return domain.EnvType{}, err
 	}
 
+	return mappers.EnvTypeResponseToDomain(res), nil
+}
+
+func (e *envTypeService) UpdateEnvType(ctx context.Context, envType *domain.EnvType) (result domain.EnvType, err error) {
+	ctx, end := telemetry.StartSpan(ctx, "svc.env_type.update_env_type")
+	defer end(&err)
+
+	req := mappers.EnvTypeDomainToRequest(envType)
+	req.ID = envType.ID
+	res, err := e.repo.Update(ctx, &req)
+	if err != nil {
+		return domain.EnvType{}, err
+	}
 	return mappers.EnvTypeResponseToDomain(res), nil
 }
 

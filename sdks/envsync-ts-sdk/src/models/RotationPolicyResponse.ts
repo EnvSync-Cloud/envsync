@@ -21,7 +21,6 @@ export namespace RotationPolicyResponse {
     export enum engine_type {
         POSTGRES = 'postgres',
         MYSQL = 'mysql',
-        MONGODB = 'mongodb',
         AWS_IAM = 'aws-iam',
     }
 }

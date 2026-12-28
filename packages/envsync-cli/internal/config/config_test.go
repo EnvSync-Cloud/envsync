@@ -65,6 +65,7 @@ func TestConfigJSONRoundTrip(t *testing.T) {
 			ExpiresAt:    1735689600,
 			ClientID:     "cli-client",
 			TokenURL:     "https://idp.example/token",
+			OrgID:        "org-42",
 		},
 		OTELConfig: OTELConfig{
 			OtelDisabled: true,

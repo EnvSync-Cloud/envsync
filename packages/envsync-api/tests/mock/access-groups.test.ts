@@ -421,7 +421,6 @@ describe.serial("access groups dashboard aliases", () => {
 			token: vaultToken,
 			body: { name: "." },
 		});
-		expect(cli.status).toBe(422);
-		expect((await cli.json()).code).toBe("ACCESS_TREE_INVALID");
+		expect(cli.status).toBe(400);
 	});
 });

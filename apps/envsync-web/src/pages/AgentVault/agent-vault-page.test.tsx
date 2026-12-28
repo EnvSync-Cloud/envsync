@@ -141,13 +141,13 @@ import AgentVault, {
 import { policyDialogCopy } from "./PolicyEditorDialog";
 import { brokerProxyCommand, brokerRunCommand, quoteBrokerAccess } from "./broker-command";
 
-function renderPage() {
+function renderPage(initialEntries: string[] = ["/org/agent-access"]) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
   return renderToStaticMarkup(
     createElement(
       QueryClientProvider,
       { client },
-      createElement(MemoryRouter, null, createElement(AgentVault)),
+      createElement(MemoryRouter, { initialEntries }, createElement(AgentVault)),
     ),
   );
 }
@@ -222,6 +222,15 @@ describe.serial("agent vault page", () => {
     expect(html).toContain("Policies");
     expect(html).toContain('data-testid="revoke-machine-identity"');
     pageState.identities = [];
+  });
+
+  test("project access card can persist step_up_required", () => {
+    pageState.groups = [{ ...researchGroup, step_up_required: true }];
+    const html = renderPage(["/org/agent-access?group=Research%20Group"]);
+    expect(html).toContain('data-testid="stamp-step-up"');
+    expect(html).toContain('data-testid="save-project-access"');
+    expect(html).toContain("Require step-up to inject");
+    pageState.groups = [researchGroup, codingGroup];
   });
 
   test("policy copy denies by default for token and broker identities", () => {

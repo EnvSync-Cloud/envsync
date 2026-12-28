@@ -34,10 +34,27 @@ func LoginTokenResponseToDomain(resp responses.LoginTokenResponse) *domain.Acces
 
 // UserInfoResponseToDomain converts user info response to domain model
 func UserInfoResponseToDomain(resp responses.UserInfoResponse) *domain.UserInfo {
+	memberships := make([]domain.OrgMembership, 0, len(resp.Memberships))
+	for _, m := range resp.Memberships {
+		memberships = append(memberships, domain.OrgMembership{
+			UserID:    m.UserID,
+			OrgID:     m.OrgID,
+			OrgName:   m.OrgName,
+			OrgSlug:   m.OrgSlug,
+			RoleID:    m.RoleID,
+			RoleName:  m.RoleName,
+			IsAdmin:   m.IsAdmin,
+			IsMaster:  m.IsMaster,
+			IsActive:  m.IsActive,
+			IsCurrent: m.IsCurrent,
+		})
+	}
 	return &domain.UserInfo{
-		UserId: resp.User.Id,
-		Email:  resp.User.Email,
-		Org:    resp.Org.Name,
-		Role:   resp.Role.Name,
+		UserId:      resp.User.Id,
+		Email:       resp.User.Email,
+		Org:         resp.Org.Name,
+		OrgID:       resp.Org.Id,
+		Role:        resp.Role.Name,
+		Memberships: memberships,
 	}
 }

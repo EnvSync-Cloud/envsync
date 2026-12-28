@@ -20,7 +20,8 @@ type AuthService interface {
 	PollForToken(ctx context.Context, credentials *domain.LoginCredentials) (*domain.AccessToken, error)
 	SaveToken(token *domain.AccessToken, credentials *domain.LoginCredentials) error
 	Whoami(ctx context.Context) (*domain.UserInfo, error)
-	Logout() error
+	SwitchOrg(orgID string) error
+	Logout(ctx context.Context) error
 }
 
 type auth struct {
@@ -141,21 +142,36 @@ func (s *auth) Whoami(ctx context.Context) (result *domain.UserInfo, err error) 
 	return userInfo, nil
 }
 
-// Logout clears the stored credentials from configuration. The refresh token
-// goes too: leaving it behind would let a later refresh resurrect the session.
-func (s *auth) Logout() error {
-	// TODO: Refactor this implementation to use a dedicated logout repository
-	// which hits logout endpoint
+// SwitchOrg persists the selected organization for subsequent bearer requests.
+func (s *auth) SwitchOrg(orgID string) error {
+	cfg := config.New()
+	cfg.AuthConfig.OrgID = orgID
+	if err := cfg.WriteConfigFile(); err != nil {
+		return fmt.Errorf("failed to persist selected organization: %w", err)
+	}
+	return nil
+}
+
+// Logout revokes the directory session on the server, then always clears the
+// local DPoP key and stored credentials. Local cleanup runs even when the
+// server call fails; that failure is returned so the CLI can report it.
+func (s *auth) Logout(ctx context.Context) (err error) {
+	ctx, end := telemetry.StartSpan(ctx, "svc.auth.logout")
+	defer end(&err)
+
+	cfg := config.New()
+	refreshToken := cfg.AuthConfig.RefreshToken
+	serverErr := s.repo.LogoutCliSession(ctx, refreshToken)
 
 	if path, err := sessionauth.KeyPath(); err == nil {
 		_ = sessionauth.DeleteKey(path)
 	}
-	cfg := config.New()
 	cfg.AuthConfig = config.AuthConfig{}
-
-	if err := cfg.WriteConfigFile(); err != nil {
-		return fmt.Errorf("failed to clear auth config: %w", err)
+	if writeErr := cfg.WriteConfigFile(); writeErr != nil && serverErr == nil {
+		return fmt.Errorf("failed to clear auth config: %w", writeErr)
 	}
-
+	if serverErr != nil {
+		return fmt.Errorf("server logout failed; local session cleared: %w", serverErr)
+	}
 	return nil
 }

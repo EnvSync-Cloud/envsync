@@ -223,3 +223,25 @@ export const oauthCallbackRequestSchema = z
 		state: z.string().min(1).max(200).openapi({ example: "state-id" }),
 	})
 	.openapi({ ref: "OAuthCallbackRequest" });
+
+export const completeCliMachineVaultStepUpRequestSchema = z
+	.object({
+		state: z.string().min(1).max(200).openapi({ example: "state-id" }),
+		device_code: z.string().min(1).max(2048),
+		access_token: z.string().min(1).openapi({ description: "Step-up access token bound to the CLI DPoP key." }),
+	})
+	.openapi({ ref: "CompleteCliMachineVaultStepUpRequest" });
+
+export const exchangeMachineVaultStepUpRequestSchema = z
+	.object({
+		code: z.string().max(2048).openapi({ example: "auth-code" }),
+		state: z.string().max(200).openapi({ example: "state-id" }),
+		dpop_proof: z.string().optional(),
+	})
+	.openapi({ ref: "ExchangeMachineVaultStepUpRequest" });
+
+export const machineVaultStepUpCompleteResponseSchema = z
+	.object({
+		elevated_until: z.string().openapi({ example: "2026-01-01T00:05:00.000Z" }),
+	})
+	.openapi({ ref: "MachineVaultStepUpCompleteResponse" });

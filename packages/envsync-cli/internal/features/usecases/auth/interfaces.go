@@ -29,6 +29,17 @@ type WhoamiUseCase interface {
 	Execute(context.Context) (*WhoamiResponse, error)
 }
 
+// SwitchOrgUseCase lists memberships and persists the active organization.
+type SwitchOrgUseCase interface {
+	List(ctx context.Context) (*SwitchOrgResponse, error)
+	Switch(ctx context.Context, orgID string) (*SwitchOrgResponse, error)
+}
+
+type SwitchOrgResponse struct {
+	SelectedOrgID string                 `json:"selected_org_id,omitempty"`
+	Memberships   []domain.OrgMembership `json:"memberships"`
+}
+
 // Request/Response types
 
 type LoginRequest struct{}

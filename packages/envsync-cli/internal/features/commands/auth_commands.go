@@ -15,6 +15,7 @@ func AuthCommands(handler *handlers.AuthHandler) *cli.Command {
 			LoginCommand(handler),
 			LogoutCommand(handler),
 			WhoamiCommand(handler),
+			SwitchCommand(handler),
 		},
 	}
 }
@@ -54,23 +55,37 @@ Examples:
 func LogoutCommand(handler *handlers.AuthHandler) *cli.Command {
 	return &cli.Command{
 		Name:   "logout",
-		Usage:  "Sign out and clear authentication token",
+		Usage:  "Revoke the directory session and clear local credentials",
 		Action: handler.Logout,
-		Description: `Sign out from EnvSync Cloud and clear the local authentication token.
+		Description: `Revoke the Atrium refresh token and session device, then clear the local DPoP key and config.
 
-This command will:
-  1. Clear the access token from local configuration
-  2. Remove any cached user information
-  3. Reset authentication state
+Local cleanup still runs if the server call fails. That failure is reported. Tokens are never printed.
 
 Examples:
-  envsync auth logout
-  envsync auth logout --force`,
+  envsync auth logout`,
+	}
+}
+
+func SwitchCommand(handler *handlers.AuthHandler) *cli.Command {
+	return &cli.Command{
+		Name:   "switch",
+		Usage:  "List organizations or select the active organization",
+		Action: handler.Switch,
+		Description: `List organizations from whoami memberships, or persist one as the active org.
+
+The selected org is sent as X-EnvSync-Org-Id on subsequent bearer requests.
+
+Examples:
+  envsync auth switch --list
+  envsync auth switch --org-id org_123`,
 		Flags: []cli.Flag{
 			&cli.BoolFlag{
-				Name:  "force",
-				Usage: "Force logout even if not currently logged in",
-				Value: false,
+				Name:  "list",
+				Usage: "List organizations without changing the selection",
+			},
+			&cli.StringFlag{
+				Name:  "org-id",
+				Usage: "Organization ID to select",
 			},
 		},
 	}

@@ -1193,6 +1193,38 @@
           "current"
         ]
       },
+      "LogoutCliResponse": {
+        "type": "object",
+        "properties": {
+          "revoked": {
+            "type": "boolean",
+            "example": true
+          },
+          "directory_revoked": {
+            "type": "boolean",
+            "example": true
+          },
+          "device_revoked": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "revoked",
+          "directory_revoked",
+          "device_revoked"
+        ]
+      },
+      "LogoutCliRequest": {
+        "type": "object",
+        "properties": {
+          "refresh_token": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Directory refresh token to revoke. Access token is taken from Authorization."
+          }
+        }
+      },
       "EnvTypesResponse": {
         "type": "array",
         "items": {
@@ -5543,6 +5575,31 @@
           }
         }
       },
+      "TestWebhookResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "webhook_123"
+          },
+          "delivered": {
+            "type": "boolean",
+            "example": true
+          },
+          "last_triggered_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "2023-01-01T00:00:00Z"
+          }
+        },
+        "required": [
+          "id",
+          "delivered",
+          "last_triggered_at"
+        ]
+      },
       "GpgKeyResponse": {
         "type": "object",
         "properties": {
@@ -8122,6 +8179,1773 @@
           "state"
         ]
       },
+      "MachineVaultStepUpCompleteResponse": {
+        "type": "object",
+        "properties": {
+          "elevated_until": {
+            "type": "string",
+            "example": "2026-01-01T00:05:00.000Z"
+          }
+        },
+        "required": [
+          "elevated_until"
+        ]
+      },
+      "CompleteCliMachineVaultStepUpRequest": {
+        "type": "object",
+        "properties": {
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "state-id"
+          },
+          "device_code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048
+          },
+          "access_token": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Step-up access token bound to the CLI DPoP key."
+          }
+        },
+        "required": [
+          "state",
+          "device_code",
+          "access_token"
+        ]
+      },
+      "ExchangeMachineVaultStepUpRequest": {
+        "type": "object",
+        "properties": {
+          "code": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 2048,
+            "example": "auth-code"
+          },
+          "state": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "state-id"
+          },
+          "dpop_proof": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "code",
+          "state"
+        ]
+      },
+      "TokenVaultFlags": {
+        "type": "object",
+        "properties": {
+          "process_enabled": {
+            "type": "boolean"
+          },
+          "org_enabled": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "auto_approve_non_protected": {
+            "type": "boolean"
+          },
+          "protected_requires_approval": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "process_enabled",
+          "org_enabled",
+          "enabled",
+          "auto_approve_non_protected",
+          "protected_requires_approval"
+        ]
+      },
+      "SetTokenVaultEnabledRequest": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "auto_approve_non_protected": {
+            "type": "boolean",
+            "example": true
+          },
+          "protected_requires_approval": {
+            "type": "boolean",
+            "example": true,
+            "description": "Locked to true. Sending false is rejected with TOKEN_VAULT_PROTECTED_APPROVAL_LOCKED."
+          }
+        }
+      },
+      "TokenVaultAttachment": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "env_type_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "app_id",
+          "env_type_id",
+          "path_prefix"
+        ]
+      },
+      "CreateTokenVaultAttachmentRequest": {
+        "type": "object",
+        "properties": {
+          "app_id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "env_type_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "app_id"
+        ]
+      },
+      "TokenVaultPublicItem": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "standing",
+              "session",
+              "llm_request"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending_collection"
+            ]
+          },
+          "stub": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "name",
+          "kind",
+          "status",
+          "stub"
+        ]
+      },
+      "StoreTokenVaultCollectionRequest": {
+        "type": "object",
+        "properties": {
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Collected secret value. Never returned."
+          }
+        },
+        "required": [
+          "value"
+        ]
+      },
+      "StoreTokenVaultSessionRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "session-token"
+          },
+          "session_id": {
+            "type": "string",
+            "minLength": 1
+          },
+          "value": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Session secret value. Never returned."
+          }
+        },
+        "required": [
+          "name",
+          "session_id",
+          "value"
+        ]
+      },
+      "ListTokenVaultAccessResponse": {
+        "type": "object",
+        "properties": {
+          "access_trees": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenVaultAccessGroup"
+            }
+          }
+        },
+        "required": [
+          "access_trees"
+        ]
+      },
+      "TokenVaultAccessGroup": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "step_up_required": {
+            "type": "boolean"
+          },
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env_type_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "integrations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AccessGroupIntegration"
+            }
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "step_up_required",
+          "app_id",
+          "env_type_id",
+          "integrations"
+        ]
+      },
+      "ListTokenVaultAccessQuery": {
+        "type": "object",
+        "properties": {
+          "q": {
+            "type": "string",
+            "description": "Optional name or connector search."
+          }
+        }
+      },
+      "DeleteTokenVaultAccessIntegrationResponse": {
+        "type": "object",
+        "properties": {
+          "removed": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "removed"
+        ]
+      },
+      "InjectTokenVaultAccessResponse": {
+        "type": "object",
+        "properties": {
+          "matched": {
+            "type": "boolean"
+          },
+          "mitm": {
+            "type": "boolean"
+          },
+          "headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "matched",
+          "mitm",
+          "headers",
+          "query"
+        ]
+      },
+      "InjectTokenVaultAccessRequest": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "example": "api.example.com"
+          },
+          "path": {
+            "type": "string",
+            "example": "/v1/token"
+          },
+          "query": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "project_id": {
+            "type": "string",
+            "description": "Optional machine-identity project claim. Ignored for human callers."
+          },
+          "env_id": {
+            "type": "string",
+            "description": "Optional machine-identity environment claim. Ignored for human callers."
+          }
+        },
+        "required": [
+          "host"
+        ]
+      },
+      "ResolveTokenVaultAccessEnvResponse": {
+        "type": "object",
+        "properties": {
+          "env": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "mcp": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "name": {
+                  "type": "string"
+                },
+                "url": {
+                  "type": "string"
+                },
+                "transport": {
+                  "type": "string"
+                },
+                "headers": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "query": {
+                  "type": "object",
+                  "additionalProperties": {
+                    "type": "string"
+                  }
+                },
+                "injected_query_keys": {
+                  "type": "array",
+                  "items": {
+                    "type": "string"
+                  }
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "url",
+                "transport",
+                "headers",
+                "query",
+                "injected_query_keys"
+              ]
+            }
+          }
+        },
+        "required": [
+          "env",
+          "mcp"
+        ]
+      },
+      "AiGatewayEnvelope": {
+        "type": "object",
+        "properties": {
+          "gateway": {
+            "$ref": "#/components/schemas/AiGatewayResponse"
+          }
+        },
+        "required": [
+          "gateway"
+        ]
+      },
+      "AiGatewayResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "provider": {
+            "type": "string"
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auth_group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step_up_required": {
+            "type": "boolean"
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "key_hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "daily_spend_cap": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_default": {
+            "type": "boolean"
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string"
+                },
+                "input_per_million": {
+                  "type": "string"
+                },
+                "output_per_million": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "model",
+                "input_per_million",
+                "output_per_million"
+              ]
+            }
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "app_id",
+          "name",
+          "provider",
+          "base_url",
+          "auth_group",
+          "step_up_required",
+          "allowed_models",
+          "key_hint",
+          "daily_spend_cap",
+          "is_default",
+          "prices",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "CreateAiGatewayRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "OpenAI production"
+          },
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "openai"
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "https://api.openai.com/v1"
+          },
+          "auth_group": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "manager"
+          },
+          "step_up_required": {
+            "type": "boolean",
+            "example": false
+          },
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "app_123"
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 1,
+            "maxItems": 200,
+            "example": [
+              "gpt-4o-mini"
+            ]
+          },
+          "provider_key": {
+            "type": "string",
+            "minLength": 1,
+            "example": "sk-..."
+          },
+          "daily_spend_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 25,
+            "description": "Required at runtime. A missing cap is rejected with 422."
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "example": "gpt-4o-mini"
+                },
+                "input_per_million": {
+                  "type": "number",
+                  "minimum": 0,
+                  "example": 0.15
+                },
+                "output_per_million": {
+                  "type": "number",
+                  "minimum": 0,
+                  "example": 0.6
+                }
+              },
+              "required": [
+                "model",
+                "input_per_million",
+                "output_per_million"
+              ]
+            }
+          },
+          "is_default": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "name",
+          "provider",
+          "allowed_models",
+          "provider_key"
+        ]
+      },
+      "AiGatewaysEnvelope": {
+        "type": "object",
+        "properties": {
+          "gateways": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiGatewayResponse"
+            }
+          }
+        },
+        "required": [
+          "gateways"
+        ]
+      },
+      "AiProvidersResponse": {
+        "type": "object",
+        "properties": {
+          "providers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "provider": {
+                  "type": "string"
+                },
+                "base_url": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "provider",
+                "base_url"
+              ]
+            }
+          }
+        },
+        "required": [
+          "providers"
+        ]
+      },
+      "AiGatewayAllowlistList": {
+        "type": "object",
+        "properties": {
+          "hosts": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "hosts"
+        ]
+      },
+      "AiGatewayAllowlistHost": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "host"
+        ]
+      },
+      "AiGatewayAllowlistRequest": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "example": "ollama.internal"
+          }
+        },
+        "required": [
+          "host"
+        ]
+      },
+      "AiGatewayAllowlistQuery": {
+        "type": "object",
+        "properties": {
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "example": "ollama.internal"
+          }
+        },
+        "required": [
+          "host"
+        ]
+      },
+      "AiGatewayIdParam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "UpdateAiGatewayRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "provider": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "base_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "auth_group": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "step_up_required": {
+            "type": "boolean"
+          },
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            },
+            "minItems": 1,
+            "maxItems": 200
+          },
+          "provider_key": {
+            "type": "string"
+          },
+          "daily_spend_cap": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          },
+          "prices": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "model": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 200,
+                  "example": "gpt-4o-mini"
+                },
+                "input_per_million": {
+                  "type": "number",
+                  "minimum": 0,
+                  "example": 0.15
+                },
+                "output_per_million": {
+                  "type": "number",
+                  "minimum": 0,
+                  "example": 0.6
+                }
+              },
+              "required": [
+                "model",
+                "input_per_million",
+                "output_per_million"
+              ]
+            }
+          },
+          "is_default": {
+            "type": "boolean"
+          }
+        }
+      },
+      "AiUsageReportResponse": {
+        "type": "object",
+        "properties": {
+          "totals": {
+            "type": "object",
+            "properties": {
+              "requests": {
+                "type": "number"
+              },
+              "input_tokens": {
+                "type": "number"
+              },
+              "output_tokens": {
+                "type": "number"
+              },
+              "estimated_cost": {
+                "type": "string"
+              },
+              "allowed": {
+                "type": "number"
+              },
+              "denied": {
+                "type": "number"
+              }
+            },
+            "required": [
+              "requests",
+              "input_tokens",
+              "output_tokens",
+              "estimated_cost",
+              "allowed",
+              "denied"
+            ]
+          },
+          "group_by": {
+            "type": "string"
+          },
+          "groups": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "requests": {
+                  "type": "number"
+                },
+                "input_tokens": {
+                  "type": "number"
+                },
+                "output_tokens": {
+                  "type": "number"
+                },
+                "estimated_cost": {
+                  "type": "string"
+                },
+                "allowed": {
+                  "type": "number"
+                },
+                "denied": {
+                  "type": "number"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "requests",
+                "input_tokens",
+                "output_tokens",
+                "estimated_cost",
+                "allowed",
+                "denied",
+                "key",
+                "label"
+              ]
+            }
+          }
+        },
+        "required": [
+          "totals",
+          "group_by",
+          "groups"
+        ]
+      },
+      "AiUsageQuery": {
+        "type": "object",
+        "properties": {
+          "group_by": {
+            "type": "string",
+            "enum": [
+              "model",
+              "identity",
+              "project",
+              "day"
+            ],
+            "example": "model"
+          }
+        }
+      },
+      "AiUsageRecordsResponse": {
+        "type": "object",
+        "properties": {
+          "records": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "additionalProperties": {}
+            }
+          }
+        },
+        "required": [
+          "records"
+        ]
+      },
+      "AiUsageRecordsQuery": {
+        "type": "object",
+        "properties": {
+          "limit": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "number"
+              }
+            ],
+            "example": 200
+          }
+        }
+      },
+      "AiChatCompletionsResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "choices": {
+            "type": "array",
+            "items": {}
+          },
+          "usage": {},
+          "error": {
+            "type": "string"
+          },
+          "code": {
+            "type": "string"
+          }
+        },
+        "additionalProperties": true
+      },
+      "AiChatCompletionsRequest": {
+        "type": "object",
+        "properties": {
+          "model": {
+            "type": "string",
+            "example": "gpt-4o-mini"
+          },
+          "messages": {
+            "type": "array",
+            "items": {}
+          },
+          "stream": {
+            "type": "boolean",
+            "example": false,
+            "description": "When true, EnvSync forwards upstream SSE (text/event-stream) and records streamed usage."
+          },
+          "gateway": {
+            "type": "string",
+            "example": "OpenAI production"
+          }
+        },
+        "additionalProperties": true
+      },
+      "AiPoliciesResponse": {
+        "type": "object",
+        "properties": {
+          "policies": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiPolicyResponse"
+            }
+          }
+        },
+        "required": [
+          "policies"
+        ]
+      },
+      "AiPolicyResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "gateway_id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "source_scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "roles",
+              "agents"
+            ]
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "group_budget_limit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "individual_budget_limit": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "budget_reset_days": {
+            "type": "number"
+          },
+          "group_token_limit": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "individual_token_limit": {
+            "type": [
+              "number",
+              "null"
+            ]
+          },
+          "token_reset_days": {
+            "type": "number"
+          },
+          "pii_redaction_enabled": {
+            "type": "boolean"
+          },
+          "pii_redaction_mode": {
+            "type": "string",
+            "enum": [
+              "redact",
+              "block"
+            ]
+          },
+          "prompt_capture_enabled": {
+            "type": "boolean"
+          },
+          "prompt_capture_retention_days": {
+            "type": "number"
+          },
+          "created_by": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "gateway_id",
+          "name",
+          "description",
+          "enabled",
+          "source_scope",
+          "source_ids",
+          "allowed_models",
+          "group_budget_limit",
+          "individual_budget_limit",
+          "budget_reset_days",
+          "group_token_limit",
+          "individual_token_limit",
+          "token_reset_days",
+          "pii_redaction_enabled",
+          "pii_redaction_mode",
+          "prompt_capture_enabled",
+          "prompt_capture_retention_days",
+          "created_by",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "CreateAiPolicyRequest": {
+        "type": "object",
+        "properties": {
+          "gateway_id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "gw_123"
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "Engineering budget"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "example": "Cap spend for the eng org role."
+          },
+          "enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "source_scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "roles",
+              "agents"
+            ],
+            "example": "all"
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "example": []
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "example": [
+              "gpt-4o-mini"
+            ]
+          },
+          "group_budget_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 50
+          },
+          "individual_budget_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 10
+          },
+          "budget_reset_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "example": 30
+          },
+          "group_token_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 1000000
+          },
+          "individual_token_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 100000
+          },
+          "token_reset_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "example": 1
+          },
+          "pii_redaction_enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "pii_redaction_mode": {
+            "type": "string",
+            "enum": [
+              "redact",
+              "block"
+            ],
+            "example": "redact"
+          },
+          "prompt_capture_enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "prompt_capture_retention_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "example": 30
+          }
+        },
+        "required": [
+          "gateway_id",
+          "name"
+        ]
+      },
+      "AiPolicyCapturesResponse": {
+        "type": "object",
+        "properties": {
+          "captures": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/AiPolicyCapture"
+            }
+          }
+        },
+        "required": [
+          "captures"
+        ]
+      },
+      "AiPolicyCapture": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "policy_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "gateway_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "identity_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "model": {
+            "type": "string"
+          },
+          "prompt_text": {
+            "type": "string"
+          },
+          "response_summary": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "expires_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "policy_id",
+          "gateway_id",
+          "identity_id",
+          "model",
+          "prompt_text",
+          "response_summary",
+          "created_at",
+          "expires_at"
+        ]
+      },
+      "UpdateAiPolicyRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200,
+            "example": "Engineering budget"
+          },
+          "description": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 2000,
+            "example": "Cap spend for the eng org role."
+          },
+          "enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "source_scope": {
+            "type": "string",
+            "enum": [
+              "all",
+              "roles",
+              "agents"
+            ],
+            "example": "all"
+          },
+          "source_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "example": []
+          },
+          "allowed_models": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "maxItems": 200,
+            "example": [
+              "gpt-4o-mini"
+            ]
+          },
+          "group_budget_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 50
+          },
+          "individual_budget_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 10
+          },
+          "budget_reset_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "example": 30
+          },
+          "group_token_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 1000000
+          },
+          "individual_token_limit": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": 100000
+          },
+          "token_reset_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "example": 1
+          },
+          "pii_redaction_enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "pii_redaction_mode": {
+            "type": "string",
+            "enum": [
+              "redact",
+              "block"
+            ],
+            "example": "redact"
+          },
+          "prompt_capture_enabled": {
+            "type": "boolean",
+            "example": false
+          },
+          "prompt_capture_retention_days": {
+            "anyOf": [
+              {
+                "type": "number"
+              },
+              {
+                "type": "string"
+              }
+            ],
+            "example": 30
+          },
+          "gateway_id": {
+            "type": "string",
+            "minLength": 1
+          }
+        }
+      },
+      "ByokProbeResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean"
+          },
+          "code": {
+            "type": "string"
+          },
+          "error": {
+            "type": "string"
+          },
+          "can_manage": {
+            "type": "boolean"
+          },
+          "gateway": {},
+          "gateways": {
+            "type": "array",
+            "items": {}
+          },
+          "projects": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "additionalProperties": true
+      },
+      "ByokProbeRequest": {
+        "type": "object",
+        "properties": {
+          "gateway_id": {
+            "type": "string",
+            "example": "gw_123"
+          }
+        }
+      },
+      "ByokContextResponse": {
+        "type": "object",
+        "properties": {
+          "can_manage": {
+            "type": "boolean"
+          },
+          "gateways": {
+            "type": "array",
+            "items": {}
+          },
+          "projects": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "required": [
+          "can_manage",
+          "gateways",
+          "projects"
+        ],
+        "additionalProperties": true
+      },
+      "ByokConversationsEnvelope": {
+        "type": "object",
+        "properties": {
+          "conversations": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ByokConversationResponse"
+            }
+          }
+        },
+        "required": [
+          "conversations"
+        ]
+      },
+      "ByokConversationResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "member_id": {
+            "type": "string"
+          },
+          "gateway_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "member_id",
+          "gateway_id",
+          "project_id",
+          "title",
+          "created_at",
+          "updated_at"
+        ]
+      },
+      "ByokConversationEnvelope": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/ByokConversationResponse"
+          }
+        },
+        "required": [
+          "conversation"
+        ]
+      },
+      "ByokCreateConversationRequest": {
+        "type": "object",
+        "properties": {
+          "title": {
+            "type": "string",
+            "example": "New conversation"
+          },
+          "gateway_id": {
+            "type": "string"
+          },
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ByokConversationDetailResponse": {
+        "type": "object",
+        "properties": {
+          "conversation": {
+            "$ref": "#/components/schemas/ByokConversationResponse"
+          },
+          "messages": {
+            "type": "array",
+            "items": {}
+          }
+        },
+        "required": [
+          "conversation",
+          "messages"
+        ]
+      },
+      "ByokConversationIdParam": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "minLength": 1
+          }
+        },
+        "required": [
+          "id"
+        ]
+      },
+      "ByokPinProjectRequest": {
+        "type": "object",
+        "properties": {
+          "project_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        }
+      },
+      "ByokStreamMessageRequest": {
+        "type": "object",
+        "properties": {
+          "body": {
+            "type": "string"
+          },
+          "content": {
+            "type": "string"
+          },
+          "model": {
+            "type": "string",
+            "example": "gpt-4o-mini"
+          }
+        },
+        "additionalProperties": true
+      },
       "SystemStatusResponse": {
         "type": "object",
         "properties": {
@@ -8610,6 +10434,236 @@
         "required": [
           "mode",
           "organization_name"
+        ]
+      },
+      "ListMcpAgentAccessResponse": {
+        "type": "object",
+        "properties": {
+          "queue": {
+            "type": "string",
+            "const": "agent_access"
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpAgentAccessItem"
+            }
+          }
+        },
+        "required": [
+          "queue",
+          "items"
+        ]
+      },
+      "McpAgentAccessItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "550e8400-e29b-41d4-a716-446655440000"
+          },
+          "client_id": {
+            "type": "string",
+            "example": "agent_abc"
+          },
+          "client_name": {
+            "type": "string",
+            "example": "Research agent"
+          },
+          "approval_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "revoked"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "const": "agent_access"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "active",
+              "revoked"
+            ]
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "atrium_oauth",
+              "dcr"
+            ]
+          },
+          "atrium_client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "client_uri": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "is_cimd": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "client_name",
+          "approval_status",
+          "kind",
+          "status",
+          "source",
+          "atrium_client_id",
+          "logo_uri",
+          "client_uri",
+          "is_cimd"
+        ]
+      },
+      "McpAgentAccessMutationResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "approval_status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "approved",
+              "revoked"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "const": "agent_access"
+          }
+        },
+        "required": [
+          "id",
+          "approval_status",
+          "kind"
+        ]
+      },
+      "McpAgentDcrResponse": {
+        "type": "object",
+        "properties": {
+          "agent_dcr_registration": {
+            "type": "boolean",
+            "example": true
+          }
+        },
+        "required": [
+          "agent_dcr_registration"
+        ]
+      },
+      "UpdateMcpAgentDcrRequest": {
+        "type": "object",
+        "properties": {
+          "enabled": {
+            "type": "boolean",
+            "example": true
+          },
+          "agent_dcr_registration": {
+            "type": "boolean",
+            "example": true
+          }
+        }
+      },
+      "ListMcpChangeRequestsResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/McpChangeRequestItem"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "McpChangeRequestItem": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "env_type_id": {
+            "type": "string"
+          },
+          "key": {
+            "type": "string"
+          },
+          "operation": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "agent_client_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "anyOf": [
+              {
+                "type": "string"
+              },
+              {
+                "type": "string"
+              }
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "app_id",
+          "env_type_id",
+          "key",
+          "operation",
+          "status",
+          "agent_client_id",
+          "created_at"
+        ]
+      },
+      "ApproveMcpChangeResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "reference": {
+            "type": "string",
+            "example": "change-request://550e8400-e29b-41d4-a716-446655440000"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "reference"
         ]
       },
       "LicenseActionResponse": {
@@ -10447,7 +12501,6 @@
             "enum": [
               "postgres",
               "mysql",
-              "mongodb",
               "aws-iam"
             ]
           },
@@ -10516,7 +12569,6 @@
             "enum": [
               "postgres",
               "mysql",
-              "mongodb",
               "aws-iam"
             ]
           },
@@ -11340,6 +13392,38 @@
           "resource"
         ]
       },
+      "UpdateVaultPolicyRequest": {
+        "type": "object",
+        "properties": {
+          "subject": {
+            "type": "string",
+            "example": "user_abc"
+          },
+          "action": {
+            "type": "string",
+            "enum": [
+              "issue",
+              "use",
+              "revoke",
+              "rotate",
+              "inject"
+            ],
+            "example": "issue"
+          },
+          "resource": {
+            "type": "string",
+            "example": "engine-uuid"
+          },
+          "effect": {
+            "type": "string",
+            "enum": [
+              "allow",
+              "deny"
+            ],
+            "example": "allow"
+          }
+        }
+      },
       "DeleteVaultPolicyResponse": {
         "type": "object",
         "properties": {
@@ -11526,6 +13610,36 @@
         "items": {
           "$ref": "#/components/schemas/LogForwardingResponse"
         }
+      },
+      "UpdateLogForwardingRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "example": "Production Datadog"
+          },
+          "enabled": {
+            "type": "boolean",
+            "example": false
+          }
+        }
+      },
+      "LogForwardingTestResponse": {
+        "type": "object",
+        "properties": {
+          "ok": {
+            "type": "boolean",
+            "example": true
+          },
+          "error": {
+            "type": "string",
+            "example": "Datadog logs intake returned 403"
+          }
+        },
+        "required": [
+          "ok"
+        ]
       },
       "OrgFeatureGrantResponse": {
         "type": "object",
@@ -13814,6 +15928,48 @@
                 "required": [
                   "org_id"
                 ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/logout": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Directory token and device row revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogoutCliResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Directory token revoke failed; device row may still be revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "logoutCliSession",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [],
+        "summary": "Revoke CLI Session",
+        "description": "Revoke the caller's directory access and refresh tokens and the DPoP session_devices row. Local CLI cleanup still runs if this call fails.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LogoutCliRequest"
               }
             }
           }
@@ -18670,6 +20826,58 @@
         "description": "Delete an existing webhook"
       }
     },
+    "/api/webhook/{id}/test": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Test delivery attempted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TestWebhookResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Webhook does not belong to your organization",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "testWebhook",
+        "tags": [
+          "Webhooks"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Test Webhook",
+        "description": "Send a test webhook_triggered payload to the configured URL. Does not include secrets."
+      }
+    },
     "/api/gpg_key/generate": {
       "put": {
         "responses": {
@@ -21063,7 +23271,14 @@
       "post": {
         "responses": {
           "200": {
-            "description": "Elevation recorded for the CLI device"
+            "description": "Elevation recorded for the CLI device",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineVaultStepUpCompleteResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "STEP_UP_STATE_INVALID"
@@ -21081,14 +23296,30 @@
         ],
         "parameters": [],
         "summary": "Complete a CLI broker step-up",
-        "description": "Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it."
+        "description": "Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteCliMachineVaultStepUpRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/machine_vault/step-up/exchange": {
       "post": {
         "responses": {
           "200": {
-            "description": "Elevation recorded"
+            "description": "Elevation recorded",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/MachineVaultStepUpCompleteResponse"
+                }
+              }
+            }
           },
           "400": {
             "description": "STEP_UP_STATE_INVALID"
@@ -21106,14 +23337,30 @@
         ],
         "parameters": [],
         "summary": "Complete an Agent Vault step-up",
-        "description": "Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes."
+        "description": "Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ExchangeMachineVaultStepUpRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/token_vault/settings": {
       "get": {
         "responses": {
           "200": {
-            "description": "Token vault flag and approval policy state"
+            "description": "Token vault flag and approval policy state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenVaultFlags"
+                }
+              }
+            }
           }
         },
         "operationId": "getTokenVaultSettings",
@@ -21126,7 +23373,14 @@
       "put": {
         "responses": {
           "200": {
-            "description": "Updated token vault flag and approval policy state"
+            "description": "Updated token vault flag and approval policy state",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenVaultFlags"
+                }
+              }
+            }
           }
         },
         "operationId": "setTokenVaultEnabled",
@@ -21134,7 +23388,16 @@
           "Token Vault"
         ],
         "parameters": [],
-        "summary": "Update Token Vault settings"
+        "summary": "Update Token Vault settings",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SetTokenVaultEnabledRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/token_vault/requests": {
@@ -21180,7 +23443,14 @@
       "post": {
         "responses": {
           "201": {
-            "description": "Attachment created"
+            "description": "Attachment created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenVaultAttachment"
+                }
+              }
+            }
           }
         },
         "operationId": "createTokenVaultAttachment",
@@ -21188,7 +23458,16 @@
           "Token Vault"
         ],
         "parameters": [],
-        "summary": "Attach a project scope to Token Vault"
+        "summary": "Attach a project scope to Token Vault",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateTokenVaultAttachmentRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/token_vault/references": {
@@ -21234,7 +23513,14 @@
       "post": {
         "responses": {
           "200": {
-            "description": "Reference stored"
+            "description": "Reference stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenVaultPublicItem"
+                }
+              }
+            }
           }
         },
         "operationId": "storeTokenVaultCollection",
@@ -21251,14 +23537,30 @@
             "required": true
           }
         ],
-        "summary": "Store a collected token vault item"
+        "summary": "Store a collected token vault item",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreTokenVaultCollectionRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/token_vault/sessions": {
       "post": {
         "responses": {
           "201": {
-            "description": "Session reference stored"
+            "description": "Session reference stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenVaultPublicItem"
+                }
+              }
+            }
           }
         },
         "operationId": "storeTokenVaultSession",
@@ -21266,7 +23568,16 @@
           "Token Vault"
         ],
         "parameters": [],
-        "summary": "Store a session token vault item"
+        "summary": "Store a session token vault item",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/StoreTokenVaultSessionRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/token_vault/connector-catalog": {
@@ -21292,7 +23603,95 @@
         "description": "Same versioned catalog as the dashboard. Never includes secrets."
       }
     },
+    "/api/token_vault/access": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Access groups",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListTokenVaultAccessResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listTokenVaultAccess",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/ListTokenVaultAccessQuery",
+            "schema": {
+              "$ref": "#/components/schemas/ListTokenVaultAccessQuery"
+            }
+          }
+        ],
+        "summary": "List Token Vault access groups"
+      },
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Access group created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenVaultAccessGroup"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createTokenVaultAccess",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "Create a Token Vault access group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAccessGroupRequest"
+              }
+            }
+          }
+        }
+      }
+    },
     "/api/token_vault/access/{name}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Access group",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenVaultAccessGroup"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getTokenVaultAccess",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Get a Token Vault access group"
+      },
       "patch": {
         "responses": {
           "200": {
@@ -21440,6 +23839,116 @@
             }
           }
         }
+      },
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Connector removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/DeleteTokenVaultAccessIntegrationResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "deleteTokenVaultAccessIntegration",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Remove a connector from a Token Vault access group"
+      }
+    },
+    "/api/token_vault/access/{name}/inject": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Injection result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/InjectTokenVaultAccessResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "injectTokenVaultAccess",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Inject Token Vault access for a host",
+        "description": "Resolve headers and query for one host on an access group. Requires host.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/InjectTokenVaultAccessRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/token_vault/access/{name}/env": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Resolved environment",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ResolveTokenVaultAccessEnvResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "resolveTokenVaultAccessEnv",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Resolve Token Vault access environment",
+        "description": "Return env vars and MCP connector material for an access group. Body is unused."
       }
     },
     "/api/token_vault/access/{name}/oauth/{integration}/start": {
@@ -21541,17 +24050,78 @@
     },
     "/api/ai/gateways": {
       "post": {
-        "responses": {},
+        "responses": {
+          "201": {
+            "description": "Gateway created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid gateway",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
         "operationId": "createAiGateway",
         "tags": [
           "AI Gateway"
         ],
         "parameters": [],
         "summary": "Create AI Gateway",
-        "description": "Create an org-defined AI gateway. The provider key is sealed in miniKMS and never returned."
+        "description": "Create an org-defined AI gateway. The first gateway becomes the organization default. The provider key is sealed in miniKMS and never returned.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAiGatewayRequest"
+              }
+            }
+          }
+        }
       },
       "get": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Gateways listed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewaysEnvelope"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
         "operationId": "listAiGateways",
         "tags": [
           "AI Gateway"
@@ -21563,19 +24133,41 @@
     },
     "/api/ai/gateways/providers": {
       "get": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Provider catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiProvidersResponse"
+                }
+              }
+            }
+          }
+        },
         "operationId": "listAiProviders",
         "tags": [
           "AI Gateway"
         ],
         "parameters": [],
         "summary": "List AI Providers",
-        "description": "Provider catalog with default base URLs for the gateway create flow."
+        "description": "Provider catalog for the gateway create flow. A non-empty base_url is the default upstream; an empty base_url means the operator must supply an https URL."
       }
     },
     "/api/ai/gateways/allowlist": {
       "get": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Allowlisted hosts",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayAllowlistList"
+                }
+              }
+            }
+          }
+        },
         "operationId": "listAiGatewayAllowlist",
         "tags": [
           "AI Gateway"
@@ -21585,24 +24177,94 @@
         "description": "Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs."
       },
       "post": {
-        "responses": {},
+        "responses": {
+          "201": {
+            "description": "Host allowlisted",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayAllowlistHost"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Step-up required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
         "operationId": "allowlistAiGatewayHost",
         "tags": [
           "AI Gateway"
         ],
         "parameters": [],
         "summary": "Allowlist a gateway host",
-        "description": "Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant."
+        "description": "Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiGatewayAllowlistRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "responses": {
+          "204": {
+            "description": "Host removed"
+          }
+        },
+        "operationId": "removeAiGatewayAllowlistHost",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/AiGatewayAllowlistQuery",
+            "schema": {
+              "$ref": "#/components/schemas/AiGatewayAllowlistQuery"
+            }
+          }
+        ],
+        "summary": "Remove an allowlisted gateway host",
+        "description": "Remove a host from the private-base-URL allowlist."
       }
     },
     "/api/ai/gateways/{id}": {
       "get": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Gateway retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayEnvelope"
+                }
+              }
+            }
+          }
+        },
         "operationId": "getAiGateway",
         "tags": [
           "AI Gateway"
         ],
         "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/AiGatewayIdParam",
+            "schema": {
+              "$ref": "#/components/schemas/AiGatewayIdParam"
+            }
+          },
           {
             "schema": {
               "type": "string"
@@ -21616,12 +24278,30 @@
         "description": "Retrieve one AI gateway (no key material in the response)."
       },
       "patch": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Gateway updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiGatewayEnvelope"
+                }
+              }
+            }
+          }
+        },
         "operationId": "updateAiGateway",
         "tags": [
           "AI Gateway"
         ],
         "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/AiGatewayIdParam",
+            "schema": {
+              "$ref": "#/components/schemas/AiGatewayIdParam"
+            }
+          },
           {
             "schema": {
               "type": "string"
@@ -21632,11 +24312,302 @@
           }
         ],
         "summary": "Update AI Gateway",
-        "description": "Update an AI gateway. A provider_key rotates the sealed key."
+        "description": "Update an AI gateway. A provider_key rotates the sealed key. is_default: true marks this gateway as the organization default for unnamed proxy calls.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAiGatewayRequest"
+              }
+            }
+          }
+        }
       },
       "delete": {
-        "responses": {},
+        "responses": {
+          "204": {
+            "description": "Gateway deleted"
+          }
+        },
         "operationId": "deleteAiGateway",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/AiGatewayIdParam",
+            "schema": {
+              "$ref": "#/components/schemas/AiGatewayIdParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Delete AI Gateway",
+        "description": "Delete an AI gateway and its price table. If it was the default, the oldest remaining gateway becomes default."
+      }
+    },
+    "/api/ai/usage": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Usage report",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiUsageReportResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getAiUsage",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/AiUsageQuery",
+            "schema": {
+              "$ref": "#/components/schemas/AiUsageQuery"
+            }
+          }
+        ],
+        "summary": "AI usage report",
+        "description": "Usage totals and grouped report per model, identity, project or day. Metadata only. Estimated cost is not a bill."
+      }
+    },
+    "/api/ai/usage/records": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Usage records",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiUsageRecordsResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listAiUsageRecords",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/AiUsageRecordsQuery",
+            "schema": {
+              "$ref": "#/components/schemas/AiUsageRecordsQuery"
+            }
+          }
+        ],
+        "summary": "AI usage records",
+        "description": "Raw usage rows (metadata only; no prompt or response content exists)."
+      }
+    },
+    "/api/ai/v1/chat/completions": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Completion or SSE stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied by policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Gateway required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "aiChatCompletions",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Chat completions through an AI gateway",
+        "description": "OpenAI-compatible chat completions. EnvSync attaches the sealed provider key and never returns it. stream: true forwards upstream SSE (text/event-stream) and records streamed usage when the provider sends it. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway; unnamed multi-gateway calls use the organization default.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiChatCompletionsRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/chat/completions": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Completion or SSE stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "aiChatCompletionsAlias",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Chat completions alias",
+        "description": "Alias of /v1/chat/completions. OpenAI-compatible chat completions. EnvSync attaches the sealed provider key and never returns it. stream: true forwards upstream SSE (text/event-stream) and records streamed usage when the provider sends it. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway; unnamed multi-gateway calls use the organization default.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AiChatCompletionsRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/policies": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Policies listed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPoliciesResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listAiPolicies",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "List AI gateway policies",
+        "description": "List organization AI gateway policies. Optional gateway_id filter. Org-scoped."
+      },
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Policy created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPolicyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Invalid policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createAiPolicy",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Create AI gateway policy",
+        "description": "Create a route policy with source scope, budget/token limits, model allowlist, PII redaction, and prompt capture. Requires manage_ai_gateway.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAiPolicyRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/ai/policies/{id}/captures": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Captures listed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPolicyCapturesResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listAiPolicyCaptures",
         "tags": [
           "AI Gateway"
         ],
@@ -21650,73 +24621,116 @@
             "required": true
           }
         ],
-        "summary": "Delete AI Gateway",
-        "description": "Delete an AI gateway and its price table."
+        "summary": "List prompt captures for a policy",
+        "description": "Return unexpired, PII-redacted prompt captures. Requires manage_ai_gateway or audit access."
       }
     },
-    "/api/ai/usage": {
-      "get": {
-        "responses": {},
-        "operationId": "getAiUsage",
+    "/api/ai/policies/{id}": {
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Policy updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiPolicyResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "updateAiPolicy",
         "tags": [
           "AI Gateway"
         ],
-        "parameters": [],
-        "summary": "AI usage report",
-        "description": "Usage totals and grouped report per model, identity, project or day. Metadata only."
-      }
-    },
-    "/api/ai/usage/records": {
-      "get": {
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Update AI gateway policy",
+        "description": "Update a policy or toggle enabled. Requires manage_ai_gateway. Org-scoped.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAiPolicyRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
         "responses": {},
-        "operationId": "listAiUsageRecords",
+        "operationId": "deleteAiPolicy",
         "tags": [
           "AI Gateway"
         ],
-        "parameters": [],
-        "summary": "AI usage records",
-        "description": "Raw usage rows (metadata only; no prompt or response content exists)."
-      }
-    },
-    "/api/ai/v1/chat/completions": {
-      "post": {
-        "responses": {},
-        "operationId": "aiChatCompletions",
-        "tags": [
-          "AI Gateway"
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
         ],
-        "parameters": [],
-        "summary": "Chat completions through an AI gateway",
-        "description": "EnvSync attaches the sealed provider key and forwards the call. The caller never receives the key. Non-streaming only."
-      }
-    },
-    "/api/ai/chat/completions": {
-      "post": {
-        "responses": {},
-        "operationId": "aiChatCompletionsAlias",
-        "tags": [
-          "AI Gateway"
-        ],
-        "parameters": [],
-        "summary": "Chat completions alias",
-        "description": "Alias of /v1/chat/completions."
+        "summary": "Delete AI gateway policy",
+        "description": "Delete a policy. Requires manage_ai_gateway. Org-scoped."
       }
     },
     "/api/ai/agent/probe": {
       "post": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Probe result",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokProbeResponse"
+                }
+              }
+            }
+          }
+        },
         "operationId": "probeByokAgent",
         "tags": [
           "BYOK Agent"
         ],
         "parameters": [],
         "summary": "Probe the member agent workspace",
-        "description": "Check the selected BYOK gateway. Responses carry key_hint only. The provider key is never returned."
+        "description": "Check the selected BYOK gateway. Responses carry key_hint only. The provider key is never returned.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ByokProbeRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/ai/agent/context": {
       "get": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Workspace context",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokContextResponse"
+                }
+              }
+            }
+          }
+        },
         "operationId": "getByokAgentContext",
         "tags": [
           "BYOK Agent"
@@ -21728,7 +24742,18 @@
     },
     "/api/ai/agent/conversations": {
       "get": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Conversations listed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokConversationsEnvelope"
+                }
+              }
+            }
+          }
+        },
         "operationId": "listByokConversations",
         "tags": [
           "BYOK Agent"
@@ -21738,24 +24763,72 @@
         "description": "Conversations for the signed-in member. Each row stores a gateway id, never a provider key."
       },
       "post": {
-        "responses": {},
+        "responses": {
+          "201": {
+            "description": "Conversation created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokConversationEnvelope"
+                }
+              }
+            }
+          }
+        },
         "operationId": "createByokConversation",
         "tags": [
           "BYOK Agent"
         ],
         "parameters": [],
         "summary": "Create an agent conversation",
-        "description": "Store a conversation against one gateway. One gateway is selected automatically."
+        "description": "Store a conversation against one gateway. One gateway is selected automatically.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ByokCreateConversationRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/ai/agent/conversations/{id}": {
       "get": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Conversation retrieved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokConversationDetailResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Conversation not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
         "operationId": "getByokConversation",
         "tags": [
           "BYOK Agent"
         ],
         "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/ByokConversationIdParam",
+            "schema": {
+              "$ref": "#/components/schemas/ByokConversationIdParam"
+            }
+          },
           {
             "schema": {
               "type": "string"
@@ -21769,12 +24842,30 @@
         "description": "Messages for the signed-in member. Another member receives 404. No key material."
       },
       "patch": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "Project pinned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokConversationEnvelope"
+                }
+              }
+            }
+          }
+        },
         "operationId": "pinByokConversationProject",
         "tags": [
           "BYOK Agent"
         ],
         "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/ByokConversationIdParam",
+            "schema": {
+              "$ref": "#/components/schemas/ByokConversationIdParam"
+            }
+          },
           {
             "schema": {
               "type": "string"
@@ -21785,17 +24876,74 @@
           }
         ],
         "summary": "Pin a project on an agent conversation",
-        "description": "Stores project_id for the signed-in member. Another member receives 404. The body is the project id only."
+        "description": "Stores project_id for the signed-in member. Another member receives 404. The body is the project id only. Inference uses the pin for read-only project tools.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ByokPinProjectRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "responses": {
+          "204": {
+            "description": "Conversation deleted"
+          }
+        },
+        "operationId": "deleteByokConversation",
+        "tags": [
+          "BYOK Agent"
+        ],
+        "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/ByokConversationIdParam",
+            "schema": {
+              "$ref": "#/components/schemas/ByokConversationIdParam"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Delete an agent conversation",
+        "description": "Delete a conversation owned by the signed-in member. Another member receives 404. Messages cascade."
       }
     },
     "/api/ai/agent/conversations/{id}/messages": {
       "post": {
-        "responses": {},
+        "responses": {
+          "200": {
+            "description": "SSE stream",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/ByokStreamMessageRequest"
+                }
+              }
+            }
+          }
+        },
         "operationId": "streamByokMessage",
         "tags": [
           "BYOK Agent"
         ],
         "parameters": [
+          {
+            "in": "param",
+            "name": "#/components/schemas/ByokConversationIdParam",
+            "schema": {
+              "$ref": "#/components/schemas/ByokConversationIdParam"
+            }
+          },
           {
             "schema": {
               "type": "string"
@@ -21806,7 +24954,16 @@
           }
         ],
         "summary": "Stream an agent reply",
-        "description": "The member must own the conversation. The response is an SSE stream of token events, read-only project tool events, and a final done event. The provider key is attached server-side and is never written to a frame."
+        "description": "The member must own the conversation. The response is an SSE stream of token events, read-only project tool events, a follow-up completion after tool results, and a final done event. Optional body.model must be in the gateway allowed_models list. The provider key is attached server-side and is never written to a frame.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ByokStreamMessageRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/system/status": {
@@ -22161,6 +25318,329 @@
               "schema": {
                 "$ref": "#/components/schemas/PlatformProvisionRequest"
               }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/agent-access": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Agent access queue",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMcpAgentAccessResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listMcpAgentAccess",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "List MCP agent access",
+        "description": "List pending, approved, and revoked MCP agent clients for the organization."
+      }
+    },
+    "/api/mcp/agent-access/{id}/approve": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Agent approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAgentAccessMutationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "approveMcpAgentAccess",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Approve MCP agent access",
+        "description": "Approve a pending MCP agent client. No request body."
+      }
+    },
+    "/api/mcp/agent-access/{id}/revoke": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Agent revoked",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAgentAccessMutationResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "revokeMcpAgentAccess",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Revoke MCP agent access",
+        "description": "Revoke an MCP agent client. No request body."
+      }
+    },
+    "/api/mcp/agent-dcr": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "DCR registration flag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAgentDcrResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getMcpAgentDcr",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "Get MCP agent DCR registration",
+        "description": "Read whether dynamic client registration is enabled for this organization."
+      },
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "DCR registration flag",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpAgentDcrResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "enabled is required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "updateMcpAgentDcr",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "Update MCP agent DCR registration",
+        "description": "Enable or disable dynamic client registration. Accepts enabled or agent_dcr_registration.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateMcpAgentDcrRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/change-requests": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Change requests",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListMcpChangeRequestsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listMcpChangeRequests",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "List MCP change requests",
+        "description": "List agent-authored secret change requests. Proposed values are omitted."
+      }
+    },
+    "/api/mcp/change-requests/{id}/approve": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Change approved",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ApproveMcpChangeResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Only an admin or manager can approve this change",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Secret value required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "approveMcpChangeRequest",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Approve an MCP change request",
+        "description": "Approve an agent secret change. Body is optional; value is required when the change has no stored proposal. Proposed values are never returned.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {}
             }
           }
         }
@@ -25318,6 +28798,66 @@
       }
     },
     "/api/v1/manage/dynamic_secret/policies/{policyId}": {
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Policy updated successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/VaultPolicyResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Validation error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "updateVaultAccessPolicy",
+        "tags": [
+          "Dynamic Secrets"
+        ],
+        "parameters": [
+          {
+            "in": "path",
+            "name": "policyId",
+            "schema": {
+              "type": "string",
+              "format": "uuid"
+            },
+            "required": true
+          }
+        ],
+        "summary": "Update Vault Access Policy",
+        "description": "Update a deny-by-default vault access policy for dynamic-secret engines. Distinct from Agent Vault machine-identity policies.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateVaultPolicyRequest"
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "responses": {
           "200": {
@@ -25620,6 +29160,55 @@
         "summary": "Get Log Forwarding Config",
         "description": "Retrieve a specific log forwarding configuration"
       },
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Log forwarding config updated successfully",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogForwardingResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "updateLogForwardingConfig",
+        "tags": [
+          "Log Forwarding"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Update Log Forwarding Config",
+        "description": "Change a destination name or enabled flag after create. Credentials stay write-only.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateLogForwardingRequest"
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "responses": {
           "200": {
@@ -25659,6 +29248,58 @@
         ],
         "summary": "Delete Log Forwarding Config",
         "description": "Delete a log forwarding configuration"
+      }
+    },
+    "/api/v1/manage/log_forwarding/{id}/test": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Test event accepted by the destination",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogForwardingTestResponse"
+                }
+              }
+            }
+          },
+          "500": {
+            "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Destination rejected the test event",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LogForwardingTestResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "testLogForwardingConfig",
+        "tags": [
+          "Log Forwarding"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Send a test log-forwarding event",
+        "description": "Send one harmless test event to this destination. Stored credentials are never returned."
       }
     },
     "/api/v1/manage/org-features/{orgId}": {
@@ -25735,7 +29376,7 @@
           }
         ],
         "summary": "Get Organization Feature Grant",
-        "description": "Hosted platform API. No row means unrestricted (full catalog)."
+        "description": "Hosted platform API. A missing grant is the hosted developer floor (Developer plan, all control flags false). It is not an unrestricted full catalog."
       },
       "put": {
         "responses": {
@@ -25824,7 +29465,7 @@
       "delete": {
         "responses": {
           "200": {
-            "description": "Grant deleted; organization unrestricted",
+            "description": "Grant deleted; organization reset to the Developer plan with all control flags false",
             "content": {
               "application/json": {
                 "schema": {
@@ -25894,7 +29535,7 @@
           }
         ],
         "summary": "Delete Organization Feature Grant",
-        "description": "Resets the organization to the Developer plan with an empty overlay."
+        "description": "Resets the organization to the Developer plan with an empty overlay and all control flags false (agentic_vault, agent_chat, mcp_server, project_integrations)."
       }
     },
     "/api/v1/manage/kms/{orgId}/break-glass-detach": {

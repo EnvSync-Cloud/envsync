@@ -61,6 +61,14 @@ func (m *mockGpgKeyService) ExtendExpiry(ctx context.Context, id string, expires
 	return domain.GpgKey{}, nil
 }
 
+func (m *mockGpgKeyService) ImportKey(ctx context.Context, req requests.ImportGpgKeyRequest) (domain.GpgKey, error) {
+	return domain.GpgKey{}, nil
+}
+
+func (m *mockGpgKeyService) UpdateTrust(ctx context.Context, id, level string) (domain.GpgKey, error) {
+	return domain.GpgKey{}, nil
+}
+
 func TestGenerateKey_AlgorithmOptions(t *testing.T) {
 	rsaKeySize := 4096
 	tests := []struct {

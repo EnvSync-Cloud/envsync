@@ -12,6 +12,11 @@ type CreateOrganizationRequest struct {
 	Name string `json:"name" url:"-"`
 }
 
+type LogoutCliRequest struct {
+	// Directory refresh token to revoke. Access token is taken from Authorization.
+	RefreshToken *string `json:"refresh_token,omitempty" url:"-"`
+}
+
 type SwitchOrgRequest struct {
 	OrgId string `json:"org_id" url:"-"`
 }
@@ -86,6 +91,68 @@ func (a *ApproveSessionDeviceResponse) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", a)
+}
+
+type LogoutCliResponse struct {
+	Revoked          bool `json:"revoked" url:"revoked"`
+	DirectoryRevoked bool `json:"directory_revoked" url:"directory_revoked"`
+	DeviceRevoked    bool `json:"device_revoked" url:"device_revoked"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (l *LogoutCliResponse) GetRevoked() bool {
+	if l == nil {
+		return false
+	}
+	return l.Revoked
+}
+
+func (l *LogoutCliResponse) GetDirectoryRevoked() bool {
+	if l == nil {
+		return false
+	}
+	return l.DirectoryRevoked
+}
+
+func (l *LogoutCliResponse) GetDeviceRevoked() bool {
+	if l == nil {
+		return false
+	}
+	return l.DeviceRevoked
+}
+
+func (l *LogoutCliResponse) GetExtraProperties() map[string]interface{} {
+	return l.extraProperties
+}
+
+func (l *LogoutCliResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler LogoutCliResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*l = LogoutCliResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *l)
+	if err != nil {
+		return err
+	}
+	l.extraProperties = extraProperties
+	l.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (l *LogoutCliResponse) String() string {
+	if len(l.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(l.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(l); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", l)
 }
 
 type RevokeSessionDeviceResponse struct {

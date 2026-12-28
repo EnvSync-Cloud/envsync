@@ -21,3 +21,7 @@ type GetServiceTokenUseCase interface {
 type DeleteServiceTokenUseCase interface {
 	Execute(ctx context.Context, id string) error
 }
+
+type RotateServiceTokenUseCase interface {
+	Execute(ctx context.Context, id string, graceHours *int) (*domain.ServiceToken, error)
+}

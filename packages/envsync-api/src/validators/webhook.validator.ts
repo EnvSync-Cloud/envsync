@@ -51,3 +51,11 @@ export const updateWebhookRequestSchema = z
         linked_to: z.enum(["org", "app"]).optional().openapi({ example: "org" }),
     })
     .openapi({ ref: "UpdateWebhookRequest" });
+
+export const testWebhookResponseSchema = z
+    .object({
+        id: z.string().openapi({ example: "webhook_123" }),
+        delivered: z.boolean().openapi({ example: true }),
+        last_triggered_at: z.string().nullable().openapi({ example: "2023-01-01T00:00:00Z" }),
+    })
+    .openapi({ ref: "TestWebhookResponse" });

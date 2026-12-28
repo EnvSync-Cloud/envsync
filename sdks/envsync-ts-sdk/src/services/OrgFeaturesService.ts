@@ -10,7 +10,7 @@ export class OrgFeaturesService {
     constructor(public readonly httpRequest: BaseHttpRequest) {}
     /**
      * Get Organization Feature Grant
-     * Hosted platform API. No row means unrestricted (full catalog).
+     * Hosted platform API. A missing grant is the hosted developer floor (Developer plan, all control flags false). It is not an unrestricted full catalog.
      * @param xEnvSyncPlatformToken
      * @param orgId
      * @returns OrgFeatureGrantResponse Organization feature grant
@@ -70,10 +70,10 @@ export class OrgFeaturesService {
     }
     /**
      * Delete Organization Feature Grant
-     * Resets the organization to the Developer plan with an empty overlay.
+     * Resets the organization to the Developer plan with an empty overlay and all control flags false (agentic_vault, agent_chat, mcp_server, project_integrations).
      * @param xEnvSyncPlatformToken
      * @param orgId
-     * @returns OrgFeatureGrantResponse Grant deleted; organization unrestricted
+     * @returns OrgFeatureGrantResponse Grant deleted; organization reset to the Developer plan with all control flags false
      * @throws ApiError
      */
     public deleteOrgFeatureGrant(

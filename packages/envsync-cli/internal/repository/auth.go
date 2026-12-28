@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"fmt"
 
+	sdk "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk"
 	sdkclient "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/client"
 	"github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/option"
 	"resty.dev/v3"
@@ -18,6 +19,7 @@ type AuthRepository interface {
 	LoginDeviceCode(ctx context.Context) (responses.DeviceCodeResponse, error)
 	LoginToken(ctx context.Context, deviceCode, clientID, TokenUrl string) (responses.LoginTokenResponse, error)
 	Whoami(ctx context.Context) (responses.UserInfoResponse, error)
+	LogoutCliSession(ctx context.Context, refreshToken string) error
 }
 
 type authRepo struct {
@@ -170,5 +172,35 @@ func (s *authRepo) Whoami(ctx context.Context) (responses.UserInfoResponse, erro
 		result.Role.UpdatedAt = resp.Role.UpdatedAt
 	}
 
+	for _, membership := range resp.GetMemberships() {
+		if membership == nil {
+			continue
+		}
+		result.Memberships = append(result.Memberships, responses.OrgMembershipResponse{
+			UserID:    membership.UserId,
+			OrgID:     membership.OrgId,
+			OrgName:   membership.OrgName,
+			OrgSlug:   membership.OrgSlug,
+			RoleID:    membership.RoleId,
+			RoleName:  membership.RoleName,
+			IsAdmin:   membership.IsAdmin,
+			IsMaster:  membership.IsMaster,
+			IsActive:  membership.IsActive,
+			IsCurrent: membership.IsCurrent,
+		})
+	}
+
 	return result, nil
+}
+
+func (s *authRepo) LogoutCliSession(ctx context.Context, refreshToken string) error {
+	var request *sdk.LogoutCliRequest
+	if refreshToken != "" {
+		request = &sdk.LogoutCliRequest{RefreshToken: &refreshToken}
+	}
+	_, err := s.sdkClient.Authentication.LogoutCliSession(ctx, request, option.WithBaseURL(config.New().BackendURL))
+	if err != nil {
+		return fmt.Errorf("failed to revoke directory session: %w", err)
+	}
+	return nil
 }

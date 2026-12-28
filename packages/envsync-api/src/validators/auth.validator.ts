@@ -117,3 +117,21 @@ export const revokeSessionDeviceResponseSchema = z
 		current: z.boolean().openapi({ example: true }),
 	})
 	.openapi({ ref: "RevokeSessionDeviceResponse" });
+
+export const logoutCliRequestSchema = z
+	.object({
+		refresh_token: z
+			.string()
+			.min(1)
+			.optional()
+			.openapi({ description: "Directory refresh token to revoke. Access token is taken from Authorization." }),
+	})
+	.openapi({ ref: "LogoutCliRequest" });
+
+export const logoutCliResponseSchema = z
+	.object({
+		revoked: z.boolean().openapi({ example: true }),
+		directory_revoked: z.boolean().openapi({ example: true }),
+		device_revoked: z.boolean().openapi({ example: true }),
+	})
+	.openapi({ ref: "LogoutCliResponse" });

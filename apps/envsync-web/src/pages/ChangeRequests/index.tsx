@@ -22,6 +22,7 @@ import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
 import { AgentChangeRequests } from "./agent-changes";
+import { emptyDirectEntry, mapDirectEntries, type DirectEntry } from "./direct-entries";
 
 type RequestMode = "direct" | "promotion";
 type ActiveView = "requests" | "create";
@@ -59,10 +60,8 @@ const ChangeRequests = () => {
   const [message, setMessage] = useState("");
   const [targetEnvTypeId, setTargetEnvTypeId] = useState("");
   const [sourceEnvTypeId, setSourceEnvTypeId] = useState("");
-  const [envKey, setEnvKey] = useState("");
-  const [envValue, setEnvValue] = useState("");
-  const [secretKey, setSecretKey] = useState("");
-  const [secretValue, setSecretValue] = useState("");
+  const [envEntries, setEnvEntries] = useState<DirectEntry[]>([emptyDirectEntry()]);
+  const [secretEntries, setSecretEntries] = useState<DirectEntry[]>([emptyDirectEntry()]);
 
   const [selectedRequestId, setSelectedRequestId] = useState<string | null>(null);
   const [rejectReason, setRejectReason] = useState("");
@@ -107,10 +106,8 @@ const ChangeRequests = () => {
       setActiveView("requests");
       setTitle("");
       setMessage("");
-      setEnvKey("");
-      setEnvValue("");
-      setSecretKey("");
-      setSecretValue("");
+      setEnvEntries([emptyDirectEntry()]);
+      setSecretEntries([emptyDirectEntry()]);
     },
     onError: ({ error }) =>
       toast.error(error.message || "Failed to create request"),
@@ -172,32 +169,16 @@ const ChangeRequests = () => {
       return;
     }
 
-    const envs = envKey.trim()
-      ? [
-          {
-            key: envKey.trim().toUpperCase(),
-            proposed_value: envValue,
-            operation: "CREATE" as const,
-          },
-        ]
-      : undefined;
-    const secrets = secretKey.trim()
-      ? [
-          {
-            key: secretKey.trim().toUpperCase(),
-            proposed_value: secretValue,
-            operation: "CREATE" as const,
-          },
-        ]
-      : undefined;
+    const envs = mapDirectEntries(envEntries);
+    const secrets = mapDirectEntries(secretEntries);
 
     createDirect.mutate({
       app_id: selectedAppId,
       target_env_type_id: targetEnvTypeId,
       title: title.trim(),
       message: message.trim(),
-      envs,
-      secrets,
+      envs: envs.length > 0 ? envs : undefined,
+      secrets: secrets.length > 0 ? secrets : undefined,
     });
   };
 
@@ -376,41 +357,113 @@ const ChangeRequests = () => {
 
                 {mode === "direct" && (
                   <div className="grid gap-4 md:grid-cols-2">
-                    <div className="space-y-2">
-                      <Label className="text-foreground">Variable</Label>
-                      <Input
-                        data-testid="change-request-env-key-input"
-                        value={envKey}
-                        onChange={(event) => setEnvKey(event.target.value)}
-                        placeholder="DATABASE_URL"
-                        className="border-border bg-card text-foreground"
-                      />
-                      <Textarea
-                        data-testid="change-request-env-value-input"
-                        value={envValue}
-                        onChange={(event) => setEnvValue(event.target.value)}
-                        placeholder="postgres://..."
-                        rows={2}
-                        className="min-h-0 border-border bg-card text-foreground"
-                      />
+                    <div className="space-y-3">
+                      <Label className="text-foreground">Variables</Label>
+                      {envEntries.map((entry, index) => (
+                        <div key={`env-entry-${index}`} className="space-y-2">
+                          <Input
+                            data-testid={index === 0 ? "change-request-env-key-input" : undefined}
+                            value={entry.key}
+                            onChange={(event) =>
+                              setEnvEntries((current) =>
+                                current.map((row, rowIndex) =>
+                                  rowIndex === index ? { ...row, key: event.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="DATABASE_URL"
+                            className="border-border bg-card text-foreground"
+                          />
+                          <Textarea
+                            data-testid={index === 0 ? "change-request-env-value-input" : undefined}
+                            value={entry.value}
+                            onChange={(event) =>
+                              setEnvEntries((current) =>
+                                current.map((row, rowIndex) =>
+                                  rowIndex === index ? { ...row, value: event.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="postgres://..."
+                            rows={2}
+                            className="min-h-0 border-border bg-card text-foreground"
+                          />
+                          {envEntries.length > 1 && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                setEnvEntries((current) => current.filter((_, rowIndex) => rowIndex !== index))
+                              }
+                            >
+                              Remove variable
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setEnvEntries((current) => [...current, emptyDirectEntry()])}
+                      >
+                        Add variable
+                      </Button>
                     </div>
-                    <div className="space-y-2">
-                      <Label className="text-foreground">Secret</Label>
-                      <Input
-                        data-testid="change-request-secret-key-input"
-                        value={secretKey}
-                        onChange={(event) => setSecretKey(event.target.value)}
-                        placeholder="API_TOKEN"
-                        className="border-border bg-card text-foreground"
-                      />
-                      <Textarea
-                        data-testid="change-request-secret-value-input"
-                        value={secretValue}
-                        onChange={(event) => setSecretValue(event.target.value)}
-                        placeholder="secret value"
-                        rows={2}
-                        className="min-h-0 border-border bg-card text-foreground"
-                      />
+                    <div className="space-y-3">
+                      <Label className="text-foreground">Secrets</Label>
+                      {secretEntries.map((entry, index) => (
+                        <div key={`secret-entry-${index}`} className="space-y-2">
+                          <Input
+                            data-testid={index === 0 ? "change-request-secret-key-input" : undefined}
+                            value={entry.key}
+                            onChange={(event) =>
+                              setSecretEntries((current) =>
+                                current.map((row, rowIndex) =>
+                                  rowIndex === index ? { ...row, key: event.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="API_TOKEN"
+                            className="border-border bg-card text-foreground"
+                          />
+                          <Textarea
+                            data-testid={index === 0 ? "change-request-secret-value-input" : undefined}
+                            value={entry.value}
+                            onChange={(event) =>
+                              setSecretEntries((current) =>
+                                current.map((row, rowIndex) =>
+                                  rowIndex === index ? { ...row, value: event.target.value } : row
+                                )
+                              )
+                            }
+                            placeholder="secret value"
+                            rows={2}
+                            className="min-h-0 border-border bg-card text-foreground"
+                          />
+                          {secretEntries.length > 1 && (
+                            <Button
+                              type="button"
+                              variant="ghost"
+                              size="sm"
+                              onClick={() =>
+                                setSecretEntries((current) => current.filter((_, rowIndex) => rowIndex !== index))
+                              }
+                            >
+                              Remove secret
+                            </Button>
+                          )}
+                        </div>
+                      ))}
+                      <Button
+                        type="button"
+                        variant="outline"
+                        size="sm"
+                        onClick={() => setSecretEntries((current) => [...current, emptyDirectEntry()])}
+                      >
+                        Add secret
+                      </Button>
                     </div>
                   </div>
                 )}

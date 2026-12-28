@@ -9,12 +9,15 @@ import { flagGuard } from "@/middlewares/flag.middleware";
 import {
 	accessGroupIntegrationSchema,
 	addAccessGroupIntegrationRequestSchema,
+	completeCliMachineVaultStepUpRequestSchema,
 	connectorCatalogSchema,
 	createAccessGroupRequestSchema,
 	createMachineIdentityRequestSchema,
 	deleteAccessGroupQuerySchema,
+	exchangeMachineVaultStepUpRequestSchema,
 	machineAuditQuerySchema,
 	machineIdentityPolicyRequestSchema,
+	machineVaultStepUpCompleteResponseSchema,
 	oauthCallbackRequestSchema,
 	oauthStartQuerySchema,
 	openBrokerSessionRequestSchema,
@@ -363,12 +366,16 @@ app.post(
 			"Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it.",
 		tags: ["Agent Vault"],
 		responses: {
-			200: { description: "Elevation recorded for the CLI device" },
+			200: {
+				description: "Elevation recorded for the CLI device",
+				content: { "application/json": { schema: resolver(machineVaultStepUpCompleteResponseSchema) } },
+			},
 			400: { description: "STEP_UP_STATE_INVALID" },
 			401: { description: "Authentication required or the token was rejected" },
 			403: { description: "Different user, device, client, or missing step_up scope" },
 		},
 	}),
+	zValidator("json", completeCliMachineVaultStepUpRequestSchema),
 	AgentVaultController.completeCliStepUp,
 );
 
@@ -381,12 +388,16 @@ app.post(
 			"Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.",
 		tags: ["Agent Vault"],
 		responses: {
-			200: { description: "Elevation recorded" },
+			200: {
+				description: "Elevation recorded",
+				content: { "application/json": { schema: resolver(machineVaultStepUpCompleteResponseSchema) } },
+			},
 			400: { description: "STEP_UP_STATE_INVALID" },
 			401: { description: "Authentication required or the code exchange failed" },
 			403: { description: "The login was for a different user, client, or scope" },
 		},
 	}),
+	zValidator("json", exchangeMachineVaultStepUpRequestSchema),
 	AgentVaultController.exchangeStepUp,
 );
 

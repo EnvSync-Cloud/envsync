@@ -177,7 +177,8 @@ func (f *fakeAuthService) SaveToken(token *domain.AccessToken, credentials *doma
 	}
 	return nil
 }
-func (f *fakeAuthService) Logout() error { return nil }
+func (f *fakeAuthService) SwitchOrg(string) error       { return nil }
+func (f *fakeAuthService) Logout(context.Context) error { return nil }
 
 var _ services.OnboardService = (*fakeOnboardService)(nil)
 var _ services.AuthService = (*fakeAuthService)(nil)

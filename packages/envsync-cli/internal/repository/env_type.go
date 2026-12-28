@@ -13,6 +13,7 @@ import (
 
 type EnvTypeRepository interface {
 	Create(ctx context.Context, req *requests.EnvTypeRequest) (responses.EnvTypeResponse, error)
+	Update(ctx context.Context, req *requests.EnvTypeRequest) (responses.EnvTypeResponse, error)
 	GetAll(ctx context.Context) ([]responses.EnvTypeResponse, error)
 	GetByID(ctx context.Context, id string) (responses.EnvTypeResponse, error)
 	GetByAppID(ctx context.Context, appID string) ([]responses.EnvTypeResponse, error)
@@ -50,6 +51,26 @@ func (e *envTypeRepo) Create(ctx context.Context, req *requests.EnvTypeRequest) 
 		return responses.EnvTypeResponse{}, err
 	}
 
+	return sdkEnvTypeToResponse(resp), nil
+}
+
+func (e *envTypeRepo) Update(ctx context.Context, req *requests.EnvTypeRequest) (responses.EnvTypeResponse, error) {
+	var color *string
+	if req.Color != "" {
+		color = &req.Color
+	}
+	isDefault := req.IsDefault
+	isProtected := req.IsProtected
+	resp, err := e.client.EnvironmentTypes.UpdateEnvType(ctx, req.ID, &sdk.UpdateEnvTypeRequest{
+		UpdateEnvTypeRequestId: req.ID,
+		Name:                   req.Name,
+		Color:                  color,
+		IsDefault:              &isDefault,
+		IsProtected:            &isProtected,
+	})
+	if err != nil {
+		return responses.EnvTypeResponse{}, err
+	}
 	return sdkEnvTypeToResponse(resp), nil
 }
 

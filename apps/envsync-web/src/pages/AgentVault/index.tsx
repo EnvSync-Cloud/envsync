@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
+import { useSearchParams } from "react-router-dom";
 import { ArrowLeft, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from "lucide-react";
 import { toast } from "sonner";
 
@@ -20,7 +21,9 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { Label } from "@/components/ui/label";
 import { PageError } from "@/components/ui/page-error";
+import { Switch } from "@/components/ui/switch";
 import {
   Select,
   SelectContent,
@@ -108,10 +111,11 @@ export function BrokerLaunchCard({ groupName }: { groupName: string }) {
 export const AgentVault = () => {
   const { isLoading: isAuthLoading, isAuthenticated } = useAuthContext();
   const authEnabled = !isAuthLoading && isAuthenticated;
+  const [searchParams] = useSearchParams();
 
   const [createOpen, setCreateOpen] = useState(false);
   const [connectorOpen, setConnectorOpen] = useState(false);
-  const [selectedName, setSelectedName] = useState<string | null>(null);
+  const [selectedName, setSelectedName] = useState<string | null>(() => searchParams.get("group"));
   const [pendingDelete, setPendingDelete] = useState<AccessGroup | null>(null);
   const [pendingRemoveIntegration, setPendingRemoveIntegration] = useState<string | null>(null);
   const [pendingLogo, setPendingLogo] = useState<AccessGroupIntegration | null>(null);
@@ -119,6 +123,7 @@ export const AgentVault = () => {
   const [createProjectId, setCreateProjectId] = useState<string | null>(null);
   const [stampProjectId, setStampProjectId] = useState<string>(NO_PROJECT);
   const [stampEnvId, setStampEnvId] = useState<string>(NO_ENV);
+  const [stampStepUp, setStampStepUp] = useState(false);
   const [auditIdentity, setAuditIdentity] = useState<string>(ALL_FILTER_VALUE);
   const [auditAction, setAuditAction] = useState<string>(ALL_FILTER_VALUE);
   const [auditDecision, setAuditDecision] = useState<string>(ALL_FILTER_VALUE);
@@ -131,11 +136,6 @@ export const AgentVault = () => {
     if (consumeStepUpCompleted()) {
       toast.success("Step-up complete.");
     }
-  }, []);
-
-  useEffect(() => {
-    const group = new URLSearchParams(window.location.search).get("group");
-    if (group) setSelectedName(group);
   }, []);
 
   const groupsQuery = api.agentVault.accessGroups({ enabled: authEnabled });
@@ -176,7 +176,8 @@ export const AgentVault = () => {
     if (!detail) return;
     setStampProjectId(detail.app_id ?? NO_PROJECT);
     setStampEnvId(detail.env_type_id ?? NO_ENV);
-  }, [detail?.id, detail?.app_id, detail?.env_type_id]);
+    setStampStepUp(detail.step_up_required === true);
+  }, [detail?.id, detail?.app_id, detail?.env_type_id, detail?.step_up_required]);
 
   const auditFilters = {
     identity_id: auditIdentity === ALL_FILTER_VALUE ? undefined : auditIdentity,
@@ -447,56 +448,68 @@ export const AgentVault = () => {
             <CardHeader>
               <CardTitle className="text-base font-medium text-foreground">Project access</CardTitle>
             </CardHeader>
-            <CardContent className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
-              <Select
-                value={stampProjectId}
-                onValueChange={(value) => {
-                  setStampProjectId(value);
-                  setStampEnvId(NO_ENV);
-                }}
-              >
-                <SelectTrigger data-testid="stamp-project">
-                  <SelectValue placeholder="No project" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_PROJECT}>No project</SelectItem>
-                  {projects.map((project) => (
-                    <SelectItem key={project.id} value={project.id}>
-                      {project.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Select
-                value={stampEnvId}
-                onValueChange={setStampEnvId}
-                disabled={stampProjectId === NO_PROJECT}
-              >
-                <SelectTrigger data-testid="stamp-environment">
-                  <SelectValue placeholder="No environment" />
-                </SelectTrigger>
-                <SelectContent>
-                  <SelectItem value={NO_ENV}>No environment</SelectItem>
-                  {(stampEnvsQuery.data ?? []).map((environment) => (
-                    <SelectItem key={environment.id} value={environment.id}>
-                      {environment.name}
-                    </SelectItem>
-                  ))}
-                </SelectContent>
-              </Select>
-              <Button
-                data-testid="save-project-access"
-                disabled={updateGroup.isPending}
-                onClick={() =>
-                  updateGroup.mutate({
-                    name: detail.name,
-                    app_id: stampProjectId === NO_PROJECT ? null : stampProjectId,
-                    env_type_id: stampEnvId === NO_ENV ? null : stampEnvId,
-                  })
-                }
-              >
-                Save
-              </Button>
+            <CardContent className="space-y-3">
+              <div className="grid gap-3 sm:grid-cols-[1fr_1fr_auto]">
+                <Select
+                  value={stampProjectId}
+                  onValueChange={(value) => {
+                    setStampProjectId(value);
+                    setStampEnvId(NO_ENV);
+                  }}
+                >
+                  <SelectTrigger data-testid="stamp-project">
+                    <SelectValue placeholder="No project" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_PROJECT}>No project</SelectItem>
+                    {projects.map((project) => (
+                      <SelectItem key={project.id} value={project.id}>
+                        {project.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Select
+                  value={stampEnvId}
+                  onValueChange={setStampEnvId}
+                  disabled={stampProjectId === NO_PROJECT}
+                >
+                  <SelectTrigger data-testid="stamp-environment">
+                    <SelectValue placeholder="No environment" />
+                  </SelectTrigger>
+                  <SelectContent>
+                    <SelectItem value={NO_ENV}>No environment</SelectItem>
+                    {(stampEnvsQuery.data ?? []).map((environment) => (
+                      <SelectItem key={environment.id} value={environment.id}>
+                        {environment.name}
+                      </SelectItem>
+                    ))}
+                  </SelectContent>
+                </Select>
+                <Button
+                  data-testid="save-project-access"
+                  disabled={updateGroup.isPending}
+                  onClick={() =>
+                    updateGroup.mutate({
+                      name: detail.name,
+                      app_id: stampProjectId === NO_PROJECT ? null : stampProjectId,
+                      env_type_id: stampEnvId === NO_ENV ? null : stampEnvId,
+                      step_up_required: stampStepUp,
+                    })
+                  }
+                >
+                  Save
+                </Button>
+              </div>
+              <div className="flex items-center justify-between rounded-xl border border-border px-3 py-2">
+                <Label htmlFor="stamp-step-up">Require step-up to inject</Label>
+                <Switch
+                  id="stamp-step-up"
+                  data-testid="stamp-step-up"
+                  checked={stampStepUp}
+                  onCheckedChange={(checked) => setStampStepUp(checked === true)}
+                />
+              </div>
             </CardContent>
           </Card>
 

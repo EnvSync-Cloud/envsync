@@ -4,6 +4,7 @@ package aigateway
 
 import (
 	context "context"
+	sdk "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk"
 	core "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/core"
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 	option "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/option"
@@ -34,7 +35,7 @@ func NewClient(opts ...option.RequestOption) *Client {
 func (c *Client) ListAiGateways(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiGatewaysEnvelope, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -46,7 +47,15 @@ func (c *Client) ListAiGateways(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+	}
 
+	var response *sdk.AiGatewaysEnvelope
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -57,18 +66,21 @@ func (c *Client) ListAiGateways(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
-// Create an org-defined AI gateway. The provider key is sealed in miniKMS and never returned.
+// Create an org-defined AI gateway. The first gateway becomes the organization default. The provider key is sealed in miniKMS and never returned.
 func (c *Client) CreateAiGateway(
 	ctx context.Context,
+	request *sdk.CreateAiGatewayRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiGatewayEnvelope, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -80,7 +92,21 @@ func (c *Client) CreateAiGateway(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+		422: func(apiError *core.APIError) error {
+			return &sdk.UnprocessableEntityError{
+				APIError: apiError,
+			}
+		},
+	}
 
+	var response *sdk.AiGatewayEnvelope
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -91,18 +117,21 @@ func (c *Client) CreateAiGateway(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
-// Provider catalog with default base URLs for the gateway create flow.
+// Provider catalog for the gateway create flow. A non-empty base_url is the default upstream; an empty base_url means the operator must supply an https URL.
 func (c *Client) ListAiProviders(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiProvidersResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -115,6 +144,7 @@ func (c *Client) ListAiProviders(
 		options.ToHeader(),
 	)
 
+	var response *sdk.AiProvidersResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -125,18 +155,19 @@ func (c *Client) ListAiProviders(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs.
 func (c *Client) ListAiGatewayAllowlist(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiGatewayAllowlistList, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -149,6 +180,7 @@ func (c *Client) ListAiGatewayAllowlist(
 		options.ToHeader(),
 	)
 
+	var response *sdk.AiGatewayAllowlistList
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -159,18 +191,20 @@ func (c *Client) ListAiGatewayAllowlist(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.
 func (c *Client) AllowlistAiGatewayHost(
 	ctx context.Context,
+	request *sdk.AiGatewayAllowlistRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiGatewayAllowlistHost, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -182,12 +216,66 @@ func (c *Client) AllowlistAiGatewayHost(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+	}
 
+	var response *sdk.AiGatewayAllowlistHost
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
 			URL:             endpointURL,
 			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Remove a host from the private-base-URL allowlist.
+func (c *Client) RemoveAiGatewayAllowlistHost(
+	ctx context.Context,
+	request *sdk.RemoveAiGatewayAllowlistHostRequest,
+	opts ...option.RequestOption,
+) error {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/ai/gateways/allowlist"
+	queryParams, err := internal.QueryValues(request)
+	if err != nil {
+		return err
+	}
+	if len(queryParams) > 0 {
+		endpointURL += "?" + queryParams.Encode()
+	}
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodDelete,
 			Headers:         headers,
 			MaxAttempts:     options.MaxAttempts,
 			BodyProperties:  options.BodyProperties,
@@ -205,7 +293,7 @@ func (c *Client) GetAiGateway(
 	ctx context.Context,
 	id string,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiGatewayEnvelope, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -221,6 +309,7 @@ func (c *Client) GetAiGateway(
 		options.ToHeader(),
 	)
 
+	var response *sdk.AiGatewayEnvelope
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -231,14 +320,15 @@ func (c *Client) GetAiGateway(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
-// Delete an AI gateway and its price table.
+// Delete an AI gateway and its price table. If it was the default, the oldest remaining gateway becomes default.
 func (c *Client) DeleteAiGateway(
 	ctx context.Context,
 	id string,
@@ -276,12 +366,13 @@ func (c *Client) DeleteAiGateway(
 	return nil
 }
 
-// Update an AI gateway. A provider_key rotates the sealed key.
+// Update an AI gateway. A provider_key rotates the sealed key. is_default: true marks this gateway as the organization default for unnamed proxy calls.
 func (c *Client) UpdateAiGateway(
 	ctx context.Context,
 	id string,
+	request *sdk.UpdateAiGatewayRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiGatewayEnvelope, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -296,7 +387,9 @@ func (c *Client) UpdateAiGateway(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.AiGatewayEnvelope
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -307,18 +400,21 @@ func (c *Client) UpdateAiGateway(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
-// Usage totals and grouped report per model, identity, project or day. Metadata only.
+// Usage totals and grouped report per model, identity, project or day. Metadata only. Estimated cost is not a bill.
 func (c *Client) GetAiUsage(
 	ctx context.Context,
+	request *sdk.GetAiUsageRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiUsageReportResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -326,11 +422,19 @@ func (c *Client) GetAiUsage(
 		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/ai/usage"
+	queryParams, err := internal.QueryValues(request)
+	if err != nil {
+		return nil, err
+	}
+	if len(queryParams) > 0 {
+		endpointURL += "?" + queryParams.Encode()
+	}
 	headers := internal.MergeHeaders(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
 
+	var response *sdk.AiUsageReportResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -341,18 +445,20 @@ func (c *Client) GetAiUsage(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Raw usage rows (metadata only; no prompt or response content exists).
 func (c *Client) ListAiUsageRecords(
 	ctx context.Context,
+	request *sdk.ListAiUsageRecordsRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiUsageRecordsResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -360,11 +466,19 @@ func (c *Client) ListAiUsageRecords(
 		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/ai/usage/records"
+	queryParams, err := internal.QueryValues(request)
+	if err != nil {
+		return nil, err
+	}
+	if len(queryParams) > 0 {
+		endpointURL += "?" + queryParams.Encode()
+	}
 	headers := internal.MergeHeaders(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
 
+	var response *sdk.AiUsageRecordsResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -375,18 +489,20 @@ func (c *Client) ListAiUsageRecords(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
-// EnvSync attaches the sealed provider key and forwards the call. The caller never receives the key. Non-streaming only.
+// OpenAI-compatible chat completions. EnvSync attaches the sealed provider key and never returns it. stream: true forwards upstream SSE (text/event-stream) and records streamed usage when the provider sends it. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway; unnamed multi-gateway calls use the organization default.
 func (c *Client) AiChatCompletions(
 	ctx context.Context,
+	request *sdk.AiChatCompletionsRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiChatCompletionsResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -398,12 +514,242 @@ func (c *Client) AiChatCompletions(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+		422: func(apiError *core.APIError) error {
+			return &sdk.UnprocessableEntityError{
+				APIError: apiError,
+			}
+		},
+	}
 
+	var response *sdk.AiChatCompletionsResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
 			URL:             endpointURL,
 			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Alias of /v1/chat/completions. OpenAI-compatible chat completions. EnvSync attaches the sealed provider key and never returns it. stream: true forwards upstream SSE (text/event-stream) and records streamed usage when the provider sends it. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway; unnamed multi-gateway calls use the organization default.
+func (c *Client) AiChatCompletionsAlias(
+	ctx context.Context,
+	request *sdk.AiChatCompletionsRequest,
+	opts ...option.RequestOption,
+) (*sdk.AiChatCompletionsResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/ai/chat/completions"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+
+	var response *sdk.AiChatCompletionsResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// List organization AI gateway policies. Optional gateway_id filter. Org-scoped.
+func (c *Client) ListAiPolicies(
+	ctx context.Context,
+	opts ...option.RequestOption,
+) (*sdk.AiPoliciesResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/ai/policies"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.AiPoliciesResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodGet,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Create a route policy with source scope, budget/token limits, model allowlist, PII redaction, and prompt capture. Requires manage_ai_gateway.
+func (c *Client) CreateAiPolicy(
+	ctx context.Context,
+	request *sdk.CreateAiPolicyRequest,
+	opts ...option.RequestOption,
+) (*sdk.AiPolicyResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/ai/policies"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		422: func(apiError *core.APIError) error {
+			return &sdk.UnprocessableEntityError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.AiPolicyResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Return unexpired, PII-redacted prompt captures. Requires manage_ai_gateway or audit access.
+func (c *Client) ListAiPolicyCaptures(
+	ctx context.Context,
+	id string,
+	opts ...option.RequestOption,
+) (*sdk.AiPolicyCapturesResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/ai/policies/%v/captures",
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	var response *sdk.AiPolicyCapturesResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodGet,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Delete a policy. Requires manage_ai_gateway. Org-scoped.
+func (c *Client) DeleteAiPolicy(
+	ctx context.Context,
+	id string,
+	opts ...option.RequestOption,
+) error {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/ai/policies/%v",
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodDelete,
 			Headers:         headers,
 			MaxAttempts:     options.MaxAttempts,
 			BodyProperties:  options.BodyProperties,
@@ -416,36 +762,45 @@ func (c *Client) AiChatCompletions(
 	return nil
 }
 
-// Alias of /v1/chat/completions.
-func (c *Client) AiChatCompletionsAlias(
+// Update a policy or toggle enabled. Requires manage_ai_gateway. Org-scoped.
+func (c *Client) UpdateAiPolicy(
 	ctx context.Context,
+	id string,
+	request *sdk.UpdateAiPolicyRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AiPolicyResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
 		c.baseURL,
 		"http://api.lvh.me:4000",
 	)
-	endpointURL := baseURL + "/api/ai/chat/completions"
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/ai/policies/%v",
+		id,
+	)
 	headers := internal.MergeHeaders(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.AiPolicyResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
 			URL:             endpointURL,
-			Method:          http.MethodPost,
+			Method:          http.MethodPatch,
 			Headers:         headers,
 			MaxAttempts:     options.MaxAttempts,
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }

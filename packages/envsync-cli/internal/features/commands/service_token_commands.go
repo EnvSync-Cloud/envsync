@@ -15,6 +15,7 @@ func ServiceTokenCommands(handler *handlers.ServiceTokenHandler) *cli.Command {
 			serviceTokenCreateCommand(handler),
 			serviceTokenListCommand(handler),
 			serviceTokenGetCommand(handler),
+			serviceTokenRotateCommand(handler),
 			serviceTokenDeleteCommand(handler),
 		},
 	}
@@ -73,6 +74,18 @@ func serviceTokenGetCommand(handler *handlers.ServiceTokenHandler) *cli.Command 
 				Name:  "id",
 				Usage: "Service token ID (selected interactively when omitted)",
 			},
+		},
+	}
+}
+
+func serviceTokenRotateCommand(handler *handlers.ServiceTokenHandler) *cli.Command {
+	return &cli.Command{
+		Name:   "rotate",
+		Usage:  "Rotate a service token and print the new secret once",
+		Action: handler.Rotate,
+		Flags: []cli.Flag{
+			&cli.StringFlag{Name: "id", Usage: "Service token ID", Required: true},
+			&cli.IntFlag{Name: "grace-hours", Usage: "Hours the previous token stays valid"},
 		},
 	}
 }

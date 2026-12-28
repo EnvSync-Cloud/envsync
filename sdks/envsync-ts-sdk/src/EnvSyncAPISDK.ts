@@ -29,6 +29,7 @@ import { FileUploadService } from './services/FileUploadService';
 import { GpgKeysService } from './services/GpgKeysService';
 import { LicenseService } from './services/LicenseService';
 import { LogForwardingService } from './services/LogForwardingService';
+import { McpService } from './services/McpService';
 import { OidcProvidersService } from './services/OidcProvidersService';
 import { OnboardService } from './services/OnboardService';
 import { OnboardingService } from './services/OnboardingService';
@@ -76,6 +77,7 @@ export class EnvSyncAPISDK {
     public readonly gpgKeys: GpgKeysService;
     public readonly license: LicenseService;
     public readonly logForwarding: LogForwardingService;
+    public readonly mcp: McpService;
     public readonly oidcProviders: OidcProvidersService;
     public readonly onboard: OnboardService;
     public readonly onboarding: OnboardingService;
@@ -134,6 +136,7 @@ export class EnvSyncAPISDK {
         this.gpgKeys = new GpgKeysService(this.request);
         this.license = new LicenseService(this.request);
         this.logForwarding = new LogForwardingService(this.request);
+        this.mcp = new McpService(this.request);
         this.oidcProviders = new OidcProvidersService(this.request);
         this.onboard = new OnboardService(this.request);
         this.onboarding = new OnboardingService(this.request);

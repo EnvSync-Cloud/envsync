@@ -166,4 +166,31 @@ export class WebhookController {
 
         return c.json({ message: "Webhook deleted successfully" });
     };
+
+    public static readonly testWebhook = async (c: Context) => {
+        const org_id = c.get("org_id");
+        const user_id = c.get("user_id");
+        const id = c.req.param("id");
+        const webhook = await WebhookService.getWebhookById(id);
+
+        if (webhook.org_id !== org_id) {
+            return c.json({ error: "Webhook does not belong to your organization" }, 403);
+        }
+
+        const result = await WebhookService.sendTest(webhook, { org_id, user_id });
+
+        await AuditLogService.notifyAuditSystem({
+            action: "webhook_triggered",
+            org_id,
+            user_id,
+            message: `Webhook ${webhook.name} test delivery ${result.delivered ? "succeeded" : "failed"}.`,
+            details: {
+                webhook_id: webhook.id,
+                name: webhook.name,
+                delivered: result.delivered,
+            },
+        });
+
+        return c.json(result);
+    };
 }

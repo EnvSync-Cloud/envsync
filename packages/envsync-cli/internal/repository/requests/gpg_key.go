@@ -22,3 +22,10 @@ type VerifySignatureRequest struct {
 	Signature string  `json:"signature"`
 	GpgKeyID  *string `json:"gpg_key_id,omitempty"`
 }
+
+type ImportGpgKeyRequest struct {
+	Name              string  `json:"name"`
+	ArmoredPublicKey  string  `json:"armored_public_key"`
+	ArmoredPrivateKey *string `json:"armored_private_key,omitempty"`
+	Passphrase        *string `json:"passphrase,omitempty"`
+}

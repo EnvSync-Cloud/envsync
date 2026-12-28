@@ -37,7 +37,8 @@ func (flowAuth) CompleteLogin(context.Context, *domain.LoginCredentials) (*domai
 	return &domain.AccessToken{Token: "cli-token", TokenType: "DPoP", ExpiresAt: time.Now().Add(time.Hour)}, nil
 }
 func (flowAuth) SaveToken(*domain.AccessToken, *domain.LoginCredentials) error { return nil }
-func (flowAuth) Logout() error                                                 { return nil }
+func (flowAuth) SwitchOrg(string) error                                        { return nil }
+func (flowAuth) Logout(context.Context) error                                  { return nil }
 
 type flowApps struct {
 	apps []domain.Application
@@ -57,6 +58,9 @@ type flowEnvs struct {
 }
 
 func (f *flowEnvs) CreateEnvType(context.Context, *domain.EnvType) (domain.EnvType, error) {
+	return domain.EnvType{}, errors.New("unused")
+}
+func (f *flowEnvs) UpdateEnvType(context.Context, *domain.EnvType) (domain.EnvType, error) {
 	return domain.EnvType{}, errors.New("unused")
 }
 func (f *flowEnvs) GetEnvTypeByID(context.Context, string) (domain.EnvType, error) {

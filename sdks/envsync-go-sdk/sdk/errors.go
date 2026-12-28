@@ -7,6 +7,30 @@ import (
 	core "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/core"
 )
 
+// Directory token revoke failed; device row may still be revoked
+type BadGatewayError struct {
+	*core.APIError
+	Body interface{}
+}
+
+func (b *BadGatewayError) UnmarshalJSON(data []byte) error {
+	var body interface{}
+	if err := json.Unmarshal(data, &body); err != nil {
+		return err
+	}
+	b.StatusCode = 502
+	b.Body = body
+	return nil
+}
+
+func (b *BadGatewayError) MarshalJSON() ([]byte, error) {
+	return json.Marshal(b.Body)
+}
+
+func (b *BadGatewayError) Unwrap() error {
+	return b.APIError
+}
+
 // Invalid login state
 type BadRequestError struct {
 	*core.APIError
