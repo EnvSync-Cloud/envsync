@@ -1,7 +1,9 @@
 import {
   Activity,
   Anchor,
+  AppWindow,
   Bot,
+  Cable,
   Database,
   Globe,
   Key,
@@ -340,9 +342,10 @@ export const coreWebModules: WebModule[] = [
       {
         label: "Agents",
         items: [
-          { id: "byok-agent", name: "Agent", href: agentPath(), icon: MessageSquare },
-          { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: Bot },
-          { id: "agent-vault", name: "Agent Access", href: orgAgentAccessPath(), icon: Bot },
+          { id: "agent-vault", name: "Access Groups", href: orgAgentAccessPath(), icon: Bot },
+          { id: "mcp-agents", name: "MCP Agents", href: orgMcpAgentsPath(), icon: Cable },
+          { id: "byok-agent", name: "AI Agent", href: agentPath(), icon: MessageSquare },
+          { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: AppWindow },
         ],
       },
     ],
@@ -364,6 +367,7 @@ export const coreWebModules: WebModule[] = [
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
       "agent-vault": user =>
         (user.role.is_admin || user.role.is_master) && Boolean(user.features?.includes("agentic_vault")),
+      "mcp-agents": user => Boolean(user.features?.includes("mcp_server")),
       audit: user => user.role.is_admin || user.role.is_master,
       settings: () => true,
       webhooks: () => true,

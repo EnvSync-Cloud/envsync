@@ -89,9 +89,17 @@ describe("core web routes", () => {
 
     expect(agent?.requiredFlag).toBe("agent_chat");
     expect(workspace?.requiredFlag).toBeUndefined();
-    expect(agents?.items.map((item) => item.id)).toEqual(["byok-agent", "agent-workspace", "agent-vault"]);
-    expect(agents?.items.find((item) => item.id === "agent-vault")?.name).toBe("Agent Access");
+    expect(agents?.items.map((item) => item.id)).toEqual([
+      "agent-vault",
+      "mcp-agents",
+      "byok-agent",
+      "agent-workspace",
+    ]);
+    expect(agents?.items.find((item) => item.id === "agent-vault")?.name).toBe("Access Groups");
     expect(agents?.items.find((item) => item.id === "agent-vault")?.href).toBe("/org/agent-access");
+    expect(agents?.items.find((item) => item.id === "mcp-agents")?.name).toBe("MCP Agents");
+    expect(agents?.items.find((item) => item.id === "mcp-agents")?.href).toBe("/org/mcp-agents");
+    expect(agents?.items.find((item) => item.id === "byok-agent")?.name).toBe("AI Agent");
     expect(routes.find((route) => route.id === "org-agent-access")?.requiredFlag).toBe("agentic_vault");
     expect(routes.find((route) => route.id === "org-mcp-agents")?.path).toBe("org/mcp-agents");
     expect(routes.find((route) => route.id === "org-mcp-agents")?.requiredFlag).toBe("mcp_server");
@@ -99,6 +107,8 @@ describe("core web routes", () => {
     expect(scopes["byok-agent"]?.({ features: [] } as never)).toBe(false);
     expect(scopes["byok-agent"]?.({ features: ["agent_chat"] } as never)).toBe(true);
     expect(scopes["agent-workspace"]?.({ role: { is_admin: true }, features: [] } as never)).toBe(true);
+    expect(scopes["mcp-agents"]?.({ features: [] } as never)).toBe(false);
+    expect(scopes["mcp-agents"]?.({ features: ["mcp_server"] } as never)).toBe(true);
   });
 
   test("hides Preferences unless an org admin has at least one preference section", () => {

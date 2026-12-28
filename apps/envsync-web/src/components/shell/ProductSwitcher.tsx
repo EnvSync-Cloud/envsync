@@ -1,4 +1,4 @@
-import { Building2, Check, ChevronsUpDown, KeyRound, ShieldCheck } from "lucide-react";
+import { Bot, Building2, Check, ChevronsUpDown, KeyRound } from "lucide-react";
 import { useMemo, useState } from "react";
 import { useNavigate } from "react-router-dom";
 
@@ -11,12 +11,14 @@ import {
 } from "@/components/ui/command";
 import { Popover, PopoverContent, PopoverTrigger } from "@/components/ui/popover";
 import { useAuthContext } from "@/contexts/auth";
-import { PRODUCTS, type ProductId, productHomeHref } from "@/lib/shell-context";
+import { useFeatureFlagSnapshot } from "@/hooks/useFeatureFlag";
+import { allowedAgentAccessItemIds } from "@/lib/nav-feature-flags";
+import { PRODUCTS, type ProductId, productHomeHref, visibleProducts } from "@/lib/shell-context";
 import { cn } from "@/lib/utils";
 
 const PRODUCT_ICONS = {
   secrets: KeyRound,
-  certificates: ShieldCheck,
+  "agent-access": Bot,
   organization: Building2,
 } as const;
 
@@ -29,8 +31,17 @@ interface ProductSwitcherProps {
 export function ProductSwitcher({ expanded, product, projectIds }: ProductSwitcherProps) {
   const [open, setOpen] = useState(false);
   const navigate = useNavigate();
-  const { user } = useAuthContext();
+  const { user, allowedScopes } = useAuthContext();
+  const flags = useFeatureFlagSnapshot();
   const orgId = user?.org?.id;
+  const agentIds = useMemo(
+    () => allowedAgentAccessItemIds(allowedScopes, user, flags),
+    [allowedScopes, flags, user],
+  );
+  const products = useMemo(
+    () => visibleProducts(agentIds, product),
+    [agentIds, product],
+  );
   const active = useMemo(
     () => PRODUCTS.find((item) => item.id === product) ?? PRODUCTS[0],
     [product],
@@ -65,16 +76,17 @@ export function ProductSwitcher({ expanded, product, projectIds }: ProductSwitch
           <CommandList>
             <CommandEmpty>No products found.</CommandEmpty>
             <CommandGroup heading="Products">
-              {PRODUCTS.map((item) => {
+              {products.map((item) => {
                 const Icon = PRODUCT_ICONS[item.id];
                 return (
                   <CommandItem
                     key={item.id}
                     data-testid={`product-switcher-item-${item.id}`}
+                    data-tour={item.id === "agent-access" ? "tour-agent-vault" : undefined}
                     value={item.name}
                     onSelect={() => {
                       setOpen(false);
-                      navigate(productHomeHref(item.id, projectIds, orgId));
+                      navigate(productHomeHref(item.id, projectIds, orgId, agentIds));
                     }}
                     className="flex items-center gap-3 rounded-xl px-3 py-2.5 data-[selected=true]:bg-muted"
                   >

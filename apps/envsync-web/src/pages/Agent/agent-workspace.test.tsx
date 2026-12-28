@@ -160,13 +160,25 @@ describe("agent workspace", () => {
       "/agent",
       createElement(ContextNav, {
         expanded: true,
-        product: "organization",
+        product: "agent-access",
         appId: null,
         allowedScopes: ["byok-agent", "agent-workspace"],
       }),
     );
     expect(nav).toContain('data-testid="shell-nav-byok-agent"');
     expect(nav).toContain('data-testid="shell-nav-agent-workspace"');
+
+    const organizationNav = renderAt(
+      "/org/access",
+      createElement(ContextNav, {
+        expanded: true,
+        product: "organization",
+        appId: null,
+        allowedScopes: ["byok-agent", "agent-workspace", "users"],
+      }),
+    );
+    expect(organizationNav).not.toContain('data-testid="shell-nav-byok-agent"');
+    expect(organizationNav).not.toContain('data-testid="shell-nav-agent-workspace"');
 
     const loading = renderWorkspace(initialAgentModel());
     expectRegions(loading, "loading", true);

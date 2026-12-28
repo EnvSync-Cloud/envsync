@@ -1,6 +1,8 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
 import {
+  PRODUCTS,
+  agentAccessHomeHref,
   clearLastProjectId,
   getAppIdFromPath,
   getShellContext,
@@ -8,6 +10,7 @@ import {
   lastProjectStorageKey,
   productHomeHref,
   secretsHomeHref,
+  visibleProducts,
   writeLastProjectId,
 } from "./shell-context";
 
@@ -55,6 +58,21 @@ describe("shell context", () => {
     expect(getShellContext("/org/users").product).toBe("organization");
     expect(getShellContext("/organisation/license").product).toBe("organization");
     expect(getShellContext("/organisation").product).toBe("organization");
+    expect(getShellContext("/org/agent-access").product).toBe("agent-access");
+    expect(getShellContext("/org/agent-access/prod").product).toBe("agent-access");
+    expect(getShellContext("/org/mcp-agents").product).toBe("agent-access");
+    expect(getShellContext("/agent").product).toBe("agent-access");
+    expect(getShellContext("/org/agent-workspace").product).toBe("agent-access");
+    expect(getShellContext("/org/agent-vault").product).toBe("agent-access");
+  });
+
+  test("orders Secret Management, Agent Access, then Organization", () => {
+    expect(PRODUCTS.map((item) => item.id)).toEqual(["secrets", "agent-access", "organization"]);
+    expect(PRODUCTS.map((item) => item.name)).toEqual([
+      "Secret Management",
+      "Agent Access",
+      "Organization",
+    ]);
   });
 
   test("does not treat /organisation as /org prefix bleed", () => {
@@ -71,6 +89,32 @@ describe("shell context", () => {
 
   test("keeps organization and certificate product homes stable", () => {
     expect(productHomeHref("organization")).toBe("/org/access");
+  });
+
+  test("sends Agent Access to the first allowed nav item", () => {
+    expect(productHomeHref("agent-access")).toBe("/org/agent-access");
+    expect(agentAccessHomeHref(["agent-vault", "byok-agent"])).toBe("/org/agent-access");
+    expect(productHomeHref("agent-access", [], null, ["mcp-agents", "byok-agent"])).toBe(
+      "/org/mcp-agents",
+    );
+    expect(productHomeHref("agent-access", [], null, ["byok-agent"])).toBe("/agent");
+    expect(productHomeHref("agent-access", [], null, ["agent-workspace"])).toBe(
+      "/org/agent-workspace",
+    );
+  });
+
+  test("hides Agent Access from the switcher when no items are allowed", () => {
+    expect(visibleProducts([]).map((item) => item.id)).toEqual(["secrets", "organization"]);
+    expect(visibleProducts(["byok-agent"]).map((item) => item.id)).toEqual([
+      "secrets",
+      "agent-access",
+      "organization",
+    ]);
+    expect(visibleProducts([], "agent-access").map((item) => item.id)).toEqual([
+      "secrets",
+      "agent-access",
+      "organization",
+    ]);
   });
 
   test("only reuses a last project when it belongs to the current org allowlist", () => {

@@ -67,8 +67,8 @@ describe("agent access queue", () => {
   test("points organization settings at the MCP agents queue", () => {
     expect(orgMcpAgentsPath()).toBe("/org/mcp-agents");
     expect(orgAgentAccessPath()).toBe("/org/agent-access");
-    expect(labelForSegment("mcp-agents")).toBe("MCP agents");
-    expect(labelForSegment("agent-access")).toBe("Agent Access");
+    expect(labelForSegment("mcp-agents")).toBe("MCP Agents");
+    expect(labelForSegment("agent-access")).toBe("Access Groups");
     expect(getWebRoutes(coreWebModules).some((route) => route.path === "org/mcp-agents")).toBe(true);
     expect(getWebRoutes(coreWebModules).some((route) => route.path === "org/agent-access")).toBe(true);
     expect(getWebRoutes(coreWebModules).find((route) => route.path === "org/agent-vault")?.redirectTo).toBe(
