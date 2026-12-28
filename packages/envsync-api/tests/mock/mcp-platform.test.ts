@@ -69,6 +69,26 @@ describe.serial("mcp platform tools", () => {
 			can_view: true,
 			can_edit: true,
 		});
+		const db = await getDB();
+		const now = new Date();
+		const id = randomUUID();
+		await db
+			.insertInto("mcp_agent_client")
+			.values({
+				id,
+				org_id: seed.org.id,
+				client_id: `agent_${id.replaceAll("-", "")}`,
+				client_name: "Owned Agent",
+				synced_client_name: "Owned Agent",
+				secret_hash: randomUUID(),
+				approval_status: "approved",
+				approved_at: now,
+				revoked_at: null,
+				created_at: now,
+				updated_at: now,
+				atrium_client_id: "owned-oauth-client",
+			})
+			.execute();
 	}, 120000);
 
 	test("scopes, schemas, ciphertext, and step-up change requests", async () => {
