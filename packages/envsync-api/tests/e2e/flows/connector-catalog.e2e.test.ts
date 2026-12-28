@@ -38,7 +38,9 @@ describe("connector catalog e2e", () => {
 			connectors: Array<{ id: string; kind: string }>;
 		}>();
 		expect(body.connectors.filter(item => item.kind === "api")).toHaveLength(11);
-		expect(body.connectors.filter(item => item.kind === "mcp")).toHaveLength(8);
+		expect(body.connectors.filter(item => item.kind === "mcp")).toHaveLength(10);
+		expect(body.connectors.some(item => item.id === "slack-mcp")).toBe(true);
+		expect(body.connectors.some(item => item.id === "notion-mcp")).toBe(true);
 
 		const name = `E2E Catalog Group ${Date.now()}`;
 		const created = await testRequest("/api/machine_vault/access-groups", {

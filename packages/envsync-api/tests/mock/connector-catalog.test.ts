@@ -42,6 +42,8 @@ const MCP_IDS = [
 	"sentry-mcp",
 	"supabase-mcp",
 	"openai-docs-mcp",
+	"slack-mcp",
+	"notion-mcp",
 ] as const;
 
 let seed: SeedOrgResult;
@@ -92,6 +94,7 @@ type CatalogBody = {
 		env_name: string | null;
 		static_headers: Record<string, string>;
 		user_fields: Array<{ id: string }>;
+		oauth_requires_client?: boolean;
 	}>;
 };
 
@@ -142,7 +145,7 @@ describe.serial("connector catalog and MCP connectors", () => {
 		expect(api.map(item => item.id).sort()).toEqual([...API_IDS].sort());
 		expect(mcp.map(item => item.id).sort()).toEqual([...MCP_IDS].sort());
 		expect(api).toHaveLength(11);
-		expect(mcp).toHaveLength(8);
+		expect(mcp).toHaveLength(10);
 		for (const item of dashBody.connectors) {
 			expect(item.category).toBeTruthy();
 			expect(item.host || item.endpoint).toBeTruthy();
@@ -156,6 +159,18 @@ describe.serial("connector catalog and MCP connectors", () => {
 		expect(api.find(item => item.id === "supabase")?.user_fields.some(field => field.id === "project_ref")).toBe(true);
 		expect(mcp.find(item => item.id === "linear-mcp")?.endpoint).toBe("https://mcp.linear.app/mcp");
 		expect(mcp.find(item => item.id === "openai-docs-mcp")?.auth_scheme).toBe("none");
+		const slackMcp = mcp.find(item => item.id === "slack-mcp");
+		expect(slackMcp?.endpoint).toBe("https://mcp.slack.com/mcp");
+		expect(slackMcp?.auth_scheme).toBe("oauth");
+		expect(slackMcp?.oauth_requires_client).toBe(true);
+		expect(slackMcp?.env_name).toBeNull();
+		const notionMcp = mcp.find(item => item.id === "notion-mcp");
+		expect(notionMcp?.endpoint).toBe("https://mcp.notion.com/mcp");
+		expect(notionMcp?.auth_scheme).toBe("oauth");
+		expect(notionMcp?.oauth_requires_client).toBe(false);
+		expect(JSON.stringify(dashBody)).not.toContain("oauth_authorize_url");
+		expect(JSON.stringify(dashBody)).not.toContain("oauth_token_url");
+		expect(JSON.stringify(dashBody)).not.toContain("client_secret");
 		expect(leak(dashBody, SECRET, LINEAR_SECRET, MCP_SECRET)).toBe(false);
 		const viewer = await testRequest("/api/machine_vault/connector-catalog", { token: viewerToken });
 		expect(viewer.status).toBe(403);

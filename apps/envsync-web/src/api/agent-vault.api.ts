@@ -246,7 +246,7 @@ export type AccessGroupIntegration = {
 };
 
 export type ConnectorCatalogKind = "api" | "mcp";
-export type ConnectorAuthScheme = "bearer" | "header" | "query" | "none";
+export type ConnectorAuthScheme = "bearer" | "header" | "query" | "none" | "oauth";
 
 export type ConnectorCatalogEntry = {
   id: string;
@@ -264,6 +264,7 @@ export type ConnectorCatalogEntry = {
   static_headers: Record<string, string>;
   secret_headers: Array<{ name: string; prefix: string }>;
   user_fields: Array<{ id: string; label: string; required: boolean; placeholder?: string }>;
+  oauth_requires_client?: boolean;
 };
 
 export type ConnectorCatalog = {
@@ -447,6 +448,37 @@ const useAddAccessGroupIntegration = ({
   });
 };
 
+export type StartAccessGroupOAuthInput = {
+  groupName: string;
+  integrationId: string;
+  redirect_uri: string;
+};
+
+export type StartAccessGroupOAuthResult = {
+  integration_id: string;
+  status: string;
+  authorize_url: string;
+  state: string;
+};
+
+const useStartAccessGroupOAuth = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<StartAccessGroupOAuthResult, StartAccessGroupOAuthInput> = {}) => {
+  return useMutation({
+    mutationFn: async (input: StartAccessGroupOAuthInput) => {
+      before?.(input);
+      const query = new URLSearchParams({ redirect_uri: input.redirect_uri }).toString();
+      return apiRequest<StartAccessGroupOAuthResult>(
+        `${accessGroupPath(input.groupName)}/oauth/${encodeURIComponent(input.integrationId)}/start?${query}`,
+      );
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
 const useDeleteAccessGroupIntegration = ({
   before,
   onSuccess,
@@ -482,5 +514,6 @@ export const agentVault = {
   updateAccessGroup: useUpdateAccessGroup,
   deleteAccessGroup: useDeleteAccessGroup,
   addAccessGroupIntegration: useAddAccessGroupIntegration,
+  startAccessGroupOAuth: useStartAccessGroupOAuth,
   deleteAccessGroupIntegration: useDeleteAccessGroupIntegration,
 };

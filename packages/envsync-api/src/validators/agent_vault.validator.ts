@@ -116,7 +116,7 @@ export const addAccessGroupIntegrationRequestSchema = z
 		oauth_client_secret: z.string().optional(),
 		oauth_authorize_url: z.string().max(500).optional(),
 		oauth_token_url: z.string().max(500).optional(),
-		oauth_scopes: z.string().max(500).optional(),
+		oauth_scopes: z.string().max(2000).optional(),
 		oauth_client_id: z.string().max(200).optional(),
 	})
 	.superRefine((value, ctx) => {
@@ -136,3 +136,20 @@ export const addAccessGroupIntegrationRequestSchema = z
 		}
 	})
 	.openapi({ ref: "AddAccessGroupIntegrationRequest" });
+
+export const oauthStartQuerySchema = z
+	.object({
+		redirect_uri: z.string().max(500).optional().openapi({
+			example: "http://127.0.0.1:18765/callback",
+			description: "CLI loopback or dashboard OAuth callback. Required for DCR providers.",
+		}),
+	})
+	.openapi({ ref: "OAuthStartQuery" });
+
+export const oauthCallbackRequestSchema = z
+	.object({
+		code: z.string().min(1).max(8000).openapi({ example: "auth-code" }),
+		redirect_uri: z.string().max(500).optional(),
+		state: z.string().min(1).max(200).openapi({ example: "state-id" }),
+	})
+	.openapi({ ref: "OAuthCallbackRequest" });

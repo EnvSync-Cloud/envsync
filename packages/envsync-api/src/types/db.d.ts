@@ -600,7 +600,7 @@ export interface TokenVaultAttachment extends BaseTable {
 }
 
 export type TokenVaultIntegrationKind = "api_key" | "header" | "oauth" | "mcp";
-export type TokenVaultAuthStatus = "pending_auth" | "active";
+export type TokenVaultAuthStatus = "pending_auth" | "active" | "needs_reauth";
 export type TokenVaultMcpTransport = "streamable-http" | "sse";
 
 export interface TokenVaultAccess extends BaseTable {
@@ -639,6 +639,11 @@ export interface TokenVaultIntegration {
 	secret_headers: ColumnType<Array<{ name: string; prefix: string }> | null>;
 	catalog_id: ColumnType<string | null>;
 	catalog_version: ColumnType<string | null>;
+	oauth_config: ColumnType<
+		Record<string, unknown> | null,
+		Record<string, unknown> | null | undefined,
+		Record<string, unknown> | null | undefined
+	>;
 	created_at: ColumnType<Date>;
 	updated_at: ColumnType<Date>;
 }
@@ -702,6 +707,8 @@ export interface AccessTreeOAuthState {
 	integration_id: ColumnType<string>;
 	user_id: ColumnType<string>;
 	code_verifier: ColumnType<string>;
+	redirect_uri: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	oauth_client_id: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 	created_at: ColumnType<Date, Date | undefined, Date>;
 	expires_at: ColumnType<Date>;
 	consumed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;

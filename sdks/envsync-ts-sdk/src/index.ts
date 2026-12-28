@@ -183,6 +183,8 @@ export { MachineIdentityPolicyRequest } from './models/MachineIdentityPolicyRequ
 export type { MemberCertResponse } from './models/MemberCertResponse';
 export type { MfaSetupResponse } from './models/MfaSetupResponse';
 export type { MyCertificateBundleResponse } from './models/MyCertificateBundleResponse';
+export type { OAuthCallbackRequest } from './models/OAuthCallbackRequest';
+export type { OAuthStartQuery } from './models/OAuthStartQuery';
 export type { OCSPResponse } from './models/OCSPResponse';
 export { OidcProviderResponse } from './models/OidcProviderResponse';
 export type { OidcProvidersResponse } from './models/OidcProvidersResponse';

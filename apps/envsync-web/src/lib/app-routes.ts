@@ -31,6 +31,7 @@ export const orgCertificatesPath = () => "/org/certificates";
 export const orgWebhooksPath = () => "/org/webhooks";
 export const orgChangeRequestsPath = () => "/org/change-requests";
 export const orgAgentAccessPath = () => "/org/agent-access";
+export const orgAgentAccessOAuthCallbackPath = () => `${orgAgentAccessPath()}/oauth/callback`;
 export const orgAgentVaultPath = () => "/org/agent-vault";
 export const orgMcpAgentsPath = () => "/org/mcp-agents";
 export const orgAgentAccessGroupPath = (name: string) =>

@@ -5,3 +5,7 @@ package api
 type DeleteTokenVaultAccessGroupRequest struct {
 	ComponentsSchemasDeleteAccessGroupQuery *DeleteAccessGroupQuery `json:"-" url:"#/components/schemas/DeleteAccessGroupQuery,omitempty"`
 }
+
+type StartTokenVaultAccessOAuthRequest struct {
+	ComponentsSchemasOAuthStartQuery *OAuthStartQuery `json:"-" url:"#/components/schemas/OAuthStartQuery,omitempty"`
+}

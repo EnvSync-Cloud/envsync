@@ -1641,6 +1641,115 @@ func (l *ListKmsEditsResponse) String() string {
 	return fmt.Sprintf("%#v", l)
 }
 
+type OAuthCallbackRequest struct {
+	Code        string  `json:"code" url:"code"`
+	RedirectUri *string `json:"redirect_uri,omitempty" url:"redirect_uri,omitempty"`
+	State       string  `json:"state" url:"state"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OAuthCallbackRequest) GetCode() string {
+	if o == nil {
+		return ""
+	}
+	return o.Code
+}
+
+func (o *OAuthCallbackRequest) GetRedirectUri() *string {
+	if o == nil {
+		return nil
+	}
+	return o.RedirectUri
+}
+
+func (o *OAuthCallbackRequest) GetState() string {
+	if o == nil {
+		return ""
+	}
+	return o.State
+}
+
+func (o *OAuthCallbackRequest) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OAuthCallbackRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler OAuthCallbackRequest
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*o = OAuthCallbackRequest(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *o)
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OAuthCallbackRequest) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
+type OAuthStartQuery struct {
+	// CLI loopback or dashboard OAuth callback. Required for DCR providers.
+	RedirectUri *string `json:"redirect_uri,omitempty" url:"redirect_uri,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (o *OAuthStartQuery) GetRedirectUri() *string {
+	if o == nil {
+		return nil
+	}
+	return o.RedirectUri
+}
+
+func (o *OAuthStartQuery) GetExtraProperties() map[string]interface{} {
+	return o.extraProperties
+}
+
+func (o *OAuthStartQuery) UnmarshalJSON(data []byte) error {
+	type unmarshaler OAuthStartQuery
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*o = OAuthStartQuery(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *o)
+	if err != nil {
+		return err
+	}
+	o.extraProperties = extraProperties
+	o.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (o *OAuthStartQuery) String() string {
+	if len(o.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(o.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(o); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", o)
+}
+
 type OrgFeatureGrantParam struct {
 	OrgId string `json:"orgId" url:"orgId"`
 

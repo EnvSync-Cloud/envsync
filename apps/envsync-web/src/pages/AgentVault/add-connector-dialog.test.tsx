@@ -138,6 +138,42 @@ const catalog: ConnectorCatalogEntry[] = [
     secret_headers: [],
     user_fields: [],
   },
+  {
+    id: "slack-mcp",
+    name: "Slack MCP",
+    kind: "mcp",
+    category: "Communication",
+    host: "mcp.slack.com",
+    endpoint: "https://mcp.slack.com/mcp",
+    mcp_transport: "streamable-http",
+    auth_scheme: "oauth",
+    header_name: "Authorization",
+    header_prefix: "Bearer ",
+    query_param: null,
+    env_name: null,
+    static_headers: {},
+    secret_headers: [],
+    user_fields: [],
+    oauth_requires_client: true,
+  },
+  {
+    id: "notion-mcp",
+    name: "Notion MCP",
+    kind: "mcp",
+    category: "Communication",
+    host: "mcp.notion.com",
+    endpoint: "https://mcp.notion.com/mcp",
+    mcp_transport: "streamable-http",
+    auth_scheme: "oauth",
+    header_name: "Authorization",
+    header_prefix: "Bearer ",
+    query_param: null,
+    env_name: null,
+    static_headers: {},
+    secret_headers: [],
+    user_fields: [],
+    oauth_requires_client: false,
+  },
 ];
 
 function renderDialog(props: Partial<Parameters<typeof AddConnectorDialog>[0]> = {}) {
@@ -169,6 +205,8 @@ describe("attach connector dialog", () => {
     expect(filterConnectorCatalog(catalog, "", "mcp", "").map((item) => item.id)).toEqual([
       "linear-mcp",
       "openai-docs-mcp",
+      "slack-mcp",
+      "notion-mcp",
     ]);
     expect(filterConnectorCatalog(catalog, "linear", "all", "").map((item) => item.id)).toEqual(["linear-mcp"]);
     expect(filterConnectorCatalog(catalog, "", "all", "Payments").map((item) => item.id)).toEqual(["stripe"]);
@@ -215,6 +253,23 @@ describe("attach connector dialog", () => {
     expect(html).toContain("Attach OpenAI Docs");
     expect(html).not.toContain('data-testid="connector-secret"');
     expect(html).toContain('data-testid="add-connector-submit"');
+    expect(html).not.toMatch(/data-testid="add-connector-submit"[^>]*disabled/);
+  });
+
+  test("Slack MCP step 2 asks only for OAuth app credentials", () => {
+    const html = renderDialog({ initialSelection: catalog.find((item) => item.id === "slack-mcp") });
+    expect(html).toContain("Attach Slack MCP");
+    expect(html).toContain('data-testid="connector-oauth-client"');
+    expect(html).toContain('data-testid="connector-oauth-secret"');
+    expect(html).not.toContain('data-testid="connector-secret"');
+    expect(html).not.toContain('data-testid="connector-oauth-authorize"');
+  });
+
+  test("Notion MCP step 2 has no secret fields", () => {
+    const html = renderDialog({ initialSelection: catalog.find((item) => item.id === "notion-mcp") });
+    expect(html).toContain("Attach Notion MCP");
+    expect(html).not.toContain('data-testid="connector-secret"');
+    expect(html).not.toContain('data-testid="connector-oauth-secret"');
     expect(html).not.toMatch(/data-testid="add-connector-submit"[^>]*disabled/);
   });
 });

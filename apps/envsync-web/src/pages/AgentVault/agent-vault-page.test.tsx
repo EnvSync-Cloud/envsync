@@ -84,6 +84,7 @@ mock.module("@/api", () => ({
         isPending: false,
       }),
       addAccessGroupIntegration: () => ({ mutate: () => undefined, isPending: false }),
+      startAccessGroupOAuth: () => ({ mutate: () => undefined, isPending: false }),
       deleteAccessGroupIntegration: () => ({ mutate: () => undefined, isPending: false }),
       machineIdentities: () => ({
         data: [],
