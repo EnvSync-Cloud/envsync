@@ -1,8 +1,17 @@
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
+import { resolver, validator as zValidator } from "hono-openapi/zod";
 
 import { AiController } from "@/controllers/ai.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
+import { errorResponseSchema } from "@/validators/common";
+import {
+	aiPoliciesResponseSchema,
+	aiPolicyCapturesResponseSchema,
+	aiPolicyResponseSchema,
+	createAiPolicyRequestSchema,
+	updateAiPolicyRequestSchema,
+} from "@/validators/ai-policy.validator";
 
 const app = new Hono();
 
@@ -142,6 +151,97 @@ app.post(
 		tags: ["AI Gateway"],
 	}),
 	AiController.chat,
+);
+
+app.get(
+	"/policies",
+	describeRoute({
+		operationId: "listAiPolicies",
+		summary: "List AI gateway policies",
+		description: "List organization AI gateway policies. Optional gateway_id filter. Org-scoped.",
+		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Policies listed",
+				content: { "application/json": { schema: resolver(aiPoliciesResponseSchema) } },
+			},
+			401: {
+				description: "Authentication failed",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	AiController.listPolicies,
+);
+
+app.post(
+	"/policies",
+	describeRoute({
+		operationId: "createAiPolicy",
+		summary: "Create AI gateway policy",
+		description:
+			"Create a route policy with source scope, budget/token limits, model allowlist, PII redaction, and prompt capture. Requires manage_ai_gateway.",
+		tags: ["AI Gateway"],
+		responses: {
+			201: {
+				description: "Policy created",
+				content: { "application/json": { schema: resolver(aiPolicyResponseSchema) } },
+			},
+			422: {
+				description: "Invalid policy",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("json", createAiPolicyRequestSchema),
+	AiController.createPolicy,
+);
+
+app.get(
+	"/policies/:id/captures",
+	describeRoute({
+		operationId: "listAiPolicyCaptures",
+		summary: "List prompt captures for a policy",
+		description:
+			"Return unexpired, PII-redacted prompt captures. Requires manage_ai_gateway or audit access.",
+		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Captures listed",
+				content: { "application/json": { schema: resolver(aiPolicyCapturesResponseSchema) } },
+			},
+		},
+	}),
+	AiController.listPolicyCaptures,
+);
+
+app.patch(
+	"/policies/:id",
+	describeRoute({
+		operationId: "updateAiPolicy",
+		summary: "Update AI gateway policy",
+		description: "Update a policy or toggle enabled. Requires manage_ai_gateway. Org-scoped.",
+		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Policy updated",
+				content: { "application/json": { schema: resolver(aiPolicyResponseSchema) } },
+			},
+		},
+	}),
+	zValidator("json", updateAiPolicyRequestSchema),
+	AiController.updatePolicy,
+);
+
+app.delete(
+	"/policies/:id",
+	describeRoute({
+		operationId: "deleteAiPolicy",
+		summary: "Delete AI gateway policy",
+		description: "Delete a policy. Requires manage_ai_gateway. Org-scoped.",
+		tags: ["AI Gateway"],
+	}),
+	AiController.deletePolicy,
 );
 
 export default app;

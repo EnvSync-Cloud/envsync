@@ -4,14 +4,19 @@ import { ApiRequestError, apiRequest } from "@/api/base";
 import {
   connectGateway,
   connectGatewayBody,
+  createPolicy,
   deleteGateway,
+  deletePolicy,
   getAgentContext,
   getAiUsage,
   listAiUsageRecords,
   listConversations,
   listGatewayProviders,
   listOrgGateways,
+  listPolicies,
   updateGateway,
+  updatePolicy,
+  type AiPolicyWriteBody,
   type OrgAiGateway,
 } from "@/api/byok-agent.api";
 import { ConnectorLogo } from "@/components/ConnectorLogo";
@@ -66,11 +71,39 @@ type AiProvidersViewProps = {
   onStartEdit?: (gateway: OrgAiGateway) => void;
   onCancelEdit?: () => void;
   onSaveEdit?: (event: FormEvent<HTMLFormElement>) => void;
-  onSavePolicy?: (input: { id: string; name: string; model: string; daily_spend_cap: string }) => boolean | Promise<boolean | string | null> | string | null;
+  onSavePolicy?: (input: { id: string | null; body: AiPolicyWriteBody & { gateway_id: string; name: string } }) => boolean | Promise<boolean | string | null> | string | null;
+  onTogglePolicy?: (id: string, enabled: boolean) => void;
+  onDeletePolicy?: (id: string) => void;
   onDelete?: (id: string) => void;
   onRetry?: () => void;
   selectedNodeId?: string | null;
 };
+
+function rolesFromApi(value: unknown): Array<{ id: string; name: string }> {
+  const list = Array.isArray(value) ? value : [];
+  return list.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== "string" || typeof row.name !== "string") return [];
+    return [{ id: row.id, name: row.name }];
+  });
+}
+
+function agentsFromApi(value: unknown): Array<{ id: string; name: string }> {
+  if (!value || typeof value !== "object") return [];
+  const items = (value as { items?: unknown }).items;
+  if (!Array.isArray(items)) return [];
+  return items.flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== "string") return [];
+    if (typeof row.approval_status === "string" && row.approval_status !== "approved") return [];
+    const name = typeof row.client_name === "string" && row.client_name.trim()
+      ? row.client_name
+      : row.id;
+    return [{ id: row.id, name }];
+  });
+}
 
 function listLength(value: unknown): number | null {
   if (Array.isArray(value)) return value.length;
@@ -125,8 +158,14 @@ async function loadLiveCounts(): Promise<RoutingLiveCounts> {
     listConversations(),
     apiRequest<unknown>("/api/machine_vault/access-groups"),
   ]);
-  if (roles.status === "fulfilled") live.roleCount = listLength(roles.value);
-  if (agents.status === "fulfilled") live.agentCount = approvedAgentCount(agents.value);
+  if (roles.status === "fulfilled") {
+    live.roles = rolesFromApi(roles.value);
+    live.roleCount = live.roles.length > 0 ? live.roles.length : listLength(roles.value);
+  }
+  if (agents.status === "fulfilled") {
+    live.agents = agentsFromApi(agents.value);
+    live.agentCount = live.agents.length > 0 ? live.agents.length : approvedAgentCount(agents.value);
+  }
   if (threads.status === "fulfilled") live.threadCount = threads.value.length;
   if (groups.status === "fulfilled") live.connectors = connectorsFromGroups(groups.value);
   return live;
@@ -142,6 +181,8 @@ export function AiProvidersView({
   onCancelEdit,
   onSaveEdit,
   onSavePolicy,
+  onTogglePolicy,
+  onDeletePolicy,
   onDelete,
   onRetry,
   selectedNodeId,
@@ -170,7 +211,12 @@ export function AiProvidersView({
         <p className="text-sm text-muted-foreground">You do not have permission to view AI providers.</p>
       ) : null}
 
-      <TrafficRoutingPlane gateways={model.gateways} live={model.live} selectedNodeId={selectedNodeId} />
+      <TrafficRoutingPlane
+        gateways={model.gateways}
+        live={model.live}
+        policies={model.policies}
+        selectedNodeId={selectedNodeId}
+      />
 
       <div className="grid gap-4 xl:grid-cols-2">
         <div className="space-y-4">
@@ -327,7 +373,13 @@ export function AiProvidersView({
           ) : null}
         </div>
 
-        <PolicySection model={model} write={write} onSavePolicy={onSavePolicy} />
+        <PolicySection
+          model={model}
+          write={write}
+          onSavePolicy={onSavePolicy}
+          onTogglePolicy={onTogglePolicy}
+          onDeletePolicy={onDeletePolicy}
+        />
       </div>
 
       <section data-testid="ai-providers-proxy-panel" className="space-y-3 rounded-xl border border-border bg-card p-4">
@@ -459,7 +511,7 @@ export function AiProvidersView({
 
 async function loadProviders(): Promise<AiProvidersModel> {
   try {
-    const [context, gateways, providers, usage, records, live] = await Promise.all([
+    const [context, gateways, providers, usage, records, policies, live] = await Promise.all([
       getAgentContext().catch((error: unknown) => {
         if (error instanceof ApiRequestError && error.status === 403) {
           return { can_manage: false };
@@ -470,6 +522,7 @@ async function loadProviders(): Promise<AiProvidersModel> {
       listGatewayProviders().catch(() => FALLBACK_AI_PROVIDERS),
       getAiUsage().catch(() => null),
       listAiUsageRecords().catch(() => []),
+      listPolicies().catch(() => []),
       loadLiveCounts().catch(() => emptyLiveCounts()),
     ]);
     return clearProviderKey({
@@ -477,6 +530,7 @@ async function loadProviders(): Promise<AiProvidersModel> {
       state: "ready",
       canManage: context.can_manage === true,
       gateways,
+      policies,
       providers: providers.length > 0 ? providers : FALLBACK_AI_PROVIDERS,
       usage,
       records,
@@ -599,31 +653,59 @@ export function AiProvidersPage() {
       });
   };
 
-  const onSavePolicy = async (input: { id: string; name: string; model: string; daily_spend_cap: string }) => {
-    const gateway = model.gateways.find((row) => row.id === input.id);
-    if (!gateway) {
-      return "Connect a provider first. Policies are derived from connected providers.";
+  const reloadAfterPolicy = async (gen: number) => {
+    try {
+      const next = await loadProviders();
+      applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+    } catch (error: unknown) {
+      setModel((prev) =>
+        failedProviderMutation(
+          prev,
+          error instanceof Error ? error.message : "The policy could not be saved.",
+        ),
+      );
+      throw error;
     }
-    const result = gatewayPatchFromEdit({
-      gateway,
-      model: input.model,
-      daily_spend_cap: input.daily_spend_cap,
-      provider_key: "",
-    });
-    if (result.ok === false) {
-      return result.error;
+  };
+
+  const onSavePolicy = async (input: { id: string | null; body: AiPolicyWriteBody & { gateway_id: string; name: string } }) => {
+    try {
+      const gen = ++loadGen.current;
+      if (input.id) await updatePolicy(input.id, input.body);
+      else await createPolicy(input.body);
+      await reloadAfterPolicy(gen);
+      return null;
+    } catch (error: unknown) {
+      return error instanceof Error ? error.message : "The policy could not be saved.";
     }
-    const patch = { ...result.patch };
-    if (input.name.trim() && input.name.trim() !== gateway.name) patch.name = input.name.trim();
-    if (Object.keys(patch).length === 0) return null;
+  };
+
+  const onTogglePolicy = (id: string, enabled: boolean) => {
     const gen = ++loadGen.current;
-    const outcome = await runGatewayUpdate({ id: input.id, patch, update: updateGateway });
-    if (outcome.ok === false) {
-      return outcome.message;
-    }
-    const next = await loadProviders();
-    applyLoadIfCurrent(gen, loadGen.current, next, setModel);
-    return null;
+    void updatePolicy(id, { enabled })
+      .then(() => reloadAfterPolicy(gen))
+      .catch((error: unknown) => {
+        setModel((prev) =>
+          failedProviderMutation(
+            prev,
+            error instanceof Error ? error.message : "The policy could not be updated.",
+          ),
+        );
+      });
+  };
+
+  const onDeletePolicy = (id: string) => {
+    const gen = ++loadGen.current;
+    void deletePolicy(id)
+      .then(() => reloadAfterPolicy(gen))
+      .catch((error: unknown) => {
+        setModel((prev) =>
+          failedProviderMutation(
+            prev,
+            error instanceof Error ? error.message : "The policy could not be deleted.",
+          ),
+        );
+      });
   };
 
   return (
@@ -651,6 +733,8 @@ export function AiProvidersPage() {
         }}
         onSaveEdit={onSaveEdit}
         onSavePolicy={onSavePolicy}
+        onTogglePolicy={onTogglePolicy}
+        onDeletePolicy={onDeletePolicy}
         onDelete={(id) => {
           const gen = ++loadGen.current;
           void runGatewayDelete({ id, remove: deleteGateway }).then((outcome) => {

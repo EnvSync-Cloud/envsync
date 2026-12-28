@@ -9,6 +9,7 @@ import {
 	type AiGatewayCaller,
 } from "@/services/ai-gateway.service";
 import { AiProxyService, type AiChatCaller } from "@/services/ai-proxy.service";
+import { AiPolicyService } from "@/services/ai-policy.service";
 import { AiUsageService, type AiUsageGroupBy } from "@/services/ai-usage.service";
 import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
 import type { AiGatewayIdentityType } from "@/types/db";
@@ -93,6 +94,7 @@ async function callerOf(c: Context): Promise<AiChatCaller | null> {
 			label: await identityLabel(c, authType),
 			appId: identityAppId,
 			envTypeId: identityEnvTypeId,
+			roleId,
 		},
 	};
 }
@@ -101,6 +103,19 @@ async function bodyOf(c: Context): Promise<Record<string, unknown>> {
 	const body = await c.req.json().catch(() => null);
 	if (!body || typeof body !== "object" || Array.isArray(body)) return {};
 	return body as Record<string, unknown>;
+}
+
+/** Prefer the zValidator cache so the JSON body is not read twice. */
+function jsonBody(c: Context): Record<string, unknown> | null {
+	try {
+		const valid = c.req.valid("json" as never) as unknown;
+		if (valid && typeof valid === "object" && !Array.isArray(valid)) {
+			return valid as Record<string, unknown>;
+		}
+	} catch {
+		// Route did not run zValidator.
+	}
+	return null;
 }
 
 function errorResponse(c: Context, error: unknown) {
@@ -237,5 +252,61 @@ export class AiController {
 		const ref = c.req.header("x-envsync-gateway") ?? (typeof body.gateway === "string" ? body.gateway : null);
 		const result = await AiProxyService.chatCompletions(caller, ref, body);
 		return c.json(result.body, result.status as ContentfulStatusCode);
+	};
+
+	public static readonly listPolicies = async (c: Context) => {
+		const caller = await callerOf(c);
+		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		await AiGatewayService.assertCanUse(caller);
+		const gatewayId = c.req.query("gateway_id") ?? undefined;
+		return c.json({ policies: await AiPolicyService.list(caller.orgId, gatewayId) });
+	};
+
+	public static readonly createPolicy = async (c: Context) => {
+		try {
+			const caller = await callerOf(c);
+			if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+			const body = jsonBody(c) ?? await bodyOf(c);
+			const policy = await AiPolicyService.create(caller as AiGatewayCaller, body as never);
+			return c.json({ policy }, 201);
+		} catch (error) {
+			return errorResponse(c, error);
+		}
+	};
+
+	public static readonly updatePolicy = async (c: Context) => {
+		try {
+			const caller = await callerOf(c);
+			if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+			const body = jsonBody(c) ?? await bodyOf(c);
+			const policy = await AiPolicyService.update(caller as AiGatewayCaller, c.req.param("id"), body as never);
+			return c.json({ policy });
+		} catch (error) {
+			return errorResponse(c, error);
+		}
+	};
+
+	public static readonly deletePolicy = async (c: Context) => {
+		try {
+			const caller = await callerOf(c);
+			if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+			await AiPolicyService.remove(caller as AiGatewayCaller, c.req.param("id"));
+			return c.body(null, 204);
+		} catch (error) {
+			return errorResponse(c, error);
+		}
+	};
+
+	public static readonly listPolicyCaptures = async (c: Context) => {
+		try {
+			const caller = await callerOf(c);
+			if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+			const limit = Number(c.req.query("limit") ?? 50);
+			return c.json({
+				captures: await AiPolicyService.listCaptures(caller as AiGatewayCaller, c.req.param("id"), limit),
+			});
+		} catch (error) {
+			return errorResponse(c, error);
+		}
 	};
 }
