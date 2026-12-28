@@ -28,6 +28,7 @@ import {
   agentPostDenial,
   conversationIdForGateway,
   orgGatewayFromApi,
+  pickOpenConversationId,
   readAgentSse,
   streamConversationMessage,
 } from "@/api/byok-agent.api";
@@ -69,6 +70,10 @@ describe("byok agent stream client", () => {
     expect(conversationIdForGateway(conversations, "gw-b")).toBe("newer-other");
     expect(conversationIdForGateway(conversations, "gw-missing")).toBe(null);
     expect(conversationIdForGateway([{ id: "detached", gateway_id: null }], "gw-a")).toBe(null);
+    expect(pickOpenConversationId(conversations, "gw-a")).toBe("older");
+    expect(pickOpenConversationId(conversations, null)).toBe("older");
+    expect(pickOpenConversationId([{ id: "detached", gateway_id: null }], null)).toBe(null);
+    expect(pickOpenConversationId([{ id: "detached", gateway_id: null }, { id: "bound", gateway_id: "gw-a" }], null)).toBe("bound");
   });
 
   test("gateway list mapping keeps key_hint and drops key material", () => {

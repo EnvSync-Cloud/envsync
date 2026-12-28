@@ -16,6 +16,7 @@ import {
 import {
   applyAgentStreamEvent,
   applyLoadedThread,
+  beginGatewaySwitch,
   beginNewThread,
   beginThreadSwitch,
   clearConnectKey,
@@ -179,6 +180,7 @@ function AgentWorkspaceView({
         </div>
 
         <form
+          key={model.conversationId ?? `new-${model.selectedGatewayId ?? "none"}`}
           className="space-y-2 border-t border-border pt-3"
           onSubmit={(event) => {
             event.preventDefault();
@@ -356,7 +358,11 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
     publish(started);
     void (async () => {
       try {
+        const bound = started.conversations.find((thread) => thread.id === started.conversationId);
         let conversationId = started.conversationId;
+        if (bound && bound.gateway_id !== started.selectedGatewayId) {
+          conversationId = null;
+        }
         if (!conversationId) {
           const gatewayId = started.selectedGatewayId;
           if (!gatewayId) throw new Error("no gateway");
@@ -394,13 +400,12 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
         model
           ? undefined
           : (gatewayId) => {
-              setLive((prev) => ({
-                ...prev,
-                selectedGatewayId: gatewayId,
-                awaitingChoice: false,
-                probeOk: true,
-                state: prev.state === "no-key" || prev.state === "permission" ? prev.state : "empty",
-              }));
+              const operationId = beginOperation();
+              setLive((prev) => clearConnectKey(beginGatewaySwitch(prev, gatewayId)));
+              void loadWorkspace(gatewayId).then((next) => {
+                if (!streamEventApplies(operationId, operationRef.current)) return;
+                publishLoaded(next);
+              });
             }
       }
       onSelectThread={
@@ -434,7 +439,6 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
                   setLive((prev) => ({
                     ...prev,
                     state: "error-with-retry",
-                    probeOk: false,
                     contextState: "error-with-retry",
                   }));
                 });
@@ -473,7 +477,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
                 })
                 .catch(() => {
                   if (!streamEventApplies(operationId, operationRef.current)) return;
-                  setLive((prev) => ({ ...prev, state: "error-with-retry", probeOk: false }));
+                  setLive((prev) => ({ ...prev, state: "error-with-retry" }));
                 });
             }
       }

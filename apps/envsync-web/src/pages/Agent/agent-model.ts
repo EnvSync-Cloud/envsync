@@ -148,7 +148,14 @@ export function clearConnectKey(model: AgentWorkspaceModel): AgentWorkspaceModel
 }
 
 export function composerEnabled(model: AgentWorkspaceModel): boolean {
-  return model.state === "empty" && model.probeOk && !model.awaitingChoice && model.openReply === null;
+  if (model.state !== "empty" || !model.probeOk || model.awaitingChoice || model.openReply !== null) {
+    return false;
+  }
+  if (!model.selectedGatewayId) return false;
+  if (!model.conversationId) return true;
+  const thread = model.conversations.find((item) => item.id === model.conversationId);
+  if (!thread) return true;
+  return thread.gateway_id === model.selectedGatewayId;
 }
 
 export function startUserMessage(model: AgentWorkspaceModel, text: string): AgentWorkspaceModel {
@@ -322,6 +329,27 @@ export function beginNewThread(model: AgentWorkspaceModel): AgentWorkspaceModel 
   return {
     ...model,
     state: model.probeOk ? "loading" : model.state,
+    conversationId: null,
+    messages: [],
+    openReply: null,
+    openTools: [],
+    statusDetail: null,
+    authorizeUrl: null,
+    contextState: null,
+  };
+}
+
+/** Drop the previous gateway's thread so a model change cannot send to the old binding. */
+export function beginGatewaySwitch(
+  model: AgentWorkspaceModel,
+  gatewayId: string,
+): AgentWorkspaceModel {
+  return {
+    ...model,
+    state: "loading",
+    selectedGatewayId: gatewayId,
+    awaitingChoice: false,
+    conversationId: null,
     messages: [],
     openReply: null,
     openTools: [],

@@ -37,9 +37,11 @@ import {
   appendStreamToken,
   applyAgentStreamEvent,
   applyLoadedThread,
+  beginGatewaySwitch,
   beginNewThread,
   beginThreadSwitch,
   clearConnectKey,
+  composerEnabled,
   ConversationPinQueue,
   failStream,
   finishStream,
@@ -649,7 +651,18 @@ describe("agent workspace", () => {
     expect(creating.messages).toEqual([]);
     expect(creating.openReply).toBe(null);
     expect(creating.state).toBe("loading");
-    expect(creating.conversationId).toBe("c-1");
+    expect(creating.conversationId).toBe(null);
+
+    const switchedGateway = beginGatewaySwitch(ready, "gw-2");
+    expect(switchedGateway.selectedGatewayId).toBe("gw-2");
+    expect(switchedGateway.conversationId).toBe(null);
+    expect(switchedGateway.messages).toEqual([]);
+    expect(switchedGateway.state).toBe("loading");
+    expect(composerEnabled(ready)).toBe(true);
+    expect(composerEnabled({
+      ...ready,
+      conversations: [{ id: "c-1", title: "Rotate keys", gateway_id: null }],
+    })).toBe(false);
   });
 
   test("pin writes are serialized and stay on their conversation", async () => {

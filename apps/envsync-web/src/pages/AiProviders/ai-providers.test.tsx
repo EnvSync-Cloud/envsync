@@ -34,6 +34,7 @@ import { getWebNavItems, getWebRoutes } from "@/modules/load-modules";
 import {
   clearProviderKey,
   editFormFor,
+  gatewayPatchFromEdit,
   initialAiProvidersModel,
   modelsLabel,
   type AiProvidersModel,
@@ -146,6 +147,39 @@ describe("AI Providers settings", () => {
     });
     expect(request.provider_key).toBe(SENTINEL);
     expect(request.daily_spend_cap).toBe("40");
+
+    const multi = {
+      id: "gw-1",
+      name: "OpenAI",
+      provider: "openai",
+      allowed_models: ["gpt-4o-mini", "gpt-4o"],
+      daily_spend_cap: "25.000000",
+      key_hint: "only",
+    };
+    expect(editFormFor(multi).model).toBe("gpt-4o-mini, gpt-4o");
+    const keyOnly = gatewayPatchFromEdit({
+      gateway: multi,
+      model: "gpt-4o-mini, gpt-4o",
+      daily_spend_cap: "25.000000",
+      provider_key: SENTINEL,
+    });
+    expect(keyOnly).toEqual({ provider_key: SENTINEL });
+    expect("prices" in keyOnly).toBe(false);
+    expect("allowed_models" in keyOnly).toBe(false);
+    const capOnly = gatewayPatchFromEdit({
+      gateway: multi,
+      model: "gpt-4o-mini, gpt-4o",
+      daily_spend_cap: "40",
+      provider_key: "",
+    });
+    expect(capOnly).toEqual({ daily_spend_cap: "40" });
+    const modelsChanged = gatewayPatchFromEdit({
+      gateway: multi,
+      model: "gpt-4o-mini",
+      daily_spend_cap: "25.000000",
+      provider_key: "",
+    });
+    expect(modelsChanged).toEqual({ allowed_models: ["gpt-4o-mini"] });
   });
 
   test("empty list copy and Agent Access nav target", () => {
