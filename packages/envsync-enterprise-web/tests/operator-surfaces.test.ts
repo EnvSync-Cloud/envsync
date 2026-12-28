@@ -54,9 +54,15 @@ describe("Cut 3 operator surface copy", () => {
     expect(src).not.toContain("OIDC SSO");
   });
 
-  test("rotation page keeps hidden stub engines unregistered", () => {
-    const src = readPage("ProjectRotation.tsx");
+  test("rotation page keeps hidden stub engines unregistered and offers MongoDB", () => {
+    const src = readPage("OrgRotation.tsx");
     expect(src).toContain("Hidden stub engines are not offered.");
+    expect(src).toContain("mongodb");
+    expect(src).toContain("/projects/rotation");
+    expect(src).toContain("environmentTypes.getEnvTypes()");
     expect(src).not.toContain("gcp-mysql");
+    expect(src).not.toContain("sendgrid");
+    expect(src).not.toContain("twilio");
+    expect(src).not.toContain("azure-sp");
   });
 });

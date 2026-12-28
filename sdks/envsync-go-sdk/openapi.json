@@ -12482,6 +12482,7 @@
             "enum": [
               "postgres",
               "mysql",
+              "mongodb",
               "aws-iam"
             ]
           },
@@ -12550,6 +12551,7 @@
             "enum": [
               "postgres",
               "mysql",
+              "mongodb",
               "aws-iam"
             ]
           },

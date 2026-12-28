@@ -19,7 +19,7 @@ import { useEnterpriseMutation, useEnterpriseQuery } from "./query";
 const oidcKey = ["enterprise", "oidc-providers"] as const;
 const logForwardingKey = ["enterprise", "log-forwarding"] as const;
 const dynamicEnginesKey = ["enterprise", "dynamic-secret-engines"] as const;
-const rotationKey = (appId?: string) => ["enterprise", "rotation-policies", appId] as const;
+const rotationKey = ["enterprise", "rotation-policies"] as const;
 const leaseKey = (engineId?: string) => ["enterprise", "dynamic-secret-leases", engineId] as const;
 const egressKey = ["enterprise", "egress-allowlist"] as const;
 const vaultPolicyKey = ["enterprise", "vault-access-policies"] as const;
@@ -67,40 +67,36 @@ export function useDeleteOidcProvider() {
   );
 }
 
-export function useRotationPolicies(appId?: string) {
-  return useEnterpriseQuery(
-    rotationKey(appId),
-    () => getEnterpriseSDK().rotation.getRotationPolicies(appId),
-    Boolean(appId),
-  );
+export function useRotationPolicies() {
+  return useEnterpriseQuery(rotationKey, () => getEnterpriseSDK().rotation.getRotationPolicies());
 }
 
 export function useCreateRotationPolicy() {
   return useEnterpriseMutation(
     (payload: CreateRotationPolicyRequest) => getEnterpriseSDK().rotation.createRotationPolicy(payload),
-    (variables) => rotationKey(variables.app_id),
+    rotationKey,
   );
 }
 
 export function useUpdateRotationPolicy() {
   return useEnterpriseMutation(
-    ({ id, appId: _appId, ...body }: { id: string; appId: string } & UpdateRotationPolicyRequest) =>
+    ({ id, ...body }: { id: string } & UpdateRotationPolicyRequest) =>
       getEnterpriseSDK().rotation.updateRotationPolicy(id, body),
-    (variables) => rotationKey(variables.appId),
+    rotationKey,
   );
 }
 
 export function useDeleteRotationPolicy() {
   return useEnterpriseMutation(
-    (payload: { id: string; appId: string }) => getEnterpriseSDK().rotation.deleteRotationPolicy(payload.id),
-    (variables) => rotationKey(variables.appId),
+    (id: string) => getEnterpriseSDK().rotation.deleteRotationPolicy(id),
+    rotationKey,
   );
 }
 
 export function useTriggerRotation() {
   return useEnterpriseMutation(
-    (payload: { id: string; appId: string }) => getEnterpriseSDK().rotation.triggerRotation(payload.id),
-    (variables) => rotationKey(variables.appId),
+    (id: string) => getEnterpriseSDK().rotation.triggerRotation(id),
+    rotationKey,
   );
 }
 

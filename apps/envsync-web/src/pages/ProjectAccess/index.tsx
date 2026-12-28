@@ -1,9 +1,12 @@
-import { useMemo, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { Link, useParams } from "react-router-dom";
+import { useQuery } from "@tanstack/react-query";
 import { LockKeyhole, Users, ShieldCheck } from "lucide-react";
 import { toast } from "sonner";
 
 import { api } from "@/api";
+import { sdk } from "@/api/base";
+import { API_KEYS } from "@/constants";
 import { useAuthContext } from "@/contexts/auth";
 import { PageShell } from "@/components/PageShell";
 import { Button } from "@/components/ui/button";
@@ -30,7 +33,8 @@ const ProjectAccess = () => {
   const [subjectType, setSubjectType] = useState<"user" | "team">("user");
   const [subjectId, setSubjectId] = useState("");
   const [relation, setRelation] = useState<"viewer" | "editor" | "admin">("viewer");
-  const [activeSection, setActiveSection] = useState<"access" | "effective">("access");
+  const [activeSection, setActiveSection] = useState<"access" | "effective" | "environments">("access");
+  const [envTypeId, setEnvTypeId] = useState("");
 
   const appQuery = api.applications.allApplications({ enabled: authEnabled });
   const project = useMemo(
@@ -44,6 +48,18 @@ const ProjectAccess = () => {
   const { data: effectiveAccess = [] } = api.permissions.getAppEffectiveAccess(appId, { enabled: authEnabled });
   const { data: teams = [] } = api.teams.getTeams({ enabled: authEnabled });
   const { data: users = [] } = api.users.getAllUsers({ enabled: authEnabled });
+  const { data: envTypes = [] } = useQuery({
+    queryKey: [API_KEYS.ALL_ENVIRONMENT_TYPES, appId],
+    queryFn: async () => {
+      if (!appId) return [];
+      const app = await sdk.applications.getApp(appId);
+      return app.env_types ?? [];
+    },
+    enabled: authEnabled && Boolean(appId),
+  });
+  const { data: envGrants = [] } = api.permissions.getEnvTypeGrants(envTypeId, {
+    enabled: authEnabled && Boolean(envTypeId),
+  });
 
   const grantAccess = api.permissions.grantAppAccess({
     onSuccess: () => toast.success("Access granted"),
@@ -53,6 +69,24 @@ const ProjectAccess = () => {
     onSuccess: () => toast.success("Access revoked"),
     onError: ({ error }) => toast.error(error.message || "Failed to revoke access"),
   });
+  const grantEnvAccess = api.permissions.grantEnvTypeAccess({
+    onSuccess: () => toast.success("Environment access granted"),
+    onError: ({ error }) => toast.error(error.message || "Failed to grant environment access"),
+  });
+  const revokeEnvAccess = api.permissions.revokeEnvTypeAccess({
+    onSuccess: () => toast.success("Environment access revoked"),
+    onError: ({ error }) => toast.error(error.message || "Failed to revoke environment access"),
+  });
+
+  useEffect(() => {
+    if (!envTypes.length) {
+      setEnvTypeId("");
+      return;
+    }
+    if (!envTypes.some((envType) => envType.id === envTypeId)) {
+      setEnvTypeId(envTypes[0]!.id);
+    }
+  }, [envTypes, envTypeId]);
 
   const subjectOptions = subjectType === "user"
     ? users.map((entry) => ({
@@ -70,6 +104,14 @@ const ProjectAccess = () => {
     if (!appId || !subjectId) return;
     grantAccess.mutate({
       appId,
+      payload: { subject_id: subjectId, subject_type: subjectType, relation },
+    });
+  };
+
+  const handleEnvGrant = () => {
+    if (!envTypeId || !subjectId) return;
+    grantEnvAccess.mutate({
+      envTypeId,
       payload: { subject_id: subjectId, subject_type: subjectType, relation },
     });
   };
@@ -96,7 +138,15 @@ const ProjectAccess = () => {
   );
 
   const handleSectionChange = (value: string) => {
-    setActiveSection(value === "effective" ? "effective" : "access");
+    if (value === "effective") {
+      setActiveSection("effective");
+      return;
+    }
+    if (value === "environments") {
+      setActiveSection("environments");
+      return;
+    }
+    setActiveSection("access");
   };
 
   if (isAuthLoading || appQuery.isPending) {
@@ -167,11 +217,14 @@ const ProjectAccess = () => {
               <TabsTrigger data-testid="project-access-tab-effective" value="effective" className="rounded-xl text-muted-foreground data-[state=active]:bg-accent data-[state=active]:text-foreground">
                 Effective Permissions
               </TabsTrigger>
+              <TabsTrigger data-testid="project-access-tab-environments" value="environments" className="rounded-xl text-muted-foreground data-[state=active]:bg-accent data-[state=active]:text-foreground">
+                Environments
+              </TabsTrigger>
             </TabsList>
           </Tabs>
         }
       >
-      {activeSection === "access" ? (
+      {activeSection === "access" && (
         <div data-testid="project-access-panel-control" className="space-y-4">
           <Card className="border-border bg-card/70">
             <CardHeader>
@@ -295,7 +348,8 @@ const ProjectAccess = () => {
             </CardContent>
           </Card>
         </div>
-      ) : (
+      )}
+      {activeSection === "effective" && (
         <div data-testid="project-access-panel-effective" className="space-y-4">
           <Card data-testid="project-access-effective-users" className="border-border bg-card/70">
             <CardHeader>
@@ -401,6 +455,153 @@ const ProjectAccess = () => {
                   )}
                 </TableBody>
               </Table>
+            </CardContent>
+          </Card>
+        </div>
+      )}
+      {activeSection === "environments" && (
+        <div data-testid="project-access-panel-environments" className="space-y-4">
+          <Card className="border-border bg-card/70">
+            <CardHeader>
+              <CardTitle className="text-foreground">Grant environment access</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {envTypes.length === 0 ? (
+                <p className="text-sm text-muted-foreground">This project has no environments yet.</p>
+              ) : (
+                <div className="grid gap-3 md:grid-cols-[9rem_9rem_minmax(0,1fr)_9rem_auto] md:items-end">
+                  <div className="space-y-2">
+                    <p className="text-sm text-muted-foreground">Environment</p>
+                    <Select value={envTypeId} onValueChange={setEnvTypeId}>
+                      <SelectTrigger data-testid="project-access-env-select" className="border-border bg-card text-foreground">
+                        <SelectValue placeholder="Select environment" />
+                      </SelectTrigger>
+                      <SelectContent className="border-border bg-card">
+                        {envTypes.map((envType) => (
+                          <SelectItem key={envType.id} value={envType.id} className="text-foreground">
+                            {envType.name}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <p className="text-sm text-muted-foreground">Subject type</p>
+                    <Select
+                      value={subjectType}
+                      onValueChange={(value) => {
+                        setSubjectType(value as "user" | "team");
+                        setSubjectId("");
+                      }}
+                    >
+                      <SelectTrigger className="border-border bg-card text-foreground">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="border-border bg-card">
+                        <SelectItem value="user" className="text-foreground">User</SelectItem>
+                        <SelectItem value="team" className="text-foreground">Team</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <p className="text-sm text-muted-foreground">Subject</p>
+                    <Select value={subjectId} onValueChange={setSubjectId}>
+                      <SelectTrigger className="border-border bg-card text-foreground">
+                        <SelectValue placeholder={`Select ${subjectType}`} />
+                      </SelectTrigger>
+                      <SelectContent className="border-border bg-card">
+                        {subjectOptions.map((option) => (
+                          <SelectItem key={option.id} value={option.id} className="text-foreground">
+                            {option.label}
+                          </SelectItem>
+                        ))}
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <div className="space-y-2">
+                    <p className="text-sm text-muted-foreground">Access level</p>
+                    <Select value={relation} onValueChange={(value) => setRelation(value as "viewer" | "editor" | "admin")}>
+                      <SelectTrigger className="border-border bg-card text-foreground">
+                        <SelectValue />
+                      </SelectTrigger>
+                      <SelectContent className="border-border bg-card">
+                        <SelectItem value="viewer" className="text-foreground">Viewer</SelectItem>
+                        <SelectItem value="editor" className="text-foreground">Editor</SelectItem>
+                        <SelectItem value="admin" className="text-foreground">Admin</SelectItem>
+                      </SelectContent>
+                    </Select>
+                  </div>
+                  <Button
+                    data-testid="project-access-env-grant"
+                    onClick={handleEnvGrant}
+                    disabled={!canManage || !subjectId || !envTypeId}
+                  >
+                    Grant access
+                  </Button>
+                </div>
+              )}
+            </CardContent>
+          </Card>
+
+          <Card className="border-border bg-card/70">
+            <CardHeader>
+              <CardTitle className="text-foreground">Environment grants</CardTitle>
+            </CardHeader>
+            <CardContent>
+              {!envTypeId ? (
+                <p className="text-sm text-muted-foreground">Select an environment to list grants.</p>
+              ) : envGrants.length === 0 ? (
+                <p className="text-sm text-muted-foreground">No direct grants on this environment.</p>
+              ) : (
+                <Table>
+                  <TableHeader>
+                    <TableRow className="border-border hover:bg-transparent">
+                      <TableHead className="text-muted-foreground">Subject</TableHead>
+                      <TableHead className="text-muted-foreground">Type</TableHead>
+                      <TableHead className="text-muted-foreground">Relation</TableHead>
+                      <TableHead className="text-right text-muted-foreground">Actions</TableHead>
+                    </TableRow>
+                  </TableHeader>
+                  <TableBody>
+                    {envGrants.map((grant) => {
+                      const label = grant.subject_type === "user"
+                        ? users.find((entry) => entry.id === grant.subject_id)?.email || grant.subject_id
+                        : teams.find((entry) => entry.id === grant.subject_id)?.name || grant.subject_id;
+
+                      return (
+                        <TableRow key={`${grant.subject_type}-${grant.subject_id}-${grant.relation}`} className="border-border">
+                          <TableCell className="text-foreground">
+                            <span className={grant.subject_type === "user" ? "hdx-mask" : undefined}>{label}</span>
+                          </TableCell>
+                          <TableCell className="text-muted-foreground capitalize">{grant.subject_type}</TableCell>
+                          <TableCell>
+                            <Badge variant="outline" className="border-border font-normal text-foreground">
+                              {grant.relation}
+                            </Badge>
+                          </TableCell>
+                          <TableCell className="text-right">
+                            {canManage && (
+                              <Button
+                                data-testid="project-access-env-revoke"
+                                variant="ghost"
+                                className="text-red-300 hover:bg-red-950 hover:text-red-200"
+                                onClick={() =>
+                                  revokeEnvAccess.mutate({
+                                    envTypeId,
+                                    payload: grant,
+                                  })
+                                }
+                              >
+                                Revoke
+                              </Button>
+                            )}
+                          </TableCell>
+                        </TableRow>
+                      );
+                    })}
+                  </TableBody>
+                </Table>
+              )}
             </CardContent>
           </Card>
         </div>

@@ -37,7 +37,7 @@ export function lastProjectStorageKey(orgId: string) {
   return `${LAST_PROJECT_STORAGE_PREFIX}:${orgId}`;
 }
 
-const RESERVED_PROJECT_SEGMENTS = new Set(["create", "pit"]);
+const RESERVED_PROJECT_SEGMENTS = new Set(["create", "pit", "rotation", "dynamic-secrets"]);
 
 export function getAppIdFromPath(pathname: string): string | null {
   const projectMatch = pathname.match(/^\/projects\/([^/]+)/);

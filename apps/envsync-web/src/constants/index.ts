@@ -18,6 +18,7 @@ export enum API_KEYS {
   ALL_CERTIFICATES = "certificates/all",
   APP_GRANTS = "permissions/app/grants",
   APP_EFFECTIVE_ACCESS = "permissions/app/effective-access",
+  ENV_TYPE_GRANTS = "permissions/env-type/grants",
   CHANGE_REQUESTS = "change-requests/all",
   ALL_SERVICE_TOKENS = "service-tokens/all",
   FEATURE_FLAGS = "feature-flags",

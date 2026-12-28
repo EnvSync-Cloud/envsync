@@ -57,7 +57,7 @@ func (h *RotationHandler) List(ctx context.Context, cmd *cli.Command) error {
 func (h *RotationHandler) Create(ctx context.Context, cmd *cli.Command) error {
 	engine, err := sdk.NewCreateRotationPolicyRequestEngineTypeFromString(strings.TrimSpace(cmd.String("engine")))
 	if err != nil {
-		return h.formatter.FormatError(cmd.ErrWriter, "engine must be postgres, mysql, or aws-iam")
+		return h.formatter.FormatError(cmd.ErrWriter, "engine must be postgres, mysql, mongodb, or aws-iam")
 	}
 	req := &sdk.CreateRotationPolicyRequest{
 		AppId:        cmd.String("app-id"),

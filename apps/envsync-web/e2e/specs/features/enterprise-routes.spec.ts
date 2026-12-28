@@ -34,7 +34,11 @@ test.describe("enterprise dashboard routes", () => {
 				heading: /^Log forwarding$/,
 			},
 			{
-				path: "/organisation/dynamic-secrets",
+				path: "/projects/rotation",
+				heading: /^Rotation$/,
+			},
+			{
+				path: "/projects/dynamic-secrets",
 				heading: /^Dynamic secrets$/,
 			},
 			{
@@ -78,13 +82,14 @@ test.describe("enterprise dashboard routes", () => {
 		await expect(page.getByText(/not found|page you are looking for/i)).toHaveCount(0);
 	});
 
-	test("project rotation and dynamic secrets pages load when a seeded app exists", async ({ page }) => {
+	test("legacy per-project rotation and dynamic secrets URLs redirect to All projects", async ({ page }) => {
 		const seededApp = await getAppByName(page, "Core Platform");
 		test.skip(!seededApp, "Core Platform app not seeded in this harness");
 
 		await page.goto(`/projects/${seededApp!.id}/settings/rotation`, {
 			waitUntil: "domcontentloaded",
 		});
+		await expect(page).toHaveURL(/\/projects\/rotation\/?$/);
 		await expect(page.getByRole("heading", { name: /^Rotation$/ }).first()).toBeVisible({
 			timeout: 30_000,
 		});
@@ -92,9 +97,15 @@ test.describe("enterprise dashboard routes", () => {
 		await page.goto(`/projects/${seededApp!.id}/settings/dynamic-secrets`, {
 			waitUntil: "domcontentloaded",
 		});
+		await expect(page).toHaveURL(/\/projects\/dynamic-secrets\/?$/);
 		await expect(page.getByRole("heading", { name: /^Dynamic secrets$/ }).first()).toBeVisible({
 			timeout: 30_000,
 		});
+
+		await page.goto("/organisation/dynamic-secrets", {
+			waitUntil: "domcontentloaded",
+		});
+		await expect(page).toHaveURL(/\/projects\/dynamic-secrets\/?$/);
 	});
 
 	// Hosted-only grant-org-features would hide Integrations on a second harness org.

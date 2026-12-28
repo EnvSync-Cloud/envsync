@@ -67,5 +67,13 @@ describe("breadcrumb labels", () => {
     expect(buildBreadcrumbs("/org/ai-providers").map((crumb) => crumb.label)).toEqual(["AI Providers"]);
     expect(buildBreadcrumbs("/org/agent-workspace").map((crumb) => crumb.label)).toEqual(["Workspace"]);
     expect(buildBreadcrumbs("/agent").map((crumb) => crumb.label)).toEqual(["Threads"]);
+    expect(buildBreadcrumbs("/projects/rotation").map((crumb) => crumb.label)).toEqual([
+      "Projects",
+      "Rotation",
+    ]);
+    expect(buildBreadcrumbs("/projects/dynamic-secrets").map((crumb) => crumb.label)).toEqual([
+      "Projects",
+      "Dynamic secrets",
+    ]);
   });
 });

@@ -6,6 +6,7 @@ import {
   KeyRound,
   Link2,
   LockKeyhole,
+  RotateCw,
   ScrollText,
   Shield,
   Workflow,
@@ -223,25 +224,37 @@ export const enterpriseWebModules: WebModule[] = [
     requiredFeature: "rotation",
     routes: [
       {
+        id: "organisation-rotation",
+        layout: "root",
+        path: "projects/rotation",
+        loadComponent: () => import("./pages/OrgRotation"),
+      },
+      {
         id: "applications-rotation",
         layout: "root",
         path: "projects/:appId/settings/rotation",
-        loadComponent: () => import("./pages/ProjectRotation"),
+        redirectTo: "/projects/rotation",
       },
     ],
-    navGroups: [],
+    navGroups: [
+      {
+        label: "Secret operations",
+        items: [
+          {
+            id: "organisation-rotation",
+            name: "Rotation",
+            href: "/projects/rotation",
+            icon: RotateCw,
+          },
+        ],
+      },
+    ],
     scopeRules: {
+      "organisation-rotation": user =>
+        isOrgAdmin(user) && Boolean(user.features?.includes("rotation")),
       "applications-rotation": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("rotation")),
     },
-    projectSettingsTabs: [
-      {
-        id: "rotation",
-        label: "Rotation",
-        scopeId: "applications-rotation",
-        href: (appId) => `/projects/${appId}/settings/rotation`,
-      },
-    ],
   },
   {
     name: "enterprise-dynamic-secrets",
@@ -250,8 +263,20 @@ export const enterpriseWebModules: WebModule[] = [
       {
         id: "organisation-dynamic-secrets",
         layout: "root",
-        path: "organisation/dynamic-secrets",
+        path: "projects/dynamic-secrets",
         loadComponent: () => import("./pages/OrgDynamicSecrets"),
+      },
+      {
+        id: "organisation-dynamic-secrets-legacy",
+        layout: "root",
+        path: "organisation/dynamic-secrets",
+        redirectTo: "/projects/dynamic-secrets",
+      },
+      {
+        id: "applications-dynamic-secrets",
+        layout: "root",
+        path: "projects/:appId/settings/dynamic-secrets",
+        redirectTo: "/projects/dynamic-secrets",
       },
       {
         id: "organisation-egress-allowlist",
@@ -265,23 +290,22 @@ export const enterpriseWebModules: WebModule[] = [
         path: "organisation/vault-access-policies",
         loadComponent: () => import("./pages/OrgVaultAccessPolicies"),
       },
-      {
-        id: "applications-dynamic-secrets",
-        layout: "root",
-        path: "projects/:appId/settings/dynamic-secrets",
-        loadComponent: () => import("./pages/ProjectDynamicSecrets"),
-      },
     ],
     navGroups: [
       {
-        label: "Enterprise",
+        label: "Secret operations",
         items: [
           {
             id: "organisation-dynamic-secrets",
             name: "Dynamic secrets",
-            href: "/organisation/dynamic-secrets",
+            href: "/projects/dynamic-secrets",
             icon: Database,
           },
+        ],
+      },
+      {
+        label: "Enterprise",
+        items: [
           {
             id: "organisation-egress-allowlist",
             name: "Egress allowlist",
@@ -300,6 +324,8 @@ export const enterpriseWebModules: WebModule[] = [
     scopeRules: {
       "organisation-dynamic-secrets": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
+      "organisation-dynamic-secrets-legacy": user =>
+        isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
       "organisation-egress-allowlist": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
       "organisation-vault-access-policies": user =>
@@ -308,12 +334,6 @@ export const enterpriseWebModules: WebModule[] = [
         isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
     },
     settingsSections: [
-      {
-        id: "dynamic-secrets",
-        label: "Dynamic secrets",
-        href: "/organisation/dynamic-secrets",
-        scopeId: "organisation-dynamic-secrets",
-      },
       {
         id: "egress-allowlist",
         label: "Egress allowlist",
@@ -325,14 +345,6 @@ export const enterpriseWebModules: WebModule[] = [
         label: "Vault access policies",
         href: "/organisation/vault-access-policies",
         scopeId: "organisation-vault-access-policies",
-      },
-    ],
-    projectSettingsTabs: [
-      {
-        id: "dynamic-secrets",
-        label: "Dynamic secrets",
-        scopeId: "applications-dynamic-secrets",
-        href: (appId) => `/projects/${appId}/settings/dynamic-secrets`,
       },
     ],
   },

@@ -647,8 +647,16 @@ func TestRotationHandlerCreateUpdateDelete(t *testing.T) {
 	if created == nil || created.VariableKey != "DB_PASSWORD" {
 		t.Fatalf("created = %+v", created)
 	}
+	if _, _, err := runCLI(t, rotCreateSpec, h.Create,
+		"--app-id", "app-1", "--env-type-id", "env-1", "--variable-key", "MONGO_URL",
+		"--engine", "mongodb", "--schedule-cron", "0 * * * *"); err != nil {
+		t.Fatalf("mongodb create: %v", err)
+	}
+	if created == nil || created.EngineType != sdk.CreateRotationPolicyRequestEngineTypeMongodb {
+		t.Fatalf("mongodb created = %+v", created)
+	}
 	if _, _, err := runCLI(t, rotCreateSpec, h.Create, "--engine", "mongo", "--app-id", "a", "--env-type-id", "e", "--variable-key", "k", "--schedule-cron", "*"); err == nil {
-		t.Fatal("mongo engine must be rejected")
+		t.Fatal("unknown engine alias mongo must be rejected")
 	}
 	rotMutateSpec := flagSpec{bools: []string{"json", "enabled"}, strs: []string{"id", "schedule-cron", "connection-config"}, ints: []string{"dual-window-minutes"}}
 	if _, _, err := runCLI(t, rotMutateSpec, h.Update, "--id", "pol-1", "--schedule-cron", "0 0 * * *"); err != nil {
