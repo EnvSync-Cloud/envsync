@@ -64,6 +64,7 @@ import {
   catalogEntry,
   catalogGroups,
   catalogHint,
+  isNativeNonOpenAiHost,
   needsCompletedBaseUrl,
   visibleCatalog,
 } from "@/pages/AiProviders/ai-providers-catalog";
@@ -552,6 +553,28 @@ describe("AI Providers settings", () => {
     expect(catalogEntry("anthropic").placeholderBaseUrl).toContain("openai-compatible-gateway");
     expect(visibleCatalog([{ provider: "anthropic", base_url: "https://api.anthropic.com" }])
       .find((entry) => entry.id === "anthropic")?.defaultBaseUrl).toBe("");
+  });
+
+  test("native non-OpenAI hosts match the parsed hostname, not a URL substring", () => {
+    expect(isNativeNonOpenAiHost("https://api.anthropic.com")).toBe(true);
+    expect(isNativeNonOpenAiHost("https://api.anthropic.com/v1")).toBe(true);
+    expect(isNativeNonOpenAiHost("HTTPS://API.ANTHROPIC.COM/v1")).toBe(true);
+    expect(isNativeNonOpenAiHost("https://foo.api.anthropic.com/v1")).toBe(true);
+    expect(isNativeNonOpenAiHost("api.anthropic.com")).toBe(true);
+    expect(isNativeNonOpenAiHost("https://generativelanguage.googleapis.com/v1beta")).toBe(true);
+    expect(isNativeNonOpenAiHost("https://api.cohere.ai/v1")).toBe(true);
+    expect(isNativeNonOpenAiHost("https://api.cohere.com/v1")).toBe(true);
+
+    expect(isNativeNonOpenAiHost("https://evil.example/api.anthropic.com")).toBe(false);
+    expect(isNativeNonOpenAiHost("https://api.anthropic.com.evil.example")).toBe(false);
+    expect(isNativeNonOpenAiHost("https://api.anthropic.com@evil.example")).toBe(false);
+    expect(isNativeNonOpenAiHost("https://evil.example/?next=generativelanguage.googleapis.com")).toBe(false);
+    expect(isNativeNonOpenAiHost("https://api.cohere.com.evil.example/v1")).toBe(false);
+
+    expect(isNativeNonOpenAiHost("https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1")).toBe(false);
+    expect(isNativeNonOpenAiHost("https://us-central1-aiplatform.googleapis.com/v1/projects/PROJECT_ID/locations/us-central1/endpoints/openapi")).toBe(false);
+    expect(isNativeNonOpenAiHost("https://api.openai.com/v1")).toBe(false);
+    expect(isNativeNonOpenAiHost("")).toBe(false);
   });
 
   test("connect payload stays compatible and only sends base_url when set", () => {

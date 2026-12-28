@@ -199,16 +199,40 @@ export function catalogEntry(provider: string): GroupedProvider {
   };
 }
 
+const NATIVE_NON_OPENAI_HOSTS = [
+  "api.anthropic.com",
+  "generativelanguage.googleapis.com",
+  "api.cohere.ai",
+  "api.cohere.com",
+] as const;
+
+function hostnameOf(raw: string): string | null {
+  const value = raw.trim();
+  if (!value) return null;
+  const candidates = [value];
+  if (value.startsWith("//")) candidates.push(`https:${value}`);
+  else if (!/^https?:\/\//i.test(value)) candidates.push(`https://${value}`);
+  for (const candidate of candidates) {
+    try {
+      const hostname = new URL(candidate).hostname.toLowerCase();
+      if (!hostname) continue;
+      return hostname.endsWith(".") ? hostname.slice(0, -1) : hostname;
+    } catch {
+      // Try the next form (bare host, scheme-relative URL).
+    }
+  }
+  return null;
+}
+
+function hostMatches(hostname: string, expected: string): boolean {
+  return hostname === expected || hostname.endsWith("." + expected);
+}
+
 /** Native vendor hosts the model proxy cannot call as OpenAI chat completions. */
 export function isNativeNonOpenAiHost(url: string): boolean {
-  const host = url.trim().toLowerCase();
-  if (!host) return false;
-  return (
-    host.includes("api.anthropic.com") ||
-    host.includes("generativelanguage.googleapis.com") ||
-    host.includes("api.cohere.ai") ||
-    host.includes("api.cohere.com")
-  );
+  const hostname = hostnameOf(url);
+  if (!hostname) return false;
+  return NATIVE_NON_OPENAI_HOSTS.some((expected) => hostMatches(hostname, expected));
 }
 
 export function providerLabel(provider: string): string {
