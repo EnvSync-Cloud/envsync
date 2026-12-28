@@ -82,10 +82,26 @@ const PROVIDER_DEFAULT_BASE: Record<string, string> = {
 	mistral: "https://api.mistral.ai/v1",
 	cohere: "https://api.cohere.ai/v2",
 	google: "https://generativelanguage.googleapis.com/v1beta",
+	openrouter: "https://openrouter.ai/api/v1",
+	vercel: "https://ai-gateway.vercel.sh/v1",
 };
 
+/** Catalog ids that need an operator-supplied https base URL (no public preset). */
+const PROVIDER_CUSTOM_BASE = [
+	"bedrock",
+	"vertex",
+	"cloudflare",
+	"litellm",
+	"ollama",
+	"vllm",
+	"openai-compatible",
+] as const;
+
 export function providerCatalog(): Array<{ provider: string; base_url: string }> {
-	return Object.entries(PROVIDER_DEFAULT_BASE).map(([provider, base_url]) => ({ provider, base_url }));
+	return [
+		...Object.entries(PROVIDER_DEFAULT_BASE).map(([provider, base_url]) => ({ provider, base_url })),
+		...PROVIDER_CUSTOM_BASE.map(provider => ({ provider, base_url: "" })),
+	];
 }
 
 function cleanName(value: unknown, field: string, limit = NAME_LIMIT): string {

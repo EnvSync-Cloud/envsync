@@ -99,6 +99,7 @@ describe("byok agent stream client", () => {
       input_tokens: 12,
       output_tokens: 4,
       status: "ok",
+      decision_reason: "spend_cap_exceeded",
       estimated_cost: "0.000000",
       created_at: "2026-12-28T00:00:00.000Z",
       provider_key: secret,
@@ -106,6 +107,7 @@ describe("byok agent stream client", () => {
     });
     expect(record?.id).toBe("u-1");
     expect(record?.model).toBe("gpt-4o-mini");
+    expect(record?.decision_reason).toBe("spend_cap_exceeded");
     expect(JSON.stringify(record).includes(secret)).toBe(false);
   });
 
@@ -130,6 +132,7 @@ describe("byok agent stream client", () => {
       daily_spend_cap: "25.000000",
       key_hint: "only",
       prices: [{ model: "gpt-4o-mini", input_per_million: "1", output_per_million: "2" }],
+      base_url: null,
     });
     expect(JSON.stringify(gateway).includes(secret)).toBe(false);
   });

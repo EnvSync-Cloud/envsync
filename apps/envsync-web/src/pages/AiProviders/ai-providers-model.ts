@@ -6,6 +6,11 @@ import type {
   OrgAiGateway,
 } from "@/api/byok-agent.api";
 import { AI_CHAT_COMPLETIONS_PATH } from "@/api/byok-agent.api";
+import { FALLBACK_AI_PROVIDERS as CATALOG_FALLBACK } from "@/pages/AiProviders/ai-providers-catalog";
+import {
+  emptyLiveCounts,
+  type RoutingLiveCounts,
+} from "@/pages/AiProviders/ai-providers-routing";
 
 export type AiProvidersState = "loading" | "ready" | "error" | "permission";
 
@@ -17,6 +22,7 @@ export type AiProviderForm = {
   provider_key: string;
   input_per_million: string;
   output_per_million: string;
+  base_url: string;
 };
 
 export type AiProviderEditForm = {
@@ -39,6 +45,7 @@ export type AiProvidersModel = {
   usage: AiUsageReport | null;
   records: AiUsageRecord[];
   formError: string | null;
+  live: RoutingLiveCounts;
 };
 
 export const MODEL_PROXY_METHOD = "POST";
@@ -69,6 +76,7 @@ export function modelProxySnippet(input: { gateway: string; model: string }): st
 }
 
 export type GatewayPatch = {
+  name?: string;
   allowed_models?: string[];
   daily_spend_cap?: string;
   provider_key?: string;
@@ -79,13 +87,7 @@ export type GatewayPatchResult =
   | { ok: true; patch: GatewayPatch }
   | { ok: false; error: string };
 
-export const FALLBACK_AI_PROVIDERS: AiProviderCatalogEntry[] = [
-  { provider: "openai", base_url: "https://api.openai.com/v1" },
-  { provider: "anthropic", base_url: "https://api.anthropic.com" },
-  { provider: "mistral", base_url: "https://api.mistral.ai/v1" },
-  { provider: "cohere", base_url: "https://api.cohere.ai/v2" },
-  { provider: "google", base_url: "https://generativelanguage.googleapis.com/v1beta" },
-];
+export const FALLBACK_AI_PROVIDERS: AiProviderCatalogEntry[] = CATALOG_FALLBACK;
 
 export function emptyProviderForm(): AiProviderForm {
   return {
@@ -96,6 +98,7 @@ export function emptyProviderForm(): AiProviderForm {
     provider_key: "",
     input_per_million: "",
     output_per_million: "",
+    base_url: "https://api.openai.com/v1",
   };
 }
 
@@ -111,6 +114,7 @@ export function initialAiProvidersModel(): AiProvidersModel {
     usage: null,
     records: [],
     formError: null,
+    live: emptyLiveCounts(),
   };
 }
 
@@ -262,7 +266,7 @@ export function gatewayPatchFromEdit(input: {
     if (unpriced.length > 0) {
       const rates = parsePriceRates(input.input_per_million ?? "", input.output_per_million ?? "");
       if (!rates) {
-        return { ok: false, error: "Configure pricing for newly added models before saving." };
+        return { ok: false, error: "Configure input/output prices on the provider Edit form before adding a model." };
       }
       if (ratesAreZero(rates)) {
         return { ok: false, error: "Newly added models need a real rate so usage counts toward the spend cap." };
