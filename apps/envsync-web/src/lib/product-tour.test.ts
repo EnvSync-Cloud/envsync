@@ -93,6 +93,37 @@ describe("resolveTourSteps", () => {
     expect(steps).toHaveLength(1);
     expect(steps[0].selector).toContain("shell-nav-applications");
   });
+
+  test("keeps Agent Access when only the product switcher trigger is on screen", () => {
+    const steps = resolveTourSteps(
+      PRODUCT_TOUR_STEPS,
+      availability(),
+      (selector) =>
+        selector.includes('data-testid="product-switcher-trigger"') &&
+        selector.includes('data-agent-access-available="true"'),
+    );
+    expect(steps.map((entry) => entry.step.id)).toEqual(["agent-vault"]);
+    expect(steps[0].selector).toContain("product-switcher-trigger");
+  });
+
+  test("prefers Agent Access sidebar anchors over the switcher trigger", () => {
+    const steps = resolveTourSteps(
+      PRODUCT_TOUR_STEPS,
+      availability({
+        projects: false,
+        environments: false,
+        secrets: false,
+        "ai-gateway": false,
+        settings: false,
+      }),
+      (selector) =>
+        selector.includes("shell-nav-agent-vault") ||
+        selector.includes("product-switcher-trigger"),
+    );
+    expect(steps).toHaveLength(1);
+    expect(steps[0].step.id).toBe("agent-vault");
+    expect(steps[0].selector).toContain("shell-nav-agent-vault");
+  });
 });
 
 describe("tourAnalyticsPayload", () => {

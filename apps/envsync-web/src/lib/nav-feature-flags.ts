@@ -1,5 +1,6 @@
 import { isFeatureFlagEnabled, type FeatureFlagSnapshot } from "./feature-flags";
 import { hasAvailablePreferenceSections } from "./preference-sections";
+import { AGENT_ACCESS_NAV_ITEMS } from "./shell-context";
 import type { WebNavItem } from "@/modules/types";
 
 type NavFlagUser = {
@@ -30,6 +31,9 @@ export function isNavItemAllowedBySnapshot(
   if (itemId === "agent-vault") {
     return isOrgAdmin(user) && isFeatureFlagEnabled("agentic_vault", flags, user);
   }
+  if (itemId === "mcp-agents") {
+    return isFeatureFlagEnabled("mcp_server", flags, user);
+  }
   return true;
 }
 
@@ -39,4 +43,14 @@ export function filterNavItemsByLiveFlags<T extends Pick<WebNavItem, "id">>(
   flags: FeatureFlagSnapshot | null | undefined,
 ): T[] {
   return items.filter((item) => isNavItemAllowedBySnapshot(item.id, user, flags));
+}
+
+export function allowedAgentAccessItemIds(
+  allowedScopes: readonly string[],
+  user: NavFlagUser,
+  flags: FeatureFlagSnapshot | null | undefined,
+): string[] {
+  return AGENT_ACCESS_NAV_ITEMS.map((item) => item.id).filter(
+    (id) => allowedScopes.includes(id) && isNavItemAllowedBySnapshot(id, user, flags),
+  );
 }

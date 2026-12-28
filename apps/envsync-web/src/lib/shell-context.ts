@@ -1,4 +1,4 @@
-export type ProductId = "secrets" | "organization";
+export type ProductId = "secrets" | "agent-access" | "organization";
 
 export interface ProductDefinition {
   id: ProductId;
@@ -14,8 +14,21 @@ export interface ShellContext {
 
 export const PRODUCTS: ProductDefinition[] = [
   { id: "secrets", name: "Secret Management", homeHref: "/projects" },
+  { id: "agent-access", name: "Agent Access", homeHref: "/org/agent-access" },
   { id: "organization", name: "Organization", homeHref: "/org/access" },
 ];
+
+/** Sidebar order inside Agent Access; first allowed item is the product home. */
+export const AGENT_ACCESS_NAV_ITEMS = [
+  { id: "agent-vault", href: "/org/agent-access" },
+  { id: "mcp-agents", href: "/org/mcp-agents" },
+  { id: "byok-agent", href: "/agent" },
+  { id: "agent-workspace", href: "/org/agent-workspace" },
+] as const;
+
+export const AGENT_ACCESS_NAV_IDS: ReadonlySet<string> = new Set(
+  AGENT_ACCESS_NAV_ITEMS.map((item) => item.id),
+);
 
 export const LAST_PROJECT_STORAGE_PREFIX = "envsync-last-project-id";
 
@@ -42,6 +55,20 @@ export function getAppIdFromPath(pathname: string): string | null {
   }
 
   return null;
+}
+
+function pathIs(pathname: string, base: string) {
+  return pathname === base || pathname.startsWith(`${base}/`);
+}
+
+function isAgentAccessPath(pathname: string) {
+  return (
+    pathIs(pathname, "/agent")
+    || pathIs(pathname, "/org/agent-access")
+    || pathIs(pathname, "/org/mcp-agents")
+    || pathIs(pathname, "/org/agent-workspace")
+    || pathIs(pathname, "/org/agent-vault")
+  );
 }
 
 function isOrganizationPath(pathname: string) {
@@ -76,11 +103,32 @@ function isOrganizationPath(pathname: string) {
 export function getShellContext(pathname: string): ShellContext {
   const appId = getAppIdFromPath(pathname);
 
+  if (isAgentAccessPath(pathname)) {
+    return { product: "agent-access", appId, isProjectRoute: appId !== null };
+  }
+
   if (isOrganizationPath(pathname)) {
     return { product: "organization", appId, isProjectRoute: appId !== null };
   }
 
   return { product: "secrets", appId, isProjectRoute: appId !== null };
+}
+
+export function agentAccessHomeHref(allowedNavIds: readonly string[] = []) {
+  const match = AGENT_ACCESS_NAV_ITEMS.find((item) => allowedNavIds.includes(item.id));
+  return match?.href ?? "/org/agent-access";
+}
+
+export function visibleProducts(
+  allowedNavIds: readonly string[],
+  _currentProduct?: ProductId,
+): ProductDefinition[] {
+  // Agent Access appears in the menu only when at least one of its nav items is allowed.
+  // The switcher trigger can still show the active product name from PRODUCTS.
+  return PRODUCTS.filter((item) => {
+    if (item.id !== "agent-access") return true;
+    return AGENT_ACCESS_NAV_ITEMS.some((nav) => allowedNavIds.includes(nav.id));
+  });
 }
 
 export function readLastProjectId(orgId?: string | null): string | null {
@@ -136,8 +184,10 @@ export function productHomeHref(
   product: ProductId,
   projectIds: string[] = [],
   orgId?: string | null,
+  allowedNavIds: readonly string[] = [],
 ) {
   if (product === "secrets") return secretsHomeHref(projectIds, orgId);
+  if (product === "agent-access") return agentAccessHomeHref(allowedNavIds);
   const match = PRODUCTS.find((item) => item.id === product);
   return match?.homeHref ?? "/projects";
 }
