@@ -12,7 +12,7 @@ export class SystemCertificateProvisioningService {
 		roleId: string,
 	) {
 		const existingCert = await CertificateService.getLatestActiveSystemMemberCert(orgId, userId);
-		if (existingCert) {
+		if (existingCert?.encrypted_key_pem) {
 			return existingCert;
 		}
 

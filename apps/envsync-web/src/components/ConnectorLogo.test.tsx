@@ -17,6 +17,7 @@ describe("ConnectorLogo", () => {
     expect(html).toContain('data-testid="connector-logo"');
     expect(html).toContain('data-logo-mode="image"');
     expect(html).toContain('src="/logos/connectors/github.svg"');
+    expect(html).toContain("no-referrer");
     expect(html).toContain('alt=""');
     expect(html).toContain("aria-hidden");
     expect(html).not.toContain("dangerouslySetInnerHTML");
@@ -49,6 +50,14 @@ describe("ConnectorLogo", () => {
     expect(parseConnectorLogoUrlInput("https://cdn.example.com/logo.svg")).toEqual({
       ok: true,
       value: "https://cdn.example.com/logo.svg",
+    });
+    expect(parseConnectorLogoUrlInput("https://cdn.example.com/logo%3Fv2.svg")).toEqual({
+      ok: true,
+      value: "https://cdn.example.com/logo%3Fv2.svg",
+    });
+    expect(parseConnectorLogoUrlInput("https://cdn.example.com/foo+bar.svg")).toEqual({
+      ok: true,
+      value: "https://cdn.example.com/foo+bar.svg",
     });
     for (const value of [
       "http://cdn.example.com/logo.svg",

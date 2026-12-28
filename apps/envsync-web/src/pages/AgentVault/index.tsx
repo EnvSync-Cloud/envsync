@@ -247,8 +247,8 @@ export const AgentVault = () => {
   });
 
   const updateConnector = api.agentVault.updateAccessGroupIntegration({
-    onSuccess: () => {
-      setPendingLogo(null);
+    onSuccess: ({ variables }) => {
+      setPendingLogo((current) => (current?.id === variables.integrationId ? null : current));
       refreshGroups();
       toast.success("Connector logo saved");
     },

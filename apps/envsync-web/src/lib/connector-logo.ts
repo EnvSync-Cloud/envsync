@@ -22,7 +22,7 @@ function fullyDecode(raw: string) {
   let current = raw;
   for (let i = 0; i < 4; i++) {
     try {
-      const next = decodeURIComponent(current.replace(/\+/g, " "));
+      const next = decodeURIComponent(current);
       if (next === current) return current;
       current = next;
     } catch {
@@ -53,23 +53,24 @@ export function parseConnectorLogoUrlInput(value: string): ParseConnectorLogoRes
     return { ok: false, message: "Logo URL is not valid." };
   }
   const lowered = decoded.toLowerCase();
-  if (lowered.startsWith("//")) return { ok: false, message: "Logo URL is not valid." };
-  for (const scheme of BLOCKED_SCHEMES) {
-    if (lowered.startsWith(scheme)) return { ok: false, message: "Logo URL is not valid." };
+  if (trimmed.startsWith("//") || lowered.startsWith("//")) {
+    return { ok: false, message: "Logo URL is not valid." };
   }
-  if (BUNDLED_CONNECTOR_LOGO.test(decoded)) return { ok: true, value: decoded };
+  for (const scheme of BLOCKED_SCHEMES) {
+    if (trimmed.toLowerCase().startsWith(scheme) || lowered.startsWith(scheme)) {
+      return { ok: false, message: "Logo URL is not valid." };
+    }
+  }
+  if (BUNDLED_CONNECTOR_LOGO.test(trimmed)) return { ok: true, value: trimmed };
   let url: URL;
   try {
-    url = new URL(decoded);
+    url = new URL(trimmed);
   } catch {
     return { ok: false, message: "Logo URL is not valid." };
   }
   if (url.protocol !== "https:") return { ok: false, message: "Logo URL is not valid." };
   if (url.username || url.password) return { ok: false, message: "Logo URL is not valid." };
-  if (url.href.length > CONNECTOR_LOGO_MAX_LENGTH) {
-    return { ok: false, message: "Logo URL is too long." };
-  }
-  return { ok: true, value: url.toString() };
+  return { ok: true, value: trimmed };
 }
 
 const MONOGRAM_COLORS = [
