@@ -1,6 +1,6 @@
 {
   "name": "envsync-kernel",
-  "version": "0.27.0-rc.105",
+  "version": "0.27.0-rc.106",
   "description": "Shared MIT kernel for EnvSync API products (errors, module types)",
   "type": "module",
   "license": "MIT",
