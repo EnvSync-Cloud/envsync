@@ -22,7 +22,7 @@ export function isNavItemAllowedBySnapshot(
   flags: FeatureFlagSnapshot | null | undefined,
 ): boolean {
   if (!user) return true;
-  if (itemId === "byok-agent") {
+  if (itemId === "byok-agent" || itemId === "ai-gateway") {
     return isFeatureFlagEnabled("agent_chat", flags, user);
   }
   if (itemId === "preferences") {

@@ -48,7 +48,13 @@ function NavLink({
       <Link
         to={item.href}
         data-testid={`shell-nav-${item.id}`}
-        data-tour={item.id === "agent-vault" ? "tour-agent-vault" : undefined}
+        data-tour={
+          item.id === "agent-vault"
+            ? "tour-agent-vault"
+            : item.id === "ai-gateway"
+              ? "tour-ai-gateway"
+              : undefined
+        }
         className={cn(
           "relative flex w-full items-center rounded-lg text-left text-sm transition-colors",
           expanded ? "gap-2.5 px-2.5 py-1.5" : "justify-center px-2 py-1.5",

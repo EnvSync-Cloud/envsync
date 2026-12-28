@@ -1865,7 +1865,11 @@ describe.serial("mcp atrium access token", () => {
 
 		const longId = `oauth-long-${randomUUID()}`;
 		clientLookup = { kind: "json", body: { name: "R".repeat(81) } };
-		expect(await stage(longId, "Short Claim")).toBe("Short Claim");
+		expect(await stage(longId, "Short Claim")).toBe("R".repeat(81));
+
+		const truncatedId = `oauth-trunc-${randomUUID()}`;
+		clientLookup = { kind: "json", body: { name: "R".repeat(140) } };
+		expect(await stage(truncatedId, "Short Claim")).toBe("R".repeat(100));
 
 		clientLookup = { kind: "absent" };
 		const claimId = `oauth-claim-${randomUUID()}`;
@@ -2165,6 +2169,214 @@ describe.serial("mcp atrium access token", () => {
 			approval_status: "pending",
 			kind: "agent_access",
 			source: "dcr",
+			atrium_client_id: null,
+			logo_uri: null,
+			client_uri: null,
+			is_cimd: false,
+		});
+	});
+
+	test("a CIMD token with mcp:projects.read lists projects and is denied on create", async () => {
+		const bound = await seedOrg({ orgName: "CIMD Scope Org" });
+		const other = await seedOrg({ orgName: "CIMD Other Org" });
+		const project = await seedApp(bound.org.id, { name: "CIMD project" });
+		const cimdClientId = "https://mcp-client.example/oauth";
+		const token = await signAccessToken({
+			claims: {
+				org_id: bound.org.id,
+				client_id: cimdClientId,
+				client_name: "Docs Bot",
+				scope: "mcp:projects.read",
+			},
+			sub: "cimd-reader",
+		});
+
+		const listed = await postMcp("/", token, toolBody("list_projects"));
+		expect(listed.status).toBe(200);
+		expect(projectNames(listed.json)).toEqual([project.name]);
+
+		const created = await postMcp("/", token, toolBody("create_project", { name: "Blocked" }));
+		expect(created.status).toBe(403);
+		expect(created.json?.code).toBe("insufficient_scope");
+		expect((created.json as { scope?: string }).scope).toBe("mcp:projects.write");
+
+		const tools = await postMcp("/", token, { jsonrpc: "2.0", id: 2, method: "tools/list" });
+		expect(tools.status).toBe(200);
+		const names = toolNamesOf(tools.json);
+		expect(names).toContain("list_projects");
+		expect(names).not.toContain("create_project");
+
+		const header = await postMcp("/", token, toolBody("list_projects"), {
+			"X-EnvSync-Org-Id": other.org.id,
+		});
+		expect(header.status).toBe(403);
+		expect(header.json?.code).toBe("MCP_ORG_FORBIDDEN");
+
+		const args = await postMcp("/mcp", token, toolBody("list_projects", { org_id: other.org.id }));
+		expect(args.status).toBe(403);
+		expect(args.json?.code).toBe("MCP_ORG_FORBIDDEN");
+
+		const stepUp = await postMcp("/", token, toolBody("delete_project", { app_id: project.id }));
+		expect(stepUp.status).toBe(403);
+		expect(stepUp.json?.code).toBe("insufficient_scope");
+
+		const elevated = await signAccessToken({
+			claims: {
+				org_id: bound.org.id,
+				client_id: cimdClientId,
+				scope: "mcp:projects.delete",
+			},
+			sub: "cimd-reader",
+		});
+		const needsStepUp = await postMcp("/", elevated, toolBody("delete_project", { app_id: project.id }));
+		expect(needsStepUp.status).toBe(403);
+		expect(needsStepUp.json?.code).toBe("STEP_UP_REQUIRED");
+	});
+
+	test("CIMD metadata is persisted on atrium_oauth rows and listed for MCP Agents", async () => {
+		const bound = await seedOrg({ orgName: "CIMD Meta Org" });
+		const app = await seedApp(bound.org.id);
+		const envType = await seedEnvType(bound.org.id, app.id);
+		const cimdClientId = "https://mcp-client.example/.well-known/oauth-client";
+		clientLookup = {
+			kind: "json",
+			body: {
+				client_name: "Pipeline\u202E <b>Bot</b>",
+				logo_uri: "https://mcp-client.example/logo.png",
+				client_uri: "https://mcp-client.example/",
+				registration_source: "cimd",
+			},
+		};
+		const token = await signAccessToken({
+			claims: {
+				org_id: bound.org.id,
+				client_id: cimdClientId,
+				client_name: "Claim Bot",
+				logo_uri: "javascript:alert(1)",
+				client_uri: "http://mcp-client.example/",
+				scope: "mcp:changes.write",
+			},
+			sub: "cimd-writer",
+		});
+		const staged = await postMcp(
+			"/",
+			token,
+			toolBody("create_secret", {
+				app_id: app.id,
+				env_type_id: envType.id,
+				key: "CIMD_KEY",
+			}),
+		);
+		expect(staged.status).toBe(200);
+
+		const admin = await testRequest("/api/mcp/agent-access", { token: bound.masterUser.token });
+		expect(admin.status).toBe(200);
+		const items = ((await admin.json()) as {
+			items?: Array<{
+				client_name?: string;
+				atrium_client_id?: string | null;
+				logo_uri?: string | null;
+				client_uri?: string | null;
+				is_cimd?: boolean;
+				source?: string;
+			}>;
+		}).items ?? [];
+		const linked = items.find(item => item.atrium_client_id === cimdClientId);
+		expect(linked).toMatchObject({
+			source: "atrium_oauth",
+			atrium_client_id: cimdClientId,
+			logo_uri: "https://mcp-client.example/logo.png",
+			client_uri: "https://mcp-client.example/",
+			is_cimd: true,
+		});
+		expect(linked?.client_name).toBe("Pipeline <b>Bot</b>");
+		expect(linked?.client_name).not.toContain("\u202E");
+
+		const db = await getDB();
+		const row = await db
+			.selectFrom("mcp_agent_client")
+			.select(["client_name", "atrium_client_id", "oauth_logo_uri", "oauth_client_uri"])
+			.where("org_id", "=", bound.org.id)
+			.where("atrium_client_id", "=", cimdClientId)
+			.executeTakeFirst();
+		expect(row?.oauth_logo_uri).toBe("https://mcp-client.example/logo.png");
+		expect(row?.oauth_client_uri).toBe("https://mcp-client.example/");
+	});
+
+	test("unsafe CIMD logo claims are dropped and DCR rows stay unmarked", async () => {
+		const bound = await seedOrg({ orgName: "CIMD Unsafe Org" });
+		const app = await seedApp(bound.org.id);
+		const envType = await seedEnvType(bound.org.id, app.id);
+		const enabled = await testRequest("/api/mcp/agent-dcr", {
+			method: "PATCH",
+			token: bound.masterUser.token,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+		const registrar = Buffer.from(
+			`${config.ATRIUM_AGENT_DCR_CLIENT_ID}:${config.ATRIUM_AGENT_DCR_CLIENT_SECRET}`,
+		).toString("base64");
+		const registered = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: { Authorization: `Basic ${registrar}` },
+			body: { client_name: "Desk Agent", org_id: bound.org.id },
+		});
+		expect(registered.status).toBe(201);
+		const dcr = (await registered.json()) as { id: string; client_id: string };
+
+		const cimdClientId = "https://mcp-client.example/oauth-client";
+		clientLookup = { kind: "absent" };
+		const token = await signAccessToken({
+			claims: {
+				org_id: bound.org.id,
+				client_id: cimdClientId,
+				client_name: "n".repeat(140),
+				logo_uri: "https://mcp-client.example/logo.svg",
+				client_uri: "https://127.0.0.1/app",
+				scope: "mcp:changes.write",
+			},
+			sub: "cimd-unsafe",
+		});
+		const staged = await postMcp(
+			"/",
+			token,
+			toolBody("create_secret", {
+				app_id: app.id,
+				env_type_id: envType.id,
+				key: "UNSAFE_KEY",
+			}),
+		);
+		expect(staged.status).toBe(200);
+
+		const admin = await testRequest("/api/mcp/agent-access", { token: bound.masterUser.token });
+		const items = ((await admin.json()) as {
+			items?: Array<{
+				id?: string;
+				client_name?: string;
+				atrium_client_id?: string | null;
+				logo_uri?: string | null;
+				client_uri?: string | null;
+				is_cimd?: boolean;
+				source?: string;
+			}>;
+		}).items ?? [];
+		const linked = items.find(item => item.atrium_client_id === cimdClientId);
+		expect(linked).toMatchObject({
+			source: "atrium_oauth",
+			is_cimd: true,
+			logo_uri: null,
+			client_uri: null,
+			atrium_client_id: cimdClientId,
+		});
+		expect(linked?.client_name?.length).toBe(100);
+		const dcrItem = items.find(item => item.id === dcr.id);
+		expect(dcrItem).toMatchObject({
+			source: "dcr",
+			is_cimd: false,
+			atrium_client_id: null,
+			logo_uri: null,
+			client_uri: null,
+			client_name: "Desk Agent",
 		});
 	});
 

@@ -24,6 +24,8 @@ import {
   orgSettingsPath,
   orgTeamsPath,
   orgUsersPath,
+  orgAiProvidersPath,
+  agentPath,
 } from "./app-routes";
 
 describe("app routes", () => {
@@ -47,6 +49,8 @@ describe("app routes", () => {
     expect(isOrgAccessTab("users")).toBe(true);
     expect(isOrgAccessTab("billing")).toBe(false);
     expect(orgCertificatesPath()).toBe("/org/certificates");
+    expect(orgAiProvidersPath()).toBe("/org/ai-providers");
+    expect(agentPath()).toBe("/agent");
     expect(orgSettingsPath()).toBe("/org");
     expect(Object.fromEntries(PALETTE_ORG_LINKS.map((link) => [link.id, link.href]))).toEqual({
       users: "/org/access/users",

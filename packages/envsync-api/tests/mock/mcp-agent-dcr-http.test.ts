@@ -526,7 +526,7 @@ describe("agent DCR register and token", () => {
 						clientName: null,
 					});
 					expect(longName.ok).toBe(true);
-					if (longName.ok) expect(longName.client_name).toBe(longId.slice(0, 80));
+					if (longName.ok) expect(longName.client_name).toBe(longId.slice(0, 100));
 
 					const dirtyName = await AgentClientService.resolveAtriumAuthor({
 						orgId: seed.org.id,
@@ -534,7 +534,10 @@ describe("agent DCR register and token", () => {
 						clientName: null,
 					});
 					expect(dirtyName.ok).toBe(true);
-					if (dirtyName.ok) expect(dirtyName.client_name).toBe(dirtyId.slice(0, 80));
+					if (dirtyName.ok) {
+						expect(dirtyName.client_name).toBe("Atrium client");
+						expect(dirtyName.client_name).not.toMatch(/[\u0000-\u001f\u007f]/);
+					}
 				} finally {
 					resetAtriumRegisteredNameForTests();
 				}

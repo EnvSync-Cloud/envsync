@@ -741,6 +741,10 @@ export interface McpAgentClient extends BaseTable {
 	 * When `client_name` differs, an operator renamed the row and resolution must not overwrite it.
 	 */
 	synced_client_name: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	/** Sanitized HTTPS logo from CIMD/Atrium metadata. Null for DCR agent clients. */
+	oauth_logo_uri: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	/** Sanitized HTTPS client URI from CIMD/Atrium metadata. Null for DCR agent clients. */
+	oauth_client_uri: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 }
 
 export interface McpAgentToken {

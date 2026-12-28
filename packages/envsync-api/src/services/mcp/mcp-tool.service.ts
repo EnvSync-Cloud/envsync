@@ -282,6 +282,8 @@ async function authorForWrite(agent: AgentRecord): Promise<
 		orgId: agent.org_id,
 		atriumClientId: agent.atrium.oauthClientId,
 		clientName: agent.atrium.oauthClientName,
+		logoUri: agent.atrium.oauthClientLogoUri ?? null,
+		clientUri: agent.atrium.oauthClientUri ?? null,
 	});
 	if (!resolved.ok) return resolved;
 	return {

@@ -15,6 +15,13 @@ import {
 } from "@/components/ui/table";
 import { copyTextToClipboard } from "@/hooks/useClipboard";
 import { orgMcpAgentsPath } from "@/lib/app-routes";
+import {
+  displayInitials,
+  isCimdClientId,
+  sanitizeClientUri,
+  sanitizeDisplayName,
+  sanitizeLogoUri,
+} from "@/lib/cimd-client-display";
 import { cn } from "@/lib/utils";
 
 export type AgentAccessSource = "atrium_oauth" | "dcr";
@@ -26,6 +33,10 @@ export type AgentAccessItem = {
   approval_status: string;
   kind: "agent_access";
   source?: AgentAccessSource;
+  atrium_client_id?: string | null;
+  logo_uri?: string | null;
+  client_uri?: string | null;
+  is_cimd?: boolean;
 };
 
 export type AgentAccessPendingAction = {
@@ -66,7 +77,63 @@ function agentSource(item: AgentAccessItem): AgentAccessSource {
   return item.source === "atrium_oauth" ? "atrium_oauth" : "dcr";
 }
 
-function CopyAgentIdButton({ itemId, value }: { itemId: string; value: string }) {
+function oauthClientId(item: AgentAccessItem): string {
+  const atriumId = typeof item.atrium_client_id === "string" ? item.atrium_client_id.trim() : "";
+  return atriumId || item.client_id;
+}
+
+function displayedClientId(item: AgentAccessItem): string {
+  return agentSource(item) === "atrium_oauth" ? oauthClientId(item) : item.client_id;
+}
+
+function agentDisplayName(item: AgentAccessItem): string {
+  return sanitizeDisplayName(item.client_name) || displayedClientId(item);
+}
+
+function agentIsCimd(item: AgentAccessItem): boolean {
+  if (item.is_cimd === true) return true;
+  return agentSource(item) === "atrium_oauth" && isCimdClientId(oauthClientId(item));
+}
+
+function AgentLogo({ itemId, name, logoUri }: { itemId: string; name: string; logoUri: string | null }) {
+  const src = sanitizeLogoUri(logoUri);
+  const [failed, setFailed] = useState(false);
+  const initials = displayInitials(name);
+
+  if (!src || failed) {
+    return (
+      <div
+        className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-medium text-muted-foreground"
+        data-testid={`agent-logo-fallback-${itemId}`}
+        aria-hidden="true"
+      >
+        {initials}
+      </div>
+    );
+  }
+
+  return (
+    <img
+      src={src}
+      alt=""
+      referrerPolicy="no-referrer"
+      crossOrigin="anonymous"
+      data-testid={`agent-logo-${itemId}`}
+      className="size-8 shrink-0 rounded-md object-cover"
+      onError={() => setFailed(true)}
+    />
+  );
+}
+
+function CopyAgentIdButton({
+  itemId,
+  value,
+  label,
+}: {
+  itemId: string;
+  value: string;
+  label: string;
+}) {
   const [copied, setCopied] = useState(false);
   const [failed, setFailed] = useState(false);
 
@@ -77,7 +144,7 @@ function CopyAgentIdButton({ itemId, value }: { itemId: string; value: string })
       variant="ghost"
       className="h-8 px-2 text-muted-foreground"
       data-testid={`copy-agent-id-${itemId}`}
-      aria-label={failed ? "Copy failed" : copied ? "Agent ID copied" : "Copy agent ID"}
+      aria-label={failed ? "Copy failed" : copied ? `${label} copied` : `Copy ${label}`}
       onClick={() => {
         setFailed(false);
         void copyTextToClipboard(value).then(
@@ -177,7 +244,7 @@ export function AgentAccessQueue({
           <CardTitle className="text-base font-medium text-foreground">Registered agents</CardTitle>
           <CardDescription>
             Pending DCR agents wait here until someone approves them. Revoke DCR access at any time.
-            Atrium clients are listed for visibility.
+            Atrium OAuth and CIMD clients are listed for visibility.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -209,36 +276,80 @@ export function AgentAccessQueue({
                   const status = item.approval_status;
                   const source = agentSource(item);
                   const dcr = source === "dcr";
+                  const name = agentDisplayName(item);
+                  const clientId = displayedClientId(item);
+                  const cimd = agentIsCimd(item);
+                  const clientUri = source === "atrium_oauth" ? sanitizeClientUri(item.client_uri) : null;
                   return (
                     <TableRow
                       key={item.id}
                       className="border-border"
                       data-kind="agent_access"
                       data-client-id={item.client_id}
+                      data-oauth-client-id={source === "atrium_oauth" ? oauthClientId(item) : undefined}
                       data-source={source}
+                      data-is-cimd={cimd ? "true" : undefined}
                       data-testid={`agent-access-row-${item.id}`}
                     >
                       <TableCell>
-                        <div className="flex flex-col gap-1">
-                          <span className="font-medium text-foreground">{item.client_name}</span>
-                          <Badge
-                            variant="outline"
-                            data-testid={`agent-source-${item.id}`}
-                            className="w-fit font-normal text-muted-foreground"
-                          >
-                            {source === "atrium_oauth" ? "Atrium" : "DCR"}
-                          </Badge>
+                        <div className="flex items-start gap-3">
+                          <AgentLogo itemId={item.id} name={name} logoUri={source === "atrium_oauth" ? item.logo_uri ?? null : null} />
+                          <div className="flex min-w-0 flex-col gap-1">
+                            <span className="font-medium text-foreground">{name}</span>
+                            <div className="flex flex-wrap items-center gap-1.5">
+                              <Badge
+                                variant="outline"
+                                data-testid={`agent-source-${item.id}`}
+                                className="w-fit font-normal text-muted-foreground"
+                              >
+                                {source === "atrium_oauth" ? "Atrium OAuth" : "DCR"}
+                              </Badge>
+                              {cimd ? (
+                                <Badge
+                                  variant="outline"
+                                  data-testid={`agent-cimd-${item.id}`}
+                                  className="w-fit font-normal text-muted-foreground"
+                                >
+                                  CIMD
+                                </Badge>
+                              ) : null}
+                              {source === "atrium_oauth" ? (
+                                <Badge
+                                  variant="outline"
+                                  data-testid={`agent-unverified-${item.id}`}
+                                  className="w-fit border-amber-500/30 bg-amber-500/10 font-normal text-amber-200"
+                                >
+                                  Unverified
+                                </Badge>
+                              ) : null}
+                            </div>
+                            {clientUri ? (
+                              <a
+                                href={clientUri}
+                                target="_blank"
+                                rel="noopener noreferrer"
+                                data-testid={`agent-client-uri-${item.id}`}
+                                className="w-fit text-xs text-accent-ink hover:underline"
+                              >
+                                Client website
+                              </a>
+                            ) : null}
+                          </div>
                         </div>
                       </TableCell>
                       <TableCell>
                         <div className="flex min-w-0 items-center gap-1.5">
                           <code
-                            className="max-w-[14rem] truncate font-mono text-xs text-muted-foreground"
-                            title={item.client_id}
+                            className="max-w-[18rem] truncate font-mono text-xs text-muted-foreground"
+                            title={clientId}
                           >
-                            {item.client_id}
+                            {clientId}
                           </code>
-                          <CopyAgentIdButton itemId={item.id} value={item.client_id} />
+                          <CopyAgentIdButton
+                            itemId={item.id}
+                            value={clientId}
+                            label={source === "atrium_oauth" ? "client ID" : "agent ID"}
+                          />
                         </div>
                       </TableCell>
                       <TableCell>

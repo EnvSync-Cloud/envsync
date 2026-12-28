@@ -19,6 +19,12 @@ export type AgentProjectCard = {
   name: string;
 };
 
+export type AgentThreadCard = {
+  id: string;
+  title: string;
+  gateway_id: string | null;
+};
+
 export type AgentContextState = "loading" | "empty" | "error-with-retry" | "pinned" | "list";
 
 export type AgentToolProject = {
@@ -59,6 +65,8 @@ export type AgentWorkspaceModel = {
   gateways: AgentGatewayCard[];
   projects: AgentProjectCard[];
   messages: AgentMessage[];
+  /** Member threads from GET /api/ai/agent/conversations. Newest first. */
+  conversations: AgentThreadCard[];
   /** Null when no reply is in flight. An empty string is an open bubble waiting for tokens. */
   openReply: string | null;
   /** Tool cards for the turn that has not been stored yet. */
@@ -100,6 +108,7 @@ export function initialAgentModel(): AgentWorkspaceModel {
     gateways: [],
     projects: [],
     messages: [],
+    conversations: [],
     openReply: null,
     openTools: [],
     pinnedProjectId: null,
@@ -139,7 +148,14 @@ export function clearConnectKey(model: AgentWorkspaceModel): AgentWorkspaceModel
 }
 
 export function composerEnabled(model: AgentWorkspaceModel): boolean {
-  return model.state === "empty" && model.probeOk && !model.awaitingChoice && model.openReply === null;
+  if (model.state !== "empty" || !model.probeOk || model.awaitingChoice || model.openReply !== null) {
+    return false;
+  }
+  if (!model.selectedGatewayId) return false;
+  if (!model.conversationId) return true;
+  const thread = model.conversations.find((item) => item.id === model.conversationId);
+  if (!thread) return true;
+  return thread.gateway_id === model.selectedGatewayId;
 }
 
 export function startUserMessage(model: AgentWorkspaceModel, text: string): AgentWorkspaceModel {
@@ -266,6 +282,81 @@ export function rejectUnstoredTurn(
 /** A stream callback applies only while its send is still the current operation. */
 export function streamEventApplies(operationId: number, currentOperationId: number): boolean {
   return operationId === currentOperationId;
+}
+
+/** Drop the previous thread immediately so a switch cannot paint the wrong messages. */
+export function beginThreadSwitch(
+  model: AgentWorkspaceModel,
+  conversationId: string,
+): AgentWorkspaceModel {
+  return {
+    ...model,
+    state: model.probeOk ? "loading" : model.state,
+    conversationId,
+    messages: [],
+    openReply: null,
+    openTools: [],
+    statusDetail: null,
+    authorizeUrl: null,
+    contextState: null,
+  };
+}
+
+export function applyLoadedThread(
+  model: AgentWorkspaceModel,
+  input: {
+    conversationId: string;
+    messages: AgentMessage[];
+    pinnedProjectId: string | null;
+    gatewayId?: string | null;
+  },
+): AgentWorkspaceModel {
+  return {
+    ...model,
+    state: model.probeOk ? "empty" : model.state,
+    conversationId: input.conversationId,
+    messages: input.messages,
+    pinnedProjectId: input.pinnedProjectId,
+    selectedGatewayId: typeof input.gatewayId === "string" ? input.gatewayId : model.selectedGatewayId,
+    openReply: null,
+    openTools: [],
+    contextState: null,
+  };
+}
+
+/** Clear the open thread while POST /conversations is in flight. */
+export function beginNewThread(model: AgentWorkspaceModel): AgentWorkspaceModel {
+  return {
+    ...model,
+    state: model.probeOk ? "loading" : model.state,
+    conversationId: null,
+    messages: [],
+    openReply: null,
+    openTools: [],
+    statusDetail: null,
+    authorizeUrl: null,
+    contextState: null,
+  };
+}
+
+/** Drop the previous gateway's thread so a model change cannot send to the old binding. */
+export function beginGatewaySwitch(
+  model: AgentWorkspaceModel,
+  gatewayId: string,
+): AgentWorkspaceModel {
+  return {
+    ...model,
+    state: "loading",
+    selectedGatewayId: gatewayId,
+    awaitingChoice: false,
+    conversationId: null,
+    messages: [],
+    openReply: null,
+    openTools: [],
+    statusDetail: null,
+    authorizeUrl: null,
+    contextState: null,
+  };
 }
 
 export type PinWriteResult =
