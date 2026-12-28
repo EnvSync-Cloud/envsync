@@ -209,6 +209,42 @@ describe("vault policy matching", () => {
 		expect(deleted.id).toBe(row.id);
 		expect(await VaultPolicyService.listPolicies(seed.org.id)).toEqual([]);
 	});
+
+	test("updatePolicy merges fields and refuses wildcards", async () => {
+		const row = await VaultPolicyService.createPolicy({
+			org_id: seed.org.id,
+			subject: "svc-billing",
+			action: "issue",
+			resource: "engine-1",
+		});
+		const updated = await VaultPolicyService.updatePolicy({
+			id: row.id,
+			org_id: seed.org.id,
+			action: "use",
+			effect: "deny",
+		});
+		expect(updated).toMatchObject({
+			id: row.id,
+			subject: "svc-billing",
+			action: "use",
+			resource: "engine-1",
+			effect: "deny",
+		});
+		await expect(
+			VaultPolicyService.updatePolicy({
+				id: row.id,
+				org_id: seed.org.id,
+				subject: "*",
+			}),
+		).rejects.toThrow(/\*/);
+		await expect(
+			VaultPolicyService.updatePolicy({
+				id: crypto.randomUUID(),
+				org_id: seed.org.id,
+				action: "revoke",
+			}),
+		).rejects.toThrow(/VaultAccessPolicy/);
+	});
 });
 
 describe("token vault contract", () => {

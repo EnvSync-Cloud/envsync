@@ -91,6 +91,9 @@ export const NAV_DOCS: Record<string, string> = {
   "organisation-sync": docsUrl("syncOperations"),
   "organisation-license": docsUrl("license"),
   "organisation-dynamic-secrets": docsUrl("dynamicSecrets"),
+  "organisation-egress-allowlist": docsUrl("dynamicSecrets"),
+  "organisation-vault-access-policies": docsUrl("dynamicSecrets"),
+  "organisation-acme": docsUrl("certificates"),
 };
 
 /** Docs page per project settings tab id. */
@@ -152,6 +155,9 @@ const PATHNAME_DOCS: ReadonlyArray<{ pattern: RegExp; url: string }> = [
   { pattern: /^\/organisation\/integrations$/, url: docsUrl("providerIntegrations") },
   { pattern: /^\/organisation\/sync$/, url: docsUrl("syncOperations") },
   { pattern: /^\/organisation\/dynamic-secrets$/, url: docsUrl("dynamicSecrets") },
+  { pattern: /^\/organisation\/egress-allowlist$/, url: docsUrl("dynamicSecrets") },
+  { pattern: /^\/organisation\/vault-access-policies$/, url: docsUrl("dynamicSecrets") },
+  { pattern: /^\/organisation\/acme$/, url: docsUrl("certificates") },
 ];
 
 export function docsUrlForNavItem(navId: string): string | undefined {

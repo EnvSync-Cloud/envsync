@@ -7,8 +7,8 @@ import { ForbiddenError, ValidationError } from "envsync-api/ports/errors";
  * allowlist. Cloud-metadata, link-local, loopback, and 0.0.0.0/8 hosts are
  * refused before connect and can never be added, so an allowlist row is never
  * a way onto the instance metadata service or the API host itself. Adding a
- * host is a step-up action (Atrium `elevated_until`); there is no local
- * step-up grant.
+ * host is a step-up action: JWT `elevated_until` or a live
+ * `step_up_elevation` row (the same grant that unlocks Agent Vault).
  *
  * The database and the step-up URL are imported lazily so the engine modules
  * can depend on this file without pulling the API runtime in at import time.
@@ -187,8 +187,8 @@ export class EgressAllowlistService {
 	}
 
 	/**
-	 * Allowlist a host for future dials. Requires Atrium step-up; there is no
-	 * local step-up grant. Metadata and loopback hosts are refused outright.
+	 * Allowlist a host for future dials. Requires live step-up (JWT claim or
+	 * `step_up_elevation`). Metadata and loopback hosts are refused outright.
 	 */
 	public static async addHost(caller: EgressCaller, rawHost: string, createdBy?: string) {
 		await requireElevated(caller);

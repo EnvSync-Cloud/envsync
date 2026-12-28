@@ -133,6 +133,23 @@ export const createVaultPolicyRequestSchema = z
 	})
 	.openapi({ ref: "CreateVaultPolicyRequest" });
 
+export const updateVaultPolicyRequestSchema = z
+	.object({
+		subject: z.string().optional().openapi({ example: "user_abc" }),
+		action: z.enum(["issue", "use", "revoke", "rotate", "inject"]).optional().openapi({ example: "issue" }),
+		resource: z.string().optional().openapi({ example: "engine-uuid" }),
+		effect: z.enum(["allow", "deny"]).optional().openapi({ example: "allow" }),
+	})
+	.refine(
+		(data) =>
+			data.subject !== undefined ||
+			data.action !== undefined ||
+			data.resource !== undefined ||
+			data.effect !== undefined,
+		{ message: "At least one of subject, action, resource, or effect is required" },
+	)
+	.openapi({ ref: "UpdateVaultPolicyRequest" });
+
 export const vaultPolicyResponseSchema = z
 	.object({
 		id: z.string().openapi({ example: "policy-uuid" }),

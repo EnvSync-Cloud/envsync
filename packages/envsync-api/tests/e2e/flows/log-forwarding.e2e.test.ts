@@ -86,6 +86,26 @@ describe("Log Forwarding E2E", () => {
 		expect(body.config).toBeDefined();
 	});
 
+	test("disable and re-enable log forwarding config", async () => {
+		const disabled = await managementTestRequest(`/api/log_forwarding/${configId}`, {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { enabled: false },
+		});
+		expect(disabled.status).toBe(200);
+		const disabledBody = await disabled.json<{ enabled: boolean; config?: Record<string, unknown> }>();
+		expect(disabledBody.enabled).toBe(false);
+		expect(JSON.stringify(disabledBody.config ?? {})).not.toMatch(/api_key|dd-e2e-api-key/);
+
+		const enabled = await managementTestRequest(`/api/log_forwarding/${configId}`, {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+		expect((await enabled.json<{ enabled: boolean }>()).enabled).toBe(true);
+	});
+
 	test("delete log forwarding config", async () => {
 		const res = await managementTestRequest(`/api/log_forwarding/${configId}`, {
 			method: "DELETE",

@@ -262,6 +262,9 @@ const hiddenRotation = [
 	"cloudflare-pages",
 	"aws-mysql",
 	"aws-postgres",
+	"gcp-mysql",
+	"gcp-postgres",
+	"gcp-sqlserver",
 	"mongodb",
 ];
 for (const stub of hiddenRotation) {

@@ -192,11 +192,18 @@ type DynamicSecretAuditActions =
 	| "dynamic_secret_lease_used"
 	| "dynamic_secret_lease_expired"
 	| "dynamic_secret_access_denied"
-	| "dynamic_secret_lease_revoked";
+	| "dynamic_secret_lease_revoked"
+	| "egress_host_added"
+	| "egress_host_removed";
 
 type VaultPolicyAuditActions =
 	| "vault_policy_created"
+	| "vault_policy_updated"
 	| "vault_policy_deleted";
+
+type LogForwardingAuditActions =
+	| "log_forwarding_updated"
+	| "log_forwarding_tested";
 
 type EnterpriseAuditActions =
 	| "enterprise_provider_connection_created"
@@ -271,6 +278,7 @@ type AuditActions =
 	| RotationAuditActions
 	| DynamicSecretAuditActions
 	| VaultPolicyAuditActions
+	| LogForwardingAuditActions
 	| KmsAuditActions
 	| TokenVaultAuditActions
 	| AgentVaultAuditActions

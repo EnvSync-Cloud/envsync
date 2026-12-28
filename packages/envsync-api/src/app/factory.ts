@@ -287,7 +287,13 @@ export async function createApiApp(surface: ApiSurface) {
 	const publicSamlAllow = manageMounted
 		? ["/api/saml/metadata", "/api/saml/acs", "/api/saml/sso"]
 		: [];
-	app.use("/api/*", enterpriseLicenseLockMiddleware([...coreAllow, ...manageAllow, ...publicSamlAllow]));
+	// Public ACME protocol only. Authenticated EAB management stays locked
+	// with the rest of `/api/v1/manage/acme`.
+	const publicAcmeAllow = manageMounted ? ["/api/acme"] : [];
+	app.use(
+		"/api/*",
+		enterpriseLicenseLockMiddleware([...coreAllow, ...manageAllow, ...publicSamlAllow, ...publicAcmeAllow]),
+	);
 
 	app.use(logger());
 	app.use(prettyJSON());

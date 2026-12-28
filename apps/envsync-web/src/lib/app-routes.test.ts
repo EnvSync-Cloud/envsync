@@ -20,6 +20,9 @@ import {
   orgRolesPath,
   orgLogForwardingPath,
   orgDynamicSecretsPath,
+  orgEgressAllowlistPath,
+  orgVaultAccessPoliciesPath,
+  orgAcmePath,
   orgOidcPath,
   orgSettingsPath,
   orgTeamsPath,
@@ -41,6 +44,9 @@ describe("app routes", () => {
     expect(orgOidcPath()).toBe("/organisation/oidc");
     expect(orgLogForwardingPath()).toBe("/organisation/log-forwarding");
     expect(orgDynamicSecretsPath()).toBe("/organisation/dynamic-secrets");
+    expect(orgEgressAllowlistPath()).toBe("/organisation/egress-allowlist");
+    expect(orgVaultAccessPoliciesPath()).toBe("/organisation/vault-access-policies");
+    expect(orgAcmePath()).toBe("/organisation/acme");
     expect(orgUsersPath()).toBe("/org/access/users");
     expect(orgAccessPath()).toBe("/org/access");
     expect(orgAccessPath("users")).toBe("/org/access/users");

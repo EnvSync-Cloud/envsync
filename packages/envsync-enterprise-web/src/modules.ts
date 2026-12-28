@@ -1,9 +1,26 @@
-import { Database, Fingerprint, KeyRound, Link2, LockKeyhole, ScrollText, Workflow } from "lucide-react";
+import {
+  Database,
+  FileKey,
+  Fingerprint,
+  Globe,
+  KeyRound,
+  Link2,
+  LockKeyhole,
+  ScrollText,
+  Shield,
+  Workflow,
+} from "lucide-react";
 
 import type { WebModule } from "./types";
 
 const isOrgAdmin = (user: { role: { is_admin: boolean; is_master: boolean } }) =>
   user.role.is_admin || user.role.is_master;
+
+function planAllowsCertificates(user: { plan_limits?: Record<string, unknown> }) {
+  const limits = user.plan_limits;
+  if (!limits) return true;
+  return limits.certificates !== false;
+}
 
 /**
  * Canonical enterprise dashboard modules (D10 / Phase 5b–5c).
@@ -237,6 +254,18 @@ export const enterpriseWebModules: WebModule[] = [
         loadComponent: () => import("./pages/OrgDynamicSecrets"),
       },
       {
+        id: "organisation-egress-allowlist",
+        layout: "root",
+        path: "organisation/egress-allowlist",
+        loadComponent: () => import("./pages/OrgEgressAllowlist"),
+      },
+      {
+        id: "organisation-vault-access-policies",
+        layout: "root",
+        path: "organisation/vault-access-policies",
+        loadComponent: () => import("./pages/OrgVaultAccessPolicies"),
+      },
+      {
         id: "applications-dynamic-secrets",
         layout: "root",
         path: "projects/:appId/settings/dynamic-secrets",
@@ -253,11 +282,27 @@ export const enterpriseWebModules: WebModule[] = [
             href: "/organisation/dynamic-secrets",
             icon: Database,
           },
+          {
+            id: "organisation-egress-allowlist",
+            name: "Egress allowlist",
+            href: "/organisation/egress-allowlist",
+            icon: Globe,
+          },
+          {
+            id: "organisation-vault-access-policies",
+            name: "Vault access policies",
+            href: "/organisation/vault-access-policies",
+            icon: Shield,
+          },
         ],
       },
     ],
     scopeRules: {
       "organisation-dynamic-secrets": user =>
+        isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
+      "organisation-egress-allowlist": user =>
+        isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
+      "organisation-vault-access-policies": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
       "applications-dynamic-secrets": user =>
         isOrgAdmin(user) && Boolean(user.features?.includes("dynamic_secrets")),
@@ -268,6 +313,18 @@ export const enterpriseWebModules: WebModule[] = [
         label: "Dynamic secrets",
         href: "/organisation/dynamic-secrets",
         scopeId: "organisation-dynamic-secrets",
+      },
+      {
+        id: "egress-allowlist",
+        label: "Egress allowlist",
+        href: "/organisation/egress-allowlist",
+        scopeId: "organisation-egress-allowlist",
+      },
+      {
+        id: "vault-access-policies",
+        label: "Vault access policies",
+        href: "/organisation/vault-access-policies",
+        scopeId: "organisation-vault-access-policies",
       },
     ],
     projectSettingsTabs: [
@@ -309,6 +366,36 @@ export const enterpriseWebModules: WebModule[] = [
     },
     settingsSections: [
       { id: "keys", label: "Key management", href: "/organisation/keys", scopeId: "organisation-keys" },
+    ],
+  },
+  {
+    name: "enterprise-acme",
+    routes: [
+      {
+        id: "organisation-acme",
+        layout: "root",
+        path: "organisation/acme",
+        loadComponent: () => import("./pages/OrgAcmeEab"),
+      },
+    ],
+    navGroups: [
+      {
+        label: "Enterprise",
+        items: [
+          {
+            id: "organisation-acme",
+            name: "Internal ACME",
+            href: "/organisation/acme",
+            icon: FileKey,
+          },
+        ],
+      },
+    ],
+    scopeRules: {
+      "organisation-acme": user => isOrgAdmin(user) && planAllowsCertificates(user),
+    },
+    settingsSections: [
+      { id: "acme", label: "Internal ACME", href: "/organisation/acme", scopeId: "organisation-acme" },
     ],
   },
 ];

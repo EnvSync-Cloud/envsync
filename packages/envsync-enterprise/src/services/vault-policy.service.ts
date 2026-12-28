@@ -1,7 +1,7 @@
 import { v4 as uuidv4 } from "uuid";
 
 import { DB } from "envsync-api/ports/db";
-import { ForbiddenError, ValidationError } from "envsync-api/ports/errors";
+import { ForbiddenError, NotFoundError, ValidationError } from "envsync-api/ports/errors";
 import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 import { AuditLogService } from "envsync-api/ports/services";
 
@@ -184,6 +184,67 @@ export class VaultPolicyService {
 	public static async listPolicies(org_id: string) {
 		const db = await DB.getInstance();
 		return db.selectFrom("vault_access_policies").selectAll().where("org_id", "=", org_id).orderBy("created_at", "desc").execute();
+	}
+
+	public static async updatePolicy({
+		id,
+		org_id,
+		subject,
+		action,
+		resource,
+		effect,
+	}: {
+		id: string;
+		org_id: string;
+		subject?: string;
+		action?: VaultPolicyAction;
+		resource?: string;
+		effect?: "allow" | "deny";
+	}) {
+		const db = await DB.getInstance();
+		const existing = await db
+			.selectFrom("vault_access_policies")
+			.selectAll()
+			.where("id", "=", id)
+			.where("org_id", "=", org_id)
+			.executeTakeFirst();
+		if (!existing) {
+			throw new NotFoundError("VaultAccessPolicy", id);
+		}
+
+		const nextSubject = subject ?? existing.subject;
+		const nextAction = action ?? (existing.action as VaultPolicyAction);
+		const nextResource = resource ?? existing.resource;
+		const nextEffect = effect ?? (existing.effect as "allow" | "deny");
+
+		if (!VAULT_POLICY_ACTIONS.includes(nextAction)) {
+			throw new ValidationError(`Invalid policy action: ${nextAction}. Must be one of: ${VAULT_POLICY_ACTIONS.join(", ")}`);
+		}
+		if (!nextSubject || !nextResource) {
+			throw new ValidationError("Policy subject and resource are required");
+		}
+		if (nextSubject === WILDCARD || nextResource === WILDCARD) {
+			throw new ValidationError(
+				'Policy subject and resource cannot be "*": a stored "*" matches nothing',
+			);
+		}
+
+		const row = await db
+			.updateTable("vault_access_policies")
+			.set({
+				subject: nextSubject,
+				action: nextAction,
+				resource: nextResource,
+				effect: nextEffect,
+				updated_at: new Date(),
+			})
+			.where("id", "=", id)
+			.where("org_id", "=", org_id)
+			.returningAll()
+			.executeTakeFirstOrThrow();
+
+		infoLogs(`Updated vault access policy ${id} for org ${org_id}`, LogTypes.LOGS, "VaultPolicyService");
+		return row;
 	}
 
 	public static async deletePolicy(id: string, org_id: string) {

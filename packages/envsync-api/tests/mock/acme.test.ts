@@ -45,6 +45,15 @@ function entitle() {
 }
 
 describe("AcmeService", () => {
+	test("directory omits revokeCert and documents skipped RFC 8555 challenges", () => {
+		const directory = AcmeService.directory("acme-org", "https://api.example.com");
+		expect(directory).not.toHaveProperty("revokeCert");
+		expect(JSON.stringify(directory)).not.toContain("revoke-cert");
+		expect(directory.meta.envsyncInternalNamesSkipChallenges).toBe(true);
+		expect(directory.meta.envsyncInternalNamesSkipChallengesNote).toMatch(/skip RFC 8555 challenges/i);
+		expect(directory.newNonce).toBe("https://api.example.com/api/acme/acme-org/new-nonce");
+	});
+
 	test("creates an account and order for an internal name", async () => {
 		entitle();
 		const eab = await AcmeService.createEab(seed.org.id, seed.masterUser.id);

@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 
 import { forwardedAuditRecord } from "envsync-api/ports/audit-metadata";
 import { DB, JsonValue } from "envsync-api/ports/db";
-import { orNotFound } from "envsync-api/ports/errors";
+import { ForbiddenError, NotFoundError, orNotFound } from "envsync-api/ports/errors";
 import infoLogs, { LogTypes } from "envsync-api/ports/logger";
 
 import {
@@ -504,6 +504,76 @@ export class LogForwardingService {
             .deleteFrom("log_forwarding_configs")
             .where("id", "=", id)
             .execute();
+    };
+
+    public static updateConfig = async ({
+        id,
+        org_id,
+        name,
+        enabled,
+    }: {
+        id: string;
+        org_id: string;
+        name?: string;
+        enabled?: boolean;
+    }) => {
+        const current = await this.getConfigById(id);
+        if (current.org_id !== org_id) {
+            throw new ForbiddenError("Log forwarding config does not belong to your organization");
+        }
+        const db = await DB.getInstance();
+        const patch: { name?: string; enabled?: boolean; updated_at: Date } = { updated_at: new Date() };
+        if (typeof name === "string") patch.name = name;
+        if (typeof enabled === "boolean") patch.enabled = enabled;
+        await db
+            .updateTable("log_forwarding_configs")
+            .set(patch)
+            .where("id", "=", id)
+            .where("org_id", "=", org_id)
+            .execute();
+        return this.getConfigById(id);
+    };
+
+    /**
+     * Send one harmless test event to this destination. Stored credentials
+     * stay sealed and are never returned.
+     */
+    public static testSend = async ({
+        id,
+        org_id,
+        user_id,
+    }: {
+        id: string;
+        org_id: string;
+        user_id: string;
+    }): Promise<{ ok: true } | { ok: false; error: string }> => {
+        const db = await DB.getInstance();
+        const row = await db
+            .selectFrom("log_forwarding_configs")
+            .selectAll()
+            .where("id", "=", id)
+            .executeTakeFirst();
+        if (!row) {
+            throw new NotFoundError("LogForwardingConfig", id);
+        }
+        if (row.org_id !== org_id) {
+            throw new ForbiddenError("Log forwarding config does not belong to your organization");
+        }
+        const payload: AuditLogPayload = {
+            action: "log_forwarding_tested",
+            org_id,
+            user_id,
+            details: { log_forwarding_id: id, test: true },
+            message: "EnvSync log-forwarding test event",
+        };
+        try {
+            const config = await logConfigForUse(row);
+            await forwardToProvider(row.provider_type as ProviderType, config, payload);
+            return { ok: true };
+        } catch (err) {
+            const message = err instanceof Error ? err.message : "Test send failed";
+            return { ok: false, error: message.slice(0, 300) };
+        }
     };
 
     /**

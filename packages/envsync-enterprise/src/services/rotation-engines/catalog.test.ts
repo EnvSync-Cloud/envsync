@@ -19,6 +19,9 @@ describe("rotation engine catalog", () => {
 		expect(() => getRotationEngine("sendgrid")).toThrow("Unknown rotation engine type");
 		expect(() => getRotationEngine("azure-sp")).toThrow("Unknown rotation engine type");
 		expect(() => getRotationEngine("aws-mysql")).toThrow("Unknown rotation engine type");
+		expect(() => getRotationEngine("gcp-mysql")).toThrow("Unknown rotation engine type");
+		expect(() => getRotationEngine("gcp-postgres")).toThrow("Unknown rotation engine type");
+		expect(() => getRotationEngine("gcp-sqlserver")).toThrow("Unknown rotation engine type");
 	});
 
 	test("stub engines refuse to mint credentials", async () => {

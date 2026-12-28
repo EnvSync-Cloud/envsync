@@ -1,6 +1,19 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, mock, test } from "bun:test";
 import fs from "node:fs";
 import path from "node:path";
+
+mock.module("lucide-react", () => ({
+  Fingerprint: () => null,
+  KeyRound: () => null,
+  Link2: () => null,
+  LockKeyhole: () => null,
+  Workflow: () => null,
+  ScrollText: () => null,
+  Database: () => null,
+  Globe: () => null,
+  Shield: () => null,
+  FileKey: () => null,
+}));
 
 const pkgRoot = path.join(import.meta.dir, "..");
 const srcRoot = path.join(pkgRoot, "src");
@@ -17,16 +30,6 @@ function listFiles(dir: string): string[] {
 
 describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
   test("exports enterpriseWebModules", async () => {
-    const { mock } = await import("bun:test");
-    mock.module("lucide-react", () => ({
-      Fingerprint: () => null,
-      KeyRound: () => null,
-      Link2: () => null,
-      LockKeyhole: () => null,
-      Workflow: () => null,
-      ScrollText: () => null,
-      Database: () => null,
-    }));
     const mod = await import("../src/index.ts");
     expect(Array.isArray(mod.enterpriseWebModules)).toBe(true);
     expect(mod.enterpriseWebModules.map(module => module.name)).toEqual([
@@ -38,6 +41,7 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
       "enterprise-rotation",
       "enterprise-dynamic-secrets",
       "enterprise-kms",
+      "enterprise-acme",
     ]);
     const byName = Object.fromEntries(mod.enterpriseWebModules.map(module => [module.name, module]));
     expect(byName["enterprise-integrations"].requiredFeature).toBe("integrations");
@@ -48,6 +52,7 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     expect(byName["enterprise-rotation"].requiredFeature).toBe("rotation");
     expect(byName["enterprise-dynamic-secrets"].requiredFeature).toBe("dynamic_secrets");
     expect(byName["enterprise-kms"].requiredFeature).toBe("kms");
+    expect(byName["enterprise-acme"].requiredFeature).toBeUndefined();
     const integrationIds = byName["enterprise-integrations"].routes.map(r => r.id);
     expect(integrationIds).toContain("organisation-integrations");
     expect(integrationIds).toContain("organisation-sync");
@@ -60,6 +65,9 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     expect(byName["enterprise-dynamic-secrets"].routes.map(r => r.id)).toContain("organisation-dynamic-secrets");
     expect(byName["enterprise-dynamic-secrets"].routes.map(r => r.id)).toContain("applications-dynamic-secrets");
     expect(byName["enterprise-kms"].routes.map(r => r.id)).toContain("organisation-keys");
+    expect(byName["enterprise-dynamic-secrets"].routes.map(r => r.id)).toContain("organisation-egress-allowlist");
+    expect(byName["enterprise-dynamic-secrets"].routes.map(r => r.id)).toContain("organisation-vault-access-policies");
+    expect(byName["enterprise-acme"].routes.map(r => r.id)).toContain("organisation-acme");
   });
 
   test("source lives in package (integrations + license + sync + sso + keys pages present)", () => {
@@ -74,6 +82,9 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     expect(fs.existsSync(path.join(srcRoot, "pages/OrgDynamicSecrets.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "pages/ProjectDynamicSecrets.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "pages/KeyManagement.tsx"))).toBe(true);
+    expect(fs.existsSync(path.join(srcRoot, "pages/OrgEgressAllowlist.tsx"))).toBe(true);
+    expect(fs.existsSync(path.join(srcRoot, "pages/OrgVaultAccessPolicies.tsx"))).toBe(true);
+    expect(fs.existsSync(path.join(srcRoot, "pages/OrgAcmeEab.tsx"))).toBe(true);
     expect(fs.existsSync(path.join(srcRoot, "modules.ts"))).toBe(true);
   });
 
@@ -90,6 +101,9 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     expect(nav).toContain("organisation-log-forwarding");
     expect(nav).toContain("organisation-dynamic-secrets");
     expect(nav).toContain("organisation-keys");
+    expect(nav).toContain("organisation-egress-allowlist");
+    expect(nav).toContain("organisation-vault-access-policies");
+    expect(nav).toContain("organisation-acme");
   });
 
   test("SSO scope is admin/master and requires saml", async () => {
@@ -135,6 +149,32 @@ describe("envsync-enterprise-web package boundary (Phase 5b)", () => {
     expect(oidc({ role: { is_admin: false, is_master: false }, features: ["oidc"] } as never)).toBe(false);
     expect(forwarding({ role: { is_admin: true, is_master: false }, features: ["log_forwarding"] } as never)).toBe(true);
     expect(forwarding({ role: { is_admin: true, is_master: false }, features: ["oidc"] } as never)).toBe(false);
+  });
+
+  test("egress and vault-access-policy scopes require admin plus dynamic_secrets", async () => {
+    const mod = await import("../src/index.ts");
+    const rules = Object.fromEntries(
+      mod.enterpriseWebModules.flatMap(module => Object.entries(module.scopeRules ?? {})),
+    );
+    const egress = rules["organisation-egress-allowlist"];
+    const vault = rules["organisation-vault-access-policies"];
+    const admin = { role: { is_admin: true, is_master: false }, features: ["dynamic_secrets"] };
+    const editor = { role: { is_admin: false, is_master: false }, features: ["dynamic_secrets"] };
+    expect(egress(admin as never)).toBe(true);
+    expect(egress(editor as never)).toBe(false);
+    expect(vault(admin as never)).toBe(true);
+    expect(vault({ role: { is_admin: true, is_master: false }, features: ["kms"] } as never)).toBe(false);
+  });
+
+  test("ACME scope is admin plus certificates plan limit", async () => {
+    const mod = await import("../src/index.ts");
+    const rule = Object.fromEntries(
+      mod.enterpriseWebModules.flatMap(module => Object.entries(module.scopeRules ?? {})),
+    )["organisation-acme"];
+    expect(rule({ role: { is_admin: true, is_master: false } } as never)).toBe(true);
+    expect(rule({ role: { is_admin: true, is_master: false }, plan_limits: { certificates: true } } as never)).toBe(true);
+    expect(rule({ role: { is_admin: true, is_master: false }, plan_limits: { certificates: false } } as never)).toBe(false);
+    expect(rule({ role: { is_admin: false, is_master: false }, plan_limits: { certificates: true } } as never)).toBe(false);
   });
 
   test("keys scope is admin/master and requires kms", async () => {
