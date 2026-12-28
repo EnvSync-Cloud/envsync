@@ -61,7 +61,8 @@ describe("breadcrumb labels", () => {
     ]);
     expect(buildBreadcrumbs("/org/agent-access").map((crumb) => crumb.label)).toEqual(["Access Groups"]);
     expect(buildBreadcrumbs("/org/mcp-agents").map((crumb) => crumb.label)).toEqual(["MCP Agents"]);
+    expect(buildBreadcrumbs("/org/ai-providers").map((crumb) => crumb.label)).toEqual(["AI Providers"]);
     expect(buildBreadcrumbs("/org/agent-workspace").map((crumb) => crumb.label)).toEqual(["Workspace"]);
-    expect(buildBreadcrumbs("/agent").map((crumb) => crumb.label)).toEqual(["AI Agent"]);
+    expect(buildBreadcrumbs("/agent").map((crumb) => crumb.label)).toEqual(["Threads"]);
   });
 });
