@@ -53,6 +53,7 @@ export type AiGatewayPublic = {
 	allowed_models: string[];
 	key_hint: string | null;
 	daily_spend_cap: string | null;
+	is_default: boolean;
 	prices: AiGatewayPricePublic[];
 	created_by: string;
 	created_at: string;
@@ -70,6 +71,7 @@ export type AiGatewayCreateInput = {
 	provider_key: string;
 	daily_spend_cap: number | string;
 	prices?: AiGatewayPriceInput[];
+	is_default?: boolean;
 };
 
 const NAME_LIMIT = 200;
@@ -160,6 +162,22 @@ function requiredSpendCap(value: unknown): string {
 		throw new ValidationError("daily_spend_cap is required.");
 	}
 	return cleanSpendCap(value);
+}
+
+/**
+ * A positive daily cap cannot ship 0/0 rates: estimated_cost would stay 0
+ * and the ceiling would never move. Extra unpriced models still fail at call
+ * time with model_price_missing.
+ */
+function assertRealRatesForSpendCap(spendCap: string, prices: AiGatewayPriceInput[]): void {
+	const cap = Number(spendCap);
+	if (!Number.isFinite(cap) || cap <= 0) return;
+	const real = prices.some(price => price.input_per_million > 0 && price.output_per_million > 0);
+	if (!real) {
+		throw new ValidationError(
+			"A daily spend cap requires a real input and output price for at least one model.",
+		);
+	}
 }
 
 function hostOfUrl(url: URL): string {
@@ -255,6 +273,7 @@ export class AiGatewayService {
 		const models = cleanModels(input.allowed_models);
 		const prices = cleanPrices(input.prices);
 		const spendCap = requiredSpendCap(input.daily_spend_cap);
+		assertRealRatesForSpendCap(spendCap, prices);
 		const providerKey = typeof input.provider_key === "string" ? input.provider_key.trim() : "";
 		if (!providerKey) throw new ValidationError("provider_key is required.");
 
@@ -291,6 +310,20 @@ export class AiGatewayService {
 		try {
 			// The gateway row and its price rows commit in one transaction.
 			await db.transaction().execute(async trx => {
+				const existing = await trx
+					.selectFrom("ai_gateway")
+					.select("id")
+					.where("org_id", "=", caller.orgId)
+					.execute();
+				const makeDefault = existing.length === 0 || input.is_default === true;
+				if (makeDefault && existing.length > 0) {
+					await trx
+						.updateTable("ai_gateway")
+						.set({ is_default: false, updated_at: now })
+						.where("org_id", "=", caller.orgId)
+						.where("is_default", "=", true)
+						.execute();
+				}
 				await trx
 					.insertInto("ai_gateway")
 					.values({
@@ -307,6 +340,7 @@ export class AiGatewayService {
 						key_version_id: sealed.keyVersionId,
 						key_hint: keyHint(providerKey),
 						daily_spend_cap: spendCap,
+						is_default: makeDefault,
 						created_by: caller.userId,
 						created_at: now,
 						updated_at: now,
@@ -405,6 +439,9 @@ export class AiGatewayService {
 		if (input.daily_spend_cap !== undefined) {
 			patch.daily_spend_cap = cleanSpendCap(input.daily_spend_cap);
 		}
+		if (input.is_default === true) {
+			patch.is_default = true;
+		}
 		if (typeof input.provider_key === "string" && input.provider_key.trim()) {
 			const kms = await KMSClient.getInstance();
 			const sealed = await kms.encrypt(
@@ -420,6 +457,38 @@ export class AiGatewayService {
 
 		// The gateway row and its price rows commit in one transaction.
 		await db.transaction().execute(async trx => {
+			if (input.prices !== undefined || input.daily_spend_cap !== undefined) {
+				const nextCap = typeof patch.daily_spend_cap === "string"
+					? patch.daily_spend_cap
+					: row.daily_spend_cap === null || row.daily_spend_cap === undefined
+						? "0"
+						: String(row.daily_spend_cap);
+				let nextPrices: AiGatewayPriceInput[];
+				if (input.prices !== undefined) {
+					nextPrices = cleanPrices(input.prices);
+				} else {
+					const existingPrices = await trx
+						.selectFrom("ai_gateway_price")
+						.select(["model", "input_per_million", "output_per_million"])
+						.where("gateway_id", "=", id)
+						.execute();
+					nextPrices = existingPrices.map(price => ({
+						model: price.model,
+						input_per_million: Number(price.input_per_million),
+						output_per_million: Number(price.output_per_million),
+					}));
+				}
+				assertRealRatesForSpendCap(nextCap, nextPrices);
+			}
+			if (input.is_default === true) {
+				await trx
+					.updateTable("ai_gateway")
+					.set({ is_default: false, updated_at: new Date() })
+					.where("org_id", "=", orgId)
+					.where("is_default", "=", true)
+					.where("id", "!=", id)
+					.execute();
+			}
 			await trx.updateTable("ai_gateway").set(patch).where("id", "=", id).execute();
 
 			if (input.prices !== undefined) {
@@ -462,8 +531,25 @@ export class AiGatewayService {
 		// Prices and the gateway row must commit together. A prices-only write
 		// leaves a connected-looking gateway that BYOK and the proxy refuse.
 		await db.transaction().execute(async trx => {
+			const nextDefault = row.is_default === true
+				? await trx
+					.selectFrom("ai_gateway")
+					.select("id")
+					.where("org_id", "=", orgId)
+					.where("id", "!=", id)
+					.orderBy("created_at", "asc")
+					.orderBy("id", "asc")
+					.executeTakeFirst()
+				: undefined;
 			await trx.deleteFrom("ai_gateway_price").where("gateway_id", "=", id).execute();
 			await trx.deleteFrom("ai_gateway").where("id", "=", id).execute();
+			if (nextDefault) {
+				await trx
+					.updateTable("ai_gateway")
+					.set({ is_default: true, updated_at: new Date() })
+					.where("id", "=", nextDefault.id)
+					.execute();
+			}
 		});
 		await AuditLogService.notifyAuditSystem({
 			action: "ai_gateway_deleted",
@@ -512,6 +598,25 @@ export class AiGatewayService {
 			details: { host },
 		});
 		return { host };
+	}
+
+	public static async removeAllowlistHost(caller: AiGatewayCaller, rawHost: string): Promise<void> {
+		await requireManage(caller);
+		const host = String(rawHost ?? "").trim().toLowerCase().replace(/^\[|\]$/g, "").replace(/:\d+$/, "");
+		if (!host || /[\s/\\]/.test(host)) throw new ValidationError("host must be a hostname.");
+		const db = await DB.getInstance();
+		await db
+			.deleteFrom("ai_gateway_host_allowlist")
+			.where("org_id", "=", caller.orgId)
+			.where("host", "=", host)
+			.execute();
+		await AuditLogService.notifyAuditSystem({
+			action: "ai_gateway_allowlist_host_removed",
+			org_id: caller.orgId,
+			user_id: caller.userId,
+			message: `AI gateway host allowlist removed: ${host}`,
+			details: { host },
+		});
 	}
 
 	public static async listAllowlistHosts(orgId: string): Promise<string[]> {
@@ -610,6 +715,7 @@ export class AiGatewayService {
 		allowed_models: unknown;
 		key_hint: string | null;
 		daily_spend_cap: string | null;
+		is_default?: boolean;
 		created_by: string;
 		created_at: Date;
 		updated_at: Date;
@@ -652,6 +758,7 @@ export class AiGatewayService {
 			daily_spend_cap: row.daily_spend_cap === null || row.daily_spend_cap === undefined
 				? null
 				: String(row.daily_spend_cap),
+			is_default: row.is_default === true,
 			prices: prices.map(price => ({
 				model: price.model,
 				input_per_million: String(price.input_per_million),

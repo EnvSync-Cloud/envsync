@@ -197,7 +197,9 @@ describe("agent workspace", () => {
     const readyHtml = renderWorkspace(ready);
     expectRegions(readyHtml, "empty", false);
     expect(readyHtml).toContain("No messages yet.");
-    expect(readyHtml).toContain("Selected automatically");
+    expect(readyHtml).toContain('data-testid="agent-model-select"');
+    expect(readyHtml).toContain("gpt-4o-mini");
+    expect(readyHtml.includes("Selected automatically")).toBe(false);
     expect(readyHtml).toContain("Billing");
     expect(readyHtml).toContain('data-testid="agent-send"');
     expect(readyHtml).toContain('data-testid="agent-thread-list"');
@@ -578,7 +580,10 @@ describe("agent workspace", () => {
     expect(html).toContain('data-testid="agent-thread-list"');
     expect(html).toContain('data-testid="agent-thread-c-1"');
     expect(html).toContain('data-testid="agent-thread-c-2"');
+    expect(html).toContain('data-testid="agent-thread-delete-c-1"');
+    expect(html).toContain('data-testid="agent-thread-delete-c-2"');
     expect(html).toContain('data-selected="true"');
+    expect(html).toContain('data-testid="agent-model-select"');
     expect(html).toContain("Rotate keys");
     expect(html).toContain("Spend cap");
     expect(html).toContain("Hello from thread one");

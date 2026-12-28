@@ -13,6 +13,7 @@ import {
   getAiUsage,
   listAiUsageRecords,
   listConversations,
+  listGatewayAllowlist,
   listGatewayProviders,
   listOrgGateways,
   listPolicies,
@@ -37,6 +38,7 @@ import {
   type RoutingLiveCounts,
 } from "@/pages/AiProviders/ai-providers-routing";
 import { ConnectProviderForm } from "@/pages/AiProviders/ConnectProviderForm";
+import { GatewayAllowlist } from "@/pages/AiProviders/GatewayAllowlist";
 import { PolicySection } from "@/pages/AiProviders/PolicySection";
 import { SecretField } from "@/pages/AiProviders/SecretField";
 import { TrafficRoutingPlane } from "@/pages/AiProviders/TrafficRoutingPlane";
@@ -67,9 +69,9 @@ import {
 
 type AiProvidersViewProps = {
   model: AiProvidersModel;
-  onForm?: (field: keyof AiProviderForm, value: string) => void;
+  onForm?: (field: keyof AiProviderForm, value: string | boolean) => void;
   onSelectProvider?: (provider: string) => void;
-  onEditField?: (field: keyof Omit<AiProviderEditForm, "id">, value: string) => void;
+  onEditField?: (field: keyof Omit<AiProviderEditForm, "id">, value: string | boolean) => void;
   onCreate?: (event: FormEvent<HTMLFormElement>) => void;
   onStartEdit?: (gateway: OrgAiGateway) => void;
   onCancelEdit?: () => void;
@@ -78,6 +80,9 @@ type AiProvidersViewProps = {
   onTogglePolicy?: (id: string, enabled: boolean) => void;
   onDeletePolicy?: (id: string) => void;
   onDelete?: (id: string) => void;
+  onSetDefault?: (id: string) => void;
+  onUsageGroupBy?: (groupBy: AiProvidersModel["usageGroupBy"]) => void;
+  onAllowlistChanged?: () => void;
   onRetry?: () => void;
   selectedNodeId?: string | null;
 };
@@ -187,6 +192,9 @@ export function AiProvidersView({
   onTogglePolicy,
   onDeletePolicy,
   onDelete,
+  onSetDefault,
+  onUsageGroupBy,
+  onAllowlistChanged,
   onRetry,
   selectedNodeId,
 }: AiProvidersViewProps) {
@@ -245,7 +253,14 @@ export function AiProvidersView({
                           size="sm"
                         />
                         <div className="min-w-0">
-                          <p className="text-sm text-foreground">{gateway.name}</p>
+                          <p className="text-sm text-foreground">
+                            {gateway.name}
+                            {gateway.is_default ? (
+                              <span data-testid={`ai-providers-default-${gateway.id}`} className="ml-2 text-xs text-muted-foreground">
+                                Default
+                              </span>
+                            ) : null}
+                          </p>
                           <p className="text-xs text-muted-foreground">
                             {gateway.provider}
                             {" · "}
@@ -259,6 +274,16 @@ export function AiProvidersView({
                       </div>
                       {write ? (
                         <div className="flex flex-wrap gap-2">
+                          {gateway.is_default ? null : (
+                            <button
+                              type="button"
+                              data-testid={`ai-providers-set-default-${gateway.id}`}
+                              className="rounded-md border border-border px-2 py-1 text-xs text-foreground"
+                              onClick={() => onSetDefault?.(gateway.id)}
+                            >
+                              Set default
+                            </button>
+                          )}
                           <button
                             type="button"
                             data-testid={`ai-providers-edit-${gateway.id}`}
@@ -331,6 +356,46 @@ export function AiProvidersView({
                               className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
                             />
                           </label>
+                          <label className="block text-xs text-muted-foreground">
+                            Auth group
+                            <select
+                              data-testid={`ai-providers-edit-auth-group-${gateway.id}`}
+                              name="auth_group"
+                              value={model.edit.auth_group}
+                              onChange={(event) => onEditField?.("auth_group", event.currentTarget.value)}
+                              className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                            >
+                              <option value="">Any role</option>
+                              {(model.live.roles ?? []).map((role) => (
+                                <option key={role.id} value={role.name}>{role.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="block text-xs text-muted-foreground">
+                            Project scope
+                            <select
+                              data-testid={`ai-providers-edit-app-id-${gateway.id}`}
+                              name="app_id"
+                              value={model.edit.app_id}
+                              onChange={(event) => onEditField?.("app_id", event.currentTarget.value)}
+                              className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground"
+                            >
+                              <option value="">Organization</option>
+                              {model.projects.map((project) => (
+                                <option key={project.id} value={project.id}>{project.name}</option>
+                              ))}
+                            </select>
+                          </label>
+                          <label className="flex items-center gap-2 text-xs text-muted-foreground">
+                            <input
+                              data-testid={`ai-providers-edit-step-up-${gateway.id}`}
+                              type="checkbox"
+                              name="step_up_required"
+                              checked={model.edit.step_up_required}
+                              onChange={(event) => onEditField?.("step_up_required", event.currentTarget.checked)}
+                            />
+                            Require Atrium step-up
+                          </label>
                         </div>
                         <p className="text-xs text-muted-foreground">
                           Required when adding a model that does not already have a price.
@@ -385,10 +450,17 @@ export function AiProvidersView({
         />
       </div>
 
+      <GatewayAllowlist
+        hosts={model.allowlist}
+        write={write}
+        onChanged={() => onAllowlistChanged?.()}
+      />
+
       <section data-testid="ai-providers-proxy-panel" className="space-y-3 rounded-xl border border-border bg-card p-4">
         <h2 className="text-sm font-medium text-foreground">Model Proxy Provider</h2>
         <p className="text-sm text-muted-foreground">
           Call organization models through EnvSync. The sealed provider key never leaves the server.
+          Unnamed requests use the organization default gateway. stream: true forwards upstream SSE.
         </p>
         <dl className="space-y-2 text-sm">
           <div>
@@ -445,6 +517,26 @@ export function AiProvidersView({
 
       <section data-testid="ai-providers-usage" className="space-y-3 rounded-xl border border-border bg-card p-4">
         <h2 className="text-sm font-medium text-foreground">Organization AI usage</h2>
+        <p className="text-xs text-muted-foreground">Estimated cost is not a bill.</p>
+        <div className="flex flex-wrap gap-2" data-testid="ai-providers-usage-group-by">
+          {(["model", "day", "identity", "project"] as const).map((groupBy) => (
+            <button
+              key={groupBy}
+              type="button"
+              data-testid={`ai-providers-usage-group-${groupBy}`}
+              data-selected={model.usageGroupBy === groupBy ? "true" : "false"}
+              className={cn(
+                "rounded-md border px-2 py-1 text-xs",
+                model.usageGroupBy === groupBy
+                  ? "border-foreground bg-muted text-foreground"
+                  : "border-border text-muted-foreground",
+              )}
+              onClick={() => onUsageGroupBy?.(groupBy)}
+            >
+              {groupBy}
+            </button>
+          ))}
+        </div>
         {model.usage ? (
           <dl data-testid="ai-providers-usage-totals" className="grid gap-2 text-sm sm:grid-cols-3">
             <div>
@@ -475,6 +567,23 @@ export function AiProvidersView({
         ) : (
           <p className="text-sm text-muted-foreground">Usage summary is not available.</p>
         )}
+        {model.usage && model.usage.groups.length > 0 ? (
+          <ul data-testid="ai-providers-usage-groups" className="space-y-1">
+            {model.usage.groups.map((group) => (
+              <li
+                key={group.key}
+                data-testid={`ai-providers-usage-group-row-${group.key}`}
+                className="rounded-md border border-border px-3 py-2 text-xs text-muted-foreground"
+              >
+                <span className="text-foreground">{group.label}</span>
+                {" · "}
+                {group.requests} requests
+                {" · "}
+                {group.estimated_cost}
+              </li>
+            ))}
+          </ul>
+        ) : null}
         {model.records.length === 0 ? (
           <p data-testid="ai-providers-usage-empty" className="text-sm text-muted-foreground">No usage recorded yet.</p>
         ) : (
@@ -512,21 +621,22 @@ export function AiProvidersView({
   );
 }
 
-async function loadProviders(): Promise<AiProvidersModel> {
+async function loadProviders(groupBy: AiProvidersModel["usageGroupBy"] = "model"): Promise<AiProvidersModel> {
   try {
-    const [context, gateways, providers, usage, records, policies, live] = await Promise.all([
+    const [context, gateways, providers, usage, records, policies, live, allowlist] = await Promise.all([
       getAgentContext().catch((error: unknown) => {
         if (error instanceof ApiRequestError && error.status === 403) {
-          return { can_manage: false };
+          return { can_manage: false, projects: [] };
         }
         throw error;
       }),
       listOrgGateways(),
       listGatewayProviders().catch(() => FALLBACK_AI_PROVIDERS),
-      getAiUsage().catch(() => null),
+      getAiUsage(groupBy).catch(() => null),
       listAiUsageRecords().catch(() => []),
       listPolicies().catch(() => []),
       loadLiveCounts().catch(() => emptyLiveCounts()),
+      listGatewayAllowlist().catch(() => []),
     ]);
     return clearProviderKey({
       ...initialAiProvidersModel(),
@@ -538,6 +648,9 @@ async function loadProviders(): Promise<AiProvidersModel> {
       usage,
       records,
       live,
+      projects: context.projects ?? [],
+      allowlist,
+      usageGroupBy: groupBy,
     });
   } catch (error) {
     if (error instanceof ApiRequestError && error.status === 403) {
@@ -583,12 +696,13 @@ export function AiProvidersPage() {
       }));
       return;
     }
-    if (connectRequiresRealRates(model.gateways.length)) {
+    const spendCap = String(form.get("daily_spend_cap") ?? model.form.daily_spend_cap);
+    if (connectRequiresRealRates(model.gateways.length, spendCap)) {
       const rates = parsePriceRates(inputPrice, outputPrice);
       if (!rates || ratesAreZero(rates)) {
         setModel((prev) => ({
           ...prev,
-          formError: "Configure a real rate before adding another provider. Zero-rate models do not count toward the spend cap.",
+          formError: "Configure a real input and output rate when a spend cap is set. Zero-rate models do not count toward the cap.",
         }));
         return;
       }
@@ -597,17 +711,20 @@ export function AiProvidersPage() {
       name: String(form.get("name") ?? model.form.name),
       provider,
       model: String(form.get("model") ?? model.form.model),
-      daily_spend_cap: String(form.get("daily_spend_cap") ?? model.form.daily_spend_cap),
+      daily_spend_cap: spendCap,
       provider_key: String(form.get("provider_key") ?? ""),
       input_per_million: inputPrice,
       output_per_million: outputPrice,
       base_url: baseUrl,
+      auth_group: String(form.get("auth_group") ?? model.form.auth_group),
+      step_up_required: model.form.step_up_required,
+      app_id: String(form.get("app_id") ?? model.form.app_id),
     });
     const gen = ++loadGen.current;
     setModel((prev) => clearProviderKey({ ...prev, formError: null }));
     void connectGateway(request)
       .then(async (created) => {
-        const next = await loadProviders();
+        const next = await loadProviders(model.usageGroupBy);
         const gatewayId = gatewayIdFromCreate(created);
         const probed = gatewayId ? await probeByokAgent(gatewayId) : null;
         return { next, probeWarning: probed ? connectProbeWarning(probed) : null };
@@ -641,6 +758,9 @@ export function AiProvidersPage() {
       provider_key: String(form.get("provider_key") ?? ""),
       input_per_million: String(form.get("input_per_million") ?? edit.input_per_million),
       output_per_million: String(form.get("output_per_million") ?? edit.output_per_million),
+      auth_group: String(form.get("auth_group") ?? edit.auth_group),
+      step_up_required: edit.step_up_required,
+      app_id: String(form.get("app_id") ?? edit.app_id),
     });
     if (result.ok === false) {
       setModel((prev) => ({ ...prev, formError: result.error }));
@@ -658,7 +778,7 @@ export function AiProvidersPage() {
           setModel((prev) => failedProviderMutation(prev, outcome.message));
           return;
         }
-        return loadProviders().then((next) => {
+        return loadProviders(model.usageGroupBy).then((next) => {
           applyLoadIfCurrent(gen, loadGen.current, next, setModel);
         });
       });
@@ -666,7 +786,7 @@ export function AiProvidersPage() {
 
   const reloadAfterPolicy = async (gen: number) => {
     try {
-      const next = await loadProviders();
+      const next = await loadProviders(model.usageGroupBy);
       applyLoadIfCurrent(gen, loadGen.current, next, setModel);
     } catch (error: unknown) {
       setModel((prev) =>
@@ -727,13 +847,13 @@ export function AiProvidersPage() {
       <AiProvidersView
         model={model}
         onForm={(field, value) => {
-          setModel((prev) => ({ ...prev, form: { ...prev.form, [field]: value } }));
+          setModel((prev) => ({ ...prev, form: { ...prev.form, [field]: value } as AiProviderForm }));
         }}
         onSelectProvider={(provider) => {
           setModel((prev) => ({ ...prev, form: applyProviderDefaults(prev.form, provider) }));
         }}
         onEditField={(field, value) => {
-          setModel((prev) => (prev.edit ? { ...prev, edit: { ...prev.edit, [field]: value } } : prev));
+          setModel((prev) => (prev.edit ? { ...prev, edit: { ...prev.edit, [field]: value } as AiProviderEditForm } : prev));
         }}
         onCreate={onCreate}
         onStartEdit={(gateway) => {
@@ -746,6 +866,32 @@ export function AiProvidersPage() {
         onSavePolicy={onSavePolicy}
         onTogglePolicy={onTogglePolicy}
         onDeletePolicy={onDeletePolicy}
+        onSetDefault={(id) => {
+          const gen = ++loadGen.current;
+          void runGatewayUpdate({ id, patch: { is_default: true }, update: updateGateway })
+            .then((outcome) => {
+              if (outcome.ok === false) {
+                setModel((prev) => failedProviderMutation(prev, outcome.message));
+                return;
+              }
+              return loadProviders(model.usageGroupBy).then((next) => {
+                applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+              });
+            });
+        }}
+        onUsageGroupBy={(groupBy) => {
+          const gen = ++loadGen.current;
+          setModel((prev) => ({ ...prev, usageGroupBy: groupBy }));
+          void loadProviders(groupBy).then((next) => {
+            applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+          });
+        }}
+        onAllowlistChanged={() => {
+          const gen = ++loadGen.current;
+          void loadProviders(model.usageGroupBy).then((next) => {
+            applyLoadIfCurrent(gen, loadGen.current, next, setModel);
+          });
+        }}
         onDelete={(id) => {
           const gen = ++loadGen.current;
           void runGatewayDelete({ id, remove: deleteGateway }).then((outcome) => {
@@ -753,7 +899,7 @@ export function AiProvidersPage() {
               setModel((prev) => failedProviderMutation(prev, outcome.message));
               return;
             }
-            return loadProviders().then((next) => {
+            return loadProviders(model.usageGroupBy).then((next) => {
               applyLoadIfCurrent(gen, loadGen.current, next, setModel);
             });
           });

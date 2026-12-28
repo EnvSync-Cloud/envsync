@@ -915,6 +915,8 @@ export interface AiGateway extends BaseTable {
 	key_hint: ColumnType<string | null>;
 	/** Hard spend ceiling per UTC day (sum of estimated_cost). A null cap denies every call. */
 	daily_spend_cap: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	/** At most one default per org. Unnamed proxy calls resolve to this gateway. */
+	is_default: ColumnType<boolean, boolean | undefined, boolean | undefined>;
 	created_by: ColumnType<string>;
 }
 

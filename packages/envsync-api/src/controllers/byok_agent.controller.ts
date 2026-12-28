@@ -38,6 +38,14 @@ function callerOf(c: Context): ByokAgentCaller | null {
 }
 
 async function bodyOf(c: Context): Promise<Record<string, unknown>> {
+	try {
+		const valid = c.req.valid("json" as never) as unknown;
+		if (valid && typeof valid === "object" && !Array.isArray(valid)) {
+			return valid as Record<string, unknown>;
+		}
+	} catch {
+		// Route did not run zValidator.
+	}
 	const body = await c.req.json().catch(() => null);
 	if (!body || typeof body !== "object" || Array.isArray(body)) return {};
 	return body as Record<string, unknown>;
@@ -81,6 +89,13 @@ export class ByokAgentController {
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
 		const detail = await ByokAgentService.getConversation(caller, c.req.param("id"));
 		return c.json(detail);
+	};
+
+	public static readonly deleteConversation = async (c: Context) => {
+		const caller = callerOf(c);
+		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+		await ByokAgentService.removeConversation(caller, c.req.param("id"));
+		return c.body(null, 204);
 	};
 
 	public static readonly pinProject = async (c: Context) => {

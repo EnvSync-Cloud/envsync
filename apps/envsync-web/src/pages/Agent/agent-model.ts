@@ -12,6 +12,7 @@ export type AgentGatewayCard = {
   name: string;
   key_hint: string | null;
   model: string | null;
+  allowed_models: string[];
 };
 
 export type AgentProjectCard = {
@@ -568,11 +569,16 @@ function cardOf(value: unknown): AgentGatewayCard | null {
   if (!value || typeof value !== "object") return null;
   const row = value as Record<string, unknown>;
   if (typeof row.id !== "string" || typeof row.name !== "string") return null;
+  const models = Array.isArray(row.allowed_models)
+    ? row.allowed_models.filter((item): item is string => typeof item === "string" && item.trim().length > 0)
+    : [];
+  const model = typeof row.model === "string" ? row.model : (models[0] ?? null);
   return {
     id: row.id,
     name: row.name,
     key_hint: typeof row.key_hint === "string" ? row.key_hint : null,
-    model: typeof row.model === "string" ? row.model : null,
+    model,
+    allowed_models: models.length > 0 ? models : (model ? [model] : []),
   };
 }
 

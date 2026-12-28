@@ -12,10 +12,33 @@ import {
 	createAiPolicyRequestSchema,
 	updateAiPolicyRequestSchema,
 } from "@/validators/ai-policy.validator";
+import {
+	aiChatCompletionsRequestSchema,
+	aiChatCompletionsResponseSchema,
+	aiGatewayAllowlistListSchema,
+	aiGatewayAllowlistQuerySchema,
+	aiGatewayAllowlistRequestSchema,
+	aiGatewayAllowlistResponseSchema,
+	aiGatewayEnvelopeSchema,
+	aiGatewayIdParamSchema,
+	aiGatewaysEnvelopeSchema,
+	aiProvidersResponseSchema,
+	aiUsageQuerySchema,
+	aiUsageRecordsQuerySchema,
+	aiUsageRecordsResponseSchema,
+	aiUsageReportResponseSchema,
+	createAiGatewayRequestSchema,
+	updateAiGatewayRequestSchema,
+} from "@/validators/ai.validator";
 
 const app = new Hono();
 
 app.use(authMiddleware());
+
+const jsonError = (description: string) => ({
+	description,
+	content: { "application/json": { schema: resolver(errorResponseSchema) } },
+});
 
 app.post(
 	"/gateways",
@@ -23,9 +46,18 @@ app.post(
 		operationId: "createAiGateway",
 		summary: "Create AI Gateway",
 		description:
-			"Create an org-defined AI gateway. The provider key is sealed in miniKMS and never returned.",
+			"Create an org-defined AI gateway. The first gateway becomes the organization default. The provider key is sealed in miniKMS and never returned.",
 		tags: ["AI Gateway"],
+		responses: {
+			201: {
+				description: "Gateway created",
+				content: { "application/json": { schema: resolver(aiGatewayEnvelopeSchema) } },
+			},
+			401: jsonError("Authentication failed"),
+			422: jsonError("Invalid gateway"),
+		},
 	}),
+	zValidator("json", createAiGatewayRequestSchema),
 	AiController.createGateway,
 );
 
@@ -36,6 +68,13 @@ app.get(
 		summary: "List AI Gateways",
 		description: "List the organization's AI gateways (no key material in any response).",
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Gateways listed",
+				content: { "application/json": { schema: resolver(aiGatewaysEnvelopeSchema) } },
+			},
+			401: jsonError("Authentication failed"),
+		},
 	}),
 	AiController.listGateways,
 );
@@ -47,6 +86,12 @@ app.get(
 		summary: "List AI Providers",
 		description: "Provider catalog for the gateway create flow. A non-empty base_url is the default upstream; an empty base_url means the operator must supply an https URL.",
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Provider catalog",
+				content: { "application/json": { schema: resolver(aiProvidersResponseSchema) } },
+			},
+		},
 	}),
 	AiController.listProviders,
 );
@@ -58,6 +103,12 @@ app.get(
 		summary: "List allowlisted gateway hosts",
 		description: "Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs.",
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Allowlisted hosts",
+				content: { "application/json": { schema: resolver(aiGatewayAllowlistListSchema) } },
+			},
+		},
 	}),
 	AiController.listAllowlist,
 );
@@ -70,8 +121,31 @@ app.post(
 		description:
 			"Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.",
 		tags: ["AI Gateway"],
+		responses: {
+			201: {
+				description: "Host allowlisted",
+				content: { "application/json": { schema: resolver(aiGatewayAllowlistResponseSchema) } },
+			},
+			403: jsonError("Step-up required"),
+		},
 	}),
+	zValidator("json", aiGatewayAllowlistRequestSchema),
 	AiController.addAllowlist,
+);
+
+app.delete(
+	"/gateways/allowlist",
+	describeRoute({
+		operationId: "removeAiGatewayAllowlistHost",
+		summary: "Remove an allowlisted gateway host",
+		description: "Remove a host from the private-base-URL allowlist.",
+		tags: ["AI Gateway"],
+		responses: {
+			204: { description: "Host removed" },
+		},
+	}),
+	zValidator("query", aiGatewayAllowlistQuerySchema),
+	AiController.removeAllowlist,
 );
 
 app.get(
@@ -81,7 +155,14 @@ app.get(
 		summary: "Get AI Gateway",
 		description: "Retrieve one AI gateway (no key material in the response).",
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Gateway retrieved",
+				content: { "application/json": { schema: resolver(aiGatewayEnvelopeSchema) } },
+			},
+		},
 	}),
+	zValidator("param", aiGatewayIdParamSchema),
 	AiController.getGateway,
 );
 
@@ -90,9 +171,18 @@ app.patch(
 	describeRoute({
 		operationId: "updateAiGateway",
 		summary: "Update AI Gateway",
-		description: "Update an AI gateway. A provider_key rotates the sealed key.",
+		description:
+			"Update an AI gateway. A provider_key rotates the sealed key. is_default: true marks this gateway as the organization default for unnamed proxy calls.",
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Gateway updated",
+				content: { "application/json": { schema: resolver(aiGatewayEnvelopeSchema) } },
+			},
+		},
 	}),
+	zValidator("param", aiGatewayIdParamSchema),
+	zValidator("json", updateAiGatewayRequestSchema),
 	AiController.updateGateway,
 );
 
@@ -101,9 +191,13 @@ app.delete(
 	describeRoute({
 		operationId: "deleteAiGateway",
 		summary: "Delete AI Gateway",
-		description: "Delete an AI gateway and its price table.",
+		description: "Delete an AI gateway and its price table. If it was the default, the oldest remaining gateway becomes default.",
 		tags: ["AI Gateway"],
+		responses: {
+			204: { description: "Gateway deleted" },
+		},
 	}),
+	zValidator("param", aiGatewayIdParamSchema),
 	AiController.deleteGateway,
 );
 
@@ -113,9 +207,16 @@ app.get(
 		operationId: "getAiUsage",
 		summary: "AI usage report",
 		description:
-			"Usage totals and grouped report per model, identity, project or day. Metadata only.",
+			"Usage totals and grouped report per model, identity, project or day. Metadata only. Estimated cost is not a bill.",
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Usage report",
+				content: { "application/json": { schema: resolver(aiUsageReportResponseSchema) } },
+			},
+		},
 	}),
+	zValidator("query", aiUsageQuerySchema),
 	AiController.usage,
 );
 
@@ -126,19 +227,44 @@ app.get(
 		summary: "AI usage records",
 		description: "Raw usage rows (metadata only; no prompt or response content exists).",
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Usage records",
+				content: { "application/json": { schema: resolver(aiUsageRecordsResponseSchema) } },
+			},
+		},
 	}),
+	zValidator("query", aiUsageRecordsQuerySchema),
 	AiController.usageRecords,
 );
+
+const chatCompletionsDescription =
+	"OpenAI-compatible chat completions. EnvSync attaches the sealed provider key and never returns it. "
+	+ "stream: true forwards upstream SSE (text/event-stream) and records streamed usage when the provider sends it. "
+	+ "JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. "
+	+ "x-envsync-gateway or body.gateway selects a gateway; unnamed multi-gateway calls use the organization default.";
 
 app.post(
 	"/v1/chat/completions",
 	describeRoute({
 		operationId: "aiChatCompletions",
 		summary: "Chat completions through an AI gateway",
-		description:
-			"EnvSync attaches the sealed provider key and forwards the call. The caller never receives the key. Non-streaming only.",
+		description: chatCompletionsDescription,
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Completion or SSE stream",
+				content: {
+					"application/json": { schema: resolver(aiChatCompletionsResponseSchema) },
+					"text/event-stream": { schema: resolver(aiChatCompletionsResponseSchema) },
+				},
+			},
+			401: jsonError("Authentication failed"),
+			403: jsonError("Denied by policy"),
+			422: jsonError("Gateway required"),
+		},
 	}),
+	zValidator("json", aiChatCompletionsRequestSchema),
 	AiController.chat,
 );
 
@@ -147,9 +273,19 @@ app.post(
 	describeRoute({
 		operationId: "aiChatCompletionsAlias",
 		summary: "Chat completions alias",
-		description: "Alias of /v1/chat/completions.",
+		description: `Alias of /v1/chat/completions. ${chatCompletionsDescription}`,
 		tags: ["AI Gateway"],
+		responses: {
+			200: {
+				description: "Completion or SSE stream",
+				content: {
+					"application/json": { schema: resolver(aiChatCompletionsResponseSchema) },
+					"text/event-stream": { schema: resolver(aiChatCompletionsResponseSchema) },
+				},
+			},
+		},
 	}),
+	zValidator("json", aiChatCompletionsRequestSchema),
 	AiController.chat,
 );
 

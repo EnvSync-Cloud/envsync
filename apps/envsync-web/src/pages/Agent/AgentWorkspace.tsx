@@ -7,6 +7,7 @@ import { orgAiProvidersPath } from "@/lib/app-routes";
 import {
   agentPostDenial,
   createConversation,
+  deleteConversation,
   getConversation,
   loadWorkspace,
   messagesFromApi,
@@ -52,6 +53,8 @@ function AgentWorkspaceView({
   onNewThread,
   onSend,
   onPin,
+  onDeleteThread,
+  onSelectModel,
 }: {
   model: AgentWorkspaceModel;
   onRetry?: () => void;
@@ -60,6 +63,8 @@ function AgentWorkspaceView({
   onNewThread?: () => void;
   onSend?: (event: FormEvent<HTMLFormElement>) => void;
   onPin?: (projectId: string) => void;
+  onDeleteThread?: (conversationId: string) => void;
+  onSelectModel?: (model: string) => void;
 }) {
   const canManage = model.state === "permission" ? false : model.canManage;
   const enabled = composerEnabled(model);
@@ -101,16 +106,27 @@ function AgentWorkspaceView({
               const selected = thread.id === model.conversationId;
               return (
                 <li key={thread.id}>
-                  <button
-                    type="button"
-                    data-testid={`agent-thread-${thread.id}`}
-                    data-selected={selected ? "true" : "false"}
-                    disabled={locked}
-                    className="w-full rounded-md border border-border px-2 py-1.5 text-left text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
-                    onClick={() => onSelectThread?.(thread.id)}
-                  >
-                    {thread.title}
-                  </button>
+                  <div className="flex items-start gap-1">
+                    <button
+                      type="button"
+                      data-testid={`agent-thread-${thread.id}`}
+                      data-selected={selected ? "true" : "false"}
+                      disabled={locked}
+                      className="min-w-0 flex-1 rounded-md border border-border px-2 py-1.5 text-left text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => onSelectThread?.(thread.id)}
+                    >
+                      {thread.title}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid={`agent-thread-delete-${thread.id}`}
+                      disabled={locked}
+                      className="rounded-md border border-border px-2 py-1 text-xs text-foreground disabled:cursor-not-allowed disabled:opacity-50"
+                      onClick={() => onDeleteThread?.(thread.id)}
+                    >
+                      Delete
+                    </button>
+                  </div>
                 </li>
               );
             })}
@@ -275,12 +291,33 @@ function AgentWorkspaceView({
         </div>
         <div>
           <h3 className="text-sm font-medium text-foreground">Models</h3>
-          {oneGateway && model.probeOk ? (
-            <p className="mt-1 text-xs text-muted-foreground">Selected automatically</p>
-          ) : null}
           {model.awaitingChoice ? (
             <p className="mt-1 text-xs text-muted-foreground">Choose a model to start.</p>
           ) : null}
+          {(() => {
+            const selected = model.gateways.find((gateway) => gateway.id === model.selectedGatewayId)
+              ?? (oneGateway ? model.gateways[0] : undefined);
+            const choices = selected?.allowed_models?.length
+              ? selected.allowed_models
+              : (selected?.model ? [selected.model] : []);
+            if (choices.length === 0) return null;
+            return (
+              <label className="mt-2 block text-xs text-muted-foreground">
+                Model
+                <select
+                  data-testid="agent-model-select"
+                  value={model.modelName ?? choices[0] ?? ""}
+                  disabled={streaming}
+                  className="mt-1 w-full rounded-md border border-border bg-background px-2 py-1.5 text-sm text-foreground disabled:opacity-50"
+                  onChange={(event) => onSelectModel?.(event.currentTarget.value)}
+                >
+                  {choices.map((name) => (
+                    <option key={name} value={name}>{name}</option>
+                  ))}
+                </select>
+              </label>
+            );
+          })()}
           <ul className="mt-2 space-y-2">
             {model.gateways.map((gateway) => (
               <li key={gateway.id}>
@@ -292,7 +329,9 @@ function AgentWorkspaceView({
                   onClick={() => onSelectGateway?.(gateway.id)}
                 >
                   <span className="block text-sm text-foreground">{gateway.name}</span>
-                  <span className="block text-xs text-muted-foreground">{gateway.key_hint ?? ""}</span>
+                  <span className="block text-xs text-muted-foreground">
+                    {[gateway.model, gateway.key_hint].filter(Boolean).join(" · ")}
+                  </span>
                 </button>
               </li>
             ))}
@@ -442,7 +481,7 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
         await streamConversationMessage(conversationId, text, (event) => {
           if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
           publish(applyAgentStreamEvent(liveRef.current, event));
-        }, abort.signal);
+        }, abort.signal, liveRef.current.modelName);
       } catch (error) {
         if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
         const denial = agentPostDenial(error);
@@ -539,6 +578,40 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
               const field = event.currentTarget.elements.namedItem("message");
               if (field instanceof HTMLTextAreaElement) field.value = "";
               sendText(text);
+            }
+      }
+      onSelectModel={
+        model
+          ? undefined
+          : (name) => {
+              setLive((prev) => ({ ...prev, modelName: name }));
+            }
+      }
+      onDeleteThread={
+        model
+          ? undefined
+          : (conversationId) => {
+              if (threadActionsLocked(liveRef.current)) return;
+              const operationId = beginOperation();
+              void deleteConversation(conversationId)
+                .then(() => {
+                  if (!streamEventApplies(operationId, operationRef.current)) return;
+                  const remaining = liveRef.current.conversations.filter((thread) => thread.id !== conversationId);
+                  const deletedCurrent = liveRef.current.conversationId === conversationId;
+                  const nextId = deletedCurrent ? (remaining[0]?.id ?? null) : liveRef.current.conversationId;
+                  setLive((prev) => ({
+                    ...prev,
+                    conversations: remaining,
+                    conversationId: nextId,
+                    messages: deletedCurrent ? [] : prev.messages,
+                    pinnedProjectId: deletedCurrent ? null : prev.pinnedProjectId,
+                  }));
+                  if (deletedCurrent && nextId) openThread(nextId);
+                })
+                .catch(() => {
+                  if (!streamEventApplies(operationId, operationRef.current)) return;
+                  setLive((prev) => ({ ...prev, state: "error-with-retry" }));
+                });
             }
       }
       onPin={

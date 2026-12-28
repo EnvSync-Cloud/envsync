@@ -83,7 +83,7 @@ function gatewayBody(name: string, overrides: Record<string, unknown> = {}) {
 		allowed_models: ["gpt-4o-mini"],
 		provider_key: STREAM_KEY,
 		daily_spend_cap: 25,
-		prices: [{ model: "gpt-4o-mini", input_per_million: 0, output_per_million: 0 }],
+		prices: [{ model: "gpt-4o-mini", input_per_million: 0.15, output_per_million: 0.6 }],
 		...overrides,
 		name,
 	};
@@ -355,7 +355,7 @@ describe("byok agent stream", () => {
 		const seed = await seedOrg({ orgName: "CLN-204 Unbilled Error" });
 		const gatewayId = await createGateway(seed.masterUser.token, "CLN-204 Unbilled Error", {
 			daily_spend_cap: 4,
-			prices: [{ model: "gpt-4o-mini", input_per_million: 1_000_000, output_per_million: 0 }],
+			prices: [{ model: "gpt-4o-mini", input_per_million: 1_000_000, output_per_million: 1 }],
 		});
 		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
 		installUpstream(401, []);
@@ -461,7 +461,7 @@ describe("byok agent stream", () => {
 
 		const pricedId = await createGateway(seed.masterUser.token, "CLN-204 Priced", {
 			daily_spend_cap: 1,
-			prices: [{ model: "gpt-4o-mini", input_per_million: 1_000_000, output_per_million: 0 }],
+			prices: [{ model: "gpt-4o-mini", input_per_million: 1_000_000, output_per_million: 1 }],
 		});
 		const pricedConversation = await openConversation(seed.masterUser.token, pricedId);
 		const pricedFrame = `data: ${JSON.stringify({

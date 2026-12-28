@@ -140,5 +140,21 @@ describe("OpenAPI operationId disambiguation", () => {
 			expect(operation?.operationId).toBe(operationId);
 			expect(operation?.requestBody?.required).toBe(true);
 		}
+
+		const chat = spec.paths?.["/api/ai/v1/chat/completions"]?.post as {
+			requestBody?: unknown;
+		};
+		expect(chat?.requestBody).toBeDefined();
+		expect(JSON.stringify(chat)).toContain("text/event-stream");
+		expect(JSON.stringify(chat).toLowerCase()).toContain("stream");
+		expect(
+			(spec.paths?.["/api/ai/gateways"]?.post as { requestBody?: unknown })?.requestBody,
+		).toBeDefined();
+		expect(
+			(spec.paths?.["/api/ai/gateways/{id}"]?.patch as { requestBody?: unknown })?.requestBody,
+		).toBeDefined();
+		expect(spec.paths?.["/api/ai/agent/conversations/{id}"]?.delete).toBeDefined();
+		expect(schemas?.CreateAiGatewayRequest).toBeDefined();
+		expect(schemas?.AiChatCompletionsRequest).toBeDefined();
 	});
 });

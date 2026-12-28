@@ -489,8 +489,30 @@ describe("AI gateway", () => {
 		expect(JSON.stringify(records).includes(PROVIDER_KEY)).toBe(false);
 	});
 
-	test("stream true is rejected", async () => {
-		mockUpstream();
+	test("stream true forwards upstream SSE and records usage", async () => {
+		seen = [];
+		setAiProviderFetchForTests(async (url, init) => {
+			seen.push({
+				url,
+				authorization: new Headers(init?.headers).get("authorization") ?? "",
+				body: String(init?.body ?? ""),
+			});
+			const encoder = new TextEncoder();
+			const frames = [
+				`data: ${JSON.stringify({ choices: [{ delta: { content: `hello ${PROVIDER_KEY}` } }] })}\n\n`,
+				`data: ${JSON.stringify({ usage: { prompt_tokens: 10, completion_tokens: 4 } })}\n\n`,
+				"data: [DONE]\n\n",
+			];
+			return new Response(
+				new ReadableStream<Uint8Array>({
+					start(controller) {
+						for (const frame of frames) controller.enqueue(encoder.encode(frame));
+						controller.close();
+					},
+				}),
+				{ status: 200, headers: { "content-type": "text/event-stream" } },
+			);
+		});
 		const created = await createGateway({ ...GATEWAY_BODY, name: "Stream Gateway" });
 		expect(created.status).toBe(201);
 		const gateway = (await created.json<{ gateway: { id: string } }>()).gateway;
@@ -499,16 +521,41 @@ describe("AI gateway", () => {
 			method: "POST",
 			token: seed.masterUser.token,
 			headers: { "x-envsync-gateway": gateway.id },
-			body: { model: "gpt-test", messages: [{ role: "user", content: PROMPT }], stream: true },
+			body: {
+				model: "gpt-test",
+				messages: [{ role: "user", content: PROMPT }],
+				stream: true,
+				gateway: gateway.id,
+			},
 		});
-		expect(call.status).toBe(400);
-		expect((await call.json<{ code: string }>()).code).toBe("stream_not_supported");
-		// Zero upstream calls.
-		expect(seen.length).toBe(0);
+		expect(call.status).toBe(200);
+		expect(call.headers.get("content-type") ?? "").toContain("text/event-stream");
+		const text = await call.text();
+		expect(text.includes(PROVIDER_KEY)).toBe(false);
+		expect(text).toContain("[redacted]");
+		expect(text).toContain("data: [DONE]");
+		expect(seen.length).toBe(1);
+		const outbound = JSON.parse(seen[0]?.body ?? "{}") as Record<string, unknown>;
+		expect(outbound.stream).toBe(true);
+		expect(outbound.gateway).toBeUndefined();
+		expect((outbound.stream_options as { include_usage?: boolean } | undefined)?.include_usage).toBe(true);
 
 		const records = await usageRecords();
-		const row = records.find(item => item.decision_reason === "stream_not_supported");
-		expect(row?.status).toBe("denied");
+		const row = records.find(item => item.gateway_id === gateway.id && item.status === "ok");
+		expect(row?.input_tokens).toBe(10);
+		expect(row?.output_tokens).toBe(4);
+		expect(JSON.stringify(records).includes(PROVIDER_KEY)).toBe(false);
+
+		const denied = await testRequest("/api/ai/v1/chat/completions", {
+			method: "POST",
+			token: seed.masterUser.token,
+			headers: { "x-envsync-gateway": gateway.id },
+			body: { model: "gpt-other", messages: [{ role: "user", content: PROMPT }], stream: true },
+		});
+		expect(denied.status).toBe(403);
+		expect(denied.headers.get("content-type") ?? "").toContain("application/json");
+		expect((await denied.json<{ code: string }>()).code).toBe("model_not_allowed");
+		expect(seen.length).toBe(1);
 	});
 
 	test("oversized upstream body is dropped", async () => {
@@ -795,5 +842,154 @@ describe("AI gateway", () => {
 		const denied = await chatCall({ token: manager.token, gateway: otherGateway.id });
 		expect(denied.status).toBe(403);
 		expect((await denied.json<{ code: string }>()).code).toBe("ai_gateway_forbidden");
+	});
+
+	test("unnamed multi-gateway calls use the org default; explicit header wins", async () => {
+		mockUpstream();
+		const isolated = await seedOrg({ orgName: "AI Gateway Default Org" });
+		setupUserOrgTuples(isolated.masterUser.id, isolated.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		const first = await testRequest("/api/ai/gateways", {
+			method: "POST",
+			token: isolated.masterUser.token,
+			body: { ...GATEWAY_BODY, name: "Default One" },
+		});
+		expect(first.status).toBe(201);
+		const firstGateway = await first.json<{ gateway: { id: string; is_default: boolean } }>();
+		expect(firstGateway.gateway.is_default).toBe(true);
+
+		const second = await testRequest("/api/ai/gateways", {
+			method: "POST",
+			token: isolated.masterUser.token,
+			body: { ...GATEWAY_BODY, name: "Named Two" },
+		});
+		expect(second.status).toBe(201);
+		const secondGateway = await second.json<{ gateway: { id: string; is_default: boolean } }>();
+		expect(secondGateway.gateway.is_default).toBe(false);
+
+		const unnamed = await testRequest("/api/ai/v1/chat/completions", {
+			method: "POST",
+			token: isolated.masterUser.token,
+			body: { model: "gpt-test", messages: [{ role: "user", content: PROMPT }] },
+		});
+		expect(unnamed.status).toBe(200);
+		expect(JSON.parse(seen.at(-1)?.body ?? "{}").gateway).toBeUndefined();
+		const unnamedRecords = await testRequest("/api/ai/usage/records", { token: isolated.masterUser.token });
+		const unnamedRows = (await unnamedRecords.json<{ records: Array<Record<string, unknown>> }>()).records;
+		expect(unnamedRows.some(row => row.gateway_id === firstGateway.gateway.id && row.status === "ok")).toBe(true);
+
+		const switched = await testRequest(`/api/ai/gateways/${secondGateway.gateway.id}`, {
+			method: "PATCH",
+			token: isolated.masterUser.token,
+			body: { is_default: true },
+		});
+		expect(switched.status).toBe(200);
+		expect((await switched.json<{ gateway: { is_default: boolean } }>()).gateway.is_default).toBe(true);
+
+		const afterSwitch = await testRequest("/api/ai/v1/chat/completions", {
+			method: "POST",
+			token: isolated.masterUser.token,
+			body: { model: "gpt-test", messages: [{ role: "user", content: PROMPT }] },
+		});
+		expect(afterSwitch.status).toBe(200);
+		const switchedRows = (await (await testRequest("/api/ai/usage/records", { token: isolated.masterUser.token }))
+			.json<{ records: Array<Record<string, unknown>> }>()).records;
+		expect(switchedRows.some(row => row.gateway_id === secondGateway.gateway.id && row.status === "ok")).toBe(true);
+
+		const headerWins = await testRequest("/api/ai/v1/chat/completions", {
+			method: "POST",
+			token: isolated.masterUser.token,
+			headers: { "x-envsync-gateway": firstGateway.gateway.id },
+			body: { model: "gpt-test", messages: [{ role: "user", content: PROMPT }], gateway: "Named Two" },
+		});
+		expect(headerWins.status).toBe(200);
+		const headerRows = (await (await testRequest("/api/ai/usage/records", { token: isolated.masterUser.token }))
+			.json<{ records: Array<Record<string, unknown>> }>()).records;
+		const lastOk = headerRows.find(row => row.gateway_id === firstGateway.gateway.id && row.status === "ok");
+		expect(lastOk).toBeDefined();
+
+		const bodyNamed = await testRequest("/api/ai/v1/chat/completions", {
+			method: "POST",
+			token: isolated.masterUser.token,
+			body: { model: "gpt-test", messages: [{ role: "user", content: PROMPT }], gateway: "Default One" },
+		});
+		expect(bodyNamed.status).toBe(200);
+	});
+
+	test("a positive spend cap rejects 0/0 rates on create", async () => {
+		const zero = await createGateway({
+			...GATEWAY_BODY,
+			name: "Zero Rate Gateway",
+			prices: [{ model: "gpt-test", input_per_million: 0, output_per_million: 0 }],
+		});
+		expect(zero.status).toBe(422);
+		expect((await zero.json<{ error: string }>()).error).toContain("real input and output price");
+
+		const missingPrices = await createGateway({
+			...GATEWAY_BODY,
+			name: "Missing Prices Gateway",
+			prices: [],
+		});
+		expect(missingPrices.status).toBe(422);
+	});
+
+	test("connect and edit persist auth_group, step_up_required, and app_id", async () => {
+		const app = await seedApp(seed.org.id, { name: "Scoped App" });
+		const created = await createGateway({
+			...GATEWAY_BODY,
+			name: "Scoped Fields Gateway",
+			auth_group: "manager",
+			step_up_required: true,
+			app_id: app.id,
+		});
+		expect(created.status).toBe(201);
+		const gateway = (await created.json<{
+			gateway: {
+				id: string;
+				auth_group: string | null;
+				step_up_required: boolean;
+				app_id: string | null;
+			};
+		}>()).gateway;
+		expect(gateway.auth_group).toBe("manager");
+		expect(gateway.step_up_required).toBe(true);
+		expect(gateway.app_id).toBe(app.id);
+
+		const patched = await testRequest(`/api/ai/gateways/${gateway.id}`, {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { auth_group: null, step_up_required: false, app_id: null },
+		});
+		expect(patched.status).toBe(200);
+		const updated = (await patched.json<{
+			gateway: { auth_group: string | null; step_up_required: boolean; app_id: string | null };
+		}>()).gateway;
+		expect(updated.auth_group).toBeNull();
+		expect(updated.step_up_required).toBe(false);
+		expect(updated.app_id).toBeNull();
+	});
+
+	test("allowlist hosts can be removed", async () => {
+		const allow = await testRequest("/api/ai/gateways/allowlist", {
+			method: "POST",
+			token: `elevated-${seed.masterUser.token}`,
+			body: { host: "remove-me.example" },
+		});
+		expect(allow.status).toBe(201);
+		const listed = await testRequest("/api/ai/gateways/allowlist", { token: seed.masterUser.token });
+		expect((await listed.json<{ hosts: string[] }>()).hosts).toContain("remove-me.example");
+
+		const removed = await testRequest("/api/ai/gateways/allowlist", {
+			method: "DELETE",
+			token: seed.masterUser.token,
+			query: { host: "remove-me.example" },
+		});
+		expect(removed.status).toBe(204);
+		const after = await testRequest("/api/ai/gateways/allowlist", { token: seed.masterUser.token });
+		expect((await after.json<{ hosts: string[] }>()).hosts).not.toContain("remove-me.example");
 	});
 });

@@ -105,7 +105,6 @@ export function buildTrafficPlane(input: {
   const live = input.live ?? emptyLiveCounts();
   const policies = (input.policies ?? []).filter((policy) => input.gateways.some((row) => row.id === policy.gateway_id));
   const gatewayIds = input.gateways.map((gateway) => gateway.id);
-  const connectorIds = live.connectors.map((connector) => connector.id);
   const sources: PlaneNode[] = [
     {
       id: "source-users",
@@ -124,11 +123,8 @@ export function buildTrafficPlane(input: {
       sublabel: countLabel(live.agentCount),
       status: countStatus(live.agentCount),
       routeIds: policies.length > 0
-        ? [
-          ...policies.filter((policy) => policyMatchesSource(policy, "source-agents")).map((policy) => policy.gateway_id),
-          ...connectorIds,
-        ]
-        : [...gatewayIds, ...connectorIds],
+        ? policies.filter((policy) => policyMatchesSource(policy, "source-agents")).map((policy) => policy.gateway_id)
+        : gatewayIds,
     },
     {
       id: "source-threads",
@@ -184,18 +180,6 @@ export function buildTrafficPlane(input: {
     routeIds: [gateway.id],
   }));
 
-  for (const connector of live.connectors) {
-    targets.push({
-      id: `target-connector-${connector.id}`,
-      kind: "target",
-      label: connector.name,
-      sublabel: "MCP connector",
-      status: "active",
-      logoUrl: connector.logoUrl,
-      routeIds: [connector.id],
-    });
-  }
-
   const edges: PlaneEdge[] = [];
   for (const source of sources) {
     for (const route of routes) {
@@ -220,7 +204,6 @@ export function buildTrafficPlane(input: {
   }
   for (const route of routes) {
     for (const target of targets) {
-      if (target.id.startsWith("target-connector-")) continue;
       const shared = route.routeIds.filter((id) => target.routeIds.includes(id));
       if (route.id === EMPTY_ROUTE_ID || shared.length > 0) {
         edges.push({
@@ -230,18 +213,6 @@ export function buildTrafficPlane(input: {
           routeIds: shared.length > 0 ? shared : route.routeIds,
         });
       }
-    }
-  }
-  const agentSource = sources.find((node) => node.id === "source-agents");
-  if (agentSource) {
-    for (const target of targets) {
-      if (!target.id.startsWith("target-connector-")) continue;
-      edges.push({
-        id: `edge-${agentSource.id}-${target.id}`,
-        from: agentSource.id,
-        to: target.id,
-        routeIds: [target.routeIds[0] ?? target.id],
-      });
     }
   }
 
@@ -305,9 +276,6 @@ export function planeReadout(
   const policy = policies.find((row) => selected.id === `route-${row.id}`);
   const gateway = gateways.find((row) => selected.routeIds.includes(row.id))
     ?? gateways.find((row) => row.id === policy?.gateway_id);
-  if (selected.id.startsWith("target-connector-")) {
-    return `MCP Agents → Agent Access → ${selected.label}`;
-  }
   if (!gateway) {
     if (selected.kind === "source") {
       return `${selected.label} → Routing plane → Connect a provider`;
