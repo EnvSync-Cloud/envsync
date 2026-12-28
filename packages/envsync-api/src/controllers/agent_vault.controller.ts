@@ -443,6 +443,25 @@ export class AgentVaultController {
 		}
 	};
 
+	public static readonly updateAccessGroupIntegration = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		try {
+			return c.json(
+				await AccessTreeService.updateIntegration(
+					caller,
+					c.req.param("name"),
+					c.req.param("id"),
+					await bodyOf(c),
+				),
+			);
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
+
 	public static readonly deleteAccessGroupIntegration = async (c: Context) => {
 		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);

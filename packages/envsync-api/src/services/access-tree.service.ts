@@ -10,6 +10,7 @@ import {
 	parseOAuthTokenResponse,
 	type ConnectorOAuthConfig,
 } from "@/helpers/oauth-grant";
+import { parseConnectorLogoUrl } from "@/helpers/connector-logo";
 import { assertSafeMcpUrl, assertSafeProviderUrl, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
@@ -20,6 +21,7 @@ import {
 	asHeaderMap,
 	asSecretHeaders,
 	getConnectorCatalog,
+	getConnectorPreset,
 	resolveConnectorAttach,
 } from "@/services/connector-catalog";
 import { canonicalizePath, integrationCoversPath } from "@/services/machine-identity.service";
@@ -322,6 +324,12 @@ function jsonbValue<T>(value: T | null | undefined, fallback: T): T {
 	return value == null ? fallback : value;
 }
 
+function resolveLogoUrl(row: IntegrationRow): string | null {
+	if (row.logo_url) return row.logo_url;
+	if (!row.catalog_id) return null;
+	return getConnectorPreset(row.catalog_id)?.logo_url ?? null;
+}
+
 function publicIntegration(row: IntegrationRow, userStatus?: string, includeHint = true) {
 	return {
 		id: row.id,
@@ -339,6 +347,7 @@ function publicIntegration(row: IntegrationRow, userStatus?: string, includeHint
 		secret_headers: jsonbValue(row.secret_headers, []),
 		catalog_id: row.catalog_id,
 		catalog_version: row.catalog_version,
+		logo_url: resolveLogoUrl(row),
 		status: userStatus ?? row.status,
 		...(includeHint ? { credential_hint: row.credential_hint } : {}),
 	};
@@ -512,6 +521,41 @@ export class AccessTreeService {
 		throw new NotFoundError("Access tree", treeName);
 	}
 
+	public static async updateIntegration(
+		caller: TokenVaultCaller,
+		treeName: string,
+		integrationId: string,
+		body: Record<string, unknown>,
+	) {
+		await assertAccessPrincipal(caller);
+		await TokenVaultService.assertEnabled(caller.orgId);
+		if (!await TokenVaultService.userHasPermission(caller.userId, caller.orgId, "configure_token_vault")) {
+			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
+		}
+		const tree = await this.requireTree(caller.orgId, treeName);
+		const db = await DB.getInstance();
+		const row = await db
+			.selectFrom("token_vault_integration")
+			.selectAll()
+			.where("id", "=", integrationId)
+			.where("access_id", "=", tree.id)
+			.where("org_id", "=", caller.orgId)
+			.executeTakeFirst();
+		if (!row) throw new NotFoundError("Access integration", integrationId);
+		if (!Object.prototype.hasOwnProperty.call(body, "logo_url")) {
+			return publicIntegration(row);
+		}
+		const logoUrl = parseConnectorLogoUrl(body.logo_url);
+		const now = new Date();
+		await db
+			.updateTable("token_vault_integration")
+			.set({ logo_url: logoUrl, updated_at: now })
+			.where("id", "=", row.id)
+			.execute();
+		const updated = await db.selectFrom("token_vault_integration").selectAll().where("id", "=", row.id).executeTakeFirstOrThrow();
+		return publicIntegration(updated);
+	}
+
 	public static async removeIntegration(caller: TokenVaultCaller, treeName: string, integrationId: string) {
 		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
@@ -605,6 +649,7 @@ export class AccessTreeService {
 			secret_headers: secretHeaders as never,
 			catalog_id: resolved.catalog_id,
 			catalog_version: resolved.catalog_version,
+			logo_url: resolved.logo_url,
 			oauth_config: oauthConfig as never,
 			created_at: now,
 			updated_at: now,

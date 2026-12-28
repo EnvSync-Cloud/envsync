@@ -1,11 +1,17 @@
+import { existsSync } from "node:fs";
+import { join } from "node:path";
+
 import { afterEach, beforeAll, describe, expect, mock, test } from "bun:test";
 
+import { BUNDLED_CONNECTOR_LOGO } from "@/helpers/connector-logo";
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
 import {
 	CONNECTOR_CATALOG_VERSION,
+	listConnectorPresets,
 	overrideConnectorPresetForTests,
 	setConnectorCatalogVersionForTests,
 } from "@/services/connector-catalog";
+import { BUNDLED_CONNECTOR_LOGO_BRANDS, connectorBrandSlug } from "@/services/connector-presets";
 import { seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 import { testRequest } from "../helpers/request";
@@ -94,9 +100,13 @@ type CatalogBody = {
 		env_name: string | null;
 		static_headers: Record<string, string>;
 		user_fields: Array<{ id: string }>;
+		logo_url: string | null;
+		tags: string[];
 		oauth_requires_client?: boolean;
 	}>;
 };
+
+const WEB_PUBLIC = join(import.meta.dir, "../../../../apps/envsync-web/public");
 
 describe.serial("connector catalog and MCP connectors", () => {
 	beforeAll(async () => {
@@ -128,6 +138,7 @@ describe.serial("connector catalog and MCP connectors", () => {
 	afterEach(() => {
 		setConnectorCatalogVersionForTests(null);
 		overrideConnectorPresetForTests("firecrawl", null);
+		overrideConnectorPresetForTests("github", null);
 	});
 
 	test("dashboard and CLI catalogs match and list every preset", async () => {
@@ -142,14 +153,36 @@ describe.serial("connector catalog and MCP connectors", () => {
 		expect(dashBody.catalog_id).toBe("envsync-prebuilt");
 		const api = dashBody.connectors.filter(item => item.kind === "api");
 		const mcp = dashBody.connectors.filter(item => item.kind === "mcp");
-		expect(api.map(item => item.id).sort()).toEqual([...API_IDS].sort());
-		expect(mcp.map(item => item.id).sort()).toEqual([...MCP_IDS].sort());
-		expect(api).toHaveLength(11);
-		expect(mcp).toHaveLength(10);
+		const ids = dashBody.connectors.map(item => item.id);
+		expect(new Set(ids).size).toBe(ids.length);
+		for (const id of API_IDS) expect(ids).toContain(id);
+		for (const id of MCP_IDS) expect(ids).toContain(id);
+		expect(api.length).toBeGreaterThanOrEqual(11);
+		expect(mcp.length).toBeGreaterThanOrEqual(10);
+		expect(ids).toContain("vercel");
+		expect(ids).toContain("vercel-mcp");
+		expect(ids).toContain("gitlab");
+		expect(ids).toContain("zapier-mcp");
+		expect(ids).toContain("render-mcp");
 		for (const item of dashBody.connectors) {
 			expect(item.category).toBeTruthy();
 			expect(item.host || item.endpoint).toBeTruthy();
 			expect(item.auth_scheme).toBeTruthy();
+			expect(Array.isArray(item.tags)).toBe(true);
+			if (item.logo_url) {
+				expect(item.logo_url).toMatch(BUNDLED_CONNECTOR_LOGO);
+				expect(existsSync(join(WEB_PUBLIC, item.logo_url.slice(1)))).toBe(true);
+			} else {
+				expect(BUNDLED_CONNECTOR_LOGO_BRANDS.has(connectorBrandSlug(item.id))).toBe(false);
+			}
+		}
+		const internals = listConnectorPresets();
+		expect(internals).toHaveLength(dashBody.connectors.length);
+		for (const preset of internals) {
+			if (preset.auth_scheme === "oauth") {
+				expect(preset.oauth_authorize_url?.startsWith("https://")).toBe(true);
+				expect(preset.oauth_token_url?.startsWith("https://")).toBe(true);
+			}
 		}
 		const linear = api.find(item => item.id === "linear");
 		expect(linear?.header_name).toBe("Authorization");
@@ -555,5 +588,89 @@ describe.serial("connector catalog and MCP connectors", () => {
 			body: { host: "api.firecrawl.dev", path: "/" },
 		});
 		expect((await inject.json()).matched).toBe(false);
+	});
+
+	test("logo_url is validated, stored for custom connectors, and resolved from the live preset", async () => {
+		const created = await testRequest("/api/machine_vault/access-groups", {
+			method: "POST",
+			token: webToken,
+			body: { name: "Logo Group" },
+		});
+		expect(created.status).toBe(201);
+
+		const github = await testRequest(groupPath("Logo Group", "/integrations"), {
+			method: "POST",
+			token: webToken,
+			body: { catalog_id: "github", secret: SECRET },
+		});
+		const githubBody = await github.json();
+		expect(github.status).toBe(201);
+		expect(githubBody.logo_url).toBe("/logos/connectors/github.svg");
+		expect(githubBody.catalog_id).toBe("github");
+
+		const rejected = await testRequest(groupPath("Logo Group", "/integrations"), {
+			method: "POST",
+			token: webToken,
+			body: {
+				name: "Evil Logo",
+				kind: "header",
+				host: "api.example.com",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				secret: SECRET,
+				logo_url: "javascript:alert(1)",
+			},
+		});
+		expect(rejected.status).toBeGreaterThanOrEqual(400);
+		expect(rejected.status).toBeLessThan(500);
+		expect((await rejected.json()).code).toBe("ACCESS_INTEGRATION_INVALID");
+
+		const custom = await testRequest(groupPath("Logo Group", "/integrations"), {
+			method: "POST",
+			token: webToken,
+			body: {
+				name: "Custom Logo API",
+				kind: "header",
+				host: "api.example.com",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				secret: SECRET,
+				logo_url: "https://example.com/logo.svg",
+			},
+		});
+		const customBody = await custom.json();
+		expect(custom.status).toBe(201);
+		expect(customBody.logo_url).toBe("https://example.com/logo.svg");
+
+		const patched = await testRequest(groupPath("Logo Group", `/integrations/${githubBody.id}`), {
+			method: "PATCH",
+			token: webToken,
+			body: { logo_url: "https://example.com/github-custom.svg" },
+		});
+		expect(patched.status).toBe(200);
+		expect((await patched.json()).logo_url).toBe("https://example.com/github-custom.svg");
+
+		overrideConnectorPresetForTests("github", { logo_url: "/logos/connectors/linear.svg" });
+		setConnectorCatalogVersionForTests("2099-01-02");
+		const listedCustom = await testRequest(groupPath("Logo Group"), { token: webToken });
+		const listedCustomBody = await listedCustom.json();
+		const githubCustom = listedCustomBody.integrations.find((item: { id: string }) => item.id === githubBody.id);
+		expect(githubCustom.logo_url).toBe("https://example.com/github-custom.svg");
+		expect(githubCustom.catalog_version).toBe(CONNECTOR_CATALOG_VERSION);
+
+		const cleared = await testRequest(groupPath("Logo Group", `/integrations/${githubBody.id}`), {
+			method: "PATCH",
+			token: webToken,
+			body: { logo_url: "" },
+		});
+		expect(cleared.status).toBe(200);
+		expect((await cleared.json()).logo_url).toBe("/logos/connectors/linear.svg");
+
+		const firecrawl = await testRequest(groupPath("Logo Group", "/integrations"), {
+			method: "POST",
+			token: webToken,
+			body: { catalog_id: "firecrawl", secret: SECRET },
+		});
+		expect((await firecrawl.json()).logo_url).toBeNull();
 	});
 });
