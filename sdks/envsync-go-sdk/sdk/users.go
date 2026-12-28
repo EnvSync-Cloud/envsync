@@ -16,8 +16,18 @@ type DisableMfaRequest struct {
 	Password string `json:"password" url:"-"`
 }
 
+type FinishPasskeyRequest struct {
+	ChallengeId string                 `json:"challenge_id" url:"-"`
+	Name        *string                `json:"name,omitempty" url:"-"`
+	Credential  map[string]interface{} `json:"credential,omitempty" url:"-"`
+}
+
 type ProductTourEventRequest struct {
 	Event ProductTourEventRequestEvent `json:"event" url:"-"`
+}
+
+type RenamePasskeyRequest struct {
+	Name string `json:"name" url:"-"`
 }
 
 type SetOwnPasswordRequest struct {
@@ -76,6 +86,7 @@ type AccountSecurityResponse struct {
 	Email         string                                      `json:"email" url:"email"`
 	HasPassword   bool                                        `json:"has_password" url:"has_password"`
 	MfaEnabled    bool                                        `json:"mfa_enabled" url:"mfa_enabled"`
+	Passkeys      []*AccountSecurityResponsePasskeysItem      `json:"passkeys" url:"passkeys"`
 	SignInMethods []*AccountSecurityResponseSignInMethodsItem `json:"sign_in_methods" url:"sign_in_methods"`
 
 	extraProperties map[string]interface{}
@@ -117,6 +128,13 @@ func (a *AccountSecurityResponse) GetMfaEnabled() bool {
 	return a.MfaEnabled
 }
 
+func (a *AccountSecurityResponse) GetPasskeys() []*AccountSecurityResponsePasskeysItem {
+	if a == nil {
+		return nil
+	}
+	return a.Passkeys
+}
+
 func (a *AccountSecurityResponse) GetSignInMethods() []*AccountSecurityResponseSignInMethodsItem {
 	if a == nil {
 		return nil
@@ -145,6 +163,76 @@ func (a *AccountSecurityResponse) UnmarshalJSON(data []byte) error {
 }
 
 func (a *AccountSecurityResponse) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type AccountSecurityResponsePasskeysItem struct {
+	Id         string  `json:"id" url:"id"`
+	Name       string  `json:"name" url:"name"`
+	CreatedAt  string  `json:"created_at" url:"created_at"`
+	LastUsedAt *string `json:"last_used_at,omitempty" url:"last_used_at,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AccountSecurityResponsePasskeysItem) GetId() string {
+	if a == nil {
+		return ""
+	}
+	return a.Id
+}
+
+func (a *AccountSecurityResponsePasskeysItem) GetName() string {
+	if a == nil {
+		return ""
+	}
+	return a.Name
+}
+
+func (a *AccountSecurityResponsePasskeysItem) GetCreatedAt() string {
+	if a == nil {
+		return ""
+	}
+	return a.CreatedAt
+}
+
+func (a *AccountSecurityResponsePasskeysItem) GetLastUsedAt() *string {
+	if a == nil {
+		return nil
+	}
+	return a.LastUsedAt
+}
+
+func (a *AccountSecurityResponsePasskeysItem) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AccountSecurityResponsePasskeysItem) UnmarshalJSON(data []byte) error {
+	type unmarshaler AccountSecurityResponsePasskeysItem
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*a = AccountSecurityResponsePasskeysItem(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *a)
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AccountSecurityResponsePasskeysItem) String() string {
 	if len(a.rawJSON) > 0 {
 		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
 			return value
@@ -279,6 +367,156 @@ func (m *MfaSetupResponse) String() string {
 	}
 	return fmt.Sprintf("%#v", m)
 }
+
+type PasskeyBeginResponse struct {
+	ChallengeId string                 `json:"challenge_id" url:"challenge_id"`
+	PublicKey   map[string]interface{} `json:"publicKey" url:"publicKey"`
+	Mediation   *string                `json:"mediation,omitempty" url:"mediation,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PasskeyBeginResponse) GetChallengeId() string {
+	if p == nil {
+		return ""
+	}
+	return p.ChallengeId
+}
+
+func (p *PasskeyBeginResponse) GetPublicKey() map[string]interface{} {
+	if p == nil {
+		return nil
+	}
+	return p.PublicKey
+}
+
+func (p *PasskeyBeginResponse) GetMediation() *string {
+	if p == nil {
+		return nil
+	}
+	return p.Mediation
+}
+
+func (p *PasskeyBeginResponse) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PasskeyBeginResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler PasskeyBeginResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PasskeyBeginResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PasskeyBeginResponse) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PasskeyView struct {
+	Id         string  `json:"id" url:"id"`
+	Name       string  `json:"name" url:"name"`
+	CreatedAt  string  `json:"created_at" url:"created_at"`
+	LastUsedAt *string `json:"last_used_at,omitempty" url:"last_used_at,omitempty"`
+	Transports *string `json:"transports,omitempty" url:"transports,omitempty"`
+	Aaguid     *string `json:"aaguid,omitempty" url:"aaguid,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PasskeyView) GetId() string {
+	if p == nil {
+		return ""
+	}
+	return p.Id
+}
+
+func (p *PasskeyView) GetName() string {
+	if p == nil {
+		return ""
+	}
+	return p.Name
+}
+
+func (p *PasskeyView) GetCreatedAt() string {
+	if p == nil {
+		return ""
+	}
+	return p.CreatedAt
+}
+
+func (p *PasskeyView) GetLastUsedAt() *string {
+	if p == nil {
+		return nil
+	}
+	return p.LastUsedAt
+}
+
+func (p *PasskeyView) GetTransports() *string {
+	if p == nil {
+		return nil
+	}
+	return p.Transports
+}
+
+func (p *PasskeyView) GetAaguid() *string {
+	if p == nil {
+		return nil
+	}
+	return p.Aaguid
+}
+
+func (p *PasskeyView) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PasskeyView) UnmarshalJSON(data []byte) error {
+	type unmarshaler PasskeyView
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PasskeyView(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PasskeyView) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PasskeysResponse = []*PasskeyView
 
 type ProductTourState struct {
 	Enabled     bool               `json:"enabled" url:"enabled"`

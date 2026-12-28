@@ -19,6 +19,7 @@ export function useAccountSecurity(enabled: boolean) {
   const [code, setCode] = useState("");
   const [mfaError, setMfaError] = useState<string>();
   const [disablePassword, setDisablePassword] = useState("");
+  const [passkeyError, setPasskeyError] = useState<string>();
 
   const security = useQuery({
     queryKey: ["account-security"],
@@ -72,6 +73,45 @@ export function useAccountSecurity(enabled: boolean) {
     onError: (error) => setMfaError(messageFrom(error, "The authenticator could not be turned off.")),
   });
 
+  const beginPasskey = useMutation({
+    mutationFn: () => accountApi.beginPasskey(),
+    onError: (error) => setPasskeyError(messageFrom(error, "Passkey setup could not start.")),
+  });
+
+  const finishPasskey = useMutation({
+    mutationFn: (payload: {
+      challenge_id: string;
+      credential: Record<string, unknown>;
+      name?: string;
+    }) => accountApi.finishPasskey(payload),
+    onSuccess: async () => {
+      setPasskeyError(undefined);
+      toast.success("Passkey added");
+      await queryClient.invalidateQueries({ queryKey: ["account-security"] });
+    },
+    onError: (error) => setPasskeyError(messageFrom(error, "That passkey could not be saved.")),
+  });
+
+  const renamePasskey = useMutation({
+    mutationFn: ({ id, name }: { id: string; name: string }) => accountApi.renamePasskey(id, name),
+    onSuccess: async () => {
+      setPasskeyError(undefined);
+      toast.success("Passkey renamed");
+      await queryClient.invalidateQueries({ queryKey: ["account-security"] });
+    },
+    onError: (error) => setPasskeyError(messageFrom(error, "That passkey could not be renamed.")),
+  });
+
+  const deletePasskey = useMutation({
+    mutationFn: (id: string) => accountApi.deletePasskey(id),
+    onSuccess: async () => {
+      setPasskeyError(undefined);
+      toast.success("Passkey removed");
+      await queryClient.invalidateQueries({ queryKey: ["account-security"] });
+    },
+    onError: (error) => setPasskeyError(messageFrom(error, "That passkey could not be removed.")),
+  });
+
   return {
     security: security.data,
     isSecurityLoading: security.isLoading,
@@ -120,5 +160,22 @@ export function useAccountSecurity(enabled: boolean) {
       disableMfa.mutate();
     },
     isMfaWorking: setupMfa.isPending || confirmMfa.isPending || disableMfa.isPending,
+    passkeyError,
+    beginPasskey: () => {
+      setPasskeyError(undefined);
+      return beginPasskey.mutateAsync();
+    },
+    finishPasskey: (payload: {
+      challenge_id: string;
+      credential: Record<string, unknown>;
+      name?: string;
+    }) => finishPasskey.mutateAsync(payload),
+    renamePasskey: (id: string, name: string) => renamePasskey.mutateAsync({ id, name }),
+    deletePasskey: (id: string) => deletePasskey.mutateAsync(id),
+    isPasskeyWorking:
+      beginPasskey.isPending ||
+      finishPasskey.isPending ||
+      renamePasskey.isPending ||
+      deletePasskey.isPending,
   };
 }
