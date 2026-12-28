@@ -5,12 +5,15 @@ import {
   toolCardsFromApi,
   type AgentMessage,
   type AgentStreamEvent,
+  type AgentThreadCard,
   type AgentWorkspaceModel,
   type ByokProbeBody,
 } from "@/pages/Agent/agent-model";
 
 export const AI_GATEWAYS_PATH = "/api/ai/gateways";
+export const AI_GATEWAY_PROVIDERS_PATH = "/api/ai/gateways/providers";
 export const BYOK_PROBE_PATH = "/api/ai/agent/probe";
+export const BYOK_CONTEXT_PATH = "/api/ai/agent/context";
 export const BYOK_CONVERSATIONS_PATH = "/api/ai/agent/conversations";
 
 export type ConnectGatewayBody = {
@@ -29,14 +32,27 @@ export function connectGatewayBody(input: {
   model: string;
   daily_spend_cap: string;
   provider_key: string;
+  input_per_million?: string;
+  output_per_million?: string;
 }): ConnectGatewayBody {
+  const inputText = input.input_per_million?.trim() ?? "";
+  const outputText = input.output_per_million?.trim() ?? "";
+  const inputRate = Number(inputText);
+  const outputRate = Number(outputText);
+  const priced = Boolean(inputText) && Boolean(outputText)
+    && Number.isFinite(inputRate) && Number.isFinite(outputRate)
+    && inputRate >= 0 && outputRate >= 0;
   return {
     name: input.name,
     provider: input.provider,
     allowed_models: [input.model],
     provider_key: input.provider_key,
     daily_spend_cap: input.daily_spend_cap,
-    prices: [{ model: input.model, input_per_million: 0, output_per_million: 0 }],
+    prices: [{
+      model: input.model,
+      input_per_million: priced ? inputRate : 0,
+      output_per_million: priced ? outputRate : 0,
+    }],
   };
 }
 
@@ -45,6 +61,117 @@ export async function connectGateway(body: ConnectGatewayBody) {
     method: "POST",
     body: JSON.stringify(body),
   });
+}
+
+export type OrgAiGatewayPrice = {
+  model: string;
+  input_per_million: string;
+  output_per_million: string;
+};
+
+export type OrgAiGateway = {
+  id: string;
+  name: string;
+  provider: string;
+  allowed_models: string[];
+  daily_spend_cap: string | null;
+  key_hint: string | null;
+  prices: OrgAiGatewayPrice[];
+};
+
+export type AiProviderCatalogEntry = {
+  provider: string;
+  base_url: string;
+};
+
+/** Public gateway fields only. Provider keys are dropped even if a payload includes them. */
+export function orgGatewayFromApi(value: unknown): OrgAiGateway | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string" || typeof row.name !== "string") return null;
+  const models = Array.isArray(row.allowed_models)
+    ? row.allowed_models.filter((item): item is string => typeof item === "string")
+    : [];
+  const prices = Array.isArray(row.prices)
+    ? row.prices.flatMap((item) => {
+      if (!item || typeof item !== "object" || Array.isArray(item)) return [];
+      const price = item as Record<string, unknown>;
+      if (typeof price.model !== "string" || !price.model.trim()) return [];
+      return [{
+        model: price.model,
+        input_per_million: String(price.input_per_million ?? "0"),
+        output_per_million: String(price.output_per_million ?? "0"),
+      }];
+    })
+    : [];
+  return {
+    id: row.id,
+    name: row.name,
+    provider: typeof row.provider === "string" ? row.provider : "",
+    allowed_models: models,
+    daily_spend_cap: row.daily_spend_cap == null ? null : String(row.daily_spend_cap),
+    key_hint: typeof row.key_hint === "string" ? row.key_hint : null,
+    prices,
+  };
+}
+
+export async function listOrgGateways(): Promise<OrgAiGateway[]> {
+  const body = await apiRequest<{ gateways?: unknown[] }>(AI_GATEWAYS_PATH);
+  return (body?.gateways ?? []).flatMap((item) => {
+    const gateway = orgGatewayFromApi(item);
+    return gateway ? [gateway] : [];
+  });
+}
+
+export async function listGatewayProviders(): Promise<AiProviderCatalogEntry[]> {
+  const body = await apiRequest<{ providers?: unknown[] }>(AI_GATEWAY_PROVIDERS_PATH);
+  return (body?.providers ?? []).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    if (typeof row.provider !== "string") return [];
+    return [{
+      provider: row.provider,
+      base_url: typeof row.base_url === "string" ? row.base_url : "",
+    }];
+  });
+}
+
+export async function updateGateway(
+  id: string,
+  body: {
+    name?: string;
+    allowed_models?: string[];
+    daily_spend_cap?: string;
+    provider_key?: string;
+    prices?: ConnectGatewayBody["prices"];
+  },
+) {
+  const payload: Record<string, unknown> = {};
+  if (body.name !== undefined) payload.name = body.name;
+  if (body.allowed_models !== undefined) payload.allowed_models = body.allowed_models;
+  if (body.daily_spend_cap !== undefined) payload.daily_spend_cap = body.daily_spend_cap;
+  if (body.prices !== undefined) payload.prices = body.prices;
+  if (typeof body.provider_key === "string" && body.provider_key.trim()) {
+    payload.provider_key = body.provider_key.trim();
+  }
+  return apiRequest(`${AI_GATEWAYS_PATH}/${id}`, {
+    method: "PATCH",
+    body: JSON.stringify(payload),
+  });
+}
+
+export async function deleteGateway(id: string) {
+  const response = await apiFetch(`${AI_GATEWAYS_PATH}/${id}`, { method: "DELETE" });
+  if (!response.ok && response.status !== 204) {
+    const payload = await response.json().catch(() => null);
+    const record = payload && typeof payload === "object" ? (payload as { error?: string; code?: string }) : {};
+    throw new ApiRequestError(record.error || "Request failed", response.status, record.code || "", payload);
+  }
+}
+
+export async function getAgentContext(): Promise<{ can_manage: boolean }> {
+  const body = await apiRequest<{ can_manage?: boolean }>(BYOK_CONTEXT_PATH);
+  return { can_manage: body?.can_manage === true };
 }
 
 export async function probeByokAgent(gatewayId?: string): Promise<AgentWorkspaceModel> {
@@ -66,11 +193,39 @@ export async function probeByokAgent(gatewayId?: string): Promise<AgentWorkspace
 export type ListedByokConversation = {
   id: string;
   gateway_id: string | null;
+  title: string;
+  project_id: string | null;
+  updated_at: string | null;
 };
 
+function conversationFromApi(value: unknown): ListedByokConversation | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string") return null;
+  const title = typeof row.title === "string" && row.title.trim() ? row.title.trim() : "New conversation";
+  return {
+    id: row.id,
+    gateway_id: typeof row.gateway_id === "string" ? row.gateway_id : null,
+    title,
+    project_id: typeof row.project_id === "string" ? row.project_id : null,
+    updated_at: typeof row.updated_at === "string" ? row.updated_at : null,
+  };
+}
+
 export async function listConversations(): Promise<ListedByokConversation[]> {
-  const body = await apiRequest<{ conversations?: ListedByokConversation[] }>(BYOK_CONVERSATIONS_PATH);
-  return body?.conversations ?? [];
+  const body = await apiRequest<{ conversations?: unknown[] }>(BYOK_CONVERSATIONS_PATH);
+  return (body?.conversations ?? []).flatMap((item) => {
+    const conversation = conversationFromApi(item);
+    return conversation ? [conversation] : [];
+  });
+}
+
+export function threadCardsOf(conversations: ListedByokConversation[]): AgentThreadCard[] {
+  return conversations.map((conversation) => ({
+    id: conversation.id,
+    title: conversation.title,
+    gateway_id: conversation.gateway_id,
+  }));
 }
 
 /** First conversation whose gateway is the one on screen. The list is newest first. */
@@ -81,8 +236,30 @@ export function conversationIdForGateway(
   return conversations.find((conversation) => conversation.gateway_id === selectedGatewayId)?.id ?? null;
 }
 
+/** Skip detached transcripts (null gateway_id) when opening the workspace. */
+export function pickOpenConversationId(
+  conversations: Array<{ id: string; gateway_id?: string | null }>,
+  selectedGatewayId?: string | null,
+): string | null {
+  if (selectedGatewayId) return conversationIdForGateway(conversations, selectedGatewayId);
+  return conversations.find((conversation) => typeof conversation.gateway_id === "string")?.id ?? null;
+}
+
+/** Include detached transcripts after the last gateway is removed. */
+export function pickRetainedConversationId(
+  conversations: Array<{ id: string; gateway_id?: string | null }>,
+  selectedGatewayId?: string | null,
+): string | null {
+  if (selectedGatewayId) {
+    return conversationIdForGateway(conversations, selectedGatewayId) ?? conversations[0]?.id ?? null;
+  }
+  return conversations[0]?.id ?? null;
+}
+
 export async function createConversation(input: { gateway_id: string; title?: string }) {
-  return apiRequest<{ conversation: { id: string } }>(BYOK_CONVERSATIONS_PATH, {
+  return apiRequest<{
+    conversation: { id: string; title?: string; gateway_id?: string | null; project_id?: string | null };
+  }>(BYOK_CONVERSATIONS_PATH, {
     method: "POST",
     body: JSON.stringify({
       gateway_id: input.gateway_id,
@@ -111,9 +288,18 @@ export type ByokMessageDto = {
 
 export async function getConversation(id: string) {
   return apiRequest<{
-    conversation?: { project_id?: string | null };
+    conversation?: {
+      id?: string;
+      project_id?: string | null;
+      gateway_id?: string | null;
+      title?: string;
+    };
     messages?: ByokMessageDto[];
   }>(`${BYOK_CONVERSATIONS_PATH}/${id}`);
+}
+
+export function messagesFromApi(messages: ByokMessageDto[] | undefined): AgentMessage[] {
+  return (messages ?? []).map(messageFromApi);
 }
 
 function messageFromApi(message: ByokMessageDto): AgentMessage {
@@ -268,25 +454,71 @@ export async function streamConversationMessage(
   await readAgentSse(response.body, onEvent, signal);
 }
 
+function loadedThreadGatewayId(detail: {
+  conversation?: { gateway_id?: string | null };
+}): string | null | undefined {
+  if (!detail.conversation) return undefined;
+  if (typeof detail.conversation.gateway_id === "string") return detail.conversation.gateway_id;
+  if (detail.conversation.gateway_id === null) return null;
+  return undefined;
+}
+
+function conversationsWithBinding(
+  conversations: AgentThreadCard[],
+  conversationId: string,
+  gatewayId: string | null | undefined,
+): AgentThreadCard[] {
+  if (gatewayId === undefined) return conversations;
+  return conversations.map((thread) => (
+    thread.id === conversationId ? { ...thread, gateway_id: gatewayId } : thread
+  ));
+}
+
 export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceModel> {
   const probed = await probeByokAgent(gatewayId);
-  if (!probed.probeOk || !probed.selectedGatewayId) return probed;
+  if (probed.state === "permission") return clearConnectKey({ ...probed, conversations: [] });
+  let existing: ListedByokConversation[];
   try {
-    const existing = await listConversations();
-    let conversationId = conversationIdForGateway(existing, probed.selectedGatewayId);
-    if (!conversationId) {
-      const created = await createConversation({ gateway_id: probed.selectedGatewayId });
-      conversationId = created.conversation.id;
-    }
-    const detail = await getConversation(conversationId);
-    const messages = (detail.messages ?? []).map(messageFromApi);
+    existing = await listConversations();
+  } catch {
+    if (!probed.probeOk) return clearConnectKey({ ...probed, conversations: [] });
+    return clearConnectKey({ ...probed, conversations: [], contextState: "error-with-retry" });
+  }
+  const conversations = threadCardsOf(existing);
+  const selectedGatewayId = gatewayId ?? probed.selectedGatewayId;
+  const conversationId = probed.probeOk
+    ? pickOpenConversationId(existing, selectedGatewayId)
+    : pickRetainedConversationId(existing, selectedGatewayId);
+  if (!conversationId) {
     return clearConnectKey({
       ...probed,
+      conversations,
+      conversationId: null,
+      messages: [],
+      pinnedProjectId: null,
+    });
+  }
+  try {
+    const detail = await getConversation(conversationId);
+    const binding = loadedThreadGatewayId(detail);
+    return clearConnectKey({
+      ...probed,
+      conversations: conversationsWithBinding(conversations, conversationId, binding),
       conversationId,
-      messages,
+      messages: messagesFromApi(detail.messages),
       pinnedProjectId: detail.conversation?.project_id ?? null,
+      selectedGatewayId:
+        probed.selectedGatewayId
+        ?? (typeof detail.conversation?.gateway_id === "string" ? detail.conversation.gateway_id : null),
     });
   } catch {
-    return clearConnectKey({ ...probed, contextState: "error-with-retry" });
+    return clearConnectKey({
+      ...probed,
+      conversations,
+      conversationId,
+      messages: [],
+      state: probed.probeOk ? "error-with-retry" : probed.state,
+      contextState: "error-with-retry",
+    });
   }
 }

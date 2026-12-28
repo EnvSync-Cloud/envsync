@@ -1,6 +1,7 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
 import {
+  AGENT_ACCESS_NAV_ITEMS,
   PRODUCTS,
   agentAccessHomeHref,
   clearLastProjectId,
@@ -61,6 +62,7 @@ describe("shell context", () => {
     expect(getShellContext("/org/agent-access").product).toBe("agent-access");
     expect(getShellContext("/org/agent-access/prod").product).toBe("agent-access");
     expect(getShellContext("/org/mcp-agents").product).toBe("agent-access");
+    expect(getShellContext("/org/ai-providers").product).toBe("agent-access");
     expect(getShellContext("/agent").product).toBe("agent-access");
     expect(getShellContext("/org/agent-workspace").product).toBe("agent-access");
     expect(getShellContext("/org/agent-vault").product).toBe("agent-access");
@@ -91,6 +93,23 @@ describe("shell context", () => {
     expect(productHomeHref("organization")).toBe("/org/access");
   });
 
+  test("orders Agent Access as Access Groups, MCP Agents, Threads, AI Providers, Workspace", () => {
+    expect(AGENT_ACCESS_NAV_ITEMS.map((item) => item.id)).toEqual([
+      "agent-vault",
+      "mcp-agents",
+      "byok-agent",
+      "ai-gateway",
+      "agent-workspace",
+    ]);
+    expect(AGENT_ACCESS_NAV_ITEMS.map((item) => item.href)).toEqual([
+      "/org/agent-access",
+      "/org/mcp-agents",
+      "/agent",
+      "/org/ai-providers",
+      "/org/agent-workspace",
+    ]);
+  });
+
   test("sends Agent Access to the first allowed nav item", () => {
     expect(productHomeHref("agent-access")).toBe("/org/agent-access");
     expect(agentAccessHomeHref(["agent-vault", "byok-agent"])).toBe("/org/agent-access");
@@ -98,6 +117,7 @@ describe("shell context", () => {
       "/org/mcp-agents",
     );
     expect(productHomeHref("agent-access", [], null, ["byok-agent"])).toBe("/agent");
+    expect(productHomeHref("agent-access", [], null, ["ai-gateway"])).toBe("/org/ai-providers");
     expect(productHomeHref("agent-access", [], null, ["agent-workspace"])).toBe(
       "/org/agent-workspace",
     );

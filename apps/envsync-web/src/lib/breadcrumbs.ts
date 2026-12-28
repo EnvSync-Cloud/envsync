@@ -38,10 +38,11 @@ const ROUTE_LABELS: Record<string, string> = {
   "change-requests": "Change Requests",
   "agent-access": "Access Groups",
   "mcp-agents": "MCP Agents",
+  "ai-providers": "AI Providers",
   "agent-vault": "Access Groups",
   preferences: "Preferences",
   "agent-workspace": "Workspace",
-  agent: "AI Agent",
+  agent: "Threads",
 };
 
 const UUID_REGEX = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
@@ -80,6 +81,7 @@ export function buildBreadcrumbs(
       (segments[i + 1] === "certificates"
         || segments[i + 1] === "agent-access"
         || segments[i + 1] === "mcp-agents"
+        || segments[i + 1] === "ai-providers"
         || segments[i + 1] === "agent-workspace"
         || segments[i + 1] === "agent-vault")
     ) {

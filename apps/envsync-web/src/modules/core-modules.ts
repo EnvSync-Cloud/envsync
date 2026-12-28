@@ -11,6 +11,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   Settings,
+  Sparkles,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -30,6 +31,7 @@ import {
   orgAgentVaultPath,
   orgMcpAgentsPath,
   orgAgentWorkspacePath,
+  orgAiProvidersPath,
   agentPath,
   orgPreferencesPath,
   orgSettingsPath,
@@ -240,6 +242,13 @@ export const coreWebModules: WebModule[] = [
         requiredFlag: "agent_chat",
       },
       {
+        id: "ai-gateway",
+        layout: "root",
+        path: orgAiProvidersPath().slice(1),
+        loadComponent: () => import("@/pages/AiProviders"),
+        requiredFlag: "agent_chat",
+      },
+      {
         id: "org-agent-workspace",
         layout: "root",
         path: orgAgentWorkspacePath().slice(1),
@@ -344,7 +353,8 @@ export const coreWebModules: WebModule[] = [
         items: [
           { id: "agent-vault", name: "Access Groups", href: orgAgentAccessPath(), icon: Bot },
           { id: "mcp-agents", name: "MCP Agents", href: orgMcpAgentsPath(), icon: Cable },
-          { id: "byok-agent", name: "AI Agent", href: agentPath(), icon: MessageSquare },
+          { id: "byok-agent", name: "Threads", href: agentPath(), icon: MessageSquare },
+          { id: "ai-gateway", name: "AI Providers", href: orgAiProvidersPath(), icon: Sparkles },
           { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: AppWindow },
         ],
       },
@@ -364,6 +374,7 @@ export const coreWebModules: WebModule[] = [
       preferences: user =>
         (user.role.is_admin || user.role.is_master) && hasAvailablePreferenceSections(user),
       "byok-agent": user => Boolean(user.features?.includes("agent_chat")),
+      "ai-gateway": user => Boolean(user.features?.includes("agent_chat")),
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
       "agent-vault": user =>
         (user.role.is_admin || user.role.is_master) && Boolean(user.features?.includes("agentic_vault")),

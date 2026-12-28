@@ -23,6 +23,7 @@ export const AGENT_ACCESS_NAV_ITEMS = [
   { id: "agent-vault", href: "/org/agent-access" },
   { id: "mcp-agents", href: "/org/mcp-agents" },
   { id: "byok-agent", href: "/agent" },
+  { id: "ai-gateway", href: "/org/ai-providers" },
   { id: "agent-workspace", href: "/org/agent-workspace" },
 ] as const;
 
@@ -66,6 +67,7 @@ function isAgentAccessPath(pathname: string) {
     pathIs(pathname, "/agent")
     || pathIs(pathname, "/org/agent-access")
     || pathIs(pathname, "/org/mcp-agents")
+    || pathIs(pathname, "/org/ai-providers")
     || pathIs(pathname, "/org/agent-workspace")
     || pathIs(pathname, "/org/agent-vault")
   );

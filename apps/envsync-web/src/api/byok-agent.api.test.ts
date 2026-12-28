@@ -24,7 +24,16 @@ mock.module("@envsync-cloud/envsync-ts-sdk", () => {
 });
 
 import { ApiRequestError } from "@/api/base";
-import { agentPostDenial, conversationIdForGateway, readAgentSse, streamConversationMessage } from "@/api/byok-agent.api";
+import {
+  agentPostDenial,
+  conversationIdForGateway,
+  loadWorkspace,
+  orgGatewayFromApi,
+  pickOpenConversationId,
+  pickRetainedConversationId,
+  readAgentSse,
+  streamConversationMessage,
+} from "@/api/byok-agent.api";
 import type { AgentStreamEvent } from "@/pages/Agent/agent-model";
 
 const ENDED = "The reply stream ended before it finished.";
@@ -63,6 +72,37 @@ describe("byok agent stream client", () => {
     expect(conversationIdForGateway(conversations, "gw-b")).toBe("newer-other");
     expect(conversationIdForGateway(conversations, "gw-missing")).toBe(null);
     expect(conversationIdForGateway([{ id: "detached", gateway_id: null }], "gw-a")).toBe(null);
+    expect(pickOpenConversationId(conversations, "gw-a")).toBe("older");
+    expect(pickOpenConversationId(conversations, null)).toBe("older");
+    expect(pickOpenConversationId([{ id: "detached", gateway_id: null }], null)).toBe(null);
+    expect(pickOpenConversationId([{ id: "detached", gateway_id: null }, { id: "bound", gateway_id: "gw-a" }], null)).toBe("bound");
+    expect(pickRetainedConversationId([{ id: "detached", gateway_id: null }], null)).toBe("detached");
+    expect(pickRetainedConversationId(conversations, "gw-missing")).toBe("older");
+  });
+
+  test("gateway list mapping keeps key_hint and drops key material", () => {
+    const secret = "sk-sentinel-gateway-list-key";
+    const gateway = orgGatewayFromApi({
+      id: "gw-1",
+      name: "OpenAI",
+      provider: "openai",
+      allowed_models: ["gpt-4o-mini", "gpt-4o"],
+      daily_spend_cap: "25.000000",
+      key_hint: "only",
+      provider_key: secret,
+      key: secret,
+      prices: [{ model: "gpt-4o-mini", input_per_million: 1, output_per_million: 2 }],
+    });
+    expect(gateway).toEqual({
+      id: "gw-1",
+      name: "OpenAI",
+      provider: "openai",
+      allowed_models: ["gpt-4o-mini", "gpt-4o"],
+      daily_spend_cap: "25.000000",
+      key_hint: "only",
+      prices: [{ model: "gpt-4o-mini", input_per_million: "1", output_per_million: "2" }],
+    });
+    expect(JSON.stringify(gateway).includes(secret)).toBe(false);
   });
 
   test("eof without a terminal event fails the stream", async () => {
@@ -155,6 +195,80 @@ describe("byok agent stream client", () => {
         streamConversationMessage("conversation-1", "hello", () => undefined, controller.signal),
       ).rejects.toBeInstanceOf(ApiRequestError);
       expect(seen).toBe(controller.signal);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  test("loadWorkspace lists retained threads after a non-permission probe failure", async () => {
+    const original = globalThis.fetch;
+    const paths: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const url = String(input);
+      const path = new URL(url, "http://localhost:4000").pathname;
+      paths.push(path);
+      if (path === "/api/ai/agent/probe") {
+        return new Response(JSON.stringify({ code: "no_key", can_manage: true, gateways: [], projects: [] }), {
+          status: 409,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (path === "/api/ai/agent/conversations") {
+        return new Response(JSON.stringify({
+          conversations: [
+            { id: "kept", title: "Kept thread", gateway_id: null, project_id: null, updated_at: null },
+          ],
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      if (path === "/api/ai/agent/conversations/kept") {
+        return new Response(JSON.stringify({
+          conversation: { id: "kept", gateway_id: null, project_id: null, title: "Kept thread" },
+          messages: [{ id: "m-1", role: "user", body: "Remember this", status: "complete" }],
+        }), {
+          status: 200,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ error: "missing" }), { status: 404 });
+    }) as typeof fetch;
+    try {
+      const model = await loadWorkspace();
+      expect(model.state).toBe("no-key");
+      expect(model.probeOk).toBe(false);
+      expect(model.conversations).toEqual([{ id: "kept", title: "Kept thread", gateway_id: null }]);
+      expect(model.conversationId).toBe("kept");
+      expect(model.messages[0]?.content).toBe("Remember this");
+      expect(paths).toContain("/api/ai/agent/conversations");
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  test("loadWorkspace does not list threads after a permission failure", async () => {
+    const original = globalThis.fetch;
+    const paths: string[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const path = new URL(String(input), "http://localhost:4000").pathname;
+      paths.push(path);
+      if (path === "/api/ai/agent/probe") {
+        return new Response(JSON.stringify({ code: "ai_agent_forbidden" }), {
+          status: 403,
+          headers: { "content-type": "application/json" },
+        });
+      }
+      return new Response(JSON.stringify({ conversations: [{ id: "secret" }] }), {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    }) as typeof fetch;
+    try {
+      const model = await loadWorkspace();
+      expect(model.state).toBe("permission");
+      expect(model.conversations).toEqual([]);
+      expect(paths).toEqual(["/api/ai/agent/probe"]);
     } finally {
       globalThis.fetch = original;
     }
