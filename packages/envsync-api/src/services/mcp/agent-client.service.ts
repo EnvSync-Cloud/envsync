@@ -65,6 +65,7 @@ export type AgentAccessListItem = {
 
 type AtriumAuthorRow = {
 	id: string;
+	client_id: string;
 	client_name: string;
 	synced_client_name: string | null;
 	approval_status: string;
@@ -397,13 +398,13 @@ export class AgentClientService {
 	 * then the OAuth client id. A later registered name replaces the stored
 	 * name unless `client_name` no longer matches `synced_client_name`.
 	 */
-	public static async resolveAtriumAuthor(input: {
+	public static async bindAtriumClient(input: {
 		orgId: string;
 		atriumClientId: string;
 		clientName: string | null;
 		logoUri?: string | null;
 		clientUri?: string | null;
-	}) {
+	}): Promise<AtriumAuthorRow> {
 		const choice = await AgentClientService.chooseAtriumMetadata(input.atriumClientId, {
 			claimName: input.clientName,
 			claimLogoUri: input.logoUri ?? null,
@@ -412,30 +413,39 @@ export class AgentClientService {
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const current = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
 			if (current) {
-				const refreshed = await AgentClientService.refreshStoredName(
+				return AgentClientService.refreshStoredName(
 					input.orgId,
 					input.atriumClientId,
 					current,
 					choice,
 				);
-				return AgentClientService.asAtriumAuthor(refreshed);
 			}
 			const inserted = await AgentClientService.insertAtriumLinked(
 				input.orgId,
 				input.atriumClientId,
 				choice,
 			);
-			if (inserted) return AgentClientService.asAtriumAuthor(inserted);
+			if (inserted) return inserted;
 		}
 		const raced = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
 		if (!raced) throw new Error("Atrium agent client was not stored");
-		const refreshed = await AgentClientService.refreshStoredName(
+		return AgentClientService.refreshStoredName(
 			input.orgId,
 			input.atriumClientId,
 			raced,
 			choice,
 		);
-		return AgentClientService.asAtriumAuthor(refreshed);
+	}
+
+	public static async resolveAtriumAuthor(input: {
+		orgId: string;
+		atriumClientId: string;
+		clientName: string | null;
+		logoUri?: string | null;
+		clientUri?: string | null;
+	}) {
+		const bound = await AgentClientService.bindAtriumClient(input);
+		return AgentClientService.asAtriumAuthor(bound);
 	}
 
 	private static async chooseAtriumMetadata(
@@ -524,6 +534,7 @@ export class AgentClientService {
 			.selectFrom("mcp_agent_client")
 			.select([
 				"id",
+				"client_id",
 				"client_name",
 				"synced_client_name",
 				"approval_status",
@@ -543,13 +554,14 @@ export class AgentClientService {
 		const db = await DB.getInstance();
 		const now = new Date();
 		const id = randomUUID();
+		const clientId = `agent_${randomUUID().replaceAll("-", "")}`;
 		try {
 			await db
 				.insertInto("mcp_agent_client")
 				.values({
 					id,
 					org_id: orgId,
-					client_id: `agent_${randomUUID().replaceAll("-", "")}`,
+					client_id: clientId,
 					client_name: choice.name,
 					synced_client_name: choice.name,
 					// Unrecoverable. This row cannot sign in with client_credentials.
@@ -566,6 +578,7 @@ export class AgentClientService {
 				.execute();
 			return {
 				id,
+				client_id: clientId,
 				client_name: choice.name,
 				synced_client_name: choice.name,
 				approval_status: "pending",
@@ -587,8 +600,15 @@ export class AgentClientService {
 				code: "AGENT_REVOKED" as const,
 			};
 		}
-		const approval_status = row.approval_status === "approved" ? ("approved" as const) : ("pending" as const);
-		return { ok: true as const, id: row.id, client_name: row.client_name, approval_status };
+		if (row.approval_status !== "approved") {
+			return {
+				ok: false as const,
+				status: 403 as const,
+				error: "Approval required",
+				code: "AGENT_NOT_APPROVED" as const,
+			};
+		}
+		return { ok: true as const, id: row.id, client_name: row.client_name, approval_status: "approved" as const };
 	}
 }
 

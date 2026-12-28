@@ -22,6 +22,10 @@ function controlTag(html: string, testId: string) {
   return match?.[0] ?? "";
 }
 
+function hasDisabledAttribute(tag: string) {
+  return /(?:^|\s)disabled(?:=(?:"[^"]*"|'[^']*'|[^\s>]*))?(?:\s|>|$)/.test(tag);
+}
+
 describe("token vault preferences", () => {
   test("defaults the toggle off and describes that state", () => {
     const html = renderPreferences({ settings: {} });
@@ -71,6 +75,19 @@ describe("token vault preferences", () => {
     expect(html).toContain("Non-protected: auto-approve is on.");
     expect(html).toContain("Always on");
     expect(html).toContain("env type: protected");
+  });
+
+  test("enables the auto-approve switch when a change handler is provided", () => {
+    const withHandler = renderPreferences({
+      settings: { auto_approve_non_protected: false },
+      onAutoApproveChange: () => {},
+    });
+    expect(hasDisabledAttribute(controlTag(withHandler, "approval-policy-non-protected"))).toBe(false);
+
+    const withoutHandler = renderPreferences({
+      settings: { auto_approve_non_protected: false },
+    });
+    expect(hasDisabledAttribute(controlTag(withoutHandler, "approval-policy-non-protected"))).toBe(true);
   });
 
   test("shows auto-approve off when the policy field is absent", () => {

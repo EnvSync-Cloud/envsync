@@ -49,8 +49,29 @@ const codingGroup = {
   integrations: [{ id: "int-2", name: "GitHub", kind: "oauth" as const, host: "api.github.com", header_name: "Authorization", header_prefix: "Bearer ", query_param: null, env_name: null, path_prefix: null, logo_url: "/logos/connectors/github.svg", status: "pending_auth" }],
 };
 
-const pageState: { groups: Array<typeof researchGroup | typeof codingGroup> } = {
+const sampleIdentity = {
+  id: "id-1",
+  name: "ci-deploy",
+  kind: "ci" as const,
+  client_id: "client-1",
+  device_key_hint: "abcd",
+  credential: "token" as const,
+  token_expires_at: "2026-12-28T00:15:00.000Z",
+  token_lifetime_seconds: 900,
+  status: "active" as const,
+  revoked_at: null,
+  revoked_by: null,
+  created_by: "user-1",
+  created_at: "2026-12-28T00:00:00.000Z",
+  updated_at: "2026-12-28T00:00:00.000Z",
+};
+
+const pageState: {
+  groups: Array<typeof researchGroup | typeof codingGroup>;
+  identities: Array<typeof sampleIdentity>;
+} = {
   groups: [researchGroup, codingGroup],
+  identities: [],
 };
 
 mock.module("@/api", () => ({
@@ -88,7 +109,7 @@ mock.module("@/api", () => ({
       startAccessGroupOAuth: () => ({ mutate: () => undefined, isPending: false }),
       deleteAccessGroupIntegration: () => ({ mutate: () => undefined, isPending: false }),
       machineIdentities: () => ({
-        data: [],
+        data: pageState.identities,
         isPending: false,
         error: null,
         refetch: () => undefined,
@@ -104,6 +125,8 @@ mock.module("@/api", () => ({
         refetch: () => undefined,
       }),
       revokeMachineIdentity: () => ({ mutate: () => undefined, isPending: false }),
+      createMachineIdentity: () => ({ mutate: () => undefined, isPending: false }),
+      rotateMachineIdentity: () => ({ mutate: () => undefined, isPending: false }),
       upsertMachinePolicy: () => ({ mutate: () => undefined, isPending: false }),
       deleteMachinePolicy: () => ({ mutate: () => undefined, isPending: false }),
     },
@@ -130,7 +153,7 @@ function renderPage() {
 }
 
 describe.serial("agent vault page", () => {
-  test("lists Access Groups and does not offer create identity, a public key, or a one-time token", () => {
+  test("lists Access Groups and offers create identity, rotate, and policy actions", () => {
     pageState.groups = [researchGroup, codingGroup];
     const html = renderPage();
     expect(html).toContain("Agent Access");
@@ -139,11 +162,13 @@ describe.serial("agent vault page", () => {
     expect(html).toContain("Coding Agent Group");
     expect(html).toContain('data-testid="access-group-open"');
     expect(html).toContain("Create Access Group");
-    expect(html).not.toContain("Create identity");
-    expect(html).not.toContain("create-machine-identity");
+    expect(html).toContain("Create identity");
+    expect(html).toContain('data-testid="create-machine-identity"');
+    expect(html).toContain("Machine identities");
+    expect(html).toContain("No machine identities yet.");
     expect(html).not.toContain("Device public key");
     expect(html).not.toContain("revealed-machine-token");
-    expect(html).not.toContain("Rotate");
+    expect(html).not.toContain(">Rotate<");
   });
 
   test("empty state shows both broker commands and a create CTA", () => {
@@ -156,9 +181,10 @@ describe.serial("agent vault page", () => {
     expect(html).toContain("--proxy localhost:13337");
     expect(html).toContain("15 minutes");
     expect(html).toContain("Create Access Group");
-    expect(html).not.toContain("Create identity");
+    expect(html).toContain("Create identity");
+    expect(html).toContain('data-testid="create-machine-identity"');
     expect(html).not.toContain("revealed-machine-token");
-    expect(html).not.toContain("Rotate");
+    expect(html).not.toContain(">Rotate<");
     pageState.groups = [researchGroup, codingGroup];
   });
 
@@ -185,31 +211,29 @@ describe.serial("agent vault page", () => {
     expect(quoteBrokerAccess("O'Brien Group")).toBe(`'O'\\''Brien Group'`);
   });
 
-  test("policy copy allows a broker tree until a policy narrows it", () => {
-    const openBroker = policyDialogCopy({
-      credential: "dpop",
-      accessName: " research-tooling ",
-      hasPolicies: false,
-    });
-    expect(openBroker.description).toContain("research-tooling");
-    expect(openBroker.description).toContain("when no policy is set");
-    expect(openBroker.empty).toBe("No policies — research-tooling is allowed. A policy narrows that access.");
+  test("lists a machine identity with rotate and policy actions", () => {
+    pageState.identities = [sampleIdentity];
+    const html = renderPage();
+    expect(html).toContain("ci-deploy");
+    expect(html).toContain('data-testid="machine-identity-row"');
+    expect(html).toContain('data-testid="rotate-machine-identity"');
+    expect(html).toContain("Rotate");
+    expect(html).toContain('data-testid="edit-machine-policy"');
+    expect(html).toContain("Policies");
+    expect(html).toContain('data-testid="revoke-machine-identity"');
+    pageState.identities = [];
+  });
 
-    const narrowed = policyDialogCopy({
-      credential: "dpop",
-      accessName: "research-tooling",
-      hasPolicies: true,
-    });
-    expect(narrowed.description).toContain("Policies narrow research-tooling");
-    expect(narrowed.empty).toBe(openBroker.empty);
-
-    const unnamed = policyDialogCopy({ credential: "dpop", accessName: "  ", hasPolicies: false });
-    expect(unnamed.empty).toBe("No policies — its access tree is allowed. A policy narrows that access.");
-
-    for (const credential of [undefined, "token", "other"]) {
-      const tokenCopy = policyDialogCopy({ credential, accessName: "research-tooling", hasPolicies: false });
-      expect(tokenCopy.description).toContain("Deny by default");
-      expect(tokenCopy.empty).toBe("No policies — everything is denied.");
+  test("policy copy denies by default for token and broker identities", () => {
+    for (const credential of [undefined, "token", "dpop", "other"]) {
+      const copy = policyDialogCopy({
+        credential,
+        accessName: "research-tooling",
+        hasPolicies: false,
+      });
+      expect(copy.description).toContain("Deny by default");
+      expect(copy.empty).toBe("No policies — everything is denied.");
+      expect(copy.description).not.toContain("when no policy is set");
     }
   });
 });

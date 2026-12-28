@@ -21,6 +21,7 @@ import { Label } from "@/components/ui/label";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
 import { Textarea } from "@/components/ui/textarea";
+import { AgentChangeRequests } from "./agent-changes";
 
 type RequestMode = "direct" | "promotion";
 type ActiveView = "requests" | "create";
@@ -529,6 +530,9 @@ const ChangeRequests = () => {
                 )}
               </CardContent>
             </Card>
+            {!isProjectScoped ? (
+              <AgentChangeRequests canReview={canReview} enabled={authEnabled} />
+            ) : null}
         </div>
       </PageShell>
 

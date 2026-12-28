@@ -29,6 +29,7 @@ app.post("/agent-access/:id/approve", McpController.approveAgent);
 app.post("/agent-access/:id/revoke", McpController.revokeAgent);
 app.get("/agent-dcr", McpController.getRegistration);
 app.patch("/agent-dcr", McpController.setRegistration);
+app.get("/change-requests", McpController.listChanges);
 app.post("/change-requests/:id/approve", McpController.approveChange);
 
 export default app;

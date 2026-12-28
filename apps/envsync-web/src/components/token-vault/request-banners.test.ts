@@ -76,17 +76,21 @@ describe("token vault request banners", () => {
     expect(html).toContain("pending human");
     expect(html).toContain('data-banner-state="auto-approved"');
     expect(html).not.toContain('data-testid="provide-r2"');
+    expect(html).toContain('data-testid="collect-r1"');
+    expect(html).not.toContain('data-testid="collect-r2"');
+    expect(html).toContain('type="password"');
     expect(html).not.toContain(hidden);
     expect(html).not.toContain("<textarea");
-    expect(html).not.toContain("<input");
-    expect(html).not.toContain('type="password"');
   });
 
   test("asks for Provide on non-protected requests when auto-approve is off", () => {
     const html = workspace({ settings: { auto_approve_non_protected: false } });
     expect(html).toContain('data-testid="provide-r1"');
     expect(html).toContain('data-testid="provide-r2"');
+    expect(html).toContain('data-testid="collect-r1"');
+    expect(html).toContain('data-testid="collect-r2"');
     expect(html).not.toContain("auto-approved");
+    expect(html).not.toContain(hidden);
   });
 
   test("hides banners when token vault is off", () => {

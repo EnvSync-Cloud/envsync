@@ -207,8 +207,9 @@ export class BrokerAgentService {
 
 	/**
 	 * CLI DPoP calls are the 15-minute broker agent for this tree.
-	 * No row is 403. Expired and revoked are 401. Policies, when present,
-	 * narrow the default allow. A browser caller is not handled here.
+	 * No row is 403. Expired and revoked are 401. Zero policies deny
+	 * (`no_policies`), matching miv1 evaluatePolicies. A browser caller is
+	 * not handled here.
 	 */
 	public static async authorize(
 		caller: TokenVaultCaller,
@@ -273,7 +274,15 @@ export class BrokerAgentService {
 			.where("org_id", "=", identity.org_id)
 			.execute();
 		if (policies.length === 0) {
-			return { identity, target, reason: "default_allow" };
+			await audit(identity, target, "deny", "no_policies");
+			throw new BrokerAgentError(
+				action === "inject"
+					? "This machine identity may not inject here."
+					: "This machine identity may not read here.",
+				403,
+				"MACHINE_POLICY_DENIED",
+				"no_policies",
+			);
 		}
 		if (!tree.app_id) {
 			await audit(identity, target, "deny", "tree_unscoped");

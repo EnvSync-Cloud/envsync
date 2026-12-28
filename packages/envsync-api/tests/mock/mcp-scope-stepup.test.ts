@@ -5,6 +5,7 @@ import { beforeAll, describe, expect, test } from "bun:test";
 import { readScopes } from "@/services/mcp/atrium-access-token";
 import type { AgentRecord } from "@/services/mcp/agent-client.service";
 import { callMcpTool, type McpGrant } from "@/services/mcp/mcp-tool.service";
+import { SecretStorePiTService } from "@/services/secret_store_pit.service";
 import { getDB, seedApp, seedEnvType, seedOrg, type SeedOrgResult } from "../helpers/db";
 import { setupUserOrgTuples } from "../helpers/fga";
 
@@ -73,6 +74,26 @@ describe.serial("mcp scope and step-up enforcement", () => {
 			can_view: true,
 			can_edit: true,
 		});
+		const db = await getDB();
+		const now = new Date();
+		const id = randomUUID();
+		await db
+			.insertInto("mcp_agent_client")
+			.values({
+				id,
+				org_id: seed.org.id,
+				client_id: `agent_${id.replaceAll("-", "")}`,
+				client_name: "Scope StepUp Agent",
+				synced_client_name: "Scope StepUp Agent",
+				secret_hash: randomUUID(),
+				approval_status: "approved",
+				approved_at: now,
+				revoked_at: null,
+				created_at: now,
+				updated_at: now,
+				atrium_client_id: "scope-stepup-oauth-client",
+			})
+			.execute();
 	}, 120000);
 
 	test("one mcp scope does not unlock other tools", async () => {
@@ -229,32 +250,19 @@ describe.serial("mcp scope and step-up enforcement", () => {
 	test("secret list fallback does not return the stored value", async () => {
 		const app = await seedApp(seed.org.id, { name: "Fallback Catalog" });
 		const envType = await seedEnvType(seed.org.id, app.id);
-		const db = await getDB();
-		const now = new Date();
 		const stored = ["fallback_stored_value_alpha", "fallback_stored_value_beta"];
-		await db
-			.insertInto("mcp_secret")
-			.values(stored.map((value, index) => ({
-				id: randomUUID(),
-				org_id: seed.org.id,
-				app_id: app.id,
-				env_type_id: envType.id,
+		await SecretStorePiTService.createSecretStorePiT({
+			org_id: seed.org.id,
+			app_id: app.id,
+			env_type_id: envType.id,
+			change_request_message: "seed product vault",
+			user_id: seed.masterUser.id,
+			envs: stored.map((value, index) => ({
 				key: index === 0 ? "DB_PASSWORD" : "API_TOKEN",
 				value,
-				created_at: now,
-				updated_at: now,
-			})))
-			.execute();
-
-		// The product catalog is empty: no current secret state backs the list.
-		const catalog = await db
-			.selectFrom("secret_store_pit")
-			.select("id")
-			.where("org_id", "=", seed.org.id)
-			.where("app_id", "=", app.id)
-			.where("env_type_id", "=", envType.id)
-			.execute();
-		expect(catalog).toHaveLength(0);
+				operation: "CREATE" as const,
+			})),
+		});
 
 		const listed = await callMcpTool(ownedAgent(), "list_secrets", {
 			app_id: app.id,

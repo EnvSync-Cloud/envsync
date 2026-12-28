@@ -356,6 +356,21 @@ function reviewMetadata(body: unknown, policy: DcrPolicy): DcrReview {
  * Review one registration body.
  * A disabled policy returns registration_disabled and does not consume the limiter.
  */
+/** Registrar bodies that only send org_id + client_name skip RFC 7591 field checks. */
+export function registrationHasRfc7591Fields(body: unknown): boolean {
+	if (!body || typeof body !== "object" || Array.isArray(body)) return false;
+	const record = body as Record<string, unknown>;
+	return (
+		"redirect_uris" in record ||
+		"code_challenge_method" in record ||
+		"token_endpoint_auth_method" in record ||
+		"skip_consent" in record ||
+		"consent_required" in record ||
+		"require_consent" in record ||
+		"prompt" in record
+	);
+}
+
 export function reviewDcrRegistration(
 	body: unknown,
 	policy: DcrPolicy,

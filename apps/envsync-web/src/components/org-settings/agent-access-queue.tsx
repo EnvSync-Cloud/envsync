@@ -243,8 +243,9 @@ export function AgentAccessQueue({
         <CardHeader>
           <CardTitle className="text-base font-medium text-foreground">Registered agents</CardTitle>
           <CardDescription>
-            Pending DCR agents wait here until someone approves them. Revoke DCR access at any time.
-            Atrium OAuth and CIMD clients are listed for visibility.
+            Pending agents wait here until someone approves them. Deny or revoke DCR, Atrium OAuth,
+            and CIMD clients. Pending and revoked clients cannot call MCP tools. CIMD is an HTTPS
+            client ID shape only; EnvSync does not fetch or verify a metadata document.
           </CardDescription>
         </CardHeader>
         <CardContent>
@@ -275,7 +276,6 @@ export function AgentAccessQueue({
                   const thisPending = pendingAction?.id === item.id;
                   const status = item.approval_status;
                   const source = agentSource(item);
-                  const dcr = source === "dcr";
                   const name = agentDisplayName(item);
                   const clientId = displayedClientId(item);
                   const cimd = agentIsCimd(item);
@@ -319,7 +319,7 @@ export function AgentAccessQueue({
                                   data-testid={`agent-unverified-${item.id}`}
                                   className="w-fit border-amber-500/30 bg-amber-500/10 font-normal text-amber-200"
                                 >
-                                  Unverified
+                                  Unverified metadata
                                 </Badge>
                               ) : null}
                             </div>
@@ -374,22 +374,20 @@ export function AgentAccessQueue({
                               >
                                 {thisPending && pendingAction?.type === "approve" ? "Approving…" : "Approve"}
                               </Button>
-                              {dcr ? (
-                                <Button
-                                  type="button"
-                                  size="sm"
-                                  variant="outline"
-                                  className="text-destructive hover:bg-destructive/10 hover:text-destructive"
-                                  data-testid={`deny-agent-${item.id}`}
-                                  disabled={actionsLocked}
-                                  onClick={() => onDeny?.(item.id)}
-                                >
-                                  {thisPending && pendingAction?.type === "deny" ? "Denying…" : "Deny"}
-                                </Button>
-                              ) : null}
+                              <Button
+                                type="button"
+                                size="sm"
+                                variant="outline"
+                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                data-testid={`deny-agent-${item.id}`}
+                                disabled={actionsLocked}
+                                onClick={() => onDeny?.(item.id)}
+                              >
+                                {thisPending && pendingAction?.type === "deny" ? "Denying…" : "Deny"}
+                              </Button>
                             </>
                           ) : null}
-                          {status === "approved" && dcr ? (
+                          {status === "approved" ? (
                             <Button
                               type="button"
                               size="sm"

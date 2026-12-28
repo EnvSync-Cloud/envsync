@@ -66,6 +66,11 @@ export const BaseEnvSchema = z.object({
 	// "/" is the origin root. The default is the current API mount.
 	MCP_RESOURCE_PATH: z.string().optional(),
 	MCP_TOKEN_VAULT_RESOURCE_PATH: z.string().optional(),
+	// Process gate for Token Vault. Unset, blank, and any value other than on/true/1 stay off.
+	// tokenVaultProcessEnabled reads process.env at call time so tests can toggle it.
+	TOKEN_VAULT: z.string().optional(),
+	// Session lockout. Same on/true/1 values. Unset stays off.
+	TOKEN_VAULT_REQUIRE_SCOPE: z.string().optional(),
 	// Alias of the product API origin + /api/v1/manage (same process; not a second host).
 	MANAGEMENT_API_URL: z.string().default("http://localhost:4000/api/v1/manage"),
 	// Keep /api/mcp and /api/token_vault/mcp on the API process. Set false or 0 to remove them.

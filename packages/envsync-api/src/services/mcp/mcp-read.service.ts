@@ -1,5 +1,6 @@
 import { DB } from "@/libs/db";
 import { maskedSecret } from "@/services/mcp/redaction";
+import { SecretStorePiTService } from "@/services/secret_store_pit.service";
 
 async function projectInOrg(orgId: string, appId: string) {
 	const db = await DB.getInstance();
@@ -84,32 +85,32 @@ export async function listAuditRefs(orgId: string) {
 
 export async function listSecretRefs(orgId: string, appId: string, envTypeId: string) {
 	if (!(await projectInOrg(orgId, appId))) return null;
-	const db = await DB.getInstance();
-	const rows = await db
-		.selectFrom("mcp_secret")
-		.select(["org_id", "app_id", "env_type_id", "key", "value"])
-		.where("org_id", "=", orgId)
-		.where("app_id", "=", appId)
-		.where("env_type_id", "=", envTypeId)
-		.orderBy("key", "asc")
-		.execute();
+	const rows = await SecretStorePiTService.getCurrentSecretState({
+		org_id: orgId,
+		app_id: appId,
+		env_type_id: envTypeId,
+	});
+	const secrets = [...rows]
+		.sort((left, right) => left.key.localeCompare(right.key))
+		.map(row => maskedSecret({ org_id: orgId, app_id: appId, env_type_id: envTypeId, key: row.key }));
 	return {
-		view: { secrets: rows.map(row => maskedSecret(row)) },
-		stored: rows.map(row => row.value),
+		view: { secrets },
+		stored: [] as string[],
 	};
 }
 
 export async function getSecretRef(orgId: string, appId: string, envTypeId: string, key: string) {
 	if (!(await projectInOrg(orgId, appId))) return null;
-	const db = await DB.getInstance();
-	const row = await db
-		.selectFrom("mcp_secret")
-		.select(["org_id", "app_id", "env_type_id", "key", "value"])
-		.where("org_id", "=", orgId)
-		.where("app_id", "=", appId)
-		.where("env_type_id", "=", envTypeId)
-		.where("key", "=", key)
-		.executeTakeFirst();
-	if (!row) return { missing: true as const };
-	return { missing: false as const, view: maskedSecret(row), stored: row.value };
+	const rows = await SecretStorePiTService.getCurrentSecretState({
+		org_id: orgId,
+		app_id: appId,
+		env_type_id: envTypeId,
+	});
+	const found = rows.find(row => row.key === key);
+	if (!found) return { missing: true as const };
+	return {
+		missing: false as const,
+		view: maskedSecret({ org_id: orgId, app_id: appId, env_type_id: envTypeId, key }),
+		stored: "",
+	};
 }

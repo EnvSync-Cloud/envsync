@@ -1,10 +1,12 @@
 /**
  * CIMD / OAuth client metadata sanitizers for MCP Agents.
  *
- * Atrium may send `client_name`, `logo_uri`, and `client_uri` on the access
- * token or the management client record. Nothing here is fetched: URLs are
- * stored and rendered only after they pass these checks. Display names are
- * truncated to 100 characters after control and bidi characters are stripped.
+ * EnvSync does not fetch a Client ID Metadata Document. `isCimdClientId`
+ * only checks that the client_id string is an HTTPS URL with a path.
+ * Display name, logo URI, and client URI are sanitized from token claims or
+ * the Atrium management record when present. Nothing here is fetched or
+ * verified against a remote document. Display names are truncated to 100
+ * characters after control and bidi characters are stripped.
  */
 
 export const CIMD_DISPLAY_NAME_LIMIT = 100;
