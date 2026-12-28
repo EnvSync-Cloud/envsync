@@ -105,10 +105,42 @@ export function clearProviderKey(model: AiProvidersModel): AiProvidersModel {
 export function editFormFor(gateway: OrgAiGateway): AiProviderEditForm {
   return {
     id: gateway.id,
-    model: gateway.allowed_models[0] ?? "",
+    model: gateway.allowed_models.join(", "),
     daily_spend_cap: gateway.daily_spend_cap ?? "",
     provider_key: "",
   };
+}
+
+export function parseAllowedModels(value: string): string[] {
+  return value.split(",").map((item) => item.trim()).filter(Boolean);
+}
+
+/** PATCH body for an edit/rotate. Omit prices and any field the manager did not change. */
+export function gatewayPatchFromEdit(input: {
+  gateway: OrgAiGateway;
+  model: string;
+  daily_spend_cap: string;
+  provider_key: string;
+}): {
+  allowed_models?: string[];
+  daily_spend_cap?: string;
+  provider_key?: string;
+} {
+  const patch: {
+    allowed_models?: string[];
+    daily_spend_cap?: string;
+    provider_key?: string;
+  } = {};
+  const models = parseAllowedModels(input.model);
+  if (models.length > 0 && models.join("\0") !== input.gateway.allowed_models.join("\0")) {
+    patch.allowed_models = models;
+  }
+  const cap = input.daily_spend_cap.trim();
+  const previousCap = (input.gateway.daily_spend_cap ?? "").trim();
+  if (cap !== previousCap) patch.daily_spend_cap = cap;
+  const key = input.provider_key.trim();
+  if (key) patch.provider_key = key;
+  return patch;
 }
 
 export function modelsLabel(gateway: OrgAiGateway): string {

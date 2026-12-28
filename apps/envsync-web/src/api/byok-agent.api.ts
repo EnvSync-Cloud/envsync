@@ -340,6 +340,15 @@ export function conversationIdForGateway(
   return conversations.find((conversation) => conversation.gateway_id === selectedGatewayId)?.id ?? null;
 }
 
+/** Skip detached transcripts (null gateway_id) when opening the workspace. */
+export function pickOpenConversationId(
+  conversations: Array<{ id: string; gateway_id?: string | null }>,
+  selectedGatewayId?: string | null,
+): string | null {
+  if (selectedGatewayId) return conversationIdForGateway(conversations, selectedGatewayId);
+  return conversations.find((conversation) => typeof conversation.gateway_id === "string")?.id ?? null;
+}
+
 export async function createConversation(input: { gateway_id: string; title?: string }) {
   return apiRequest<{
     conversation: { id: string; title?: string; gateway_id?: string | null; project_id?: string | null };
@@ -544,9 +553,10 @@ export async function loadWorkspace(gatewayId?: string): Promise<AgentWorkspaceM
   try {
     const existing = await listConversations();
     const conversations = threadCardsOf(existing);
-    const conversationId = gatewayId
-      ? conversationIdForGateway(existing, gatewayId)
-      : existing[0]?.id ?? null;
+    const conversationId = pickOpenConversationId(
+      existing,
+      gatewayId ?? probed.selectedGatewayId,
+    );
     if (!conversationId) {
       return clearConnectKey({
         ...probed,

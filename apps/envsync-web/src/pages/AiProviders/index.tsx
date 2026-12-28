@@ -20,6 +20,7 @@ import {
   editFormFor,
   emptyProviderForm,
   FALLBACK_AI_PROVIDERS,
+  gatewayPatchFromEdit,
   initialAiProvidersModel,
   MODEL_PROXY_AUTH_METHODS,
   MODEL_PROXY_HEADER,
@@ -388,7 +389,12 @@ export function AiProvidersView({
 async function loadProviders(): Promise<AiProvidersModel> {
   try {
     const [context, gateways, providers, usage, records] = await Promise.all([
-      getAgentContext().catch(() => ({ can_manage: false })),
+      getAgentContext().catch((error: unknown) => {
+        if (error instanceof ApiRequestError && error.status === 403) {
+          return { can_manage: false };
+        }
+        throw error;
+      }),
       listOrgGateways(),
       listGatewayProviders().catch(() => FALLBACK_AI_PROVIDERS),
       getAiUsage().catch(() => null),
@@ -460,17 +466,18 @@ export function AiProvidersPage() {
   const onSaveEdit = (event: FormEvent<HTMLFormElement>) => {
     const edit = model.edit;
     if (!edit) return;
+    const gateway = model.gateways.find((row) => row.id === edit.id);
+    if (!gateway) return;
     const form = new FormData(event.currentTarget);
-    const modelName = String(form.get("model") ?? edit.model).trim();
-    const cap = String(form.get("daily_spend_cap") ?? edit.daily_spend_cap);
-    const providerKey = String(form.get("provider_key") ?? "");
-    setModel((prev) => clearProviderKey(prev));
-    void updateGateway(edit.id, {
-      allowed_models: [modelName],
-      daily_spend_cap: cap,
-      provider_key: providerKey,
-      prices: [{ model: modelName, input_per_million: 0, output_per_million: 0 }],
-    })
+    const patch = gatewayPatchFromEdit({
+      gateway,
+      model: String(form.get("model") ?? edit.model),
+      daily_spend_cap: String(form.get("daily_spend_cap") ?? edit.daily_spend_cap),
+      provider_key: String(form.get("provider_key") ?? ""),
+    });
+    setModel((prev) => clearProviderKey({ ...prev, edit: Object.keys(patch).length === 0 ? null : prev.edit }));
+    if (Object.keys(patch).length === 0) return;
+    void updateGateway(edit.id, patch)
       .then(() => loadProviders())
       .then(setModel)
       .catch((error: unknown) => {
