@@ -12,6 +12,9 @@ import {
 
 export const AI_GATEWAYS_PATH = "/api/ai/gateways";
 export const AI_GATEWAY_PROVIDERS_PATH = "/api/ai/gateways/providers";
+export const AI_USAGE_PATH = "/api/ai/usage";
+export const AI_USAGE_RECORDS_PATH = "/api/ai/usage/records";
+export const AI_CHAT_COMPLETIONS_PATH = "/api/ai/v1/chat/completions";
 export const BYOK_PROBE_PATH = "/api/ai/agent/probe";
 export const BYOK_CONTEXT_PATH = "/api/ai/agent/context";
 export const BYOK_CONVERSATIONS_PATH = "/api/ai/agent/conversations";
@@ -139,6 +142,140 @@ export async function deleteGateway(id: string) {
 export async function getAgentContext(): Promise<{ can_manage: boolean }> {
   const body = await apiRequest<{ can_manage?: boolean }>(BYOK_CONTEXT_PATH);
   return { can_manage: body?.can_manage === true };
+}
+
+export type AiUsageTotals = {
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost: string;
+  allowed: number;
+  denied: number;
+};
+
+export type AiUsageGroup = {
+  key: string;
+  label: string;
+  requests: number;
+  input_tokens: number;
+  output_tokens: number;
+  estimated_cost: string;
+  allowed: number;
+  denied: number;
+};
+
+export type AiUsageReport = {
+  totals: AiUsageTotals;
+  group_by: string;
+  groups: AiUsageGroup[];
+};
+
+export type AiUsageRecord = {
+  id: string;
+  gateway_id: string | null;
+  identity_type: string;
+  identity_label: string | null;
+  provider: string;
+  model: string;
+  input_tokens: number;
+  output_tokens: number;
+  status: string;
+  estimated_cost: string;
+  created_at: string | null;
+};
+
+function asCount(value: unknown): number {
+  const n = Number(value);
+  return Number.isFinite(n) && n >= 0 ? n : 0;
+}
+
+const EMPTY_USAGE_TOTALS: AiUsageTotals = {
+  requests: 0,
+  input_tokens: 0,
+  output_tokens: 0,
+  estimated_cost: "0.000000",
+  allowed: 0,
+  denied: 0,
+};
+
+function usageTotalsFromApi(value: unknown): AiUsageTotals {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return EMPTY_USAGE_TOTALS;
+  const row = value as Record<string, unknown>;
+  return {
+    requests: asCount(row.requests),
+    input_tokens: asCount(row.input_tokens),
+    output_tokens: asCount(row.output_tokens),
+    estimated_cost: typeof row.estimated_cost === "string" ? row.estimated_cost : String(row.estimated_cost ?? "0.000000"),
+    allowed: asCount(row.allowed),
+    denied: asCount(row.denied),
+  };
+}
+
+function usageGroupFromApi(value: unknown): AiUsageGroup | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.key !== "string") return null;
+  return {
+    key: row.key,
+    label: typeof row.label === "string" ? row.label : row.key,
+    requests: asCount(row.requests),
+    input_tokens: asCount(row.input_tokens),
+    output_tokens: asCount(row.output_tokens),
+    estimated_cost: typeof row.estimated_cost === "string" ? row.estimated_cost : String(row.estimated_cost ?? "0.000000"),
+    allowed: asCount(row.allowed),
+    denied: asCount(row.denied),
+  };
+}
+
+/** Usage metadata only. Key material is dropped even if a payload includes it. */
+export function usageReportFromApi(value: unknown): AiUsageReport {
+  if (!value || typeof value !== "object" || Array.isArray(value)) {
+    return { totals: EMPTY_USAGE_TOTALS, group_by: "model", groups: [] };
+  }
+  const row = value as Record<string, unknown>;
+  return {
+    totals: usageTotalsFromApi(row.totals),
+    group_by: typeof row.group_by === "string" ? row.group_by : "model",
+    groups: Array.isArray(row.groups)
+      ? row.groups.flatMap((item) => {
+          const group = usageGroupFromApi(item);
+          return group ? [group] : [];
+        })
+      : [],
+  };
+}
+
+/** Public usage fields only. Tokens and provider keys are dropped. */
+export function usageRecordFromApi(value: unknown): AiUsageRecord | null {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return null;
+  const row = value as Record<string, unknown>;
+  if (typeof row.id !== "string") return null;
+  return {
+    id: row.id,
+    gateway_id: typeof row.gateway_id === "string" ? row.gateway_id : null,
+    identity_type: typeof row.identity_type === "string" ? row.identity_type : "",
+    identity_label: typeof row.identity_label === "string" ? row.identity_label : null,
+    provider: typeof row.provider === "string" ? row.provider : "",
+    model: typeof row.model === "string" ? row.model : "",
+    input_tokens: asCount(row.input_tokens),
+    output_tokens: asCount(row.output_tokens),
+    status: typeof row.status === "string" ? row.status : "",
+    estimated_cost: typeof row.estimated_cost === "string" ? row.estimated_cost : String(row.estimated_cost ?? "0.000000"),
+    created_at: typeof row.created_at === "string" ? row.created_at : null,
+  };
+}
+
+export async function getAiUsage(): Promise<AiUsageReport> {
+  const body = await apiRequest<unknown>(AI_USAGE_PATH);
+  return usageReportFromApi(body);
+}
+
+export async function listAiUsageRecords(): Promise<AiUsageRecord[]> {
+  const body = await apiRequest<{ records?: unknown[] }>(AI_USAGE_RECORDS_PATH);
+  return (body?.records ?? []).flatMap((item) => {
+    const record = usageRecordFromApi(item);
+    return record ? [record] : [];
+  });
 }
 
 export async function probeByokAgent(gatewayId?: string): Promise<AgentWorkspaceModel> {
