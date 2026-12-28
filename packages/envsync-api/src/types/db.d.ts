@@ -639,6 +639,7 @@ export interface TokenVaultIntegration {
 	secret_headers: ColumnType<Array<{ name: string; prefix: string }> | null>;
 	catalog_id: ColumnType<string | null>;
 	catalog_version: ColumnType<string | null>;
+	logo_url: ColumnType<string | null>;
 	oauth_config: ColumnType<
 		Record<string, unknown> | null,
 		Record<string, unknown> | null | undefined,

@@ -7546,6 +7546,190 @@
           }
         }
       },
+      "ConnectorCatalog": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string"
+          },
+          "version": {
+            "type": "string"
+          },
+          "connectors": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/ConnectorCatalogEntry"
+            }
+          }
+        },
+        "required": [
+          "catalog_id",
+          "version",
+          "connectors"
+        ]
+      },
+      "ConnectorCatalogEntry": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "api",
+              "mcp"
+            ]
+          },
+          "category": {
+            "type": "string"
+          },
+          "host": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "endpoint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mcp_transport": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "streamable-http",
+              "sse",
+              null
+            ]
+          },
+          "auth_scheme": {
+            "type": "string",
+            "enum": [
+              "bearer",
+              "header",
+              "query",
+              "none",
+              "oauth"
+            ]
+          },
+          "header_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "header_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query_param": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "static_headers": {
+            "type": "object",
+            "additionalProperties": {
+              "type": "string"
+            }
+          },
+          "secret_headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "prefix": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "name",
+                "prefix"
+              ]
+            }
+          },
+          "user_fields": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "label": {
+                  "type": "string"
+                },
+                "required": {
+                  "type": "boolean"
+                },
+                "placeholder": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "label",
+                "required"
+              ]
+            }
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "tags": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "oauth_requires_client": {
+            "type": "boolean"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "category",
+          "host",
+          "endpoint",
+          "mcp_transport",
+          "auth_scheme",
+          "header_name",
+          "header_prefix",
+          "query_param",
+          "env_name",
+          "static_headers",
+          "secret_headers",
+          "user_fields",
+          "logo_url",
+          "tags",
+          "oauth_requires_client"
+        ]
+      },
       "CreateAccessGroupRequest": {
         "type": "object",
         "properties": {
@@ -7634,6 +7818,115 @@
             "description": "Confirmed Access Group id. When set, delete is refused if the name now points at a different row."
           }
         }
+      },
+      "AccessGroupIntegration": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "api_key",
+              "header",
+              "oauth",
+              "mcp"
+            ]
+          },
+          "host": {
+            "type": "string"
+          },
+          "header_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "header_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "query_param": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "env_name": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "path_prefix": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mcp_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "mcp_transport": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "streamable-http",
+              "sse",
+              null
+            ]
+          },
+          "catalog_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "catalog_version": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "status": {
+            "type": "string"
+          },
+          "credential_hint": {
+            "type": [
+              "string",
+              "null"
+            ]
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "host",
+          "header_name",
+          "header_prefix",
+          "query_param",
+          "env_name",
+          "path_prefix",
+          "status"
+        ]
       },
       "AddAccessGroupIntegrationRequest": {
         "type": "object",
@@ -7767,6 +8060,29 @@
           "oauth_client_id": {
             "type": "string",
             "maxLength": 200
+          },
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "example": "/logos/connectors/github.svg",
+            "description": "https URL or bundled /logos/connectors/<slug>.svg path. Empty string clears a custom logo."
+          }
+        }
+      },
+      "UpdateAccessGroupIntegrationRequest": {
+        "type": "object",
+        "properties": {
+          "logo_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "maxLength": 500,
+            "example": "https://example.com/logo.svg",
+            "description": "https URL or bundled /logos/connectors/<slug>.svg path. Empty string clears a custom logo."
           }
         }
       },
@@ -20365,7 +20681,14 @@
       "get": {
         "responses": {
           "200": {
-            "description": "Connector catalog"
+            "description": "Connector catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorCatalog"
+                }
+              }
+            }
           }
         },
         "operationId": "getMachineVaultConnectorCatalog",
@@ -20517,7 +20840,14 @@
       "post": {
         "responses": {
           "201": {
-            "description": "Connector attached"
+            "description": "Connector attached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupIntegration"
+                }
+              }
+            }
           }
         },
         "operationId": "addAccessGroupIntegration",
@@ -20547,6 +20877,53 @@
       }
     },
     "/api/machine_vault/access-groups/{name}/integrations/{id}": {
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Connector updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupIntegration"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "updateAccessGroupIntegration",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Update a connector on an Access Group",
+        "description": "Set or clear a custom logo_url. Empty string clears the custom logo so a catalog preset logo is used.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAccessGroupIntegrationRequest"
+              }
+            }
+          }
+        }
+      },
       "delete": {
         "responses": {
           "200": {
@@ -20896,7 +21273,14 @@
       "get": {
         "responses": {
           "200": {
-            "description": "Connector catalog"
+            "description": "Connector catalog",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ConnectorCatalog"
+                }
+              }
+            }
           }
         },
         "operationId": "getTokenVaultConnectorCatalog",
@@ -20974,7 +21358,14 @@
       "post": {
         "responses": {
           "201": {
-            "description": "Connector attached"
+            "description": "Connector attached",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupIntegration"
+                }
+              }
+            }
           }
         },
         "operationId": "addTokenVaultAccessIntegration",
@@ -20997,6 +21388,54 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/AddAccessGroupIntegrationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/token_vault/access/{name}/integrations/{id}": {
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Connector updated",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupIntegration"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "updateTokenVaultAccessIntegration",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Update a connector on an Access Group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAccessGroupIntegrationRequest"
               }
             }
           }

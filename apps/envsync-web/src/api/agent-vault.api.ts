@@ -242,6 +242,7 @@ export type AccessGroupIntegration = {
   mcp_transport?: "streamable-http" | "sse" | null;
   catalog_id?: string | null;
   catalog_version?: string | null;
+  logo_url?: string | null;
   status: string;
 };
 
@@ -264,6 +265,8 @@ export type ConnectorCatalogEntry = {
   static_headers: Record<string, string>;
   secret_headers: Array<{ name: string; prefix: string }>;
   user_fields: Array<{ id: string; label: string; required: boolean; placeholder?: string }>;
+  logo_url?: string | null;
+  tags?: string[];
   oauth_requires_client?: boolean;
 };
 
@@ -335,6 +338,13 @@ export type AddAccessGroupIntegrationInput = {
   oauth_token_url?: string;
   oauth_scopes?: string;
   oauth_client_id?: string;
+  logo_url?: string | null;
+};
+
+export type UpdateAccessGroupIntegrationInput = {
+  groupName: string;
+  integrationId: string;
+  logo_url?: string | null;
 };
 
 function accessGroupPath(name: string, query?: { id?: string }) {
@@ -479,6 +489,28 @@ const useStartAccessGroupOAuth = ({
   });
 };
 
+const useUpdateAccessGroupIntegration = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<AccessGroupIntegration, UpdateAccessGroupIntegrationInput> = {}) => {
+  return useMutation({
+    mutationFn: async (input: UpdateAccessGroupIntegrationInput) => {
+      before?.(input);
+      const { groupName, integrationId, ...body } = input;
+      return apiRequest<AccessGroupIntegration>(
+        `${accessGroupPath(groupName)}/integrations/${encodeURIComponent(integrationId)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        },
+      );
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
 const useDeleteAccessGroupIntegration = ({
   before,
   onSuccess,
@@ -514,6 +546,7 @@ export const agentVault = {
   updateAccessGroup: useUpdateAccessGroup,
   deleteAccessGroup: useDeleteAccessGroup,
   addAccessGroupIntegration: useAddAccessGroupIntegration,
+  updateAccessGroupIntegration: useUpdateAccessGroupIntegration,
   startAccessGroupOAuth: useStartAccessGroupOAuth,
   deleteAccessGroupIntegration: useDeleteAccessGroupIntegration,
 };

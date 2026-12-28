@@ -2,10 +2,13 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AccessGroupIntegration } from '../models/AccessGroupIntegration';
 import type { AddAccessGroupIntegrationRequest } from '../models/AddAccessGroupIntegrationRequest';
+import type { ConnectorCatalog } from '../models/ConnectorCatalog';
 import type { DeleteAccessGroupQuery } from '../models/DeleteAccessGroupQuery';
 import type { OAuthCallbackRequest } from '../models/OAuthCallbackRequest';
 import type { OAuthStartQuery } from '../models/OAuthStartQuery';
+import type { UpdateAccessGroupIntegrationRequest } from '../models/UpdateAccessGroupIntegrationRequest';
 import type { UpdateAccessGroupRequest } from '../models/UpdateAccessGroupRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
@@ -131,10 +134,10 @@ export class TokenVaultService {
     /**
      * Pre-built connector registry
      * Same versioned catalog as the dashboard. Never includes secrets.
-     * @returns any Connector catalog
+     * @returns ConnectorCatalog Connector catalog
      * @throws ApiError
      */
-    public getTokenVaultConnectorCatalog(): CancelablePromise<any> {
+    public getTokenVaultConnectorCatalog(): CancelablePromise<ConnectorCatalog> {
         return this.httpRequest.request({
             method: 'GET',
             url: '/api/token_vault/connector-catalog',
@@ -187,18 +190,42 @@ export class TokenVaultService {
      * Attach a connector to an Access Group
      * @param name
      * @param requestBody
-     * @returns any Connector attached
+     * @returns AccessGroupIntegration Connector attached
      * @throws ApiError
      */
     public addTokenVaultAccessIntegration(
         name: string,
         requestBody?: AddAccessGroupIntegrationRequest,
-    ): CancelablePromise<any> {
+    ): CancelablePromise<AccessGroupIntegration> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/token_vault/access/{name}/integrations',
             path: {
                 'name': name,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * Update a connector on an Access Group
+     * @param name
+     * @param id
+     * @param requestBody
+     * @returns AccessGroupIntegration Connector updated
+     * @throws ApiError
+     */
+    public updateTokenVaultAccessIntegration(
+        name: string,
+        id: string,
+        requestBody?: UpdateAccessGroupIntegrationRequest,
+    ): CancelablePromise<AccessGroupIntegration> {
+        return this.httpRequest.request({
+            method: 'PATCH',
+            url: '/api/token_vault/access/{name}/integrations/{id}',
+            path: {
+                'name': name,
+                'id': id,
             },
             body: requestBody,
             mediaType: 'application/json',

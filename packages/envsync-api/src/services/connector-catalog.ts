@@ -1,10 +1,14 @@
+import { parseConnectorLogoUrl } from "@/helpers/connector-logo";
 import { type ConnectorOAuthConfig } from "@/helpers/oauth-grant";
 import { assertSafeMcpUrl } from "@/helpers/provider-url";
 import { ValidationError } from "@/libs/errors";
+import { CONNECTOR_PRESETS, type InternalPreset } from "@/services/connector-presets";
 import type { TokenVaultIntegrationKind } from "@/types/db";
 
 export const CONNECTOR_CATALOG_ID = "envsync-prebuilt";
-export const CONNECTOR_CATALOG_VERSION = "2026-12-28.1";
+export const CONNECTOR_CATALOG_VERSION = "2026-12-28.2";
+
+export type { InternalPreset } from "@/services/connector-presets";
 
 export const CONNECTOR_CATEGORIES = [
 	"Developer tools",
@@ -13,6 +17,12 @@ export const CONNECTOR_CATEGORIES = [
 	"Observability",
 	"Database",
 	"Communication",
+	"Design",
+	"Productivity",
+	"Analytics",
+	"Search",
+	"Cloud",
+	"CRM & Support",
 ] as const;
 
 export type ConnectorCategory = (typeof CONNECTOR_CATEGORIES)[number];
@@ -48,6 +58,8 @@ export type ConnectorCatalogEntry = {
 	static_headers: Record<string, string>;
 	secret_headers: ConnectorSecretHeader[];
 	user_fields: ConnectorUserField[];
+	logo_url: string | null;
+	tags: string[];
 	oauth_requires_client: boolean;
 };
 
@@ -56,54 +68,6 @@ export type ConnectorCatalogResponse = {
 	version: string;
 	connectors: ConnectorCatalogEntry[];
 };
-
-type InternalPreset = Omit<ConnectorCatalogEntry, "oauth_requires_client"> & {
-	integration_kind: TokenVaultIntegrationKind;
-	host_template?: string;
-	oauth_authorize_url?: string;
-	oauth_token_url?: string;
-	oauth_scopes?: string;
-	oauth_config?: ConnectorOAuthConfig;
-	oauth_requires_client?: boolean;
-};
-
-/** Slack MCP scopes from https://mcp.slack.com/.well-known/oauth-authorization-server (`scope=` on v2_user/authorize). */
-const SLACK_MCP_USER_SCOPES = [
-	"canvases:read",
-	"canvases:write",
-	"channels:history",
-	"channels:read",
-	"channels:write",
-	"chat:write",
-	"emoji:read",
-	"files:read",
-	"files:write",
-	"groups:history",
-	"groups:read",
-	"groups:write",
-	"im:history",
-	"im:read",
-	"im:write",
-	"lists:read",
-	"lists:write",
-	"mpim:history",
-	"mpim:read",
-	"mpim:write",
-	"pins:read",
-	"pins:write",
-	"reactions:read",
-	"reactions:write",
-	"search:read.files",
-	"search:read.im",
-	"search:read.mpim",
-	"search:read.private",
-	"search:read.public",
-	"search:read.users",
-	"todos:read",
-	"todos:write",
-	"users:read",
-	"users:read.email",
-].join(",");
 
 let catalogVersion = CONNECTOR_CATALOG_VERSION;
 const presetOverrides = new Map<string, Partial<InternalPreset>>();
@@ -126,373 +90,7 @@ export function overrideConnectorPresetForTests(id: string, patch: Partial<Inter
 	presetOverrides.set(id, patch);
 }
 
-function bearer(envName: string): Pick<InternalPreset, "auth_scheme" | "header_name" | "header_prefix" | "env_name"> {
-	return {
-		auth_scheme: "bearer",
-		header_name: "Authorization",
-		header_prefix: "Bearer ",
-		env_name: envName,
-	};
-}
-
-const PRESETS: InternalPreset[] = [
-	{
-		id: "github",
-		name: "GitHub",
-		kind: "api",
-		category: "Developer tools",
-		host: "api.github.com",
-		endpoint: null,
-		mcp_transport: null,
-		...bearer("GITHUB_TOKEN"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "linear",
-		name: "Linear",
-		kind: "api",
-		category: "Developer tools",
-		host: "api.linear.app",
-		endpoint: null,
-		mcp_transport: null,
-		auth_scheme: "header",
-		header_name: "Authorization",
-		header_prefix: "",
-		query_param: null,
-		env_name: "LINEAR_API_KEY",
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "firecrawl",
-		name: "Firecrawl",
-		kind: "api",
-		category: "AI",
-		host: "api.firecrawl.dev",
-		endpoint: null,
-		mcp_transport: null,
-		...bearer("FIRECRAWL_API_KEY"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "stripe",
-		name: "Stripe",
-		kind: "api",
-		category: "Payments",
-		host: "api.stripe.com",
-		endpoint: null,
-		mcp_transport: null,
-		...bearer("STRIPE_API_KEY"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "openai",
-		name: "OpenAI",
-		kind: "api",
-		category: "AI",
-		host: "api.openai.com",
-		endpoint: null,
-		mcp_transport: null,
-		...bearer("OPENAI_API_KEY"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "anthropic",
-		name: "Anthropic",
-		kind: "api",
-		category: "AI",
-		host: "api.anthropic.com",
-		endpoint: null,
-		mcp_transport: null,
-		auth_scheme: "header",
-		header_name: "x-api-key",
-		header_prefix: "",
-		query_param: null,
-		env_name: "ANTHROPIC_API_KEY",
-		static_headers: { "anthropic-version": "2023-06-01" },
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "cloudflare",
-		name: "Cloudflare",
-		kind: "api",
-		category: "Developer tools",
-		host: "api.cloudflare.com",
-		endpoint: null,
-		mcp_transport: null,
-		...bearer("CLOUDFLARE_API_TOKEN"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "slack",
-		name: "Slack",
-		kind: "api",
-		category: "Communication",
-		host: "slack.com",
-		endpoint: null,
-		mcp_transport: null,
-		...bearer("SLACK_BOT_TOKEN"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "notion",
-		name: "Notion",
-		kind: "api",
-		category: "Communication",
-		host: "api.notion.com",
-		endpoint: null,
-		mcp_transport: null,
-		...bearer("NOTION_TOKEN"),
-		query_param: null,
-		static_headers: { "Notion-Version": "2022-06-28" },
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "sentry",
-		name: "Sentry",
-		kind: "api",
-		category: "Observability",
-		host: "sentry.io",
-		endpoint: null,
-		mcp_transport: null,
-		...bearer("SENTRY_AUTH_TOKEN"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "api_key",
-	},
-	{
-		id: "supabase",
-		name: "Supabase",
-		kind: "api",
-		category: "Database",
-		host: "{project_ref}.supabase.co",
-		host_template: "{project_ref}.supabase.co",
-		endpoint: null,
-		mcp_transport: null,
-		auth_scheme: "bearer",
-		header_name: "Authorization",
-		header_prefix: "Bearer ",
-		query_param: null,
-		env_name: "SUPABASE_KEY",
-		static_headers: {},
-		secret_headers: [{ name: "apikey", prefix: "" }],
-		user_fields: [
-			{ id: "project_ref", label: "Project ref", required: true, placeholder: "abcdefghijklmnop" },
-		],
-		integration_kind: "api_key",
-	},
-	{
-		id: "github-mcp",
-		name: "GitHub",
-		kind: "mcp",
-		category: "Developer tools",
-		host: "api.githubcopilot.com",
-		endpoint: "https://api.githubcopilot.com/mcp/",
-		mcp_transport: "streamable-http",
-		...bearer("GITHUB_TOKEN"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-	},
-	{
-		id: "linear-mcp",
-		name: "Linear",
-		kind: "mcp",
-		category: "Developer tools",
-		host: "mcp.linear.app",
-		endpoint: "https://mcp.linear.app/mcp",
-		mcp_transport: "streamable-http",
-		...bearer("LINEAR_API_KEY"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-	},
-	{
-		id: "firecrawl-mcp",
-		name: "Firecrawl",
-		kind: "mcp",
-		category: "AI",
-		host: "mcp.firecrawl.dev",
-		endpoint: "https://mcp.firecrawl.dev/v2/mcp",
-		mcp_transport: "streamable-http",
-		...bearer("FIRECRAWL_API_KEY"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-	},
-	{
-		id: "stripe-mcp",
-		name: "Stripe",
-		kind: "mcp",
-		category: "Payments",
-		host: "mcp.stripe.com",
-		endpoint: "https://mcp.stripe.com",
-		mcp_transport: "streamable-http",
-		...bearer("STRIPE_AGENT_API_KEY"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-	},
-	{
-		id: "cloudflare-mcp",
-		name: "Cloudflare",
-		kind: "mcp",
-		category: "Developer tools",
-		host: "mcp.cloudflare.com",
-		endpoint: "https://mcp.cloudflare.com/mcp",
-		mcp_transport: "streamable-http",
-		...bearer("CLOUDFLARE_API_TOKEN"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-	},
-	{
-		id: "sentry-mcp",
-		name: "Sentry",
-		kind: "mcp",
-		category: "Observability",
-		host: "mcp.sentry.dev",
-		endpoint: "https://mcp.sentry.dev/mcp",
-		mcp_transport: "streamable-http",
-		auth_scheme: "header",
-		header_name: "Authorization",
-		header_prefix: "Sentry-Bearer ",
-		query_param: null,
-		env_name: "SENTRY_AUTH_TOKEN",
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-	},
-	{
-		id: "supabase-mcp",
-		name: "Supabase",
-		kind: "mcp",
-		category: "Database",
-		host: "mcp.supabase.com",
-		endpoint: "https://mcp.supabase.com/mcp",
-		mcp_transport: "streamable-http",
-		...bearer("SUPABASE_ACCESS_TOKEN"),
-		query_param: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-	},
-	{
-		id: "openai-docs-mcp",
-		name: "OpenAI Docs",
-		kind: "mcp",
-		category: "AI",
-		host: "developers.openai.com",
-		endpoint: "https://developers.openai.com/mcp",
-		mcp_transport: "streamable-http",
-		auth_scheme: "none",
-		header_name: null,
-		header_prefix: null,
-		query_param: null,
-		env_name: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-	},
-	{
-		id: "slack-mcp",
-		name: "Slack MCP",
-		kind: "mcp",
-		category: "Communication",
-		host: "mcp.slack.com",
-		endpoint: "https://mcp.slack.com/mcp",
-		mcp_transport: "streamable-http",
-		auth_scheme: "oauth",
-		header_name: "Authorization",
-		header_prefix: "Bearer ",
-		query_param: null,
-		env_name: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-		oauth_authorize_url: "https://slack.com/oauth/v2_user/authorize",
-		oauth_token_url: "https://slack.com/api/oauth.v2.user.access",
-		oauth_scopes: SLACK_MCP_USER_SCOPES,
-		oauth_config: {
-			token_auth: "client_secret_post",
-		},
-		oauth_requires_client: true,
-	},
-	{
-		id: "notion-mcp",
-		name: "Notion MCP",
-		kind: "mcp",
-		category: "Communication",
-		host: "mcp.notion.com",
-		endpoint: "https://mcp.notion.com/mcp",
-		mcp_transport: "streamable-http",
-		auth_scheme: "oauth",
-		header_name: "Authorization",
-		header_prefix: "Bearer ",
-		query_param: null,
-		env_name: null,
-		static_headers: {},
-		secret_headers: [],
-		user_fields: [],
-		integration_kind: "mcp",
-		oauth_authorize_url: "https://mcp.notion.com/authorize",
-		oauth_token_url: "https://mcp.notion.com/token",
-		oauth_scopes: "default",
-		oauth_config: {
-			resource: "https://mcp.notion.com",
-			dcr: true,
-			token_auth: "none",
-			registration_endpoint: "https://mcp.notion.com/register",
-		},
-		oauth_requires_client: false,
-	},
-];
+const PRESETS: InternalPreset[] = CONNECTOR_PRESETS;
 
 function withOverrides(preset: InternalPreset): InternalPreset {
 	const patch = presetOverrides.get(preset.id);
@@ -520,6 +118,8 @@ function publicEntry(preset: InternalPreset): ConnectorCatalogEntry {
 	} = resolved;
 	return {
 		...entry,
+		logo_url: resolved.logo_url ?? null,
+		tags: resolved.tags ?? [],
 		oauth_requires_client: presetRequiresOAuthClient(resolved),
 	};
 }
@@ -561,6 +161,7 @@ export type ResolvedConnectorAttach = {
 	oauth_scopes: string;
 	oauth_client_id: string | null;
 	oauth_config: ConnectorOAuthConfig | null;
+	logo_url: string | null;
 	secret: string;
 	clientSecret: string;
 	authNone: boolean;
@@ -670,6 +271,7 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 	const staticInput = provided(body, "static_headers") ? asHeaderMap(body.static_headers) : undefined;
 	const secretHeaderInput = provided(body, "secret_headers") ? asSecretHeaders(body.secret_headers) : undefined;
 	const userFields = asStringRecord(body.user_fields);
+	const logoUrl = provided(body, "logo_url") ? parseConnectorLogoUrl(body.logo_url) : null;
 
 	let resolvedName = name;
 	let resolvedKind: TokenVaultIntegrationKind | null = kind;
@@ -702,6 +304,11 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 				if (field.id === "project_ref") {
 					if (!raw || !/^[a-z0-9]{1,40}$/i.test(raw)) {
 						throw new ValidationError("Project ref is not valid.", "ACCESS_CATALOG_FIELD_INVALID");
+					}
+					fields[field.id] = raw.toLowerCase();
+				} else if (field.id === "region") {
+					if (!raw || !/^(us|eu)$/i.test(raw)) {
+						throw new ValidationError("Region must be us or eu.", "ACCESS_CATALOG_FIELD_INVALID");
 					}
 					fields[field.id] = raw.toLowerCase();
 				} else if (raw) {
@@ -809,6 +416,7 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 				oauth_scopes: (preset.oauth_scopes ?? "").slice(0, 2000),
 				oauth_client_id: requiresClient ? oauthClientId : null,
 				oauth_config: preset.oauth_config ?? {},
+				logo_url: logoUrl,
 				secret: "",
 				clientSecret: requiresClient ? clientSecret : "",
 				authNone: false,
@@ -863,6 +471,7 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 			oauth_scopes: "",
 			oauth_client_id: null,
 			oauth_config: null,
+			logo_url: logoUrl,
 			secret: authNone ? "" : secret,
 			clientSecret: "",
 			authNone,
@@ -905,6 +514,7 @@ export async function resolveConnectorAttach(body: Record<string, unknown>): Pro
 		oauth_scopes: oauthScopes,
 		oauth_client_id: oauthClientId,
 		oauth_config: null,
+		logo_url: logoUrl,
 		secret,
 		clientSecret,
 		authNone: false,

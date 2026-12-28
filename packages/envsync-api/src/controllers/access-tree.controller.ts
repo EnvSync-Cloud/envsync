@@ -116,6 +116,18 @@ export class AccessTreeController {
 		return c.json(await AccessTreeService.remove(callerFrom(c), c.req.param("name"), c.req.query("id")));
 	};
 
+	public static readonly updateIntegration = async (c: Context) => {
+		assertVaultScope(c);
+		return c.json(
+			await AccessTreeService.updateIntegration(
+				callerFrom(c),
+				c.req.param("name"),
+				c.req.param("id"),
+				await bodyOf(c),
+			),
+		);
+	};
+
 	public static readonly removeIntegration = async (c: Context) => {
 		assertVaultScope(c);
 		return c.json(

@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
-import { validator as zValidator } from "hono-openapi/zod";
+import { resolver, validator as zValidator } from "hono-openapi/zod";
 
 import { AccessTreeController } from "@/controllers/access-tree.controller";
 import { AgentVaultController } from "@/controllers/agent_vault.controller";
@@ -10,10 +10,13 @@ import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { flagGuard } from "@/middlewares/flag.middleware";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import {
+	accessGroupIntegrationSchema,
 	addAccessGroupIntegrationRequestSchema,
+	connectorCatalogSchema,
 	deleteAccessGroupQuerySchema,
 	oauthCallbackRequestSchema,
 	oauthStartQuerySchema,
+	updateAccessGroupIntegrationRequestSchema,
 	updateAccessGroupRequestSchema,
 } from "@/validators/agent_vault.validator";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
@@ -154,7 +157,12 @@ app.get(
 		summary: "Pre-built connector registry",
 		description: "Same versioned catalog as the dashboard. Never includes secrets.",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Connector catalog" } },
+		responses: {
+			200: {
+				description: "Connector catalog",
+				content: { "application/json": { schema: resolver(connectorCatalogSchema) } },
+			},
+		},
 	}),
 	AccessTreeController.catalog,
 );
@@ -189,10 +197,31 @@ app.post(
 		operationId: "addTokenVaultAccessIntegration",
 		summary: "Attach a connector to an Access Group",
 		tags: ["Token Vault"],
-		responses: { 201: { description: "Connector attached" } },
+		responses: {
+			201: {
+				description: "Connector attached",
+				content: { "application/json": { schema: resolver(accessGroupIntegrationSchema) } },
+			},
+		},
 	}),
 	zValidator("json", addAccessGroupIntegrationRequestSchema),
 	AccessTreeController.addIntegration,
+);
+app.patch(
+	"/access/:name/integrations/:id",
+	describeRoute({
+		operationId: "updateTokenVaultAccessIntegration",
+		summary: "Update a connector on an Access Group",
+		tags: ["Token Vault"],
+		responses: {
+			200: {
+				description: "Connector updated",
+				content: { "application/json": { schema: resolver(accessGroupIntegrationSchema) } },
+			},
+		},
+	}),
+	zValidator("json", updateAccessGroupIntegrationRequestSchema),
+	AccessTreeController.updateIntegration,
 );
 app.delete("/access/:name/integrations/:id", AccessTreeController.removeIntegration);
 app.post("/access/:name/inject", AccessTreeController.inject);

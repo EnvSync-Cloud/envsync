@@ -35,7 +35,7 @@ func NewClient(opts ...option.RequestOption) *Client {
 func (c *Client) GetMachineVaultConnectorCatalog(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.ConnectorCatalog, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -48,6 +48,7 @@ func (c *Client) GetMachineVaultConnectorCatalog(
 		options.ToHeader(),
 	)
 
+	var response *sdk.ConnectorCatalog
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -58,11 +59,12 @@ func (c *Client) GetMachineVaultConnectorCatalog(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Dashboard alias for access trees. Does not require the token_vault scope.
@@ -293,7 +295,7 @@ func (c *Client) AddAccessGroupIntegration(
 	name string,
 	request *sdk.AddAccessGroupIntegrationRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AccessGroupIntegration, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -310,6 +312,7 @@ func (c *Client) AddAccessGroupIntegration(
 	)
 	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.AccessGroupIntegration
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -321,11 +324,12 @@ func (c *Client) AddAccessGroupIntegration(
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
 			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 func (c *Client) DeleteAccessGroupIntegration(
@@ -365,6 +369,51 @@ func (c *Client) DeleteAccessGroupIntegration(
 		return err
 	}
 	return nil
+}
+
+// Set or clear a custom logo_url. Empty string clears the custom logo so a catalog preset logo is used.
+func (c *Client) UpdateAccessGroupIntegration(
+	ctx context.Context,
+	name string,
+	id string,
+	request *sdk.UpdateAccessGroupIntegrationRequest,
+	opts ...option.RequestOption,
+) (*sdk.AccessGroupIntegration, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/machine_vault/access-groups/%v/integrations/%v",
+		name,
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+
+	var response *sdk.AccessGroupIntegration
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPatch,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
 // Same PKCE start as the CLI. Cookie sessions do not need the token_vault scope. Never includes tokens or client secrets.

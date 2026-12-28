@@ -2,11 +2,14 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AccessGroupIntegration } from '../models/AccessGroupIntegration';
 import type { AddAccessGroupIntegrationRequest } from '../models/AddAccessGroupIntegrationRequest';
+import type { ConnectorCatalog } from '../models/ConnectorCatalog';
 import type { CreateAccessGroupRequest } from '../models/CreateAccessGroupRequest';
 import type { DeleteAccessGroupQuery } from '../models/DeleteAccessGroupQuery';
 import type { OAuthCallbackRequest } from '../models/OAuthCallbackRequest';
 import type { OAuthStartQuery } from '../models/OAuthStartQuery';
+import type { UpdateAccessGroupIntegrationRequest } from '../models/UpdateAccessGroupIntegrationRequest';
 import type { UpdateAccessGroupRequest } from '../models/UpdateAccessGroupRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
@@ -15,10 +18,10 @@ export class AgentAccessService {
     /**
      * Pre-built connector registry
      * Versioned catalog of API and MCP connector presets. Never includes secrets.
-     * @returns any Connector catalog
+     * @returns ConnectorCatalog Connector catalog
      * @throws ApiError
      */
-    public getMachineVaultConnectorCatalog(): CancelablePromise<any> {
+    public getMachineVaultConnectorCatalog(): CancelablePromise<ConnectorCatalog> {
         return this.httpRequest.request({
             method: 'GET',
             url: '/api/machine_vault/connector-catalog',
@@ -128,18 +131,43 @@ export class AgentAccessService {
      * Attach a connector to an Access Group
      * @param name
      * @param requestBody
-     * @returns any Connector attached
+     * @returns AccessGroupIntegration Connector attached
      * @throws ApiError
      */
     public addAccessGroupIntegration(
         name: string,
         requestBody?: AddAccessGroupIntegrationRequest,
-    ): CancelablePromise<any> {
+    ): CancelablePromise<AccessGroupIntegration> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/machine_vault/access-groups/{name}/integrations',
             path: {
                 'name': name,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * Update a connector on an Access Group
+     * Set or clear a custom logo_url. Empty string clears the custom logo so a catalog preset logo is used.
+     * @param name
+     * @param id
+     * @param requestBody
+     * @returns AccessGroupIntegration Connector updated
+     * @throws ApiError
+     */
+    public updateAccessGroupIntegration(
+        name: string,
+        id: string,
+        requestBody?: UpdateAccessGroupIntegrationRequest,
+    ): CancelablePromise<AccessGroupIntegration> {
+        return this.httpRequest.request({
+            method: 'PATCH',
+            url: '/api/machine_vault/access-groups/{name}/integrations/{id}',
+            path: {
+                'name': name,
+                'id': id,
             },
             body: requestBody,
             mediaType: 'application/json',
