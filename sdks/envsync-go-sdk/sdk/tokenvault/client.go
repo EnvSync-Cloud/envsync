@@ -344,7 +344,7 @@ func (c *Client) StoreTokenVaultSession(
 func (c *Client) GetTokenVaultConnectorCatalog(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.ConnectorCatalog, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -357,6 +357,7 @@ func (c *Client) GetTokenVaultConnectorCatalog(
 		options.ToHeader(),
 	)
 
+	var response *sdk.ConnectorCatalog
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -367,11 +368,12 @@ func (c *Client) GetTokenVaultConnectorCatalog(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 func (c *Client) DeleteTokenVaultAccessGroup(
@@ -464,7 +466,7 @@ func (c *Client) AddTokenVaultAccessIntegration(
 	name string,
 	request *sdk.AddAccessGroupIntegrationRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AccessGroupIntegration, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -481,6 +483,7 @@ func (c *Client) AddTokenVaultAccessIntegration(
 	)
 	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.AccessGroupIntegration
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -492,11 +495,56 @@ func (c *Client) AddTokenVaultAccessIntegration(
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
 			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
+}
+
+func (c *Client) UpdateTokenVaultAccessIntegration(
+	ctx context.Context,
+	name string,
+	id string,
+	request *sdk.UpdateAccessGroupIntegrationRequest,
+	opts ...option.RequestOption,
+) (*sdk.AccessGroupIntegration, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/token_vault/access/%v/integrations/%v",
+		name,
+		id,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+
+	var response *sdk.AccessGroupIntegration
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPatch,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
 }
 
 // Creates a PKCE transaction and returns the provider authorize URL. Never includes tokens or client secrets.

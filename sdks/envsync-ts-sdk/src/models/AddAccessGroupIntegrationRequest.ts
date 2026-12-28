@@ -27,6 +27,10 @@ export type AddAccessGroupIntegrationRequest = {
     oauth_token_url?: string;
     oauth_scopes?: string;
     oauth_client_id?: string;
+    /**
+     * https URL or bundled /logos/connectors/<slug>.svg path. Empty string clears a custom logo.
+     */
+    logo_url?: string | null;
 };
 export namespace AddAccessGroupIntegrationRequest {
     export enum kind {
