@@ -36,6 +36,9 @@ import { getWebNavItems, getWebRoutes } from "@/modules/load-modules";
 import {
   appendStreamToken,
   applyAgentStreamEvent,
+  applyLoadedThread,
+  beginNewThread,
+  beginThreadSwitch,
   clearConnectKey,
   ConversationPinQueue,
   failStream,
@@ -588,7 +591,75 @@ describe("agent workspace", () => {
     expect(other).toContain("Spend cap");
   });
 
+  test("switching threads drops the previous messages before the next load", () => {
+    const ready = {
+      ...modelFromProbe(200, {
+        code: "ok",
+        ok: true,
+        can_manage: true,
+        gateway: { id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" },
+        gateways: [{ id: "gw-1", name: "OpenAI", key_hint: "only", model: "gpt-4o-mini" }],
+        projects: [{ id: "proj-1", name: "Billing" }],
+      }),
+      conversations: [
+        { id: "c-1", title: "Rotate keys", gateway_id: "gw-1" },
+        { id: "c-2", title: "Spend cap", gateway_id: "gw-1" },
+      ],
+      conversationId: "c-1",
+      messages: [
+        { id: "m-1", role: "user" as const, content: "Hello from thread one", status: "complete" as const },
+      ],
+    };
+
+    const switching = beginThreadSwitch(
+      { ...ready, openReply: "stale stream", openTools: [] },
+      "c-2",
+    );
+    expect(switching.conversationId).toBe("c-2");
+    expect(switching.messages).toEqual([]);
+    expect(switching.openReply).toBe(null);
+    expect(switching.state).toBe("loading");
+    const switchingHtml = renderWorkspace(switching);
+    expect(switchingHtml.includes("Hello from thread one")).toBe(false);
+    expect(switchingHtml.includes("stale stream")).toBe(false);
+
+    const loaded = applyLoadedThread(switching, {
+      conversationId: "c-2",
+      messages: [
+        { id: "m-2", role: "user", content: "Hello from thread two", status: "complete" },
+      ],
+      pinnedProjectId: null,
+      gatewayId: "gw-1",
+    });
+    expect(loaded.state).toBe("empty");
+    expect(loaded.probeOk).toBe(true);
+    const loadedHtml = renderWorkspace(loaded);
+    expect(loadedHtml).toContain("Hello from thread two");
+    expect(loadedHtml.includes("Hello from thread one")).toBe(false);
+
+    const rejected = beginThreadSwitch({ ...ready, state: "invalid-key", probeOk: false }, "c-2");
+    expect(rejected.state).toBe("invalid-key");
+    expect(applyLoadedThread(rejected, {
+      conversationId: "c-2",
+      messages: [],
+      pinnedProjectId: null,
+    }).probeOk).toBe(false);
+
+    const creating = beginNewThread({ ...ready, openReply: "stale stream" });
+    expect(creating.messages).toEqual([]);
+    expect(creating.openReply).toBe(null);
+    expect(creating.state).toBe("loading");
+    expect(creating.conversationId).toBe("c-1");
+  });
+
   test("pin writes are serialized and stay on their conversation", async () => {
+    const flushUntil = async (ready: () => boolean) => {
+      for (let i = 0; i < 20; i += 1) {
+        if (ready()) return;
+        await Promise.resolve();
+      }
+    };
+
     const queue = new ConversationPinQueue();
     queue.reset("c1", "a");
     const sent: string[] = [];
@@ -606,7 +677,7 @@ describe("agent workspace", () => {
       await gate;
       return "x";
     }, record);
-    await Promise.resolve();
+    await flushUntil(() => sent.length > 0);
     expect(sent).toEqual(["x"]);
     queue.pin("c1", "y", async () => {
       sent.push("y");
@@ -626,13 +697,15 @@ describe("agent workspace", () => {
       releaseFail = resolve;
     });
     const failedResults: string[] = [];
+    let failStarted = false;
     failed.pin("c1", "x", async () => {
+      failStarted = true;
       await failGate;
       throw new Error("x failed");
     }, (result) => {
       failedResults.push(result.projectId ?? "");
     });
-    await Promise.resolve();
+    await flushUntil(() => failStarted);
     failed.pin("c1", "y", async () => {
       throw new Error("y failed");
     }, (result) => {
@@ -665,13 +738,15 @@ describe("agent workspace", () => {
       releaseSwitch = resolve;
     });
     const switchResults: string[] = [];
+    let switchStarted = false;
     switched.pin("c1", "x", async () => {
+      switchStarted = true;
       await switchGate;
       return "x";
     }, () => {
       switchResults.push("settled");
     });
-    await Promise.resolve();
+    await flushUntil(() => switchStarted);
     switched.reset("c2", "b");
     releaseSwitch();
     await switched.settled();
