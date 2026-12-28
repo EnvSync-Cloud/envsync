@@ -11,23 +11,29 @@ import {
   loadWorkspace,
   messagesFromApi,
   pinConversationProject,
+  probeByokAgent,
   streamConversationMessage,
 } from "@/api/byok-agent.api";
 import {
   applyAgentStreamEvent,
+  applyGatewayHealth,
   applyLoadedThread,
   beginGatewaySwitch,
   beginNewThread,
   beginThreadSwitch,
+  canStartNewThread,
   clearConnectKey,
   composerEnabled,
   ConversationPinQueue,
   failStream,
   initialAgentModel,
+  prependThreadCard,
   rejectUnstoredTurn,
   resolveContextState,
   startUserMessage,
   streamEventApplies,
+  threadActionsLocked,
+  threadLoadRetryId,
   workspaceStatusCopy,
   type AgentWorkspaceModel,
 } from "@/pages/Agent/agent-model";
@@ -57,10 +63,12 @@ function AgentWorkspaceView({
 }) {
   const canManage = model.state === "permission" ? false : model.canManage;
   const enabled = composerEnabled(model);
-  const canNewThread = model.probeOk && !model.awaitingChoice && Boolean(model.selectedGatewayId) && model.openReply === null;
+  const locked = threadActionsLocked(model);
+  const canNewThread = canStartNewThread(model);
   const oneGateway = model.gateways.length === 1;
   const contextState = resolveContextState(model);
   const showProjects = contextState === "list" || contextState === "pinned";
+  const streaming = model.openReply !== null;
 
   return (
     <div
@@ -97,7 +105,8 @@ function AgentWorkspaceView({
                     type="button"
                     data-testid={`agent-thread-${thread.id}`}
                     data-selected={selected ? "true" : "false"}
-                    className="w-full rounded-md border border-border px-2 py-1.5 text-left text-sm text-foreground"
+                    disabled={locked}
+                    className="w-full rounded-md border border-border px-2 py-1.5 text-left text-sm text-foreground disabled:cursor-not-allowed disabled:opacity-50"
                     onClick={() => onSelectThread?.(thread.id)}
                   >
                     {thread.title}
@@ -278,7 +287,8 @@ function AgentWorkspaceView({
                 <button
                   type="button"
                   data-testid={`agent-gateway-${gateway.id}`}
-                  className="w-full rounded-md border border-border px-2 py-1.5 text-left"
+                  disabled={streaming}
+                  className="w-full rounded-md border border-border px-2 py-1.5 text-left disabled:cursor-not-allowed disabled:opacity-50"
                   onClick={() => onSelectGateway?.(gateway.id)}
                 >
                   <span className="block text-sm text-foreground">{gateway.name}</span>
@@ -349,6 +359,49 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
     setLive(next);
   };
 
+  const openThread = (conversationId: string) => {
+    const previousGatewayId = liveRef.current.selectedGatewayId;
+    const operationId = beginOperation();
+    setLive((prev) => clearConnectKey(beginThreadSwitch(prev, conversationId)));
+    void (async () => {
+      try {
+        const detail = await getConversation(conversationId);
+        if (!streamEventApplies(operationId, operationRef.current)) return;
+        const loadedGatewayId = !detail.conversation
+          ? undefined
+          : typeof detail.conversation.gateway_id === "string"
+            ? detail.conversation.gateway_id
+            : detail.conversation.gateway_id === null
+              ? null
+              : undefined;
+        let probed: AgentWorkspaceModel | null = null;
+        if (typeof loadedGatewayId === "string" && loadedGatewayId !== previousGatewayId) {
+          probed = await probeByokAgent(loadedGatewayId);
+          if (!streamEventApplies(operationId, operationRef.current)) return;
+        }
+        const pinned = detail.conversation?.project_id ?? null;
+        pinQueueRef.current.reset(conversationId, pinned);
+        setLive((prev) =>
+          clearConnectKey(
+            applyLoadedThread(probed ? applyGatewayHealth(prev, probed) : prev, {
+              conversationId,
+              messages: messagesFromApi(detail.messages),
+              pinnedProjectId: pinned,
+              gatewayId: loadedGatewayId,
+            }),
+          ),
+        );
+      } catch {
+        if (!streamEventApplies(operationId, operationRef.current)) return;
+        setLive((prev) => ({
+          ...prev,
+          state: "error-with-retry",
+          contextState: "error-with-retry",
+        }));
+      }
+    })();
+  };
+
   const sendText = (text: string) => {
     sendAbortRef.current?.abort();
     const abort = new AbortController();
@@ -373,7 +426,17 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
           if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
           conversationId = created.conversation.id;
           pinQueueRef.current.noteConversation(conversationId);
-          publish({ ...liveRef.current, conversationId });
+          const title = created.conversation.title?.trim() || text.slice(0, 80) || "New conversation";
+          publish({
+            ...prependThreadCard(liveRef.current, {
+              id: conversationId,
+              title,
+              gateway_id: typeof created.conversation.gateway_id === "string"
+                ? created.conversation.gateway_id
+                : gatewayId,
+            }),
+            conversationId,
+          });
         }
         if (abort.signal.aborted || !streamEventApplies(operationId, operationRef.current)) return;
         await streamConversationMessage(conversationId, text, (event) => {
@@ -395,11 +458,23 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
   return (
     <AgentWorkspaceView
       model={current}
-      onRetry={model ? undefined : refresh}
+      onRetry={
+        model
+          ? undefined
+          : () => {
+              const retryId = threadLoadRetryId(liveRef.current);
+              if (retryId) {
+                openThread(retryId);
+                return;
+              }
+              refresh();
+            }
+      }
       onSelectGateway={
         model
           ? undefined
           : (gatewayId) => {
+              if (liveRef.current.openReply !== null) return;
               const operationId = beginOperation();
               setLive((prev) => clearConnectKey(beginGatewaySwitch(prev, gatewayId)));
               void loadWorkspace(gatewayId).then((next) => {
@@ -412,42 +487,16 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
         model
           ? undefined
           : (conversationId) => {
+              if (threadActionsLocked(liveRef.current)) return;
               if (conversationId === liveRef.current.conversationId) return;
-              const operationId = beginOperation();
-              setLive((prev) => clearConnectKey(beginThreadSwitch(prev, conversationId)));
-              void getConversation(conversationId)
-                .then((detail) => {
-                  if (!streamEventApplies(operationId, operationRef.current)) return;
-                  const pinned = detail.conversation?.project_id ?? null;
-                  pinQueueRef.current.reset(conversationId, pinned);
-                  setLive((prev) =>
-                    clearConnectKey(
-                      applyLoadedThread(prev, {
-                        conversationId,
-                        messages: messagesFromApi(detail.messages),
-                        pinnedProjectId: pinned,
-                        gatewayId:
-                          typeof detail.conversation?.gateway_id === "string"
-                            ? detail.conversation.gateway_id
-                            : null,
-                      }),
-                    ),
-                  );
-                })
-                .catch(() => {
-                  if (!streamEventApplies(operationId, operationRef.current)) return;
-                  setLive((prev) => ({
-                    ...prev,
-                    state: "error-with-retry",
-                    contextState: "error-with-retry",
-                  }));
-                });
+              openThread(conversationId);
             }
       }
       onNewThread={
         model
           ? undefined
           : () => {
+              if (!canStartNewThread(liveRef.current)) return;
               const gatewayId = liveRef.current.selectedGatewayId;
               if (!gatewayId) return;
               const operationId = beginOperation();
@@ -460,15 +509,15 @@ export function AgentWorkspace({ model }: AgentWorkspaceProps) {
                   pinQueueRef.current.reset(id, created.conversation.project_id ?? null);
                   setLive((prev) =>
                     clearConnectKey({
-                      ...prev,
+                      ...prependThreadCard(prev, {
+                        id,
+                        title,
+                        gateway_id: created.conversation.gateway_id ?? gatewayId,
+                      }),
                       state: prev.probeOk ? "empty" : prev.state,
                       conversationId: id,
                       messages: [],
                       pinnedProjectId: created.conversation.project_id ?? null,
-                      conversations: [
-                        { id, title, gateway_id: created.conversation.gateway_id ?? gatewayId },
-                        ...prev.conversations.filter((thread) => thread.id !== id),
-                      ],
                       openReply: null,
                       openTools: [],
                       contextState: null,

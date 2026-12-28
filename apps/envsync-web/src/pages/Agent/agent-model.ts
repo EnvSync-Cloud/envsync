@@ -147,6 +147,14 @@ export function clearConnectKey(model: AgentWorkspaceModel): AgentWorkspaceModel
   return { ...model, keyDraft: "" };
 }
 
+export function threadActionsLocked(model: AgentWorkspaceModel): boolean {
+  return model.state === "loading" || model.openReply !== null;
+}
+
+export function canStartNewThread(model: AgentWorkspaceModel): boolean {
+  return model.probeOk && !model.awaitingChoice && Boolean(model.selectedGatewayId) && !threadActionsLocked(model);
+}
+
 export function composerEnabled(model: AgentWorkspaceModel): boolean {
   if (model.state !== "empty" || !model.probeOk || model.awaitingChoice || model.openReply !== null) {
     return false;
@@ -156,6 +164,43 @@ export function composerEnabled(model: AgentWorkspaceModel): boolean {
   const thread = model.conversations.find((item) => item.id === model.conversationId);
   if (!thread) return true;
   return thread.gateway_id === model.selectedGatewayId;
+}
+
+export function prependThreadCard(model: AgentWorkspaceModel, card: AgentThreadCard): AgentWorkspaceModel {
+  return {
+    ...model,
+    conversations: [card, ...model.conversations.filter((thread) => thread.id !== card.id)],
+  };
+}
+
+export function threadChangesGateway(model: AgentWorkspaceModel, nextGatewayId: string | null | undefined): boolean {
+  return typeof nextGatewayId === "string" && nextGatewayId !== model.selectedGatewayId;
+}
+
+export function threadLoadRetryId(model: AgentWorkspaceModel): string | null {
+  if (model.state !== "error-with-retry" || model.contextState !== "error-with-retry") return null;
+  if (!model.conversationId) return null;
+  if (!model.conversations.some((thread) => thread.id === model.conversationId)) return null;
+  return model.conversationId;
+}
+
+export function applyGatewayHealth(
+  model: AgentWorkspaceModel,
+  probed: AgentWorkspaceModel,
+): AgentWorkspaceModel {
+  return {
+    ...model,
+    canManage: probed.canManage,
+    gateways: probed.gateways,
+    projects: probed.projects,
+    probeOk: probed.probeOk,
+    awaitingChoice: probed.awaitingChoice,
+    state: probed.probeOk ? "loading" : probed.state,
+    selectedGatewayId: probed.selectedGatewayId ?? model.selectedGatewayId,
+    modelName: probed.modelName,
+    statusDetail: null,
+    authorizeUrl: null,
+  };
 }
 
 export function startUserMessage(model: AgentWorkspaceModel, text: string): AgentWorkspaceModel {
@@ -311,6 +356,11 @@ export function applyLoadedThread(
     gatewayId?: string | null;
   },
 ): AgentWorkspaceModel {
+  const conversations = input.gatewayId === undefined
+    ? model.conversations
+    : model.conversations.map((thread) => (
+      thread.id === input.conversationId ? { ...thread, gateway_id: input.gatewayId ?? null } : thread
+    ));
   return {
     ...model,
     state: model.probeOk ? "empty" : model.state,
@@ -318,6 +368,7 @@ export function applyLoadedThread(
     messages: input.messages,
     pinnedProjectId: input.pinnedProjectId,
     selectedGatewayId: typeof input.gatewayId === "string" ? input.gatewayId : model.selectedGatewayId,
+    conversations,
     openReply: null,
     openTools: [],
     contextState: null,
@@ -374,6 +425,7 @@ export class ConversationPinQueue {
   private chain: Promise<void> = Promise.resolve();
   private confirmed: string | null = null;
   private conversationId: string | null = null;
+  private latest = new Map<string, number>();
 
   reset(conversationId: string | null, confirmedProjectId: string | null) {
     this.seq += 1;
@@ -410,16 +462,20 @@ export class ConversationPinQueue {
     if (this.conversationId !== null && this.conversationId !== conversationId) return;
     if (this.conversationId === null) this.conversationId = conversationId;
     const attempt = ++this.seq;
+    this.latest.set(conversationId, attempt);
     this.chain = this.chain.catch(() => undefined).then(async () => {
-      if (attempt !== this.seq || this.conversationId !== conversationId) return;
+      if (this.latest.get(conversationId) !== attempt) return;
       try {
         const saved = await send(conversationId, projectId);
+        if (this.latest.get(conversationId) !== attempt) {
+          if (this.conversationId === conversationId) this.confirmed = saved;
+          return;
+        }
         if (this.conversationId !== conversationId) return;
         this.confirmed = saved;
-        if (attempt !== this.seq) return;
         settle({ ok: true, projectId: saved });
       } catch (error) {
-        if (attempt !== this.seq || this.conversationId !== conversationId) return;
+        if (this.latest.get(conversationId) !== attempt || this.conversationId !== conversationId) return;
         settle({ ok: false, projectId: this.confirmed, error });
       }
     });
