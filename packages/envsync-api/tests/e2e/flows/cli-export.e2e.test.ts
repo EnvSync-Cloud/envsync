@@ -172,7 +172,8 @@ beforeAll(async () => {
 			value: "self-secret-value",
 		},
 	});
-});
+	// go build inside this hook can exceed the suite's 60s default under CI load.
+}, 180_000);
 
 afterAll(() => {
 	stopServer?.();
