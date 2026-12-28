@@ -354,7 +354,9 @@ describe.serial("token vault alias", () => {
 			expect(contents[0]?.uri).toBe(TOKEN_VAULT_RESOURCE_URI);
 			const text = contents[0]?.text ?? "";
 			expect(text).toBe(TOKEN_VAULT_RESOURCE_TEXT);
-			expect(text).toContain("envsync token-vault exec --ref");
+			expect(text).toContain("token_vault_exec");
+			expect(text).toContain("envsync broker --access");
+			expect(text).not.toContain("envsync token-vault exec");
 			expect(text).not.toMatch(JWT_SHAPE);
 			expect(text).not.toContain("Bearer ");
 			expect(text).not.toMatch(CREDENTIAL_SHAPE);

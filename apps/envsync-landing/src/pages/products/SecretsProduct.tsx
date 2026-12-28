@@ -13,9 +13,9 @@ const tabs = {
     ],
   },
   push: {
-    file: "$ envsync push --env production --strict",
+    file: "$ envsync request",
     railTitle: "Production did not change",
-    railBody: "The push opened cr_9f2a. The values wait there until someone applies the request.",
+    railBody: "Protected production opens cr_9f2a. envsync push --env production writes immediately when the environment is not protected.",
     rows: [
       ["DATABASE_URL", "in cr_9f2a"],
       ["STRIPE_SECRET_KEY", "in cr_9f2a"],
@@ -42,7 +42,7 @@ export function SecretsProduct() {
       path="/product/secrets"
       chip="Environments & secrets"
       title="Staging writes locally. Production waits."
-      lead="One project, three environments. A pull fills .env. A protected push stops at a change request."
+      lead="One project, three environments. A pull fills .env. Protected production writes go through a change request."
       points={[
         { title: "Projects and envs", body: "Dev, staging, and production are separate. Production can require a review." },
         { title: "Same CLI everywhere", body: "envsync pull and envsync push. CI uses the same commands as a laptop." },
@@ -79,7 +79,7 @@ export function SecretsProduct() {
       jobs={[
         { title: "Local development", body: "Pull staging onto the laptop. The production host never lands in that file." },
         { title: "CI", body: "The same pull in GitHub Actions. The API key is scoped to staging." },
-        { title: "A gated release", body: "Push production with --strict. The diff waits as cr_9f2a." },
+        { title: "A gated release", body: "Use envsync request for protected production. The diff waits as cr_9f2a." },
         { title: "One project per app", body: "billing holds dev, staging, and production as environment types." },
       ]}
     />

@@ -197,7 +197,17 @@ describe.serial("connector catalog and MCP connectors", () => {
 		expect(slackMcp?.endpoint).toBe("https://mcp.slack.com/mcp");
 		expect(slackMcp?.auth_scheme).toBe("oauth");
 		expect(slackMcp?.oauth_requires_client).toBe(true);
+		expect(slackMcp?.tags).toContain("oauth-app-required");
 		expect(slackMcp?.env_name).toBeNull();
+		expect(api.find(item => item.id === "github")?.tags).toContain("pat");
+		expect(api.find(item => item.id === "github")?.tags).not.toContain("oauth");
+		expect(api.find(item => item.id === "linear")?.tags).toContain("api-key");
+		expect(api.find(item => item.id === "stripe")?.tags).toContain("api-key");
+		expect(mcp.find(item => item.id === "asana-mcp")?.oauth_requires_client).toBe(true);
+		expect(mcp.find(item => item.id === "asana-mcp")?.tags).toContain("oauth-app-required");
+		expect(mcp.find(item => item.id === "hubspot-mcp")?.tags).toContain("oauth-app-required");
+		expect(mcp.find(item => item.id === "pagerduty-mcp")?.tags).toContain("oauth-app-required");
+		expect(mcp.find(item => item.id === "box-mcp")?.tags).toContain("oauth-app-required");
 		const notionMcp = mcp.find(item => item.id === "notion-mcp");
 		expect(notionMcp?.endpoint).toBe("https://mcp.notion.com/mcp");
 		expect(notionMcp?.auth_scheme).toBe("oauth");

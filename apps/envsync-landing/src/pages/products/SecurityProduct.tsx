@@ -17,7 +17,7 @@ export function SecurityProduct() {
       title="The diff is the request."
       lead="Production does not move because someone pushed. It moves when the request is applied, and the audit line records which."
       points={[
-        { title: "Protect the environment", body: "A strict push opens a change request. It does not write production." },
+        { title: "Protect the environment", body: "A push to protected production opens a change request. It does not write production." },
         { title: "Apply or reject", body: "The reviewer sees the host change and the added key. One of those two actions closes it." },
         { title: "Roll back a push", body: "DATABASE_URL keeps the previous value. Rollback returns to that push." },
       ]}
@@ -63,7 +63,7 @@ export function SecurityProduct() {
         </Stage>
       }
       jobs={[
-        { title: "A protected production", body: "Push with --strict. The values wait on cr_9f2a." },
+        { title: "A protected production", body: "Use envsync request. The values wait on cr_9f2a." },
         { title: "A reviewer", body: "Apply writes production. Reject leaves it." },
         { title: "A bad push", body: "Roll DATABASE_URL back to the previous push." },
         { title: "An audit handoff", body: "The line under the diff is the record of the decision." },

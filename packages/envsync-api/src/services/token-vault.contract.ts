@@ -50,12 +50,13 @@ export const TOKEN_VAULT_RESOURCE_TEXT = `EnvSync Token Vault piped execution
 
 The model supplies only an opaque reference id. Pass a reference, not a value.
 
-Piped format:
-  envsync token-vault exec --ref <reference_id> --env <ENV_NAME> -- <command>
-
+Use the MCP tool token_vault_exec with a reference, command, and env name.
 EnvSync resolves the reference and injects the value into the child process at execution.
 The value is placed in the named environment variable, or on the child standard input when stdin is requested.
 The value is not placed in model context and is not returned by the tool.
+
+To run a command on the operator laptop with injected secrets from an access tree, use:
+  envsync broker --access <NAME> run -- <command>
 
 Forbidden:
 - Do not echo resolved values.

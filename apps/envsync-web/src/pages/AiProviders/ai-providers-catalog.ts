@@ -11,6 +11,8 @@ export type GroupedProvider = {
   defaultModel: string;
   logoUrl: string | null;
   requiresCustomUrl: boolean;
+  /** Native vendor APIs are not implemented; Connect must supply an OpenAI-compat URL. */
+  requiresOpenAiCompatGateway: boolean;
 };
 
 export const PROVIDER_GROUP_LABELS: Record<ProviderCatalogGroupId, string> = {
@@ -20,6 +22,7 @@ export const PROVIDER_GROUP_LABELS: Record<ProviderCatalogGroupId, string> = {
 };
 
 const LOGO = (slug: string) => `/logos/connectors/${slug}.svg`;
+const OPENAI_COMPAT_GATEWAY_PLACEHOLDER = "https://your-openai-compatible-gateway.example/v1";
 
 export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
   {
@@ -31,16 +34,18 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "gpt-4o-mini",
     logoUrl: LOGO("openai"),
     requiresCustomUrl: false,
+    requiresOpenAiCompatGateway: false,
   },
   {
     id: "anthropic",
     label: "Anthropic",
     group: "ai-providers",
-    defaultBaseUrl: "https://api.anthropic.com",
-    placeholderBaseUrl: "https://api.anthropic.com",
+    defaultBaseUrl: "",
+    placeholderBaseUrl: OPENAI_COMPAT_GATEWAY_PLACEHOLDER,
     defaultModel: "claude-3-5-sonnet-latest",
     logoUrl: LOGO("anthropic"),
-    requiresCustomUrl: false,
+    requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: true,
   },
   {
     id: "bedrock",
@@ -51,6 +56,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "anthropic.claude-3-5-sonnet-20241022-v2:0",
     logoUrl: LOGO("bedrock"),
     requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: true,
   },
   {
     id: "vertex",
@@ -61,16 +67,18 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "gemini-1.5-flash",
     logoUrl: LOGO("vertex"),
     requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: true,
   },
   {
     id: "google",
     label: "Google Gemini",
     group: "ai-providers",
-    defaultBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
-    placeholderBaseUrl: "https://generativelanguage.googleapis.com/v1beta",
+    defaultBaseUrl: "",
+    placeholderBaseUrl: OPENAI_COMPAT_GATEWAY_PLACEHOLDER,
     defaultModel: "gemini-2.0-flash",
     logoUrl: LOGO("google"),
-    requiresCustomUrl: false,
+    requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: true,
   },
   {
     id: "mistral",
@@ -81,16 +89,18 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "mistral-small-latest",
     logoUrl: LOGO("mistral"),
     requiresCustomUrl: false,
+    requiresOpenAiCompatGateway: false,
   },
   {
     id: "cohere",
     label: "Cohere",
     group: "ai-providers",
-    defaultBaseUrl: "https://api.cohere.ai/v2",
-    placeholderBaseUrl: "https://api.cohere.ai/v2",
+    defaultBaseUrl: "",
+    placeholderBaseUrl: OPENAI_COMPAT_GATEWAY_PLACEHOLDER,
     defaultModel: "command-r",
     logoUrl: LOGO("cohere"),
-    requiresCustomUrl: false,
+    requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: true,
   },
   {
     id: "openrouter",
@@ -101,6 +111,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "openai/gpt-4o-mini",
     logoUrl: LOGO("openrouter"),
     requiresCustomUrl: false,
+    requiresOpenAiCompatGateway: false,
   },
   {
     id: "litellm",
@@ -111,6 +122,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "gpt-4o-mini",
     logoUrl: LOGO("litellm"),
     requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: false,
   },
   {
     id: "cloudflare",
@@ -121,6 +133,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "@cf/meta/llama-3.1-8b-instruct",
     logoUrl: LOGO("cloudflare"),
     requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: false,
   },
   {
     id: "vercel",
@@ -131,6 +144,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "openai/gpt-4o-mini",
     logoUrl: LOGO("vercel"),
     requiresCustomUrl: false,
+    requiresOpenAiCompatGateway: false,
   },
   {
     id: "ollama",
@@ -141,6 +155,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "llama3.2",
     logoUrl: LOGO("ollama"),
     requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: false,
   },
   {
     id: "vllm",
@@ -151,6 +166,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "meta-llama/Llama-3.1-8B-Instruct",
     logoUrl: LOGO("vllm"),
     requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: false,
   },
   {
     id: "openai-compatible",
@@ -161,6 +177,7 @@ export const GROUPED_PROVIDER_CATALOG: GroupedProvider[] = [
     defaultModel: "gpt-4o-mini",
     logoUrl: null,
     requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: false,
   },
 ];
 
@@ -178,7 +195,20 @@ export function catalogEntry(provider: string): GroupedProvider {
     defaultModel: "gpt-4o-mini",
     logoUrl: providerLogoUrl(provider),
     requiresCustomUrl: true,
+    requiresOpenAiCompatGateway: false,
   };
+}
+
+/** Native vendor hosts the model proxy cannot call as OpenAI chat completions. */
+export function isNativeNonOpenAiHost(url: string): boolean {
+  const host = url.trim().toLowerCase();
+  if (!host) return false;
+  return (
+    host.includes("api.anthropic.com") ||
+    host.includes("generativelanguage.googleapis.com") ||
+    host.includes("api.cohere.ai") ||
+    host.includes("api.cohere.com")
+  );
 }
 
 export function providerLabel(provider: string): string {
@@ -203,6 +233,9 @@ export function visibleCatalog(apiProviders: AiProviderCatalogEntry[]): GroupedP
   const rows: GroupedProvider[] = GROUPED_PROVIDER_CATALOG.map((entry) => {
     seen.add(entry.id);
     const apiUrl = overlay.get(entry.id);
+    if (entry.requiresOpenAiCompatGateway && apiUrl && isNativeNonOpenAiHost(apiUrl)) {
+      return entry;
+    }
     if (apiUrl && !entry.defaultBaseUrl) {
       return { ...entry, defaultBaseUrl: apiUrl, requiresCustomUrl: false };
     }
@@ -252,6 +285,9 @@ export function needsCompletedBaseUrl(provider: string, baseUrl: string): boolea
 
 export function catalogHint(provider: string): string {
   const entry = catalogEntry(provider);
+  if (entry.requiresOpenAiCompatGateway) {
+    return "Requires an OpenAI-compatible gateway URL. Native Anthropic, Gemini, Cohere, Bedrock, and Vertex APIs are not supported. Private hosts must be allowlisted.";
+  }
   if (entry.requiresCustomUrl) {
     return "OpenAI-compatible https /v1 (or vendor compat path). Private hosts must be allowlisted.";
   }

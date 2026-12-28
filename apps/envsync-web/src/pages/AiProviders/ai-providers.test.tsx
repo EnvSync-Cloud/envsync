@@ -60,6 +60,7 @@ import {
   applyProviderDefaults,
   catalogEntry,
   catalogGroups,
+  catalogHint,
   needsCompletedBaseUrl,
   visibleCatalog,
 } from "@/pages/AiProviders/ai-providers-catalog";
@@ -483,7 +484,19 @@ describe("AI Providers settings", () => {
     expect(applyProviderDefaults(emptyProviderForm(), "anthropic")).toMatchObject({
       provider: "anthropic",
       model: "claude-3-5-sonnet-latest",
-      base_url: "https://api.anthropic.com",
+      base_url: "",
+    });
+    expect(applyProviderDefaults(emptyProviderForm(), "google")).toMatchObject({
+      provider: "google",
+      base_url: "",
+    });
+    expect(applyProviderDefaults(emptyProviderForm(), "cohere")).toMatchObject({
+      provider: "cohere",
+      base_url: "",
+    });
+    expect(applyProviderDefaults(emptyProviderForm(), "openai")).toMatchObject({
+      provider: "openai",
+      base_url: "https://api.openai.com/v1",
     });
     expect(applyProviderDefaults(emptyProviderForm(), "ollama")).toMatchObject({
       provider: "ollama",
@@ -491,8 +504,18 @@ describe("AI Providers settings", () => {
       base_url: "",
     });
     expect(needsCompletedBaseUrl("ollama", "")).toBe(true);
+    expect(needsCompletedBaseUrl("anthropic", "")).toBe(true);
+    expect(needsCompletedBaseUrl("google", "")).toBe(true);
+    expect(needsCompletedBaseUrl("cohere", "")).toBe(true);
+    expect(needsCompletedBaseUrl("bedrock", "")).toBe(true);
+    expect(needsCompletedBaseUrl("vertex", "")).toBe(true);
     expect(needsCompletedBaseUrl("openai", "")).toBe(false);
     expect(needsCompletedBaseUrl("openai", "https://api.openai.com/v1")).toBe(false);
+    expect(catalogHint("anthropic")).toContain("OpenAI-compatible gateway URL");
+    expect(catalogHint("anthropic")).toContain("not supported");
+    expect(catalogEntry("anthropic").placeholderBaseUrl).toContain("openai-compatible-gateway");
+    expect(visibleCatalog([{ provider: "anthropic", base_url: "https://api.anthropic.com" }])
+      .find((entry) => entry.id === "anthropic")?.defaultBaseUrl).toBe("");
   });
 
   test("connect payload stays compatible and only sends base_url when set", () => {

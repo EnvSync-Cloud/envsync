@@ -6,7 +6,7 @@ import { CONNECTOR_PRESETS, type InternalPreset } from "@/services/connector-pre
 import type { TokenVaultIntegrationKind } from "@/types/db";
 
 export const CONNECTOR_CATALOG_ID = "envsync-prebuilt";
-export const CONNECTOR_CATALOG_VERSION = "2026-12-28.2";
+export const CONNECTOR_CATALOG_VERSION = "2026-12-28.3";
 
 export type { InternalPreset } from "@/services/connector-presets";
 
@@ -116,12 +116,24 @@ function publicEntry(preset: InternalPreset): ConnectorCatalogEntry {
 		oauth_requires_client: _requires,
 		...entry
 	} = resolved;
+	const requiresClient = presetRequiresOAuthClient(resolved);
 	return {
 		...entry,
 		logo_url: resolved.logo_url ?? null,
-		tags: resolved.tags ?? [],
-		oauth_requires_client: presetRequiresOAuthClient(resolved),
+		tags: honestyTags(resolved, requiresClient),
+		oauth_requires_client: requiresClient,
 	};
+}
+
+function honestyTags(preset: InternalPreset, requiresClient: boolean): string[] {
+	const tags = [...(preset.tags ?? [])];
+	if (preset.integration_kind === "api_key") {
+		if (!tags.includes("api-key") && !tags.includes("pat")) tags.push("api-key");
+	}
+	if (requiresClient && !tags.includes("oauth-app-required")) {
+		tags.push("oauth-app-required");
+	}
+	return tags;
 }
 
 export function listConnectorPresets(): InternalPreset[] {

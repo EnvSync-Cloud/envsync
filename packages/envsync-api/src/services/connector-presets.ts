@@ -182,9 +182,13 @@ function apiPreset(input: {
 		static_headers: input.static_headers ?? {},
 		secret_headers: input.secret_headers ?? [],
 		user_fields: input.user_fields ?? [],
-		tags: input.tags ?? [],
+		tags: uniqueTags(["api-key", ...(input.tags ?? [])]),
 		integration_kind: "api_key",
 	};
+}
+
+function uniqueTags(tags: string[]): string[] {
+	return [...new Set(tags.filter(Boolean))];
 }
 
 function mcpPreset(input: {
@@ -310,7 +314,6 @@ function mcpOauthClient(input: {
 		endpoint: input.endpoint,
 		auth_scheme: "oauth",
 		env_name: null,
-		tags: input.tags,
 		oauth_authorize_url: input.authorize,
 		oauth_token_url: input.token,
 		oauth_scopes: input.scopes ?? "",
@@ -319,6 +322,7 @@ function mcpOauthClient(input: {
 			token_auth: input.tokenAuth ?? "client_secret_post",
 		},
 		oauth_requires_client: true,
+		tags: uniqueTags(["oauth-app-required", ...(input.tags ?? [])]),
 	});
 }
 
@@ -336,7 +340,7 @@ const EXISTING: DraftPreset[] = [
 		static_headers: {},
 		secret_headers: [],
 		user_fields: [],
-		tags: [],
+		tags: ["pat"],
 		integration_kind: "api_key",
 	},
 	{

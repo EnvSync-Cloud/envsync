@@ -38,7 +38,7 @@ export function MsmePage() {
         { label: "Production", detail: "after apply" },
       ]}
       levers={[secrets, security, access]}
-      stage={<CommandStage command="envsync push --env production --strict" railTitle="Nothing is applied yet" railBody="The command opens cr_9f2a. Production changes when that request is applied." />}
+      stage={<CommandStage command="envsync request" railTitle="Nothing is applied yet" railBody="Protected production opens cr_9f2a. Production changes when that request is applied." />}
     />
   );
 }

@@ -692,3 +692,5 @@ export const WEBHOOK_EVENT_CATEGORIES = [
     ]
   }
 ];
+
+export const WEBHOOK_EVENTS = WEBHOOK_EVENT_CATEGORIES.flatMap((category) => category.events);

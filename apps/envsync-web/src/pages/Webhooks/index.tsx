@@ -27,26 +27,13 @@ import { toast } from "sonner";
 import { useCopy } from "@/hooks/useClipboard";
 import { cn, formatDate, formatLastUsed } from "@/lib/utils";
 import { CreateWebhookRequest } from "@envsync-cloud/envsync-ts-sdk";
-import { WEBHOOK_EVENT_CATEGORIES } from "@/constants";
+import { WEBHOOK_EVENT_CATEGORIES, WEBHOOK_EVENTS } from "@/constants";
 import { Skeleton } from "@/components/ui/skeleton";
 import {
   CreateWebhookDialog,
   WEBHOOK_TYPES,
   type WebhookFormData,
 } from "@/components/webhooks/CreateWebhookDialog";
-
-// Webhook event types
-const WEBHOOK_EVENTS = [
-  { value: "env.created", label: "Variable Created" },
-  { value: "env.updated", label: "Variable Updated" },
-  { value: "env.deleted", label: "Variable Deleted" },
-  { value: "project.created", label: "Project Created" },
-  { value: "project.updated", label: "Project Updated" },
-  { value: "project.deleted", label: "Project Deleted" },
-  { value: "deployment.started", label: "Deployment Started" },
-  { value: "deployment.completed", label: "Deployment Completed" },
-  { value: "deployment.failed", label: "Deployment Failed" },
-];
 
 export const WebHooks = () => {
   const { isLoading: isAuthLoading, isAuthenticated } = useAuthContext();

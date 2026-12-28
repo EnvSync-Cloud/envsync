@@ -10,10 +10,12 @@ import { VERSION } from "./Footer"
 const terminalLines: TerminalLine[] = [
   { type: "cmd", text: "envsync pull --env staging" },
   { type: "success", text: "Synced 12 values from staging" },
-  { type: "cmd", text: "envsync push --env production --strict" },
-  { type: "warn", text: "Approval required before prod sync" },
+  { type: "cmd", text: "envsync push --env production" },
+  { type: "success", text: "Pushed 12 values to production" },
+  { type: "cmd", text: "envsync request" },
+  { type: "warn", text: "Approval required for protected production" },
   { type: "cmd", text: "envsync request approve --id cr_abc123" },
-  { type: "success", text: "Approved and deployed to production" },
+  { type: "success", text: "Approved and applied to production" },
 ]
 
 const NewHero = () => {

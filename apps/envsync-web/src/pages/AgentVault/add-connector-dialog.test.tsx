@@ -49,6 +49,7 @@ import type { ConnectorCatalogEntry } from "@/api/agent-vault.api";
 import {
   AddConnectorDialog,
   CONNECTOR_CATEGORY_FILTERS,
+  connectorAuthLabel,
   filterConnectorCatalog,
 } from "./AddConnectorDialog";
 
@@ -245,8 +246,16 @@ describe("attach connector dialog", () => {
     expect(html).toContain('data-testid="connector-logo"');
     expect(html).toContain('src="/logos/connectors/stripe.svg"');
     expect(html).toContain("MCP");
-    expect(html).toContain("OAuth");
+    expect(html).toContain("OAuth app required");
+    expect(html).toContain("API key");
     expect(html).not.toContain('data-testid="connector-configure"');
+  });
+
+  test("catalog labels distinguish API keys from operator OAuth apps", () => {
+    expect(connectorAuthLabel(catalog.find((item) => item.id === "stripe")!)).toBe("API key");
+    expect(connectorAuthLabel(catalog.find((item) => item.id === "slack-mcp")!)).toBe("OAuth app required");
+    expect(connectorAuthLabel(catalog.find((item) => item.id === "notion-mcp")!)).toBe("OAuth");
+    expect(connectorAuthLabel({ ...catalog.find((item) => item.id === "firecrawl")!, tags: ["pat"] })).toBe("PAT");
   });
 
   test("custom connector form includes a logo URL field", () => {
@@ -287,6 +296,7 @@ describe("attach connector dialog", () => {
   test("Slack MCP step 2 asks only for OAuth app credentials", () => {
     const html = renderDialog({ initialSelection: catalog.find((item) => item.id === "slack-mcp") });
     expect(html).toContain("Attach Slack MCP");
+    expect(html).toContain("OAuth app you create at the provider");
     expect(html).toContain('data-testid="connector-oauth-client"');
     expect(html).toContain('data-testid="connector-oauth-secret"');
     expect(html).not.toContain('data-testid="connector-secret"');

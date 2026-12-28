@@ -35,7 +35,6 @@ import {
 const ENGINES = [
   { value: "postgres", label: "PostgreSQL" },
   { value: "mysql", label: "MySQL" },
-  { value: "mongodb", label: "MongoDB" },
   { value: "aws-iam", label: "AWS IAM" },
 ] as const;
 
@@ -94,7 +93,7 @@ export default function ProjectRotation() {
     }
     return {
       host,
-      port: Number(port) || (engineType === "mysql" ? 3306 : engineType === "mongodb" ? 27017 : 5432),
+      port: Number(port) || (engineType === "mysql" ? 3306 : 5432),
       database,
       admin_user: adminUser,
       admin_password: adminPassword,
@@ -126,7 +125,7 @@ export default function ProjectRotation() {
   return (
     <EnterprisePageFrame
       title="Rotation"
-      description="Rotate Postgres, MySQL, MongoDB, or AWS IAM credentials on a schedule. Hidden stub engines are not offered."
+      description="Rotate Postgres, MySQL, or AWS IAM credentials on a schedule. Hidden stub engines are not offered."
       enabled={enabled}
       isError={isError}
       error={error}

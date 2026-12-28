@@ -34,7 +34,7 @@ export const TOKEN_VAULT_TOOLS: Array<{
 	},
 	{
 		name: "token_vault_exec",
-		description: "Inject a reference into a child process.",
+		description: "Inject a reference into a child process via the token_vault_exec MCP tool.",
 		inputSchema: {
 			type: "object",
 			properties: {

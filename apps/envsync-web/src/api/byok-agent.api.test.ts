@@ -29,7 +29,9 @@ import {
   AI_USAGE_PATH,
   AI_USAGE_RECORDS_PATH,
   agentPostDenial,
+  connectProbeWarning,
   conversationIdForGateway,
+  gatewayIdFromCreate,
   loadWorkspace,
   orgGatewayFromApi,
   pickOpenConversationId,
@@ -304,5 +306,21 @@ describe("byok agent stream client", () => {
     } finally {
       globalThis.fetch = original;
     }
+  });
+});
+
+describe("connect probe helpers", () => {
+  test("reads the created gateway id", () => {
+    expect(gatewayIdFromCreate({ gateway: { id: "gw-1" } })).toBe("gw-1");
+    expect(gatewayIdFromCreate({ id: "gw-2" })).toBe("gw-2");
+    expect(gatewayIdFromCreate({})).toBe(null);
+    expect(gatewayIdFromCreate(null)).toBe(null);
+  });
+
+  test("surfaces a probe failure after connect without treating permission as a connect error", () => {
+    expect(connectProbeWarning({ probeOk: true, state: "empty" })).toBe(null);
+    expect(connectProbeWarning({ probeOk: false, state: "permission" })).toBe(null);
+    expect(connectProbeWarning({ probeOk: false, state: "invalid-key" })).toContain("rejected this key");
+    expect(connectProbeWarning({ probeOk: false, state: "error-with-retry" })).toContain("OpenAI-compatible");
   });
 });
