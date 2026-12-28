@@ -69,6 +69,8 @@ const catalog: ConnectorCatalogEntry[] = [
     static_headers: {},
     secret_headers: [],
     user_fields: [],
+    logo_url: null,
+    tags: ["crawler"],
   },
   {
     id: "linear-mcp",
@@ -86,6 +88,8 @@ const catalog: ConnectorCatalogEntry[] = [
     static_headers: {},
     secret_headers: [],
     user_fields: [],
+    logo_url: "/logos/connectors/linear.svg",
+    tags: [],
   },
   {
     id: "supabase",
@@ -103,6 +107,8 @@ const catalog: ConnectorCatalogEntry[] = [
     static_headers: {},
     secret_headers: [{ name: "apikey", prefix: "" }],
     user_fields: [{ id: "project_ref", label: "Project ref", required: true, placeholder: "abcdefghijklmnop" }],
+    logo_url: "/logos/connectors/supabase.svg",
+    tags: [],
   },
   {
     id: "openai-docs-mcp",
@@ -120,6 +126,8 @@ const catalog: ConnectorCatalogEntry[] = [
     static_headers: {},
     secret_headers: [],
     user_fields: [],
+    logo_url: null,
+    tags: [],
   },
   {
     id: "stripe",
@@ -137,6 +145,8 @@ const catalog: ConnectorCatalogEntry[] = [
     static_headers: {},
     secret_headers: [],
     user_fields: [],
+    logo_url: "/logos/connectors/stripe.svg",
+    tags: [],
   },
   {
     id: "slack-mcp",
@@ -155,6 +165,8 @@ const catalog: ConnectorCatalogEntry[] = [
     secret_headers: [],
     user_fields: [],
     oauth_requires_client: true,
+    logo_url: null,
+    tags: [],
   },
   {
     id: "notion-mcp",
@@ -173,6 +185,8 @@ const catalog: ConnectorCatalogEntry[] = [
     secret_headers: [],
     user_fields: [],
     oauth_requires_client: false,
+    logo_url: "/logos/connectors/notion.svg",
+    tags: [],
   },
 ];
 
@@ -209,8 +223,11 @@ describe("attach connector dialog", () => {
       "notion-mcp",
     ]);
     expect(filterConnectorCatalog(catalog, "linear", "all", "").map((item) => item.id)).toEqual(["linear-mcp"]);
+    expect(filterConnectorCatalog(catalog, "crawler", "all", "").map((item) => item.id)).toEqual(["firecrawl"]);
     expect(filterConnectorCatalog(catalog, "", "all", "Payments").map((item) => item.id)).toEqual(["stripe"]);
     expect(CONNECTOR_CATEGORY_FILTERS).toContain("Developer tools");
+    expect(CONNECTOR_CATEGORY_FILTERS).toContain("Design");
+    expect(CONNECTOR_CATEGORY_FILTERS).toContain("CRM & Support");
   });
 
   test("step 1 shows search, All/API/MCP, category, presets, and Custom", () => {
@@ -225,7 +242,18 @@ describe("attach connector dialog", () => {
     expect(html).toContain("Firecrawl");
     expect(html).toContain("OpenAI Docs");
     expect(html).toContain("Custom");
+    expect(html).toContain('data-testid="connector-logo"');
+    expect(html).toContain('src="/logos/connectors/stripe.svg"');
+    expect(html).toContain("MCP");
+    expect(html).toContain("OAuth");
     expect(html).not.toContain('data-testid="connector-configure"');
+  });
+
+  test("custom connector form includes a logo URL field", () => {
+    const html = renderDialog({ initialSelection: "custom" });
+    expect(html).toContain('data-testid="connector-logo-url"');
+    expect(html).toContain("Logo URL");
+    expect(html).toContain('data-testid="connector-logo"');
   });
 
   test("Firecrawl step 2 shows only the key and keeps Advanced collapsed", () => {

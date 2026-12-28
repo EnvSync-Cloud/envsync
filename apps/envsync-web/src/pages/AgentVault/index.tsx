@@ -4,7 +4,8 @@ import { ArrowLeft, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from "lucide-rea
 import { toast } from "sonner";
 
 import { api, sdk } from "@/api";
-import type { AccessGroup } from "@/api/agent-vault.api";
+import type { AccessGroup, AccessGroupIntegration } from "@/api/agent-vault.api";
+import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +42,7 @@ import { orgAgentAccessPath } from "@/lib/app-routes";
 import { formatDate } from "@/lib/utils";
 
 import { AddConnectorDialog } from "./AddConnectorDialog";
+import { EditConnectorLogoDialog } from "./EditConnectorLogoDialog";
 import {
   connectorConnectionLabel,
   connectorNeedsAuthorization,
@@ -109,6 +111,7 @@ export const AgentVault = () => {
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AccessGroup | null>(null);
   const [pendingRemoveIntegration, setPendingRemoveIntegration] = useState<string | null>(null);
+  const [pendingLogo, setPendingLogo] = useState<AccessGroupIntegration | null>(null);
   const [stepUpUrl, setStepUpUrl] = useState<string | null>(null);
   const [createProjectId, setCreateProjectId] = useState<string | null>(null);
   const [stampProjectId, setStampProjectId] = useState<string>(NO_PROJECT);
@@ -243,6 +246,15 @@ export const AgentVault = () => {
     onError: ({ error }) => handleError(error),
   });
 
+  const updateConnector = api.agentVault.updateAccessGroupIntegration({
+    onSuccess: () => {
+      setPendingLogo(null);
+      refreshGroups();
+      toast.success("Connector logo saved");
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
   const removeConnector = api.agentVault.deleteAccessGroupIntegration({
     onSuccess: () => {
       setPendingRemoveIntegration(null);
@@ -349,12 +361,25 @@ export const AgentVault = () => {
                   <TableBody>
                     {detail.integrations.map((integration) => (
                       <TableRow key={integration.id} data-testid="access-group-connector">
-                        <TableCell className="font-medium">{integration.name}</TableCell>
+                        <TableCell className="font-medium">
+                          <div className="flex items-center gap-2">
+                            <ConnectorLogo name={integration.name} logoUrl={integration.logo_url} size="sm" />
+                            <span>{integration.name}</span>
+                          </div>
+                        </TableCell>
                         <TableCell>{integration.kind}</TableCell>
                         <TableCell className="font-mono text-xs">{integration.host}</TableCell>
                         <TableCell data-testid="connector-status">{connectorConnectionLabel(integration.status)}</TableCell>
                         <TableCell className="text-right">
                           <div className="flex justify-end gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              data-testid="edit-connector-logo"
+                              onClick={() => setPendingLogo(integration)}
+                            >
+                              Logo
+                            </Button>
                             {connectorNeedsAuthorization(integration.status) ? (
                               <Button
                                 size="sm"
@@ -693,6 +718,23 @@ export const AgentVault = () => {
           groupName={detail.name}
           isSubmitting={addConnector.isPending}
           onSubmit={(input) => addConnector.mutate(input)}
+        />
+      ) : null}
+
+      {detail && pendingLogo ? (
+        <EditConnectorLogoDialog
+          open
+          onOpenChange={(open) => !open && setPendingLogo(null)}
+          name={pendingLogo.name}
+          logoUrl={pendingLogo.logo_url ?? null}
+          isSubmitting={updateConnector.isPending}
+          onSave={(next) =>
+            updateConnector.mutate({
+              groupName: detail.name,
+              integrationId: pendingLogo.id,
+              logo_url: next,
+            })
+          }
         />
       ) : null}
 

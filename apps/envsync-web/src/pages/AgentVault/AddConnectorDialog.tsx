@@ -6,6 +6,9 @@ import type {
   AddAccessGroupIntegrationInput,
   ConnectorCatalogEntry,
 } from "@/api/agent-vault.api";
+import { ConnectorLogo } from "@/components/ConnectorLogo";
+import { connectorLogoParseError, parseConnectorLogoUrlInput } from "@/lib/connector-logo";
+import { Badge } from "@/components/ui/badge";
 import { Button } from "@/components/ui/button";
 import {
   Collapsible,
@@ -40,7 +43,21 @@ export const CONNECTOR_CATEGORY_FILTERS = [
   "Observability",
   "Database",
   "Communication",
+  "Design",
+  "Productivity",
+  "Analytics",
+  "Search",
+  "Cloud",
+  "CRM & Support",
 ] as const;
+
+function authBadge(scheme: ConnectorCatalogEntry["auth_scheme"]) {
+  if (scheme === "oauth") return "OAuth";
+  if (scheme === "none") return "No auth";
+  if (scheme === "bearer") return "Bearer";
+  if (scheme === "query") return "Query";
+  return "Header";
+}
 
 export function filterConnectorCatalog(
   connectors: ConnectorCatalogEntry[],
@@ -53,7 +70,14 @@ export function filterConnectorCatalog(
     if (kind !== "all" && item.kind !== kind) return false;
     if (category && item.category !== category) return false;
     if (!needle) return true;
-    const haystack = [item.name, item.category, item.host, item.endpoint, item.id]
+    const haystack = [
+      item.name,
+      item.category,
+      item.host,
+      item.endpoint,
+      item.id,
+      ...(item.tags ?? []),
+    ]
       .filter(Boolean)
       .join(" ")
       .toLowerCase();
@@ -116,6 +140,7 @@ export function AddConnectorDialog({
   const [oauthAuthorizeUrl, setOauthAuthorizeUrl] = useState("");
   const [oauthTokenUrl, setOauthTokenUrl] = useState("");
   const [oauthScopes, setOauthScopes] = useState("");
+  const [logoUrl, setLogoUrl] = useState("");
 
   const filtered = useMemo(
     () => filterConnectorCatalog(entries, query, kindFilter, category),
@@ -145,6 +170,7 @@ export function AddConnectorDialog({
     setOauthAuthorizeUrl("");
     setOauthTokenUrl("");
     setOauthScopes("");
+    setLogoUrl("");
   };
 
   const applyPreset = (entry: ConnectorCatalogEntry) => {
@@ -165,6 +191,7 @@ export function AddConnectorDialog({
     setOauthAuthorizeUrl("");
     setOauthTokenUrl("");
     setOauthScopes("");
+    setLogoUrl("");
     setAdvancedOpen(initialAdvancedOpen);
     setStep("configure");
   };
@@ -182,6 +209,7 @@ export function AddConnectorDialog({
     setEnvName("");
     setSecret("");
     setUserFields({});
+    setLogoUrl("");
     setAdvancedOpen(true);
     setStep("configure");
   };
@@ -196,6 +224,9 @@ export function AddConnectorDialog({
   const customMcpNone = isCustom && kind === "mcp" && !headerName.trim() && !queryParam.trim();
   const requiredUserFields = preset?.user_fields.filter((field) => field.required) ?? [];
   const userFieldsReady = requiredUserFields.every((field) => Boolean(userFields[field.id]?.trim()));
+  const parsedLogo = parseConnectorLogoUrlInput(logoUrl);
+  const customLogoError = connectorLogoParseError(parsedLogo);
+  const customLogoReady = !isCustom || parsedLogo.ok;
 
   const canSubmit = (() => {
     if (isSubmitting) return false;
@@ -207,6 +238,7 @@ export function AddConnectorDialog({
       return connectorNeedsSecret(preset) ? Boolean(secret) : true;
     }
     if (!isCustom) return false;
+    if (!customLogoReady) return false;
     if (!name.trim()) return false;
     if (kind === "mcp") {
       if (!mcpUrl.trim()) return false;
@@ -260,6 +292,7 @@ export function AddConnectorDialog({
       header_prefix: headerPrefix || undefined,
       query_param: queryParam.trim() || undefined,
       env_name: envName.trim() || undefined,
+      logo_url: parsedLogo.ok ? (parsedLogo.value ?? "") : undefined,
       ...(kind === "oauth"
         ? {
             oauth_client_id: oauthClientId.trim() || undefined,
@@ -337,11 +370,16 @@ export function AddConnectorDialog({
                   data-testid="catalog-preset"
                   data-catalog-id={item.id}
                   onClick={() => applyPreset(item)}
-                  className="rounded-xl border border-border bg-card p-3 text-left hover:bg-muted/40"
+                  className="flex items-start gap-3 rounded-xl border border-border bg-card p-3 text-left hover:bg-muted/40"
                 >
-                  <div className="font-medium text-foreground">{item.name}</div>
-                  <div className="mt-1 text-xs text-muted-foreground">
-                    {item.kind === "mcp" ? "MCP" : "API"} · {item.category}
+                  <ConnectorLogo name={item.name} logoUrl={item.logo_url} size="md" />
+                  <div className="min-w-0 flex-1">
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      <span className="font-medium text-foreground">{item.name}</span>
+                      <Badge variant="secondary">{item.kind === "mcp" ? "MCP" : "API"}</Badge>
+                      <Badge variant="outline">{authBadge(item.auth_scheme)}</Badge>
+                    </div>
+                    <div className="mt-1 text-xs text-muted-foreground">{item.category}</div>
                   </div>
                 </button>
               ))}
@@ -361,8 +399,21 @@ export function AddConnectorDialog({
             <Button type="button" variant="ghost" size="sm" data-testid="connector-back" onClick={() => setStep("pick")}>
               Back to registry
             </Button>
-            {preset
-              ? requiredUserFields.map((field) => (
+            {preset ? (
+              <div className="flex items-center gap-3 rounded-xl border border-border bg-muted/30 p-3" data-testid="connector-preset-header">
+                <ConnectorLogo name={preset.name} logoUrl={preset.logo_url} size="lg" />
+                <div className="min-w-0">
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="font-medium text-foreground">{preset.name}</span>
+                    <Badge variant="secondary">{preset.kind === "mcp" ? "MCP" : "API"}</Badge>
+                    <Badge variant="outline">{authBadge(preset.auth_scheme)}</Badge>
+                  </div>
+                  <div className="mt-1 text-xs text-muted-foreground">{preset.category}</div>
+                </div>
+              </div>
+            ) : null}
+            {preset ? (
+              requiredUserFields.map((field) => (
                   <div key={field.id} className="space-y-2">
                     <Label htmlFor={`connector-field-${field.id}`}>{field.label}</Label>
                     <Input
@@ -376,7 +427,7 @@ export function AddConnectorDialog({
                     />
                   </div>
                 ))
-              : (
+            ) : (
                 <>
                   <div className="space-y-2">
                     <Label>Kind</Label>
@@ -425,6 +476,30 @@ export function AddConnectorDialog({
                       />
                     </div>
                   )}
+                  <div className="flex items-start gap-3">
+                    <ConnectorLogo
+                      name={name || "Custom"}
+                      logoUrl={parsedLogo.ok ? parsedLogo.value : null}
+                      size="lg"
+                    />
+                    <div className="min-w-0 flex-1 space-y-2">
+                      <Label htmlFor="connector-logo-url">Logo URL (optional)</Label>
+                      <Input
+                        id="connector-logo-url"
+                        data-testid="connector-logo-url"
+                        value={logoUrl}
+                        onChange={(event) => setLogoUrl(event.target.value)}
+                        placeholder="https://example.com/logo.svg"
+                      />
+                      {customLogoError ? (
+                        <p className="text-xs text-destructive" data-testid="connector-logo-error">
+                          {customLogoError}
+                        </p>
+                      ) : (
+                        <p className="text-xs text-muted-foreground">HTTPS URL or /logos/connectors/&lt;slug&gt;.svg. Empty uses a monogram.</p>
+                      )}
+                    </div>
+                  </div>
                 </>
               )}
 
