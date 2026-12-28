@@ -304,6 +304,12 @@ export class AgentVaultController {
 
 	// ── Admin: Access Groups (dashboard aliases; no token_vault scope) ─────
 
+	public static readonly getConnectorCatalog = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		return c.json(AccessTreeService.catalog());
+	};
+
 	public static readonly listAccessGroups = async (c: Context) => {
 		const caller = await callerFrom(c);
 		await assertAgentVaultAdmin(caller);
@@ -393,6 +399,62 @@ export class AgentVaultController {
 				await bodyOf(c),
 			);
 			return c.json(created, 201);
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
+
+	public static readonly startAccessGroupOAuth = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		try {
+			const started = await AccessTreeService.oauthStart(
+				caller,
+				c.req.param("name"),
+				c.req.param("integration"),
+				{ redirect_uri: c.req.query("redirect_uri") },
+			);
+			return c.json(started);
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
+
+	public static readonly completeAccessGroupOAuth = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		const body = await bodyOf(c);
+		try {
+			const done = await AccessTreeService.oauthCallback(
+				caller,
+				c.req.param("name"),
+				c.req.param("integration"),
+				{ code: text(body.code), redirect_uri: text(body.redirect_uri), state: text(body.state) },
+			);
+			return c.json(done);
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
+
+	public static readonly updateAccessGroupIntegration = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		try {
+			return c.json(
+				await AccessTreeService.updateIntegration(
+					caller,
+					c.req.param("name"),
+					c.req.param("id"),
+					await bodyOf(c),
+				),
+			);
 		} catch (error) {
 			const mapped = await stepUpResponse(c, error);
 			if (mapped) return mapped;

@@ -94,19 +94,132 @@ export const deleteAccessGroupQuerySchema = z
 
 export const addAccessGroupIntegrationRequestSchema = z
 	.object({
-		name: z.string().min(1).max(80).openapi({ example: "Firecrawl" }),
-		kind: z.enum(["api_key", "header", "oauth"]).openapi({ example: "header" }),
-		host: z.string().min(1).max(253).openapi({ example: "api.firecrawl.dev" }),
+		catalog_id: z.string().min(1).max(80).optional().openapi({ example: "firecrawl" }),
+		catalog_version: z.string().min(1).max(40).optional(),
+		name: z.string().min(1).max(80).optional().openapi({ example: "Firecrawl" }),
+		kind: z.enum(["api_key", "header", "oauth", "mcp"]).optional().openapi({ example: "header" }),
+		host: z.string().min(1).max(253).optional().openapi({ example: "api.firecrawl.dev" }),
 		header_name: z.string().max(80).optional(),
 		header_prefix: z.string().max(40).optional(),
 		query_param: z.string().max(80).optional(),
 		env_name: z.string().max(80).optional(),
 		path_prefix: z.string().max(200).optional(),
+		mcp_url: z.string().max(500).optional().openapi({ example: "https://mcp.linear.app/mcp" }),
+		mcp_transport: z.enum(["streamable-http", "sse"]).optional(),
+		static_headers: z.record(z.string().max(80), z.string().max(200)).optional(),
+		secret_headers: z
+			.array(z.object({ name: z.string().min(1).max(80), prefix: z.string().max(40).optional() }))
+			.max(8)
+			.optional(),
+		user_fields: z.record(z.string().max(80), z.string().max(80)).optional(),
 		secret: z.string().optional(),
 		oauth_client_secret: z.string().optional(),
 		oauth_authorize_url: z.string().max(500).optional(),
 		oauth_token_url: z.string().max(500).optional(),
-		oauth_scopes: z.string().max(500).optional(),
+		oauth_scopes: z.string().max(2000).optional(),
 		oauth_client_id: z.string().max(200).optional(),
+		logo_url: z.string().max(500).nullable().optional().openapi({
+			example: "/logos/connectors/github.svg",
+			description: "https URL or bundled /logos/connectors/<slug>.svg path. Empty string clears a custom logo.",
+		}),
+	})
+	.superRefine((value, ctx) => {
+		if (value.catalog_id) return;
+		if (!value.name) {
+			ctx.addIssue({ code: "custom", path: ["name"], message: "Name is required." });
+		}
+		if (!value.kind) {
+			ctx.addIssue({ code: "custom", path: ["kind"], message: "Kind is required." });
+		}
+		if (value.kind === "mcp") {
+			if (!value.mcp_url) {
+				ctx.addIssue({ code: "custom", path: ["mcp_url"], message: "An MCP URL is required." });
+			}
+		} else if (!value.host) {
+			ctx.addIssue({ code: "custom", path: ["host"], message: "Host is required." });
+		}
 	})
 	.openapi({ ref: "AddAccessGroupIntegrationRequest" });
+
+export const updateAccessGroupIntegrationRequestSchema = z
+	.object({
+		logo_url: z.string().max(500).nullable().optional().openapi({
+			example: "https://example.com/logo.svg",
+			description: "https URL or bundled /logos/connectors/<slug>.svg path. Empty string clears a custom logo.",
+		}),
+	})
+	.openapi({ ref: "UpdateAccessGroupIntegrationRequest" });
+
+export const connectorCatalogEntrySchema = z
+	.object({
+		id: z.string(),
+		name: z.string(),
+		kind: z.enum(["api", "mcp"]),
+		category: z.string(),
+		host: z.string().nullable(),
+		endpoint: z.string().nullable(),
+		mcp_transport: z.enum(["streamable-http", "sse"]).nullable(),
+		auth_scheme: z.enum(["bearer", "header", "query", "none", "oauth"]),
+		header_name: z.string().nullable(),
+		header_prefix: z.string().nullable(),
+		query_param: z.string().nullable(),
+		env_name: z.string().nullable(),
+		static_headers: z.record(z.string()),
+		secret_headers: z.array(z.object({ name: z.string(), prefix: z.string() })),
+		user_fields: z.array(z.object({
+			id: z.string(),
+			label: z.string(),
+			required: z.boolean(),
+			placeholder: z.string().optional(),
+		})),
+		logo_url: z.string().nullable(),
+		tags: z.array(z.string()),
+		oauth_requires_client: z.boolean(),
+	})
+	.openapi({ ref: "ConnectorCatalogEntry" });
+
+export const connectorCatalogSchema = z
+	.object({
+		catalog_id: z.string(),
+		version: z.string(),
+		connectors: z.array(connectorCatalogEntrySchema),
+	})
+	.openapi({ ref: "ConnectorCatalog" });
+
+export const accessGroupIntegrationSchema = z
+	.object({
+		id: z.string(),
+		name: z.string(),
+		kind: z.enum(["api_key", "header", "oauth", "mcp"]),
+		host: z.string(),
+		header_name: z.string().nullable(),
+		header_prefix: z.string().nullable(),
+		query_param: z.string().nullable(),
+		env_name: z.string().nullable(),
+		path_prefix: z.string().nullable(),
+		mcp_url: z.string().nullable().optional(),
+		mcp_transport: z.enum(["streamable-http", "sse"]).nullable().optional(),
+		catalog_id: z.string().nullable().optional(),
+		catalog_version: z.string().nullable().optional(),
+		logo_url: z.string().nullable().optional(),
+		status: z.string(),
+		credential_hint: z.string().nullable().optional(),
+	})
+	.openapi({ ref: "AccessGroupIntegration" });
+
+export const oauthStartQuerySchema = z
+	.object({
+		redirect_uri: z.string().max(500).optional().openapi({
+			example: "http://127.0.0.1:18765/callback",
+			description: "CLI loopback or dashboard OAuth callback. Required for DCR providers.",
+		}),
+	})
+	.openapi({ ref: "OAuthStartQuery" });
+
+export const oauthCallbackRequestSchema = z
+	.object({
+		code: z.string().min(1).max(8000).openapi({ example: "auth-code" }),
+		redirect_uri: z.string().max(500).optional(),
+		state: z.string().min(1).max(200).openapi({ example: "state-id" }),
+	})
+	.openapi({ ref: "OAuthCallbackRequest" });

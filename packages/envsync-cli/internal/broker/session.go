@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net"
+	"net/http"
 	"net/url"
 	"os"
 	"os/exec"
@@ -369,7 +370,7 @@ func (s Session) Start(ctx context.Context) error {
 	if err := s.waitForOAuth(ctx, client); err != nil {
 		return err
 	}
-	values, err := client.Env(ctx, s.Access)
+	accessEnv, err := client.Env(ctx, s.Access)
 	if err != nil {
 		if step, ok := err.(*StepUpError); ok {
 			s.errf("step-up required: %s", step.AuthorizeURL)
@@ -378,10 +379,28 @@ func (s Session) Start(ctx context.Context) error {
 	}
 	creds := NewHostCredManager(DefaultStore())
 	defer creds.Close()
-	envMap, err := creds.EnvMap(values)
+	envMap, err := creds.EnvMap(accessEnv.Env)
 	if err != nil {
 		return err
 	}
+	mcpRuntime, err := StartMcpRuntime(ctx, accessEnv.Mcp)
+	if err != nil {
+		return err
+	}
+	defer mcpRuntime.Close()
+	mcpRuntime.SetRefresh(func(ctx context.Context, id string) (*McpConnector, error) {
+		fresh, envErr := client.Env(ctx, s.Access)
+		if envErr != nil {
+			return nil, envErr
+		}
+		for i := range fresh.Mcp {
+			if fresh.Mcp[i].ID == id {
+				connector := fresh.Mcp[i]
+				return &connector, nil
+			}
+		}
+		return nil, errMcpCredentialUnavailable
+	})
 	stdout := s.Stdout
 	if stdout == nil {
 		stdout = os.Stdout
@@ -419,7 +438,7 @@ func (s Session) Start(ctx context.Context) error {
 		s.errf("broker listening on %s", ProxyURL(addr))
 		proxyURL = ProxyURL(addr)
 	}
-	return RunChild(ctx, s.Argv, ChildEnv(os.Environ(), envMap, proxyURL, caPath), stdout, stderr)
+	return RunChild(ctx, s.Argv, ChildEnv(os.Environ(), envMap, proxyURL, caPath, mcpRuntime.ConfigPath()), stdout, stderr)
 }
 
 type accessInjector struct {
@@ -595,8 +614,48 @@ func (s Session) promptStepUp(opener *loginOpener, step *StepUpError) {
 	}
 }
 
+func oauthNeedsUser(status string) bool {
+	return status == "pending_auth" || status == "needs_reauth"
+}
+
+type oauthLoopbackCode struct {
+	code  string
+	state string
+}
+
+func startOAuthLoopback() (net.Listener, string, <-chan oauthLoopbackCode, error) {
+	ln, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		return nil, "", nil, err
+	}
+	codes := make(chan oauthLoopbackCode, 1)
+	mux := http.NewServeMux()
+	mux.HandleFunc("/callback", func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Query().Get("error") != "" {
+			http.Error(w, "authorization was not completed", http.StatusBadRequest)
+			return
+		}
+		code := r.URL.Query().Get("code")
+		state := r.URL.Query().Get("state")
+		if code == "" || state == "" {
+			http.Error(w, "authorization was not completed", http.StatusBadRequest)
+			return
+		}
+		select {
+		case codes <- oauthLoopbackCode{code: code, state: state}:
+		default:
+		}
+		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		_, _ = io.WriteString(w, "You can close this window.")
+	})
+	srv := &http.Server{Handler: mux, ReadHeaderTimeout: 5 * time.Second}
+	go func() { _ = srv.Serve(ln) }()
+	redirect := "http://" + ln.Addr().String() + "/callback"
+	return ln, redirect, codes, nil
+}
+
 func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
-	deadline := time.Now().Add(2 * time.Minute)
+	deadline := time.Now().Add(s.setupDeadline())
 	open := s.openLink
 	if open == nil {
 		open = openLoginLink
@@ -605,6 +664,14 @@ func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
 		opened: map[string]bool{},
 		open:   open,
 	}
+	var ln net.Listener
+	var redirectURI string
+	var codes <-chan oauthLoopbackCode
+	defer func() {
+		if ln != nil {
+			_ = ln.Close()
+		}
+	}()
 	for {
 		tree, err := client.Tree(ctx, s.Access)
 		if err != nil {
@@ -612,7 +679,7 @@ func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
 		}
 		var pendingID string
 		for _, item := range tree.Integrations {
-			if item.Status == "pending_auth" {
+			if oauthNeedsUser(item.Status) {
 				pendingID = item.ID
 				break
 			}
@@ -620,7 +687,16 @@ func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
 		if pendingID == "" {
 			return nil
 		}
-		link, err := client.OAuthStart(ctx, s.Access, pendingID)
+		if ln == nil {
+			started, uri, ch, startErr := startOAuthLoopback()
+			if startErr != nil {
+				return startErr
+			}
+			ln = started
+			redirectURI = uri
+			codes = ch
+		}
+		link, err := client.OAuthStart(ctx, s.Access, pendingID, redirectURI)
 		if err != nil {
 			return err
 		}
@@ -637,7 +713,11 @@ func (s Session) waitForOAuth(ctx context.Context, client *Client) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(2 * time.Second):
+		case cb := <-codes:
+			if err := client.OAuthCallback(ctx, s.Access, pendingID, cb.code, cb.state, redirectURI); err != nil {
+				return err
+			}
+		case <-time.After(s.pollEvery()):
 		}
 	}
 }

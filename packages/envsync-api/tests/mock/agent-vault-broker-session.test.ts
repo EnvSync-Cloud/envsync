@@ -163,7 +163,7 @@ describe.serial("broker agent sessions", () => {
 		const openedBody = await opened.json();
 		const env = await cliCall("POST", "/api/token_vault/access/fresh-tree/env", {});
 		expect(env.status).toBe(200);
-		expect(await env.json()).toEqual({ env: {} });
+		expect(await env.json()).toEqual({ env: {}, mcp: [] });
 		const inject = await cliCall("POST", "/api/token_vault/access/fresh-tree/inject", {
 			host: "api.fixture.test",
 			path: "/",

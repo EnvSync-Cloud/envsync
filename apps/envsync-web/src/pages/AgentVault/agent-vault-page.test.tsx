@@ -36,7 +36,7 @@ const researchGroup = {
   app_id: null,
   env_type_id: null,
   live_broker_count: 1,
-  integrations: [{ id: "int-1", name: "Firecrawl", kind: "header" as const, host: "api.firecrawl.dev", header_name: "Authorization", header_prefix: "Bearer ", query_param: null, env_name: "FIRECRAWL_API_KEY", path_prefix: null, status: "active" }],
+  integrations: [{ id: "int-1", name: "Firecrawl", kind: "header" as const, host: "api.firecrawl.dev", header_name: "Authorization", header_prefix: "Bearer ", query_param: null, env_name: "FIRECRAWL_API_KEY", path_prefix: null, logo_url: null, status: "active" }],
 };
 
 const codingGroup = {
@@ -46,7 +46,7 @@ const codingGroup = {
   app_id: null,
   env_type_id: null,
   live_broker_count: 0,
-  integrations: [{ id: "int-2", name: "GitHub", kind: "oauth" as const, host: "api.github.com", header_name: "Authorization", header_prefix: "Bearer ", query_param: null, env_name: null, path_prefix: null, status: "pending_auth" }],
+  integrations: [{ id: "int-2", name: "GitHub", kind: "oauth" as const, host: "api.github.com", header_name: "Authorization", header_prefix: "Bearer ", query_param: null, env_name: null, path_prefix: null, logo_url: "/logos/connectors/github.svg", status: "pending_auth" }],
 };
 
 const pageState: { groups: Array<typeof researchGroup | typeof codingGroup> } = {
@@ -79,7 +79,13 @@ mock.module("@/api", () => ({
       createAccessGroup: () => ({ mutate: () => undefined, isPending: false }),
       updateAccessGroup: () => ({ mutate: () => undefined, isPending: false }),
       deleteAccessGroup: () => ({ mutate: () => undefined, isPending: false }),
+      connectorCatalog: () => ({
+        data: { catalog_id: "envsync-prebuilt", version: "2026-12-28", connectors: [] },
+        isPending: false,
+      }),
       addAccessGroupIntegration: () => ({ mutate: () => undefined, isPending: false }),
+      updateAccessGroupIntegration: () => ({ mutate: () => undefined, isPending: false }),
+      startAccessGroupOAuth: () => ({ mutate: () => undefined, isPending: false }),
       deleteAccessGroupIntegration: () => ({ mutate: () => undefined, isPending: false }),
       machineIdentities: () => ({
         data: [],

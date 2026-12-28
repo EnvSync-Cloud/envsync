@@ -14,10 +14,13 @@ import (
 // file is the system bundle with the broker CA appended, so the child can
 // reach both public https sites and the brokered host. When the proxy is off,
 // no proxy or CA variable is touched. The EnvSync access token is not copied.
-func ChildEnv(base []string, values map[string]string, proxyURL, caFile string) []string {
+// mcpConfig, when set, is the session mcpServers file path (ENVSYNC_MCP_CONFIG).
+// A parent ENVSYNC_MCP_CONFIG is always dropped so a previous session cannot leak.
+func ChildEnv(base []string, values map[string]string, proxyURL, caFile string, mcpConfig ...string) []string {
 	skip := map[string]struct{}{
 		"ENVSYNC_ACCESS_TOKEN": {},
 		"ENVSYNC_TOKEN":        {},
+		mcpConfigEnv:           {},
 	}
 	if proxyURL != "" {
 		for _, name := range []string{"HTTP_PROXY", "HTTPS_PROXY", "ALL_PROXY", "http_proxy", "https_proxy", "all_proxy"} {
@@ -62,6 +65,9 @@ func ChildEnv(base []string, values map[string]string, proxyURL, caFile string) 
 			"NODE_EXTRA_CA_CERTS="+caFile,
 			"REQUESTS_CA_BUNDLE="+caFile,
 		)
+	}
+	if len(mcpConfig) > 0 && mcpConfig[0] != "" {
+		out = append(out, mcpConfigEnv+"="+mcpConfig[0])
 	}
 	return out
 }

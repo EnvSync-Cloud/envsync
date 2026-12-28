@@ -3,9 +3,13 @@ import {
 	atriumManagementConfigured,
 	fetchAtriumManagementClient,
 } from "@/helpers/atrium-management";
+import {
+	readAtriumClientDocument,
+	type AtriumClientDocument,
+} from "@/services/mcp/cimd-metadata";
 
 /**
- * Display name stored for an OAuth client in Atrium.
+ * Display name and CIMD metadata stored for an OAuth client in Atrium.
  *
  * Lookup is `GET {ATRIUM_INTERNAL_URL}/api/clients/{id}` with a management
  * token from `ATRIUM_MANAGEMENT_CLIENT_ID` and `ATRIUM_MANAGEMENT_CLIENT_SECRET`.
@@ -25,7 +29,12 @@ export type AtriumRegisteredName =
 	| { kind: "absent" }
 	| { kind: "failed" };
 
-type CacheEntry = { at: number; value: AtriumRegisteredName };
+export type AtriumRegisteredClient =
+	| ({ kind: "registered" } & AtriumClientDocument)
+	| { kind: "absent" }
+	| { kind: "failed" };
+
+type CacheEntry = { at: number; value: AtriumRegisteredClient };
 
 type NameHooks = {
 	now: () => number;
@@ -41,7 +50,7 @@ const defaultHooks = (): NameHooks => ({
 
 let hooks: NameHooks = defaultHooks();
 const cache = new Map<string, CacheEntry>();
-const inflight = new Map<string, Promise<AtriumRegisteredName>>();
+const inflight = new Map<string, Promise<AtriumRegisteredClient>>();
 
 export function resetAtriumRegisteredNameForTests() {
 	hooks = defaultHooks();
@@ -53,17 +62,7 @@ export function setAtriumRegisteredNameForTests(next: Partial<NameHooks>) {
 	hooks = { ...hooks, ...next };
 }
 
-function readRegisteredName(body: unknown): string | null {
-	if (!body || typeof body !== "object" || Array.isArray(body)) return null;
-	const record = body as Record<string, unknown>;
-	const rfc = record.client_name;
-	if (typeof rfc === "string" && rfc.trim()) return rfc;
-	const managed = record.name;
-	if (typeof managed === "string" && managed.trim()) return managed;
-	return null;
-}
-
-async function fetchRegisteredName(clientId: string): Promise<AtriumRegisteredName> {
+async function fetchRegisteredClient(clientId: string): Promise<AtriumRegisteredClient> {
 	const lookedUp = await fetchAtriumManagementClient(clientId, hooks.timeoutMs);
 	if (!lookedUp.ok) {
 		if (!lookedUp.missingConfig) {
@@ -72,12 +71,12 @@ async function fetchRegisteredName(clientId: string): Promise<AtriumRegisteredNa
 		return { kind: "failed" };
 	}
 	if (lookedUp.status === 404) return { kind: "absent" };
-	const name = readRegisteredName(lookedUp.body);
-	if (!name) return { kind: "absent" };
-	return { kind: "registered", name };
+	const document = readAtriumClientDocument(lookedUp.body);
+	if (!document.name && !document.logoUri && !document.clientUri) return { kind: "absent" };
+	return { kind: "registered", ...document };
 }
 
-export async function lookupAtriumRegisteredClientName(clientId: string): Promise<AtriumRegisteredName> {
+export async function lookupAtriumRegisteredClient(clientId: string): Promise<AtriumRegisteredClient> {
 	const id = clientId.trim();
 	if (!id || !atriumManagementConfigured()) return { kind: "failed" };
 
@@ -87,13 +86,13 @@ export async function lookupAtriumRegisteredClientName(clientId: string): Promis
 	const pending = inflight.get(id);
 	if (pending) return pending;
 
-	const request = fetchRegisteredName(id)
+	const request = fetchRegisteredClient(id)
 		.then(value => {
 			cache.set(id, { at: hooks.now(), value });
 			return value;
 		})
 		.catch(() => {
-			const value: AtriumRegisteredName = { kind: "failed" };
+			const value: AtriumRegisteredClient = { kind: "failed" };
 			cache.set(id, { at: hooks.now(), value });
 			return value;
 		})
@@ -102,4 +101,13 @@ export async function lookupAtriumRegisteredClientName(clientId: string): Promis
 		});
 	inflight.set(id, request);
 	return request;
+}
+
+export async function lookupAtriumRegisteredClientName(clientId: string): Promise<AtriumRegisteredName> {
+	const lookedUp = await lookupAtriumRegisteredClient(clientId);
+	if (lookedUp.kind === "registered") {
+		if (!lookedUp.name) return { kind: "absent" };
+		return { kind: "registered", name: lookedUp.name };
+	}
+	return lookedUp;
 }

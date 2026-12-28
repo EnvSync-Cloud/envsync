@@ -78,6 +78,11 @@ function queryRecord(value: unknown): Record<string, string> {
 }
 
 export class AccessTreeController {
+	public static readonly catalog = async (c: Context) => {
+		assertVaultScope(c);
+		return c.json(AccessTreeService.catalog());
+	};
+
 	public static readonly list = async (c: Context) => {
 		assertVaultScope(c);
 		const trees = await AccessTreeService.list(callerFrom(c), c.req.query("q"));
@@ -109,6 +114,18 @@ export class AccessTreeController {
 	public static readonly remove = async (c: Context) => {
 		assertVaultScope(c);
 		return c.json(await AccessTreeService.remove(callerFrom(c), c.req.param("name"), c.req.query("id")));
+	};
+
+	public static readonly updateIntegration = async (c: Context) => {
+		assertVaultScope(c);
+		return c.json(
+			await AccessTreeService.updateIntegration(
+				callerFrom(c),
+				c.req.param("name"),
+				c.req.param("id"),
+				await bodyOf(c),
+			),
+		);
 	};
 
 	public static readonly removeIntegration = async (c: Context) => {
@@ -151,6 +168,7 @@ export class AccessTreeController {
 				callerFrom(c),
 				c.req.param("name"),
 				c.req.param("integration"),
+				{ redirect_uri: c.req.query("redirect_uri") },
 			);
 			return c.json(started);
 		} catch (error) {

@@ -4,7 +4,14 @@ import { isUniqueViolation } from "@/helpers/postgres";
 import { DB } from "@/libs/db";
 import { AuditLogService } from "@/services/audit_log.service";
 import { atriumAgentDcrAllows } from "@/services/mcp/atrium-dcr";
-import { lookupAtriumRegisteredClientName } from "@/services/mcp/atrium-registered-client";
+import { lookupAtriumRegisteredClient } from "@/services/mcp/atrium-registered-client";
+import {
+	isCimdClientId,
+	sanitizeClientUri,
+	sanitizeDisplayName,
+	sanitizeLogoUri,
+	stripControlAndBidi,
+} from "@/services/mcp/cimd-metadata";
 import { randomSecret, sha256Hex, hashMatches } from "@/services/mcp/crypto";
 import { agentDcrRegistrationEnabled, OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
@@ -24,6 +31,8 @@ export type AgentRecord = {
 		sub: string;
 		oauthClientId: string | null;
 		oauthClientName: string | null;
+		oauthClientLogoUri?: string | null;
+		oauthClientUri?: string | null;
 	};
 };
 
@@ -48,6 +57,10 @@ export type AgentAccessListItem = {
 	kind: "agent_access";
 	status: "pending" | "active" | "revoked";
 	source: AgentAccessSource;
+	atrium_client_id: string | null;
+	logo_uri: string | null;
+	client_uri: string | null;
+	is_cimd: boolean;
 };
 
 type AtriumAuthorRow = {
@@ -55,13 +68,20 @@ type AtriumAuthorRow = {
 	client_name: string;
 	synced_client_name: string | null;
 	approval_status: string;
+	oauth_logo_uri: string | null;
+	oauth_client_uri: string | null;
 };
 
-type AtriumNameChoice = { name: string; fromRegistered: boolean };
+type AtriumMetadataChoice = {
+	name: string;
+	fromRegistered: boolean;
+	logoUri: string | null;
+	clientUri: string | null;
+};
 
 function cleanName(value: unknown) {
 	if (typeof value !== "string") return null;
-	const name = value.replace(/[\u0000-\u001f\u007f]/g, "").trim();
+	const name = stripControlAndBidi(value).replace(/[\u0000-\u001f\u007f]/g, "").trim();
 	if (!name || name.length > CLIENT_NAME_LIMIT) return null;
 	return name;
 }
@@ -236,20 +256,36 @@ export class AgentClientService {
 		const db = await DB.getInstance();
 		const rows = await db
 			.selectFrom("mcp_agent_client")
-			.select(["id", "client_id", "client_name", "approval_status", "atrium_client_id"])
+			.select([
+				"id",
+				"client_id",
+				"client_name",
+				"approval_status",
+				"atrium_client_id",
+				"oauth_logo_uri",
+				"oauth_client_uri",
+			])
 			.where("org_id", "=", orgId)
 			.orderBy("client_name", "asc")
 			.execute();
 		return rows.map(row => {
 			const approval_status = approvalState(row.approval_status);
+			const atriumClientId = row.atrium_client_id;
+			const safeName =
+				sanitizeDisplayName(row.client_name) ??
+				(atriumClientId ? (sanitizeDisplayName(atriumClientId) ?? "Atrium client") : row.client_name);
 			return {
 				id: row.id,
 				client_id: row.client_id,
-				client_name: row.client_name,
+				client_name: safeName,
 				approval_status,
 				kind: "agent_access" as const,
 				status: approval_status === "approved" ? "active" : approval_status,
-				source: row.atrium_client_id ? "atrium_oauth" : "dcr",
+				source: atriumClientId ? ("atrium_oauth" as const) : ("dcr" as const),
+				atrium_client_id: atriumClientId,
+				logo_uri: atriumClientId ? sanitizeLogoUri(row.oauth_logo_uri) : null,
+				client_uri: atriumClientId ? sanitizeClientUri(row.oauth_client_uri) : null,
+				is_cimd: atriumClientId ? isCimdClientId(atriumClientId) : false,
 			};
 		});
 	}
@@ -272,15 +308,33 @@ export class AgentClientService {
 		if (current.approval_status === "revoked") {
 			return { ok: false as const, status: 409, error: "Revoked agent access cannot be restored here", code: "AGENT_REVOKED" };
 		}
-		if (current.approval_status === "pending") {
-			const now = new Date();
-			await db
-				.updateTable("mcp_agent_client")
-				.set({ approval_status: "approved", approved_at: now, updated_at: now })
-				.where("id", "=", current.id)
-				.execute();
+		if (current.approval_status !== "pending") {
+			return { ok: true as const, id: current.id, approval_status: "approved" as const, kind: "agent_access" as const };
 		}
-		return { ok: true as const, id: current.id, approval_status: "approved" as const, kind: "agent_access" as const };
+		const now = new Date();
+		const updated = await db
+			.updateTable("mcp_agent_client")
+			.set({ approval_status: "approved", approved_at: now, updated_at: now })
+			.where("id", "=", current.id)
+			.where("org_id", "=", input.orgId)
+			.where("approval_status", "=", "pending")
+			.executeTakeFirst();
+		if (Number(updated.numUpdatedRows ?? 0) > 0) {
+			return { ok: true as const, id: current.id, approval_status: "approved" as const, kind: "agent_access" as const };
+		}
+		const latest = await db
+			.selectFrom("mcp_agent_client")
+			.select(["id", "approval_status"])
+			.where("id", "=", current.id)
+			.where("org_id", "=", input.orgId)
+			.executeTakeFirst();
+		if (!latest) {
+			return { ok: false as const, status: 404, error: "Agent was not found", code: "AGENT_NOT_FOUND" };
+		}
+		if (latest.approval_status === "revoked") {
+			return { ok: false as const, status: 409, error: "Revoked agent access cannot be restored here", code: "AGENT_REVOKED" };
+		}
+		return { ok: true as const, id: latest.id, approval_status: "approved" as const, kind: "agent_access" as const };
 	}
 
 	public static async revoke(input: { id: string; orgId: string; roleId: string }) {
@@ -321,10 +375,16 @@ export class AgentClientService {
 		orgId: string;
 		atriumClientId: string;
 		claimName: string | null;
+		claimLogoUri?: string | null;
+		claimClientUri?: string | null;
 	}) {
 		const current = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
 		if (!current) return;
-		const choice = await AgentClientService.chooseAtriumName(input.atriumClientId, input.claimName);
+		const choice = await AgentClientService.chooseAtriumMetadata(input.atriumClientId, {
+			claimName: input.claimName,
+			claimLogoUri: input.claimLogoUri ?? null,
+			claimClientUri: input.claimClientUri ?? null,
+		});
 		await AgentClientService.refreshStoredName(input.orgId, input.atriumClientId, current, choice);
 	}
 
@@ -341,8 +401,14 @@ export class AgentClientService {
 		orgId: string;
 		atriumClientId: string;
 		clientName: string | null;
+		logoUri?: string | null;
+		clientUri?: string | null;
 	}) {
-		const choice = await AgentClientService.chooseAtriumName(input.atriumClientId, input.clientName);
+		const choice = await AgentClientService.chooseAtriumMetadata(input.atriumClientId, {
+			claimName: input.clientName,
+			claimLogoUri: input.logoUri ?? null,
+			claimClientUri: input.clientUri ?? null,
+		});
 		for (let attempt = 0; attempt < 2; attempt += 1) {
 			const current = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
 			if (current) {
@@ -354,7 +420,11 @@ export class AgentClientService {
 				);
 				return AgentClientService.asAtriumAuthor(refreshed);
 			}
-			const inserted = await AgentClientService.insertAtriumLinked(input.orgId, input.atriumClientId, choice.name);
+			const inserted = await AgentClientService.insertAtriumLinked(
+				input.orgId,
+				input.atriumClientId,
+				choice,
+			);
 			if (inserted) return AgentClientService.asAtriumAuthor(inserted);
 		}
 		const raced = await AgentClientService.findAtriumLinked(input.orgId, input.atriumClientId);
@@ -368,17 +438,30 @@ export class AgentClientService {
 		return AgentClientService.asAtriumAuthor(refreshed);
 	}
 
-	private static async chooseAtriumName(atriumClientId: string, claimName: string | null): Promise<AtriumNameChoice> {
+	private static async chooseAtriumMetadata(
+		atriumClientId: string,
+		claims: { claimName: string | null; claimLogoUri: string | null; claimClientUri: string | null },
+	): Promise<AtriumMetadataChoice> {
 		try {
-			const lookedUp = await lookupAtriumRegisteredClientName(atriumClientId);
+			const lookedUp = await lookupAtriumRegisteredClient(atriumClientId);
 			if (lookedUp.kind === "registered") {
-				const registered = cleanName(lookedUp.name);
-				if (registered) return { name: registered, fromRegistered: true };
+				const registered = lookedUp.name;
+				return {
+					name: registered ?? authorName(claims.claimName, atriumClientId),
+					fromRegistered: Boolean(registered),
+					logoUri: lookedUp.logoUri ?? sanitizeLogoUri(claims.claimLogoUri),
+					clientUri: lookedUp.clientUri ?? sanitizeClientUri(claims.claimClientUri),
+				};
 			}
 		} catch {
 			// Fall through. Auth and writes must not wait on a lookup defect.
 		}
-		return { name: authorName(claimName, atriumClientId), fromRegistered: false };
+		return {
+			name: authorName(claims.claimName, atriumClientId),
+			fromRegistered: false,
+			logoUri: sanitizeLogoUri(claims.claimLogoUri),
+			clientUri: sanitizeClientUri(claims.claimClientUri),
+		};
 	}
 
 	/**
@@ -391,32 +474,34 @@ export class AgentClientService {
 		orgId: string,
 		atriumClientId: string,
 		row: AtriumAuthorRow,
-		choice: AtriumNameChoice,
+		choice: AtriumMetadataChoice,
 	): Promise<AtriumAuthorRow> {
 		const manual = row.synced_client_name != null && row.synced_client_name !== row.client_name;
-		if (manual) return row;
-		if (!choice.fromRegistered) {
-			if (row.synced_client_name != null) return row;
-			try {
-				const db = await DB.getInstance();
-				await db
-					.updateTable("mcp_agent_client")
-					.set({ synced_client_name: row.client_name, updated_at: new Date() })
-					.where("id", "=", row.id)
-					.where("org_id", "=", orgId)
-					.where("atrium_client_id", "=", atriumClientId)
-					.execute();
-			} catch {
-				return row;
-			}
-			return { ...row, synced_client_name: row.client_name };
-		}
-		if (row.client_name === choice.name && row.synced_client_name === choice.name) return row;
+		const nextName = manual ? row.client_name : choice.fromRegistered ? choice.name : row.client_name;
+		const nextSynced = manual
+			? row.synced_client_name
+			: choice.fromRegistered
+				? choice.name
+				: (row.synced_client_name ?? row.client_name);
+		const nextLogo = choice.logoUri ?? row.oauth_logo_uri;
+		const nextClientUri = choice.clientUri ?? row.oauth_client_uri;
+		const nameUnchanged =
+			nextName === row.client_name &&
+			nextSynced === row.synced_client_name &&
+			nextLogo === row.oauth_logo_uri &&
+			nextClientUri === row.oauth_client_uri;
+		if (nameUnchanged) return row;
 		try {
 			const db = await DB.getInstance();
 			await db
 				.updateTable("mcp_agent_client")
-				.set({ client_name: choice.name, synced_client_name: choice.name, updated_at: new Date() })
+				.set({
+					client_name: nextName,
+					synced_client_name: nextSynced,
+					oauth_logo_uri: nextLogo,
+					oauth_client_uri: nextClientUri,
+					updated_at: new Date(),
+				})
 				.where("id", "=", row.id)
 				.where("org_id", "=", orgId)
 				.where("atrium_client_id", "=", atriumClientId)
@@ -424,20 +509,37 @@ export class AgentClientService {
 		} catch {
 			return row;
 		}
-		return { ...row, client_name: choice.name, synced_client_name: choice.name };
+		return {
+			...row,
+			client_name: nextName,
+			synced_client_name: nextSynced,
+			oauth_logo_uri: nextLogo,
+			oauth_client_uri: nextClientUri,
+		};
 	}
 
 	private static async findAtriumLinked(orgId: string, atriumClientId: string) {
 		const db = await DB.getInstance();
 		return db
 			.selectFrom("mcp_agent_client")
-			.select(["id", "client_name", "synced_client_name", "approval_status"])
+			.select([
+				"id",
+				"client_name",
+				"synced_client_name",
+				"approval_status",
+				"oauth_logo_uri",
+				"oauth_client_uri",
+			])
 			.where("org_id", "=", orgId)
 			.where("atrium_client_id", "=", atriumClientId)
 			.executeTakeFirst();
 	}
 
-	private static async insertAtriumLinked(orgId: string, atriumClientId: string, clientName: string) {
+	private static async insertAtriumLinked(
+		orgId: string,
+		atriumClientId: string,
+		choice: AtriumMetadataChoice,
+	) {
 		const db = await DB.getInstance();
 		const now = new Date();
 		const id = randomUUID();
@@ -448,8 +550,8 @@ export class AgentClientService {
 					id,
 					org_id: orgId,
 					client_id: `agent_${randomUUID().replaceAll("-", "")}`,
-					client_name: clientName,
-					synced_client_name: clientName,
+					client_name: choice.name,
+					synced_client_name: choice.name,
 					// Unrecoverable. This row cannot sign in with client_credentials.
 					secret_hash: sha256Hex(randomSecret()),
 					approval_status: "pending",
@@ -458,9 +560,18 @@ export class AgentClientService {
 					created_at: now,
 					updated_at: now,
 					atrium_client_id: atriumClientId,
+					oauth_logo_uri: choice.logoUri,
+					oauth_client_uri: choice.clientUri,
 				})
 				.execute();
-			return { id, client_name: clientName, synced_client_name: clientName, approval_status: "pending" };
+			return {
+				id,
+				client_name: choice.name,
+				synced_client_name: choice.name,
+				approval_status: "pending",
+				oauth_logo_uri: choice.logoUri,
+				oauth_client_uri: choice.clientUri,
+			};
 		} catch (error) {
 			if (!isUniqueViolation(error)) throw error;
 			return null;
@@ -482,11 +593,9 @@ export class AgentClientService {
 }
 
 function authorName(clientName: string | null, atriumClientId: string) {
-	const named = cleanName(clientName);
+	const named = sanitizeDisplayName(clientName);
 	if (named) return named;
-	return (
-		cleanName(atriumClientId) ??
-		cleanName(atriumClientId.slice(0, CLIENT_NAME_LIMIT)) ??
-		atriumClientId.slice(0, CLIENT_NAME_LIMIT)
-	);
+	const fromId = sanitizeDisplayName(atriumClientId);
+	if (fromId) return fromId;
+	return "Atrium client";
 }

@@ -249,6 +249,8 @@ export class McpController {
 					sub: atrium.sub,
 					oauthClientId: atrium.oauthClientId,
 					oauthClientName: atrium.oauthClientName,
+					oauthClientLogoUri: atrium.oauthClientLogoUri,
+					oauthClientUri: atrium.oauthClientUri,
 				},
 			};
 		} else {
@@ -280,6 +282,8 @@ export class McpController {
 					orgId: agent.org_id,
 					atriumClientId: atrium.oauthClientId,
 					claimName: atrium.oauthClientName,
+					claimLogoUri: atrium.oauthClientLogoUri,
+					claimClientUri: atrium.oauthClientUri,
 				});
 			} catch {
 				// Registered-name lookup must not block authentication or tool calls.

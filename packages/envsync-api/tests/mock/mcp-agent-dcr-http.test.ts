@@ -350,6 +350,41 @@ describe("agent DCR register and token", () => {
 		expect((await agentRow(id))?.approval_status).toBe("revoked");
 	});
 
+	test("approve cannot restore a row that was revoked before the update lands", async () => {
+		const seed = await seedOrg();
+		await enableRegistration(seed.masterUser.token);
+		const registered = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: registrarHeaders(),
+			body: { client_name: "Race agent", org_id: seed.org.id },
+		});
+		expect(registered.status).toBe(201);
+		const created = (await registered.json()) as { id?: string };
+		expect(typeof created.id).toBe("string");
+		if (typeof created.id !== "string") return;
+		const id = created.id;
+
+		await Promise.all([
+			testRequest(`/api/mcp/agent-access/${id}/approve`, {
+				method: "POST",
+				token: seed.masterUser.token,
+			}),
+			testRequest(`/api/mcp/agent-access/${id}/revoke`, {
+				method: "POST",
+				token: seed.masterUser.token,
+			}),
+		]);
+		expect((await agentRow(id))?.approval_status).toBe("revoked");
+
+		const approved = await testRequest(`/api/mcp/agent-access/${id}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect(approved.status).toBe(409);
+		expect((await approved.json()).code).toBe("AGENT_REVOKED");
+		expect((await agentRow(id))?.approval_status).toBe("revoked");
+	});
+
 	test("execute allows only dcr client create", async () => {
 		for (const operation of ["user.create", "dcr:client.delete", ""]) {
 			const denied = await testRequest("/api/mcp/oauth/execute", {
@@ -491,7 +526,7 @@ describe("agent DCR register and token", () => {
 						clientName: null,
 					});
 					expect(longName.ok).toBe(true);
-					if (longName.ok) expect(longName.client_name).toBe(longId.slice(0, 80));
+					if (longName.ok) expect(longName.client_name).toBe(longId.slice(0, 100));
 
 					const dirtyName = await AgentClientService.resolveAtriumAuthor({
 						orgId: seed.org.id,
@@ -499,7 +534,10 @@ describe("agent DCR register and token", () => {
 						clientName: null,
 					});
 					expect(dirtyName.ok).toBe(true);
-					if (dirtyName.ok) expect(dirtyName.client_name).toBe(dirtyId.slice(0, 80));
+					if (dirtyName.ok) {
+						expect(dirtyName.client_name).toBe("Atrium client");
+						expect(dirtyName.client_name).not.toMatch(/[\u0000-\u001f\u007f]/);
+					}
 				} finally {
 					resetAtriumRegisteredNameForTests();
 				}

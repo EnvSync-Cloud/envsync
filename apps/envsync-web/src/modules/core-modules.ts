@@ -1,7 +1,9 @@
 import {
   Activity,
   Anchor,
+  AppWindow,
   Bot,
+  Cable,
   Database,
   Globe,
   Key,
@@ -9,6 +11,7 @@ import {
   LayoutDashboard,
   MessageSquare,
   Settings,
+  Sparkles,
   ShieldAlert,
   ShieldCheck,
   SlidersHorizontal,
@@ -28,6 +31,7 @@ import {
   orgAgentVaultPath,
   orgMcpAgentsPath,
   orgAgentWorkspacePath,
+  orgAiProvidersPath,
   agentPath,
   orgPreferencesPath,
   orgSettingsPath,
@@ -210,6 +214,13 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/ChangeRequests"),
       },
       {
+        id: "org-agent-access-oauth-callback",
+        layout: "root",
+        path: "org/agent-access/oauth/callback",
+        loadComponent: () => import("@/pages/AgentVault/OAuthCallback"),
+        requiredFlag: "agentic_vault",
+      },
+      {
         id: "org-agent-access",
         layout: "root",
         path: orgAgentAccessPath().slice(1),
@@ -235,6 +246,13 @@ export const coreWebModules: WebModule[] = [
         layout: "root",
         path: agentPath().slice(1),
         loadComponent: () => import("@/pages/Agent/AgentWorkspace"),
+        requiredFlag: "agent_chat",
+      },
+      {
+        id: "ai-gateway",
+        layout: "root",
+        path: orgAiProvidersPath().slice(1),
+        loadComponent: () => import("@/pages/AiProviders"),
         requiredFlag: "agent_chat",
       },
       {
@@ -340,9 +358,11 @@ export const coreWebModules: WebModule[] = [
       {
         label: "Agents",
         items: [
-          { id: "byok-agent", name: "Agent", href: agentPath(), icon: MessageSquare },
-          { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: Bot },
-          { id: "agent-vault", name: "Agent Access", href: orgAgentAccessPath(), icon: Bot },
+          { id: "agent-vault", name: "Access Groups", href: orgAgentAccessPath(), icon: Bot },
+          { id: "mcp-agents", name: "MCP Agents", href: orgMcpAgentsPath(), icon: Cable },
+          { id: "byok-agent", name: "Threads", href: agentPath(), icon: MessageSquare },
+          { id: "ai-gateway", name: "AI Providers", href: orgAiProvidersPath(), icon: Sparkles },
+          { id: "agent-workspace", name: "Workspace", href: orgAgentWorkspacePath(), icon: AppWindow },
         ],
       },
     ],
@@ -361,9 +381,11 @@ export const coreWebModules: WebModule[] = [
       preferences: user =>
         (user.role.is_admin || user.role.is_master) && hasAvailablePreferenceSections(user),
       "byok-agent": user => Boolean(user.features?.includes("agent_chat")),
+      "ai-gateway": user => Boolean(user.features?.includes("agent_chat")),
       "agent-workspace": user => user.role.is_admin || user.role.is_master,
       "agent-vault": user =>
         (user.role.is_admin || user.role.is_master) && Boolean(user.features?.includes("agentic_vault")),
+      "mcp-agents": user => Boolean(user.features?.includes("mcp_server")),
       audit: user => user.role.is_admin || user.role.is_master,
       settings: () => true,
       webhooks: () => true,

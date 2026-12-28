@@ -237,6 +237,26 @@ export async function assertSafeProviderUrl(raw: string, field = "provider URL")
 	return (await vetProviderUrl(raw, field)).url;
 }
 
+/**
+ * MCP connector URLs are provider URLs plus a fragment ban. Credentials in
+ * the URL and private destinations still fail closed through vetProviderUrl.
+ */
+export async function assertSafeMcpUrl(raw: string, field = "mcp_url"): Promise<URL> {
+	if (typeof raw !== "string" || !raw.trim()) {
+		throw new ValidationError("An MCP URL is required.", "ACCESS_MCP_URL_INVALID");
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(raw);
+	} catch {
+		throw new ValidationError("The MCP URL is not valid.", "ACCESS_MCP_URL_INVALID");
+	}
+	if (parsed.hash) {
+		throw new ValidationError("The MCP URL must not include a fragment.", "ACCESS_MCP_URL_INVALID");
+	}
+	return assertSafeProviderUrl(raw, field);
+}
+
 async function fetchPinned(
 	fetchImpl: (url: string, init: ProviderFetchInit) => Promise<Response>,
 	vetted: VettedUrl,

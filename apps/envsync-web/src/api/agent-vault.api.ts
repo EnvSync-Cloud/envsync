@@ -231,14 +231,49 @@ const useDeleteMachinePolicy = ({
 export type AccessGroupIntegration = {
   id: string;
   name: string;
-  kind: "api_key" | "header" | "oauth";
+  kind: "api_key" | "header" | "oauth" | "mcp";
   host: string;
   header_name: string | null;
   header_prefix: string | null;
   query_param: string | null;
   env_name: string | null;
   path_prefix: string | null;
+  mcp_url?: string | null;
+  mcp_transport?: "streamable-http" | "sse" | null;
+  catalog_id?: string | null;
+  catalog_version?: string | null;
+  logo_url?: string | null;
   status: string;
+};
+
+export type ConnectorCatalogKind = "api" | "mcp";
+export type ConnectorAuthScheme = "bearer" | "header" | "query" | "none" | "oauth";
+
+export type ConnectorCatalogEntry = {
+  id: string;
+  name: string;
+  kind: ConnectorCatalogKind;
+  category: string;
+  host: string | null;
+  endpoint: string | null;
+  mcp_transport: "streamable-http" | "sse" | null;
+  auth_scheme: ConnectorAuthScheme;
+  header_name: string | null;
+  header_prefix: string | null;
+  query_param: string | null;
+  env_name: string | null;
+  static_headers: Record<string, string>;
+  secret_headers: Array<{ name: string; prefix: string }>;
+  user_fields: Array<{ id: string; label: string; required: boolean; placeholder?: string }>;
+  logo_url?: string | null;
+  tags?: string[];
+  oauth_requires_client?: boolean;
+};
+
+export type ConnectorCatalog = {
+  catalog_id: string;
+  version: string;
+  connectors: ConnectorCatalogEntry[];
 };
 
 export type AccessGroupLiveBroker = {
@@ -283,20 +318,33 @@ export type DeleteAccessGroupInput = {
 
 export type AddAccessGroupIntegrationInput = {
   groupName: string;
-  name: string;
-  kind: "api_key" | "header" | "oauth";
-  host: string;
+  catalog_id?: string;
+  catalog_version?: string;
+  name?: string;
+  kind?: "api_key" | "header" | "oauth" | "mcp";
+  host?: string;
   header_name?: string;
   header_prefix?: string;
   query_param?: string;
   env_name?: string;
   path_prefix?: string;
+  mcp_url?: string;
+  mcp_transport?: "streamable-http" | "sse";
+  static_headers?: Record<string, string>;
+  user_fields?: Record<string, string>;
   secret?: string;
   oauth_client_secret?: string;
   oauth_authorize_url?: string;
   oauth_token_url?: string;
   oauth_scopes?: string;
   oauth_client_id?: string;
+  logo_url?: string | null;
+};
+
+export type UpdateAccessGroupIntegrationInput = {
+  groupName: string;
+  integrationId: string;
+  logo_url?: string | null;
 };
 
 function accessGroupPath(name: string, query?: { id?: string }) {
@@ -305,6 +353,16 @@ function accessGroupPath(name: string, query?: { id?: string }) {
   if (!id) return path;
   return `${path}?${new URLSearchParams({ id }).toString()}`;
 }
+
+const useConnectorCatalog = ({ enabled = true }: { enabled?: boolean } = {}) => {
+  return useQuery({
+    queryKey: [API_KEYS.CONNECTOR_CATALOG],
+    queryFn: () => apiRequest<ConnectorCatalog>("/api/machine_vault/connector-catalog"),
+    enabled,
+    staleTime: 5 * 60 * 1000,
+    retry: 1,
+  });
+};
 
 const useAccessGroups = ({ enabled = true }: { enabled?: boolean } = {}) => {
   return useQuery({
@@ -400,6 +458,59 @@ const useAddAccessGroupIntegration = ({
   });
 };
 
+export type StartAccessGroupOAuthInput = {
+  groupName: string;
+  integrationId: string;
+  redirect_uri: string;
+};
+
+export type StartAccessGroupOAuthResult = {
+  integration_id: string;
+  status: string;
+  authorize_url: string;
+  state: string;
+};
+
+const useStartAccessGroupOAuth = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<StartAccessGroupOAuthResult, StartAccessGroupOAuthInput> = {}) => {
+  return useMutation({
+    mutationFn: async (input: StartAccessGroupOAuthInput) => {
+      before?.(input);
+      const query = new URLSearchParams({ redirect_uri: input.redirect_uri }).toString();
+      return apiRequest<StartAccessGroupOAuthResult>(
+        `${accessGroupPath(input.groupName)}/oauth/${encodeURIComponent(input.integrationId)}/start?${query}`,
+      );
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
+const useUpdateAccessGroupIntegration = ({
+  before,
+  onSuccess,
+  onError,
+}: MutationOptions<AccessGroupIntegration, UpdateAccessGroupIntegrationInput> = {}) => {
+  return useMutation({
+    mutationFn: async (input: UpdateAccessGroupIntegrationInput) => {
+      before?.(input);
+      const { groupName, integrationId, ...body } = input;
+      return apiRequest<AccessGroupIntegration>(
+        `${accessGroupPath(groupName)}/integrations/${encodeURIComponent(integrationId)}`,
+        {
+          method: "PATCH",
+          body: JSON.stringify(body),
+        },
+      );
+    },
+    onSuccess: (data, variables) => onSuccess?.({ data, variables }),
+    onError: (error, variables) => onError?.({ error, variables }),
+  });
+};
+
 const useDeleteAccessGroupIntegration = ({
   before,
   onSuccess,
@@ -428,11 +539,14 @@ export const agentVault = {
   revokeMachineIdentity: useRevokeMachineIdentity,
   upsertMachinePolicy: useUpsertMachinePolicy,
   deleteMachinePolicy: useDeleteMachinePolicy,
+  connectorCatalog: useConnectorCatalog,
   accessGroups: useAccessGroups,
   accessGroup: useAccessGroup,
   createAccessGroup: useCreateAccessGroup,
   updateAccessGroup: useUpdateAccessGroup,
   deleteAccessGroup: useDeleteAccessGroup,
   addAccessGroupIntegration: useAddAccessGroupIntegration,
+  updateAccessGroupIntegration: useUpdateAccessGroupIntegration,
+  startAccessGroupOAuth: useStartAccessGroupOAuth,
   deleteAccessGroupIntegration: useDeleteAccessGroupIntegration,
 };

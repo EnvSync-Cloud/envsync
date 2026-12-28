@@ -20,6 +20,7 @@ type InjectResult struct {
 	Matched      bool              `json:"matched"`
 	MITM         bool              `json:"mitm"`
 	PendingAuth  bool              `json:"pending_auth"`
+	NeedsReauth  bool              `json:"needs_reauth"`
 	AuthorizeURL string            `json:"authorize_url"`
 	Integration  string            `json:"integration"`
 	Headers      map[string]string `json:"headers"`
@@ -214,12 +215,18 @@ func (c *Client) Tree(ctx context.Context, name string) (treeView, error) {
 	return tree, err
 }
 
-func (c *Client) Env(ctx context.Context, name string) (map[string]string, error) {
-	var body struct {
-		Env map[string]string `json:"env"`
-	}
+type AccessEnv struct {
+	Env map[string]string `json:"env"`
+	Mcp []McpConnector    `json:"mcp"`
+}
+
+func (c *Client) Env(ctx context.Context, name string) (AccessEnv, error) {
+	var body AccessEnv
 	err := c.do(ctx, http.MethodPost, "/api/token_vault/access/"+url.PathEscape(name)+"/env", map[string]any{}, &body)
-	return body.Env, err
+	if body.Env == nil {
+		body.Env = map[string]string{}
+	}
+	return body, err
 }
 
 func (c *Client) Inject(ctx context.Context, name, host, path string, query map[string]string) (InjectResult, error) {
@@ -407,10 +414,24 @@ func devicePollAction(status int, raw []byte) (string, bool, error) {
 	return "", false, fmt.Errorf("step-up was not completed")
 }
 
-func (c *Client) OAuthStart(ctx context.Context, name, integrationID string) (string, error) {
+func (c *Client) OAuthStart(ctx context.Context, name, integrationID, redirectURI string) (string, error) {
 	var body struct {
 		AuthorizeURL string `json:"authorize_url"`
 	}
-	err := c.do(ctx, http.MethodGet, "/api/token_vault/access/"+url.PathEscape(name)+"/oauth/"+url.PathEscape(integrationID)+"/start", nil, &body)
+	path := "/api/token_vault/access/" + url.PathEscape(name) + "/oauth/" + url.PathEscape(integrationID) + "/start"
+	if redirectURI != "" {
+		path += "?" + url.Values{"redirect_uri": {redirectURI}}.Encode()
+	}
+	err := c.do(ctx, http.MethodGet, path, nil, &body)
 	return body.AuthorizeURL, err
+}
+
+func (c *Client) OAuthCallback(ctx context.Context, name, integrationID, code, state, redirectURI string) error {
+	return c.do(ctx, http.MethodPost, "/api/token_vault/access/"+url.PathEscape(name)+"/oauth/"+url.PathEscape(integrationID)+"/callback", map[string]any{
+		"code":         code,
+		"state":        state,
+		"redirect_uri": redirectURI,
+	}, &struct {
+		Status string `json:"status"`
+	}{})
 }

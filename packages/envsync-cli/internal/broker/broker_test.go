@@ -498,6 +498,89 @@ func TestLoginLogHasHostOnly(t *testing.T) {
 	}
 }
 
+func TestWaitForOAuthCompletesViaLoopbackCallback(t *testing.T) {
+	var mu sync.Mutex
+	granted := false
+	var sawRedirect string
+	var callbackBody string
+	api := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mu.Lock()
+		done := granted
+		mu.Unlock()
+		if strings.HasSuffix(r.URL.Path, "/callback") && r.Method == http.MethodPost {
+			raw, _ := io.ReadAll(io.LimitReader(r.Body, 1<<16))
+			mu.Lock()
+			callbackBody = string(raw)
+			granted = true
+			mu.Unlock()
+			_, _ = w.Write([]byte(`{"status":"active"}`))
+			return
+		}
+		if strings.HasSuffix(r.URL.Path, "/start") {
+			redirect := r.URL.Query().Get("redirect_uri")
+			mu.Lock()
+			sawRedirect = redirect
+			mu.Unlock()
+			link := "https://accounts.example.com/o/oauth2/auth?state=oauth-state-loop&redirect_uri=" + url.QueryEscape(redirect)
+			_, _ = w.Write([]byte(`{"authorize_url":` + strconv.Quote(link) + `,"state":"oauth-state-loop"}`))
+			return
+		}
+		status := "pending_auth"
+		if done {
+			status = "active"
+		}
+		_, _ = w.Write([]byte(`{"integrations":[{"id":"int-1","name":"GitHub","status":"` + status + `"}]}`))
+	}))
+	defer api.Close()
+
+	var stderr strings.Builder
+	s := Session{
+		Access:   "research-tooling",
+		BaseURL:  api.URL,
+		Token:    "session-token",
+		Stderr:   &stderr,
+		pollWait: 20 * time.Millisecond,
+		openLink: func(link string) error {
+			parsed, err := url.Parse(link)
+			if err != nil {
+				t.Fatal(err)
+			}
+			redirect := parsed.Query().Get("redirect_uri")
+			state := parsed.Query().Get("state")
+			go func() {
+				target := redirect + "?code=auth-code&state=" + url.QueryEscape(state)
+				for i := 0; i < 40; i++ {
+					res, err := http.Get(target)
+					if err == nil {
+						res.Body.Close()
+						return
+					}
+					time.Sleep(15 * time.Millisecond)
+				}
+			}()
+			return nil
+		},
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	client := &Client{BaseURL: api.URL, Token: "session-token"}
+	if err := s.waitForOAuth(ctx, client); err != nil {
+		t.Fatal(err)
+	}
+	mu.Lock()
+	defer mu.Unlock()
+	if sawRedirect == "" || !strings.HasPrefix(sawRedirect, "http://127.0.0.1:") {
+		t.Fatalf("redirect_uri = %q", sawRedirect)
+	}
+	if !strings.Contains(callbackBody, `"code":"auth-code"`) {
+		t.Fatalf("callback body = %q", callbackBody)
+	}
+	out := stderr.String()
+	if strings.Contains(out, "auth-code") || strings.Contains(out, "oauth-state-loop") {
+		t.Fatalf("logs leaked oauth material: %q", out)
+	}
+}
+
 type echoQueryInjector struct{}
 
 func (echoQueryInjector) Inject(_ context.Context, host, path string, query map[string]string) (InjectResult, error) {

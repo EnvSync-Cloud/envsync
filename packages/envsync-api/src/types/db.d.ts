@@ -599,8 +599,9 @@ export interface TokenVaultAttachment extends BaseTable {
 	created_by: ColumnType<string>;
 }
 
-export type TokenVaultIntegrationKind = "api_key" | "header" | "oauth";
-export type TokenVaultAuthStatus = "pending_auth" | "active";
+export type TokenVaultIntegrationKind = "api_key" | "header" | "oauth" | "mcp";
+export type TokenVaultAuthStatus = "pending_auth" | "active" | "needs_reauth";
+export type TokenVaultMcpTransport = "streamable-http" | "sse";
 
 export interface TokenVaultAccess extends BaseTable {
 	org_id: ColumnType<string>;
@@ -632,6 +633,18 @@ export interface TokenVaultIntegration {
 	vault_key: ColumnType<string | null>;
 	credential_hint: ColumnType<string | null>;
 	status: ColumnType<TokenVaultAuthStatus>;
+	mcp_url: ColumnType<string | null>;
+	mcp_transport: ColumnType<TokenVaultMcpTransport | null>;
+	static_headers: ColumnType<Record<string, string> | null>;
+	secret_headers: ColumnType<Array<{ name: string; prefix: string }> | null>;
+	catalog_id: ColumnType<string | null>;
+	catalog_version: ColumnType<string | null>;
+	logo_url: ColumnType<string | null>;
+	oauth_config: ColumnType<
+		Record<string, unknown> | null,
+		Record<string, unknown> | null | undefined,
+		Record<string, unknown> | null | undefined
+	>;
 	created_at: ColumnType<Date>;
 	updated_at: ColumnType<Date>;
 }
@@ -695,6 +708,8 @@ export interface AccessTreeOAuthState {
 	integration_id: ColumnType<string>;
 	user_id: ColumnType<string>;
 	code_verifier: ColumnType<string>;
+	redirect_uri: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	oauth_client_id: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 	created_at: ColumnType<Date, Date | undefined, Date>;
 	expires_at: ColumnType<Date>;
 	consumed_at: ColumnType<Date | null, Date | null | undefined, Date | null>;
@@ -734,6 +749,10 @@ export interface McpAgentClient extends BaseTable {
 	 * When `client_name` differs, an operator renamed the row and resolution must not overwrite it.
 	 */
 	synced_client_name: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	/** Sanitized HTTPS logo from CIMD/Atrium metadata. Null for DCR agent clients. */
+	oauth_logo_uri: ColumnType<string | null, string | null | undefined, string | null | undefined>;
+	/** Sanitized HTTPS client URI from CIMD/Atrium metadata. Null for DCR agent clients. */
+	oauth_client_uri: ColumnType<string | null, string | null | undefined, string | null | undefined>;
 }
 
 export interface McpAgentToken {

@@ -4,7 +4,8 @@ import { ArrowLeft, Copy, KeyRound, Plus, ShieldCheck, Trash2 } from "lucide-rea
 import { toast } from "sonner";
 
 import { api, sdk } from "@/api";
-import type { AccessGroup } from "@/api/agent-vault.api";
+import type { AccessGroup, AccessGroupIntegration } from "@/api/agent-vault.api";
+import { ConnectorLogo } from "@/components/ConnectorLogo";
 import { PageShell } from "@/components/PageShell";
 import { Badge } from "@/components/ui/badge";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -41,6 +42,13 @@ import { orgAgentAccessPath } from "@/lib/app-routes";
 import { formatDate } from "@/lib/utils";
 
 import { AddConnectorDialog } from "./AddConnectorDialog";
+import { EditConnectorLogoDialog } from "./EditConnectorLogoDialog";
+import {
+  connectorConnectionLabel,
+  connectorNeedsAuthorization,
+  connectorOAuthCallbackUrl,
+  storeConnectorOAuthReturn,
+} from "./connector-oauth";
 import { CreateAccessGroupDialog } from "./CreateAccessGroupDialog";
 import { StepUpNotice } from "./StepUpNotice";
 import {
@@ -103,6 +111,7 @@ export const AgentVault = () => {
   const [selectedName, setSelectedName] = useState<string | null>(null);
   const [pendingDelete, setPendingDelete] = useState<AccessGroup | null>(null);
   const [pendingRemoveIntegration, setPendingRemoveIntegration] = useState<string | null>(null);
+  const [pendingLogo, setPendingLogo] = useState<AccessGroupIntegration | null>(null);
   const [stepUpUrl, setStepUpUrl] = useState<string | null>(null);
   const [createProjectId, setCreateProjectId] = useState<string | null>(null);
   const [stampProjectId, setStampProjectId] = useState<string>(NO_PROJECT);
@@ -115,6 +124,11 @@ export const AgentVault = () => {
     if (consumeStepUpCompleted()) {
       toast.success("Step-up complete.");
     }
+  }, []);
+
+  useEffect(() => {
+    const group = new URLSearchParams(window.location.search).get("group");
+    if (group) setSelectedName(group);
   }, []);
 
   const groupsQuery = api.agentVault.accessGroups({ enabled: authEnabled });
@@ -223,6 +237,24 @@ export const AgentVault = () => {
     onError: ({ error }) => handleError(error),
   });
 
+  const startOAuth = api.agentVault.startAccessGroupOAuth({
+    onSuccess: ({ data, variables }) => {
+      setStepUpUrl(null);
+      storeConnectorOAuthReturn(data.state, variables.groupName, variables.integrationId);
+      window.location.assign(data.authorize_url);
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
+  const updateConnector = api.agentVault.updateAccessGroupIntegration({
+    onSuccess: () => {
+      setPendingLogo(null);
+      refreshGroups();
+      toast.success("Connector logo saved");
+    },
+    onError: ({ error }) => handleError(error),
+  });
+
   const removeConnector = api.agentVault.deleteAccessGroupIntegration({
     onSuccess: () => {
       setPendingRemoveIntegration(null);
@@ -314,7 +346,7 @@ export const AgentVault = () => {
             </CardHeader>
             <CardContent>
               {detail.integrations.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No connectors yet. Attach a host and auth scheme.</p>
+                <p className="text-sm text-muted-foreground">No connectors yet. Attach a pre-built or custom connector.</p>
               ) : (
                 <Table>
                   <TableHeader>
@@ -329,19 +361,52 @@ export const AgentVault = () => {
                   <TableBody>
                     {detail.integrations.map((integration) => (
                       <TableRow key={integration.id} data-testid="access-group-connector">
-                        <TableCell className="font-medium">{integration.name}</TableCell>
+                        <TableCell className="font-medium">
+                          <div className="flex items-center gap-2">
+                            <ConnectorLogo name={integration.name} logoUrl={integration.logo_url} size="sm" />
+                            <span>{integration.name}</span>
+                          </div>
+                        </TableCell>
                         <TableCell>{integration.kind}</TableCell>
                         <TableCell className="font-mono text-xs">{integration.host}</TableCell>
-                        <TableCell>{integration.status}</TableCell>
+                        <TableCell data-testid="connector-status">{connectorConnectionLabel(integration.status)}</TableCell>
                         <TableCell className="text-right">
-                          <Button
-                            size="sm"
-                            variant="outline"
-                            data-testid="remove-connector"
-                            onClick={() => setPendingRemoveIntegration(integration.id)}
-                          >
-                            Remove
-                          </Button>
+                          <div className="flex justify-end gap-2">
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              data-testid="edit-connector-logo"
+                              onClick={() => setPendingLogo(integration)}
+                            >
+                              Logo
+                            </Button>
+                            {connectorNeedsAuthorization(integration.status) ? (
+                              <Button
+                                size="sm"
+                                variant="outline"
+                                data-testid="authorize-connector"
+                                disabled={startOAuth.isPending}
+                                onClick={() =>
+                                  startOAuth.mutate({
+                                    groupName: detail.name,
+                                    integrationId: integration.id,
+                                    redirect_uri: connectorOAuthCallbackUrl(),
+                                  })
+                                }
+                              >
+                                <KeyRound className="mr-1.5 size-3.5" />
+                                Authorize
+                              </Button>
+                            ) : null}
+                            <Button
+                              size="sm"
+                              variant="outline"
+                              data-testid="remove-connector"
+                              onClick={() => setPendingRemoveIntegration(integration.id)}
+                            >
+                              Remove
+                            </Button>
+                          </div>
                         </TableCell>
                       </TableRow>
                     ))}
@@ -653,6 +718,23 @@ export const AgentVault = () => {
           groupName={detail.name}
           isSubmitting={addConnector.isPending}
           onSubmit={(input) => addConnector.mutate(input)}
+        />
+      ) : null}
+
+      {detail && pendingLogo ? (
+        <EditConnectorLogoDialog
+          open
+          onOpenChange={(open) => !open && setPendingLogo(null)}
+          name={pendingLogo.name}
+          logoUrl={pendingLogo.logo_url ?? null}
+          isSubmitting={updateConnector.isPending}
+          onSave={(next) =>
+            updateConnector.mutate({
+              groupName: detail.name,
+              integrationId: pendingLogo.id,
+              logo_url: next,
+            })
+          }
         />
       ) : null}
 

@@ -31,12 +31,14 @@ export const orgCertificatesPath = () => "/org/certificates";
 export const orgWebhooksPath = () => "/org/webhooks";
 export const orgChangeRequestsPath = () => "/org/change-requests";
 export const orgAgentAccessPath = () => "/org/agent-access";
+export const orgAgentAccessOAuthCallbackPath = () => `${orgAgentAccessPath()}/oauth/callback`;
 export const orgAgentVaultPath = () => "/org/agent-vault";
 export const orgMcpAgentsPath = () => "/org/mcp-agents";
 export const orgAgentAccessGroupPath = (name: string) =>
   `${orgAgentAccessPath()}/${encodeURIComponent(name)}`;
 export const orgPreferencesPath = () => "/org/preferences";
 export const orgAgentWorkspacePath = () => "/org/agent-workspace";
+export const orgAiProvidersPath = () => "/org/ai-providers";
 export const agentPath = () => "/agent";
 export const orgSettingsPath = () => "/org";
 export const orgIntegrationsPath = () => "/organisation/integrations";

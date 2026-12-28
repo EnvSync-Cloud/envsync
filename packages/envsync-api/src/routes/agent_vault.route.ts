@@ -1,19 +1,24 @@
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
-import { validator as zValidator } from "hono-openapi/zod";
+import { resolver, validator as zValidator } from "hono-openapi/zod";
 
 import { AgentVaultController } from "@/controllers/agent_vault.controller";
 import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { flagGuard } from "@/middlewares/flag.middleware";
 import {
+	accessGroupIntegrationSchema,
 	addAccessGroupIntegrationRequestSchema,
+	connectorCatalogSchema,
 	createAccessGroupRequestSchema,
 	createMachineIdentityRequestSchema,
 	deleteAccessGroupQuerySchema,
 	machineAuditQuerySchema,
 	machineIdentityPolicyRequestSchema,
+	oauthCallbackRequestSchema,
+	oauthStartQuerySchema,
 	openBrokerSessionRequestSchema,
+	updateAccessGroupIntegrationRequestSchema,
 	updateAccessGroupRequestSchema,
 } from "@/validators/agent_vault.validator";
 
@@ -172,6 +177,23 @@ app.get(
 );
 
 app.get(
+	"/connector-catalog",
+	describeRoute({
+		operationId: "getMachineVaultConnectorCatalog",
+		summary: "Pre-built connector registry",
+		description: "Versioned catalog of API and MCP connector presets. Never includes secrets.",
+		tags: ["Agent Access"],
+		responses: {
+			200: {
+				description: "Connector catalog",
+				content: { "application/json": { schema: resolver(connectorCatalogSchema) } },
+			},
+		},
+	}),
+	AgentVaultController.getConnectorCatalog,
+);
+
+app.get(
 	"/access-groups",
 	describeRoute({
 		operationId: "listAccessGroups",
@@ -249,10 +271,33 @@ app.post(
 		operationId: "addAccessGroupIntegration",
 		summary: "Attach a connector to an Access Group",
 		tags: ["Agent Access"],
-		responses: { 201: { description: "Connector attached" } },
+		responses: {
+			201: {
+				description: "Connector attached",
+				content: { "application/json": { schema: resolver(accessGroupIntegrationSchema) } },
+			},
+		},
 	}),
 	zValidator("json", addAccessGroupIntegrationRequestSchema),
 	AgentVaultController.addAccessGroupIntegration,
+);
+
+app.patch(
+	"/access-groups/:name/integrations/:id",
+	describeRoute({
+		operationId: "updateAccessGroupIntegration",
+		summary: "Update a connector on an Access Group",
+		description: "Set or clear a custom logo_url. Empty string clears the custom logo so a catalog preset logo is used.",
+		tags: ["Agent Access"],
+		responses: {
+			200: {
+				description: "Connector updated",
+				content: { "application/json": { schema: resolver(accessGroupIntegrationSchema) } },
+			},
+		},
+	}),
+	zValidator("json", updateAccessGroupIntegrationRequestSchema),
+	AgentVaultController.updateAccessGroupIntegration,
 );
 
 app.delete(
@@ -264,6 +309,32 @@ app.delete(
 		responses: { 200: { description: "Connector removed" } },
 	}),
 	AgentVaultController.deleteAccessGroupIntegration,
+);
+
+app.get(
+	"/access-groups/:name/oauth/:integration/start",
+	describeRoute({
+		operationId: "startAccessGroupOAuth",
+		summary: "Start connector OAuth from the dashboard",
+		description: "Same PKCE start as the CLI. Cookie sessions do not need the token_vault scope. Never includes tokens or client secrets.",
+		tags: ["Agent Access"],
+		responses: { 200: { description: "Authorize URL" } },
+	}),
+	zValidator("query", oauthStartQuerySchema),
+	AgentVaultController.startAccessGroupOAuth,
+);
+
+app.post(
+	"/access-groups/:name/oauth/:integration/callback",
+	describeRoute({
+		operationId: "completeAccessGroupOAuth",
+		summary: "Complete connector OAuth from the dashboard",
+		description: "Exchanges the authorization code and stores the grant. The response never includes tokens.",
+		tags: ["Agent Access"],
+		responses: { 200: { description: "Grant stored" } },
+	}),
+	zValidator("json", oauthCallbackRequestSchema),
+	AgentVaultController.completeAccessGroupOAuth,
 );
 
 app.post(

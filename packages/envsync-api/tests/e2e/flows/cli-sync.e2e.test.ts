@@ -59,7 +59,8 @@ beforeAll(async () => {
 
 	// Build CLI binary with test server URL
 	cliBinary = await buildCLI({ backendURL: serverUrl });
-});
+	// go build inside this hook can exceed the suite's 60s default under CI load.
+}, 180_000);
 
 afterAll(() => {
 	stopServer?.();
