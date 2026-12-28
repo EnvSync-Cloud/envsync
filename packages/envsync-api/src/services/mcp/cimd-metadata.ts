@@ -87,9 +87,7 @@ function parseV4(host: string): number | null {
 	return out >>> 0;
 }
 
-function blockedV4(host: string): boolean {
-	const parsed = parseV4(host);
-	if (parsed === null) return false;
+function blockedV4Parsed(parsed: number): boolean {
 	const octet1 = parsed >>> 24;
 	const octet2 = (parsed >>> 16) & 0xff;
 	if (octet1 === 0) return true;
@@ -101,6 +99,27 @@ function blockedV4(host: string): boolean {
 	if (octet1 === 100 && octet2 >= 64 && octet2 <= 127) return true;
 	if (octet1 >= 224) return true;
 	return false;
+}
+
+function blockedV4(host: string): boolean {
+	const parsed = parseV4(host);
+	if (parsed === null) return false;
+	return blockedV4Parsed(parsed);
+}
+
+/** `::ffff:127.0.0.1` or Bun-canonical `::ffff:7f00:1`. */
+function parseMappedV4(compact: string): number | null {
+	const prefix = "::ffff:";
+	if (!compact.startsWith(prefix)) return null;
+	const rest = compact.slice(prefix.length);
+	const dotted = parseV4(rest);
+	if (dotted !== null) return dotted;
+	const hex = /^([0-9a-f]{1,4}):([0-9a-f]{1,4})$/.exec(rest);
+	if (!hex) return null;
+	const hi = Number.parseInt(hex[1], 16);
+	const lo = Number.parseInt(hex[2], 16);
+	if (!Number.isFinite(hi) || !Number.isFinite(lo)) return null;
+	return ((hi << 16) | lo) >>> 0;
 }
 
 function blockedLiteralHost(host: string): boolean {
@@ -115,10 +134,8 @@ function blockedLiteralHost(host: string): boolean {
 			return true;
 		}
 		if (compact.startsWith("fc") || compact.startsWith("fd")) return true;
-		if (compact.startsWith("::ffff:")) {
-			const mapped = compact.slice("::ffff:".length);
-			if (blockedV4(mapped)) return true;
-		}
+		const mapped = parseMappedV4(compact);
+		if (mapped !== null && blockedV4Parsed(mapped)) return true;
 	}
 	return false;
 }
