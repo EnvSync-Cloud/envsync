@@ -642,4 +642,92 @@ describe.serial("broker agent sessions", () => {
 		expect(env.status).toBe(403);
 		expect((await env.json()).code).toBe("ACCESS_MANAGER_ROLE_REQUIRED");
 	});
+
+	test("two groups isolate inject hosts and env names on the same device", async () => {
+		const manager = await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" });
+		const research = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: manager,
+			body: { name: "Research Group", step_up_required: false },
+		});
+		expect(research.status).toBe(201);
+		const coding = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: manager,
+			body: { name: "Coding Agent Group", step_up_required: false },
+		});
+		expect(coding.status).toBe(201);
+
+		const firecrawl = await testRequest("/api/token_vault/access/Research%20Group/integrations", {
+			method: "POST",
+			token: manager,
+			body: {
+				name: "Firecrawl",
+				kind: "header",
+				host: "api.firecrawl.dev",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				env_name: "FIRECRAWL_API_KEY",
+				secret: "fc-group-secret-91ab",
+			},
+		});
+		expect(firecrawl.status).toBe(201);
+		const github = await testRequest("/api/token_vault/access/Coding%20Agent%20Group/integrations", {
+			method: "POST",
+			token: manager,
+			body: {
+				name: "GitHub",
+				kind: "header",
+				host: "api.github.com",
+				header_name: "Authorization",
+				header_prefix: "Bearer ",
+				env_name: "GITHUB_TOKEN",
+				secret: "gh-group-secret-77cd",
+			},
+		});
+		expect(github.status).toBe(201);
+
+		const researchSession = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "Research Group",
+		});
+		expect(researchSession.status).toBe(200);
+		expect((await researchSession.json()).token).toBeUndefined();
+
+		const matched = await cliCall("POST", "/api/token_vault/access/Research%20Group/inject", {
+			host: "api.firecrawl.dev",
+			path: "/",
+		});
+		expect(matched.status).toBe(200);
+		expect((await matched.json()).matched).toBe(true);
+
+		const unmatched = await cliCall("POST", "/api/token_vault/access/Research%20Group/inject", {
+			host: "api.github.com",
+			path: "/",
+		});
+		expect(unmatched.status).toBe(200);
+		expect((await unmatched.json()).matched).toBe(false);
+
+		const researchEnv = await cliCall("POST", "/api/token_vault/access/Research%20Group/env", {});
+		expect(researchEnv.status).toBe(200);
+		const researchEnvBody = await researchEnv.json();
+		expect(researchEnvBody.env.FIRECRAWL_API_KEY).toBe("fc-group-secret-91ab");
+		expect(researchEnvBody.env.GITHUB_TOKEN).toBeUndefined();
+
+		const codingSession = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "Coding Agent Group",
+		});
+		expect(codingSession.status).toBe(200);
+		const codingEnv = await cliCall("POST", "/api/token_vault/access/Coding%20Agent%20Group/env", {});
+		expect(codingEnv.status).toBe(200);
+		const codingEnvBody = await codingEnv.json();
+		expect(codingEnvBody.env.GITHUB_TOKEN).toBe("gh-group-secret-77cd");
+		expect(codingEnvBody.env.FIRECRAWL_API_KEY).toBeUndefined();
+
+		const rows = (await identities()).filter(
+			row => row.access_name === "Research Group" || row.access_name === "Coding Agent Group",
+		);
+		expect(rows).toHaveLength(2);
+		expect(rows.every(row => row.device_key_hash === device.jkt)).toBe(true);
+		expect(rows.every(row => row.credential === "dpop")).toBe(true);
+	});
 });

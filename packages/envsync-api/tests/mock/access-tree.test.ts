@@ -406,4 +406,92 @@ describe.serial("access trees", () => {
 		});
 		expect((await refused.json()).code).toBe("TOKEN_VAULT_SCOPE_REQUIRED");
 	});
+
+	test("list and get include the project stamp and patch/delete keep the name immutable", async () => {
+		const { seedApp, seedEnvType } = await import("../helpers/db");
+		const token = await scoped(seed.masterUser.authServiceId);
+		const app = await seedApp(seed.org.id, { name: "Stamp App" });
+		const env = await seedEnvType(seed.org.id, app.id, { name: "development" });
+		const foreignApp = await seedApp(other.org.id, { name: "Foreign App" });
+
+		const created = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token,
+			body: { name: "StampTree", step_up_required: false, app_id: app.id, env_type_id: env.id },
+		});
+		expect(created.status).toBe(201);
+		const createdBody = await created.json();
+		expect(createdBody.app_id).toBe(app.id);
+		expect(createdBody.env_type_id).toBe(env.id);
+
+		const listed = await testRequest("/api/token_vault/access", { token });
+		const listedTree = (await listed.json()).access_trees.find((tree: { name: string }) => tree.name === "StampTree");
+		expect(listedTree.app_id).toBe(app.id);
+		expect(listedTree.env_type_id).toBe(env.id);
+
+		const got = await testRequest("/api/token_vault/access/StampTree", { token });
+		const gotBody = await got.json();
+		expect(got.status).toBe(200);
+		expect(gotBody.app_id).toBe(app.id);
+		expect(gotBody.env_type_id).toBe(env.id);
+
+		const renamed = await testRequest("/api/token_vault/access/StampTree", {
+			method: "PATCH",
+			token,
+			body: { name: "Other Name" },
+		});
+		expect((await renamed.json()).code).toBe("ACCESS_TREE_NAME_IMMUTABLE");
+
+		const foreign = await testRequest("/api/token_vault/access/StampTree", {
+			method: "PATCH",
+			token,
+			body: { app_id: foreignApp.id },
+		});
+		expect((await foreign.json()).code).toBe("ACCESS_TREE_SCOPE_INVALID");
+
+		const envOnly = await testRequest("/api/token_vault/access/StampTree", {
+			method: "PATCH",
+			token,
+			body: { app_id: null, env_type_id: env.id },
+		});
+		expect((await envOnly.json()).code).toBe("ACCESS_TREE_SCOPE_INVALID");
+
+		const cleared = await testRequest("/api/token_vault/access/StampTree", {
+			method: "PATCH",
+			token,
+			body: { app_id: null, env_type_id: null },
+		});
+		expect(cleared.status).toBe(200);
+		expect((await cleared.json()).app_id).toBeNull();
+
+		const header = await testRequest("/api/token_vault/access/StampTree/integrations", {
+			method: "POST",
+			token,
+			body: {
+				name: "Temp Host",
+				kind: "header",
+				host: "api.temp.test",
+				header_name: "X-Api-Key",
+				secret: "temp-secret-11aa",
+			},
+		});
+		const headerBody = await header.json();
+		expect(header.status).toBe(201);
+		const removed = await testRequest(`/api/token_vault/access/StampTree/integrations/${headerBody.id}`, {
+			method: "DELETE",
+			token,
+		});
+		expect(removed.status).toBe(200);
+		const miss = await testRequest("/api/token_vault/access/StampTree/inject", {
+			method: "POST",
+			token,
+			body: { host: "api.temp.test", path: "/" },
+		});
+		expect((await miss.json()).matched).toBe(false);
+
+		const deleted = await testRequest("/api/token_vault/access/StampTree", { method: "DELETE", token });
+		expect(deleted.status).toBe(200);
+		const missing = await testRequest("/api/token_vault/access/StampTree", { token });
+		expect(missing.status).toBe(404);
+	});
 });

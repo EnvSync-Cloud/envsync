@@ -69,8 +69,8 @@ export const PRODUCT_TOUR_STEPS: readonly ProductTourStepDefinition[] = [
   },
   {
     id: "agent-vault",
-    title: "Agent Vault",
-    body: "The Agent Vault hands AI agents short-lived, scoped access instead of long-lived credentials.",
+    title: "Agent Access",
+    body: "Agent Access hands AI agents short-lived, scoped access through Access Groups instead of long-lived credentials.",
     selectors: ['[data-tour="tour-agent-vault"]', '[data-testid="shell-nav-agent-workspace"]'],
     side: "right",
   },

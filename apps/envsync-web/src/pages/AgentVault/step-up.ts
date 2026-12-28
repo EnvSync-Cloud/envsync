@@ -8,7 +8,7 @@
 
 export const STEP_UP_STATE_KEY = "envsync_step_up_state";
 export const STEP_UP_DONE_KEY = "envsync_step_up_done";
-export const STEP_UP_RETURN_PATH = "/org/agent-vault";
+export const STEP_UP_RETURN_PATH = "/org/agent-access";
 
 const STEP_UP_STATE_PATTERN = /^su_[A-Za-z0-9_-]{20,}$/;
 
@@ -89,7 +89,7 @@ export function markStepUpCompleted(storage: StepUpStorage = browserStorage()) {
   storage.setItem(STEP_UP_DONE_KEY, "1");
 }
 
-/** One-shot flag so Agent Vault can tell the user the elevation is live. */
+/** One-shot flag so Agent Access can tell the user the elevation is live. */
 export function consumeStepUpCompleted(storage: StepUpStorage = browserStorage()): boolean {
   const value = storage.getItem(STEP_UP_DONE_KEY);
   if (!value) return false;

@@ -7,10 +7,14 @@ import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { flagGuard } from "@/middlewares/flag.middleware";
 import {
+	addAccessGroupIntegrationRequestSchema,
+	createAccessGroupRequestSchema,
 	createMachineIdentityRequestSchema,
+	deleteAccessGroupQuerySchema,
 	machineAuditQuerySchema,
 	machineIdentityPolicyRequestSchema,
 	openBrokerSessionRequestSchema,
+	updateAccessGroupRequestSchema,
 } from "@/validators/agent_vault.validator";
 
 const app = new Hono();
@@ -165,6 +169,101 @@ app.get(
 	}),
 	zValidator("query", machineAuditQuerySchema),
 	AgentVaultController.listAudit,
+);
+
+app.get(
+	"/access-groups",
+	describeRoute({
+		operationId: "listAccessGroups",
+		summary: "List Access Groups",
+		description: "Dashboard alias for access trees. Does not require the token_vault scope.",
+		tags: ["Agent Access"],
+		responses: { 200: { description: "Access Groups" } },
+	}),
+	AgentVaultController.listAccessGroups,
+);
+
+app.post(
+	"/access-groups",
+	describeRoute({
+		operationId: "createAccessGroup",
+		summary: "Create an Access Group",
+		tags: ["Agent Access"],
+		responses: {
+			201: { description: "Access Group created" },
+			403: { description: "Manager role required, or STEP_UP_REQUIRED" },
+		},
+	}),
+	zValidator("json", createAccessGroupRequestSchema),
+	AgentVaultController.createAccessGroup,
+);
+
+app.get(
+	"/access-groups/:name",
+	describeRoute({
+		operationId: "getAccessGroup",
+		summary: "Get an Access Group",
+		tags: ["Agent Access"],
+		responses: { 200: { description: "Access Group" } },
+	}),
+	AgentVaultController.getAccessGroup,
+);
+
+app.patch(
+	"/access-groups/:name",
+	describeRoute({
+		operationId: "updateAccessGroup",
+		summary: "Update an Access Group stamp or step-up flag",
+		description: "Group name is immutable. Patch app_id, env_type_id, and step_up_required only.",
+		tags: ["Agent Access"],
+		responses: {
+			200: { description: "Access Group updated" },
+			403: { description: "Manager role required, or STEP_UP_REQUIRED" },
+		},
+	}),
+	zValidator("json", updateAccessGroupRequestSchema),
+	AgentVaultController.updateAccessGroup,
+);
+
+app.delete(
+	"/access-groups/:name",
+	describeRoute({
+		operationId: "deleteAccessGroup",
+		summary: "Delete an Access Group",
+		description:
+			"Cascades connectors. Live brokers for this name then fail closed. Optional ?id= refuses the delete when the name now points at a different group.",
+		tags: ["Agent Access"],
+		responses: {
+			200: { description: "Access Group removed" },
+			404: { description: "Access Group not found" },
+			409: { description: "ACCESS_TREE_CHANGED: confirmed id does not match the group at this name" },
+		},
+	}),
+	zValidator("query", deleteAccessGroupQuerySchema),
+	AgentVaultController.deleteAccessGroup,
+);
+
+app.post(
+	"/access-groups/:name/integrations",
+	describeRoute({
+		operationId: "addAccessGroupIntegration",
+		summary: "Attach a connector to an Access Group",
+		tags: ["Agent Access"],
+		responses: { 201: { description: "Connector attached" } },
+	}),
+	zValidator("json", addAccessGroupIntegrationRequestSchema),
+	AgentVaultController.addAccessGroupIntegration,
+);
+
+app.delete(
+	"/access-groups/:name/integrations/:id",
+	describeRoute({
+		operationId: "deleteAccessGroupIntegration",
+		summary: "Remove a connector from an Access Group",
+		tags: ["Agent Access"],
+		responses: { 200: { description: "Connector removed" } },
+	}),
+	AgentVaultController.deleteAccessGroupIntegration,
 );
 
 app.post(

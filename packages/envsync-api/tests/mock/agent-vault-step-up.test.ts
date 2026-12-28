@@ -213,7 +213,7 @@ describe.serial("agent vault browser step-up", () => {
 		expect(row?.directory_user_id).toBe(seed.masterUser.authServiceId);
 		expect(row?.session_key).toBe(deviceJkt);
 		expect(row?.consumed_at).toBeNull();
-		expect(row?.return_path).toBe("/org/agent-vault");
+		expect(row?.return_path).toBe("/org/agent-access");
 	});
 
 	test("missing, unknown, and expired states fail closed", async () => {
@@ -301,15 +301,15 @@ describe.serial("agent vault browser step-up", () => {
 		expect((await stillDenied.json<{ code: string }>()).code).toBe("STEP_UP_REQUIRED");
 	});
 
-	test("an unsafe return path is stored as agent vault", async () => {
+	test("an unsafe return path is stored as Agent Access", async () => {
 		const token = await adminToken(false);
 		for (const returnPath of ["https://evil.example/phish", "//evil.example"]) {
 			const started = await begin(token, returnPath);
 			expect(started.status).toBe(200);
 			const body = await started.json<{ state: string; return_path: string }>();
-			expect(body.return_path).toBe("/org/agent-vault");
+			expect(body.return_path).toBe("/org/agent-access");
 			const row = await stateRow(body.state);
-			expect(row?.return_path).toBe("/org/agent-vault");
+			expect(row?.return_path).toBe("/org/agent-access");
 		}
 	});
 

@@ -200,6 +200,9 @@ describe.serial("access-tree security fixtures", () => {
 				["/api/token_vault/access", { method: "GET" }],
 				["/api/token_vault/access", { method: "POST", body: { name: "Nope" } }],
 				["/api/token_vault/access/ScopeTree", { method: "GET" }],
+				["/api/token_vault/access/ScopeTree", { method: "PATCH", body: { step_up_required: false } }],
+				["/api/token_vault/access/ScopeTree", { method: "DELETE" }],
+				["/api/token_vault/access/ScopeTree/integrations/missing", { method: "DELETE" }],
 				["/api/token_vault/access/ScopeTree/inject", { method: "POST", body: { host: "api.fixture.test" } }],
 				["/api/token_vault/access/ScopeTree/env", { method: "POST" }],
 			];

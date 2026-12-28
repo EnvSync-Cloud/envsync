@@ -1,6 +1,6 @@
 import { Link } from "react-router-dom";
 
-import { orgAgentAccessPath } from "@/lib/app-routes";
+import { orgMcpAgentsPath } from "@/lib/app-routes";
 
 export type AgentAccessItem = {
   id: string;
@@ -20,11 +20,11 @@ function statusLabel(status: string) {
 export function AgentAccessSettingsLink() {
   return (
     <Link
-      to={orgAgentAccessPath()}
+      to={orgMcpAgentsPath()}
       data-testid="agent-access-settings-link"
       className="mt-3 block text-sm text-accent-ink"
     >
-      Agent access
+      MCP agents
     </Link>
   );
 }

@@ -157,7 +157,7 @@ async function stepUpResponse(c: Context, error: unknown): Promise<Response | nu
 		return stepUpDenied(error.message);
 	}
 	try {
-		const started = await StepUpService.begin(caller, "/org/agent-vault");
+		const started = await StepUpService.begin(caller, "/org/agent-access");
 		return stepUpDenied(error.message, started.authorize_url);
 	} catch (beginError) {
 		infoLogs("step-up state could not be stored", LogTypes.ERROR, "AgentVaultController");
@@ -301,6 +301,118 @@ export class AgentVaultController {
 	};
 
 	// ── Admin: agent audit ─────────────────────────────────────────────────
+
+	// ── Admin: Access Groups (dashboard aliases; no token_vault scope) ─────
+
+	public static readonly listAccessGroups = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		const trees = await AccessTreeService.list(caller, c.req.query("q"));
+		const brokers = await AccessTreeService.liveBrokers(caller);
+		const counts = new Map<string, number>();
+		for (const row of brokers) {
+			const name = row.access_name ?? "";
+			if (!name) continue;
+			counts.set(name, (counts.get(name) ?? 0) + 1);
+		}
+		return c.json({
+			access_groups: trees.map(tree => ({
+				...tree,
+				live_broker_count: counts.get(tree.name) ?? 0,
+			})),
+		});
+	};
+
+	public static readonly getAccessGroup = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		const name = c.req.param("name");
+		const tree = await AccessTreeService.get(caller, name);
+		const liveBrokers = await AccessTreeService.liveBrokers(caller, name);
+		return c.json({
+			...tree,
+			live_broker_count: liveBrokers.length,
+			live_brokers: liveBrokers.map(row => ({
+				id: row.id,
+				name: row.name,
+				access_name: row.access_name,
+				device_key_hint: row.device_key_hint,
+				token_expires_at: row.token_expires_at,
+				status: row.status,
+				credential: row.credential,
+			})),
+		});
+	};
+
+	public static readonly createAccessGroup = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		try {
+			const created = await AccessTreeService.create(caller, await bodyOf(c));
+			return c.json({ ...created, live_broker_count: 0 }, 201);
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
+
+	public static readonly updateAccessGroup = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		try {
+			const updated = await AccessTreeService.update(caller, c.req.param("name"), await bodyOf(c));
+			const liveBrokers = await AccessTreeService.liveBrokers(caller, updated.name);
+			return c.json({ ...updated, live_broker_count: liveBrokers.length });
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
+
+	public static readonly deleteAccessGroup = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		try {
+			return c.json(await AccessTreeService.remove(caller, c.req.param("name"), c.req.query("id")));
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
+
+	public static readonly addAccessGroupIntegration = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		try {
+			const created = await AccessTreeService.addIntegration(
+				caller,
+				c.req.param("name"),
+				await bodyOf(c),
+			);
+			return c.json(created, 201);
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
+
+	public static readonly deleteAccessGroupIntegration = async (c: Context) => {
+		const caller = await callerFrom(c);
+		await assertAgentVaultAdmin(caller);
+		try {
+			return c.json(
+				await AccessTreeService.removeIntegration(caller, c.req.param("name"), c.req.param("id")),
+			);
+		} catch (error) {
+			const mapped = await stepUpResponse(c, error);
+			if (mapped) return mapped;
+			throw error;
+		}
+	};
 
 	public static readonly listAudit = async (c: Context) => {
 		const caller = await callerFrom(c);

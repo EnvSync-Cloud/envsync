@@ -85,10 +85,11 @@ describe("agent vault step-up navigation", () => {
     expect(consumeStepUpCompleted(storage)).toBe(false);
   });
 
-  test("keeps the browser on agent vault for an unsafe return path", () => {
+  test("keeps the browser on Agent Access for an unsafe return path", () => {
+    expect(safeBrowserReturnPath("/org/agent-access")).toBe("/org/agent-access");
     expect(safeBrowserReturnPath("/org/agent-vault")).toBe("/org/agent-vault");
-    expect(safeBrowserReturnPath("https://evil.example/phish")).toBe("/org/agent-vault");
-    expect(safeBrowserReturnPath("//evil.example")).toBe("/org/agent-vault");
-    expect(safeBrowserReturnPath("/\\evil")).toBe("/org/agent-vault");
+    expect(safeBrowserReturnPath("https://evil.example/phish")).toBe("/org/agent-access");
+    expect(safeBrowserReturnPath("//evil.example")).toBe("/org/agent-access");
+    expect(safeBrowserReturnPath("/\\evil")).toBe("/org/agent-access");
   });
 });

@@ -50,3 +50,63 @@ export const machineAuditQuerySchema = z
 		to: z.string().optional(),
 	})
 	.openapi({ ref: "MachineAuditQuery" });
+
+const optionalStampId = z.union([z.string().max(80), z.null()]).optional();
+
+export const createAccessGroupRequestSchema = z
+	.object({
+		name: z
+			.string()
+			.min(1)
+			.max(80)
+			.refine(value => {
+				const trimmed = value.trim();
+				return trimmed !== "." && trimmed !== "..";
+			}, { message: "Access group name is reserved." })
+			.openapi({ example: "Research Group" }),
+		step_up_required: z.boolean().optional().openapi({ example: false }),
+		app_id: optionalStampId.openapi({ example: null, description: "Optional same-org project id." }),
+		env_type_id: optionalStampId.openapi({ example: null, description: "Optional environment id. Requires app_id." }),
+	})
+	.openapi({ ref: "CreateAccessGroupRequest" });
+
+export const updateAccessGroupRequestSchema = z
+	.object({
+		name: z.string().min(1).max(80).optional(),
+		step_up_required: z.boolean().optional(),
+		app_id: optionalStampId,
+		env_type_id: optionalStampId,
+	})
+	.openapi({ ref: "UpdateAccessGroupRequest" });
+
+export const deleteAccessGroupQuerySchema = z
+	.object({
+		id: z
+			.string()
+			.trim()
+			.max(80)
+			.optional()
+			.openapi({
+				description: "Confirmed Access Group id. When set, delete is refused if the name now points at a different row.",
+			}),
+	})
+	.openapi({ ref: "DeleteAccessGroupQuery" });
+
+export const addAccessGroupIntegrationRequestSchema = z
+	.object({
+		name: z.string().min(1).max(80).openapi({ example: "Firecrawl" }),
+		kind: z.enum(["api_key", "header", "oauth"]).openapi({ example: "header" }),
+		host: z.string().min(1).max(253).openapi({ example: "api.firecrawl.dev" }),
+		header_name: z.string().max(80).optional(),
+		header_prefix: z.string().max(40).optional(),
+		query_param: z.string().max(80).optional(),
+		env_name: z.string().max(80).optional(),
+		path_prefix: z.string().max(200).optional(),
+		secret: z.string().optional(),
+		oauth_client_secret: z.string().optional(),
+		oauth_authorize_url: z.string().max(500).optional(),
+		oauth_token_url: z.string().max(500).optional(),
+		oauth_scopes: z.string().max(500).optional(),
+		oauth_client_id: z.string().max(200).optional(),
+	})
+	.openapi({ ref: "AddAccessGroupIntegrationRequest" });

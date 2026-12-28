@@ -25,6 +25,8 @@ export enum API_KEYS {
   MACHINE_IDENTITIES = "machine-identities/all",
   MACHINE_IDENTITY_POLICIES = "machine-identity-policies",
   MACHINE_IDENTITY_AUDIT = "machine-identity-audit",
+  ACCESS_GROUPS = "access-groups/all",
+  ACCESS_GROUP = "access-groups/one",
 }
 
 export const SCOPES = getRegisteredScopeIds();
