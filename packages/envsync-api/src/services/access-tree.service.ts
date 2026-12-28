@@ -97,6 +97,7 @@ async function readJsonBody(response: Response): Promise<unknown> {
 export type OAuthFetch = (url: string, init: ProviderFetchInit) => Promise<Response>;
 
 let oauthFetch: OAuthFetch = (url, init) => fetch(url, init);
+const refreshInflight = new Map<string, Promise<string | null>>();
 
 export function setAccessOAuthFetchForTests(next: OAuthFetch | null) {
 	oauthFetch = next ?? ((url, init) => fetch(url, init));
@@ -694,12 +695,18 @@ export class AccessTreeService {
 			}
 			const token = await this.accessTokenFromGrant(caller, match, grant);
 			if (!token) {
+				const latest = await db
+					.selectFrom("token_vault_user_credential")
+					.select(["status"])
+					.where("integration_id", "=", match.id)
+					.where("user_id", "=", caller.userId)
+					.executeTakeFirst();
 				if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
 				return {
 					matched: true,
 					mitm: true,
 					pending_auth: true,
-					needs_reauth: true,
+					needs_reauth: latest?.status === "needs_reauth",
 					integration_id: match.id,
 					authorize_url: match.oauth_authorize_url,
 					headers: {},
@@ -1150,14 +1157,44 @@ export class AccessTreeService {
 		grant: { vault_key: string; user_id: string; integration_id: string },
 		stored: StoredSecret,
 	): Promise<string | null> {
+		const key = grant.vault_key;
+		const pending = refreshInflight.get(key);
+		if (pending) return pending;
+		const run = this.performRefresh(caller, row, grant, stored).finally(() => {
+			if (refreshInflight.get(key) === run) refreshInflight.delete(key);
+		});
+		refreshInflight.set(key, run);
+		return run;
+	}
+
+	private static async latestGrantSecret(
+		caller: TokenVaultCaller,
+		vaultKey: string,
+		presentedRefresh: string,
+	): Promise<string | null> {
+		const latest = await readSecret(caller, vaultKey);
+		if (!latest?.access_token) return null;
+		if (latest.refresh_token && latest.refresh_token !== presentedRefresh) {
+			return latest.access_token;
+		}
+		return null;
+	}
+
+	private static async performRefresh(
+		caller: TokenVaultCaller,
+		row: IntegrationRow,
+		grant: { vault_key: string; user_id: string; integration_id: string },
+		stored: StoredSecret,
+	): Promise<string | null> {
 		if (!stored.refresh_token || !row.oauth_token_url) {
 			await this.markGrantNeedsReauth(grant.integration_id, grant.user_id);
 			return null;
 		}
+		const presentedRefresh = stored.refresh_token;
 		const oauthConfig = parseOAuthConfig(row.oauth_config);
 		const params = new URLSearchParams({
 			grant_type: "refresh_token",
-			refresh_token: stored.refresh_token,
+			refresh_token: presentedRefresh,
 		});
 		const clientId = stored.oauth_client_id || row.oauth_client_id || "";
 		if (clientId) params.set("client_id", clientId);
@@ -1166,6 +1203,8 @@ export class AccessTreeService {
 			try {
 				params.set("client_secret", await requireClientSecret(caller, row.vault_key));
 			} catch {
+				const raced = await this.latestGrantSecret(caller, grant.vault_key, presentedRefresh);
+				if (raced) return raced;
 				await this.markGrantNeedsReauth(grant.integration_id, grant.user_id);
 				return null;
 			}
@@ -1183,15 +1222,20 @@ export class AccessTreeService {
 				"oauth_token_url",
 			);
 		} catch {
-			await this.markGrantNeedsReauth(grant.integration_id, grant.user_id);
-			return null;
+			return this.latestGrantSecret(caller, grant.vault_key, presentedRefresh);
 		}
 		if (!response.ok) {
-			await this.markGrantNeedsReauth(grant.integration_id, grant.user_id);
+			const raced = await this.latestGrantSecret(caller, grant.vault_key, presentedRefresh);
+			if (raced) return raced;
+			if (response.status === 400 || response.status === 401) {
+				await this.markGrantNeedsReauth(grant.integration_id, grant.user_id);
+			}
 			return null;
 		}
 		const token = parseOAuthTokenResponse(await readJsonBody(response));
 		if (!token) {
+			const raced = await this.latestGrantSecret(caller, grant.vault_key, presentedRefresh);
+			if (raced) return raced;
 			await this.markGrantNeedsReauth(grant.integration_id, grant.user_id);
 			return null;
 		}
