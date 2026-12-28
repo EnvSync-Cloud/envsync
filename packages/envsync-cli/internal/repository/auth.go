@@ -4,6 +4,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net/http"
+	"strings"
 
 	sdk "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk"
 	sdkclient "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/client"
@@ -13,13 +15,14 @@ import (
 	sessionauth "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/auth"
 	config "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/repository/responses"
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/telemetry"
 )
 
 type AuthRepository interface {
 	LoginDeviceCode(ctx context.Context) (responses.DeviceCodeResponse, error)
 	LoginToken(ctx context.Context, deviceCode, clientID, TokenUrl string) (responses.LoginTokenResponse, error)
 	Whoami(ctx context.Context) (responses.UserInfoResponse, error)
-	LogoutCliSession(ctx context.Context, refreshToken string) error
+	LogoutCliSession(ctx context.Context, accessToken, refreshToken string) error
 }
 
 type authRepo struct {
@@ -193,12 +196,24 @@ func (s *authRepo) Whoami(ctx context.Context) (responses.UserInfoResponse, erro
 	return result, nil
 }
 
-func (s *authRepo) LogoutCliSession(ctx context.Context, refreshToken string) error {
-	var request *sdk.LogoutCliRequest
+func (s *authRepo) LogoutCliSession(ctx context.Context, accessToken, refreshToken string) error {
+	request := &sdk.LogoutCliRequest{}
 	if refreshToken != "" {
-		request = &sdk.LogoutCliRequest{RefreshToken: &refreshToken}
+		request.RefreshToken = &refreshToken
 	}
-	_, err := s.sdkClient.Authentication.LogoutCliSession(ctx, request, option.WithBaseURL(config.New().BackendURL))
+
+	opts := []option.RequestOption{option.WithBaseURL(config.New().BackendURL)}
+	if token := strings.TrimSpace(accessToken); token != "" {
+		opts = append(opts, option.WithHTTPClient(&http.Client{
+			Transport: &sessionProofTransport{
+				base:  telemetry.NewInstrumentedTransport(http.DefaultTransport),
+				token: token,
+			},
+		}))
+	}
+
+	client := sdkclient.NewClient(opts...)
+	_, err := client.Authentication.LogoutCliSession(ctx, request)
 	if err != nil {
 		return fmt.Errorf("failed to revoke directory session: %w", err)
 	}

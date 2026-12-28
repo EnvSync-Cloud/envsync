@@ -4,7 +4,11 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"net/http"
+	"strings"
 	"time"
+
+	core "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/core"
 
 	sessionauth "github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/auth"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/config"
@@ -152,16 +156,26 @@ func (s *auth) SwitchOrg(orgID string) error {
 	return nil
 }
 
-// Logout revokes the directory session on the server, then always clears the
-// local DPoP key and stored credentials. Local cleanup runs even when the
-// server call fails; that failure is returned so the CLI can report it.
+// Logout revokes the directory session on the server when one exists, then
+// always clears the local DPoP key and stored credentials. Local cleanup runs
+// even when the server call fails. HTTP 400/401 mean there is no OAuth
+// session to revoke (API key only, already signed out) and are not failures.
 func (s *auth) Logout(ctx context.Context) (err error) {
 	ctx, end := telemetry.StartSpan(ctx, "svc.auth.logout")
 	defer end(&err)
 
-	cfg := config.New()
-	refreshToken := cfg.AuthConfig.RefreshToken
-	serverErr := s.repo.LogoutCliSession(ctx, refreshToken)
+	cfg, readErr := config.ReadConfigFile()
+	if readErr != nil {
+		cfg = config.DefaultConfig()
+	}
+
+	var serverErr error
+	if hasDirectorySession(cfg.AuthConfig) {
+		serverErr = s.repo.LogoutCliSession(ctx, cfg.AuthConfig.AccessToken, cfg.AuthConfig.RefreshToken)
+		if directorySessionAbsent(serverErr) {
+			serverErr = nil
+		}
+	}
 
 	if path, err := sessionauth.KeyPath(); err == nil {
 		_ = sessionauth.DeleteKey(path)
@@ -174,4 +188,24 @@ func (s *auth) Logout(ctx context.Context) (err error) {
 		return fmt.Errorf("server logout failed; local session cleared: %w", serverErr)
 	}
 	return nil
+}
+
+func hasDirectorySession(auth config.AuthConfig) bool {
+	return strings.TrimSpace(auth.AccessToken) != "" || strings.TrimSpace(auth.RefreshToken) != ""
+}
+
+func directorySessionAbsent(err error) bool {
+	if err == nil {
+		return false
+	}
+	var apiErr *core.APIError
+	if !errors.As(err, &apiErr) || apiErr == nil {
+		return false
+	}
+	switch apiErr.StatusCode {
+	case http.StatusBadRequest, http.StatusUnauthorized:
+		return true
+	default:
+		return false
+	}
 }

@@ -59,7 +59,7 @@ func LogoutCommand(handler *handlers.AuthHandler) *cli.Command {
 		Action: handler.Logout,
 		Description: `Revoke the Atrium refresh token and session device, then clear the local DPoP key and config.
 
-Local cleanup still runs if the server call fails. That failure is reported. Tokens are never printed.
+Local cleanup always runs. A missing OAuth session (API key only, or HTTP 400/401) still exits 0. Other server revoke failures are reported. Tokens are never printed.
 
 Examples:
   envsync auth logout`,
