@@ -78,6 +78,11 @@ function queryRecord(value: unknown): Record<string, string> {
 }
 
 export class AccessTreeController {
+	public static readonly catalog = async (c: Context) => {
+		assertVaultScope(c);
+		return c.json(AccessTreeService.catalog());
+	};
+
 	public static readonly list = async (c: Context) => {
 		assertVaultScope(c);
 		const trees = await AccessTreeService.list(callerFrom(c), c.req.query("q"));

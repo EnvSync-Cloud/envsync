@@ -1,16 +1,23 @@
 import { randomBytes, randomUUID } from "node:crypto";
 
-import { assertSafeProviderUrl, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
+import { sql, type Selectable } from "kysely";
+
+import { assertSafeMcpUrl, assertSafeProviderUrl, safeProviderFetch, type ProviderFetchInit } from "@/helpers/provider-url";
 import { ConflictError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
 import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
 import { BrokerAgentError, BrokerAgentService, isCliDpopCaller, type BrokerGrant } from "@/services/broker-agent.service";
+import {
+	asHeaderMap,
+	asSecretHeaders,
+	getConnectorCatalog,
+	resolveConnectorAttach,
+} from "@/services/connector-catalog";
 import { canonicalizePath, integrationCoversPath } from "@/services/machine-identity.service";
 import { TOKEN_VAULT_SCOPE_ID } from "@/services/token-vault.contract";
 import { TokenVaultService, type TokenVaultCaller } from "@/services/token-vault.service";
-import type { AccessTreeOAuthState, TokenVaultIntegration, TokenVaultIntegrationKind } from "@/types/db";
-import type { Selectable } from "kysely";
+import type { AccessTreeOAuthState, TokenVaultIntegration } from "@/types/db";
 import { config } from "@/utils/env";
 
 /**
@@ -247,6 +254,10 @@ async function oauthStateConsumeError(
  * list and get drop the field entirely for anyone without
  * `configure_token_vault`, so a hint never leaks to a viewer or developer.
  */
+function jsonbValue<T>(value: T | null | undefined, fallback: T): T {
+	return value == null ? fallback : value;
+}
+
 function publicIntegration(row: IntegrationRow, userStatus?: string, includeHint = true) {
 	return {
 		id: row.id,
@@ -258,6 +269,12 @@ function publicIntegration(row: IntegrationRow, userStatus?: string, includeHint
 		query_param: row.query_param,
 		env_name: row.env_name,
 		path_prefix: row.path_prefix,
+		mcp_url: row.mcp_url,
+		mcp_transport: row.mcp_transport,
+		static_headers: jsonbValue(row.static_headers, {}),
+		secret_headers: jsonbValue(row.secret_headers, []),
+		catalog_id: row.catalog_id,
+		catalog_version: row.catalog_version,
 		status: userStatus ?? row.status,
 		...(includeHint ? { credential_hint: row.credential_hint } : {}),
 	};
@@ -465,6 +482,10 @@ export class AccessTreeService {
 		return query.orderBy("token_expires_at", "desc").execute();
 	}
 
+	public static catalog() {
+		return getConnectorCatalog();
+	}
+
 	public static async addIntegration(caller: TokenVaultCaller, treeName: string, body: Record<string, unknown>) {
 		await assertAccessPrincipal(caller);
 		await TokenVaultService.assertEnabled(caller.orgId);
@@ -472,52 +493,51 @@ export class AccessTreeService {
 			throw new ForbiddenError("You do not have permission to perform this action.", "TOKEN_VAULT_FORBIDDEN");
 		}
 		const tree = await this.requireTree(caller.orgId, treeName);
-		const name = clean(body.name, 80);
-		const host = clean(body.host, 253);
-		const kind = body.kind === "api_key" || body.kind === "header" || body.kind === "oauth" ? body.kind : null;
-		if (!name || !host || !kind) {
-			throw new ValidationError("Name, host, and kind are required.", "ACCESS_INTEGRATION_INVALID");
-		}
-		const secret = typeof body.secret === "string" ? body.secret : "";
-		if (kind !== "oauth" && secret.length < 1) {
-			throw new ValidationError("A secret is required.", "ACCESS_INTEGRATION_INVALID");
-		}
-		// The OAuth client secret is sealed in miniKMS like any other credential.
-		const clientSecret = typeof body.oauth_client_secret === "string" ? body.oauth_client_secret : "";
-		if (kind === "oauth" && clientSecret.length < 1) {
-			throw new ValidationError("An OAuth client secret is required.", "ACCESS_INTEGRATION_INVALID");
-		}
-		const authorizeUrl = clean(body.oauth_authorize_url, 500);
-		const tokenUrl = clean(body.oauth_token_url, 500);
-		if (kind === "oauth" && (!authorizeUrl || !tokenUrl)) {
-			throw new ValidationError("OAuth authorize and token URLs are required.", "ACCESS_INTEGRATION_INVALID");
-		}
-		if (authorizeUrl) await assertSafeProviderUrl(authorizeUrl, "oauth_authorize_url");
-		if (tokenUrl) await assertSafeProviderUrl(tokenUrl, "oauth_token_url");
+		const resolved = await resolveConnectorAttach(body);
+		if (resolved.oauth_authorize_url) await assertSafeProviderUrl(resolved.oauth_authorize_url, "oauth_authorize_url");
+		if (resolved.oauth_token_url) await assertSafeProviderUrl(resolved.oauth_token_url, "oauth_token_url");
 		const id = randomUUID();
-		const key = vaultKeyFor(id);
-		await writeSecret(caller, key, kind === "oauth" ? { secret: clientSecret } : { secret });
+		const key = resolved.authNone ? null : vaultKeyFor(id);
+		if (key) {
+			await writeSecret(
+				caller,
+				key,
+				resolved.kind === "oauth" ? { secret: resolved.clientSecret } : { secret: resolved.secret },
+			);
+		}
 		const now = new Date();
 		const db = await DB.getInstance();
+		const staticHeaders = Object.keys(resolved.static_headers).length
+			? sql`${JSON.stringify(resolved.static_headers)}::jsonb`
+			: null;
+		const secretHeaders = resolved.secret_headers.length
+			? sql`${JSON.stringify(resolved.secret_headers)}::jsonb`
+			: null;
 		await db.insertInto("token_vault_integration").values({
 			id,
 			access_id: tree.id,
 			org_id: caller.orgId,
-			name,
-			kind: kind as TokenVaultIntegrationKind,
-			host: hostOf(host),
-			header_name: clean(body.header_name, 80),
-			header_prefix: typeof body.header_prefix === "string" ? body.header_prefix.slice(0, 40) : null,
-			query_param: clean(body.query_param, 80),
-			env_name: clean(body.env_name, 80),
-			path_prefix: clean(body.path_prefix, 200),
-			oauth_authorize_url: authorizeUrl,
-			oauth_token_url: tokenUrl,
-			oauth_scopes: typeof body.oauth_scopes === "string" ? body.oauth_scopes.slice(0, 500) : "",
-			oauth_client_id: clean(body.oauth_client_id, 200),
+			name: resolved.name,
+			kind: resolved.kind,
+			host: resolved.host,
+			header_name: resolved.header_name,
+			header_prefix: resolved.header_prefix,
+			query_param: resolved.query_param,
+			env_name: resolved.env_name,
+			path_prefix: resolved.path_prefix,
+			oauth_authorize_url: resolved.oauth_authorize_url,
+			oauth_token_url: resolved.oauth_token_url,
+			oauth_scopes: resolved.oauth_scopes,
+			oauth_client_id: resolved.oauth_client_id,
 			vault_key: key,
-			credential_hint: kind === "oauth" ? null : hint(secret),
-			status: kind === "oauth" ? "pending_auth" : "active",
+			credential_hint: resolved.kind === "oauth" || resolved.authNone ? null : hint(resolved.secret),
+			status: resolved.kind === "oauth" ? "pending_auth" : "active",
+			mcp_url: resolved.mcp_url,
+			mcp_transport: resolved.mcp_transport,
+			static_headers: staticHeaders as never,
+			secret_headers: secretHeaders as never,
+			catalog_id: resolved.catalog_id,
+			catalog_version: resolved.catalog_version,
 			created_at: now,
 			updated_at: now,
 		}).execute();
@@ -552,7 +572,7 @@ export class AccessTreeService {
 			.selectAll()
 			.where("access_id", "=", tree.id)
 			.execute();
-		const onHost = rows.filter(row => row.host === host);
+		const onHost = rows.filter(row => row.host === host && row.kind !== "mcp");
 		if (onHost.length === 0) {
 			if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
 			return { matched: false, mitm: false, headers: {}, query: {} };
@@ -624,10 +644,24 @@ export class AccessTreeService {
 			.where("access_id", "=", tree.id)
 			.execute();
 		const values: Record<string, string> = {};
+		const mcp: Array<{
+			id: string;
+			name: string;
+			url: string;
+			transport: string;
+			headers: Record<string, string>;
+			query: Record<string, string>;
+			injected_query_keys: string[];
+		}> = [];
 		const selected = machine
 			? rows.filter(row => typeof machinePath === "string" && integrationCoversPath(row.path_prefix, machinePath))
 			: rows;
 		for (const row of selected) {
+			if (row.kind === "mcp") {
+				if (machine) continue;
+				mcp.push(await this.mcpMaterial(caller, row));
+				continue;
+			}
 			if (!row.env_name) continue;
 			let secret = "";
 			if (row.kind === "oauth") {
@@ -648,7 +682,7 @@ export class AccessTreeService {
 			if (secret) values[row.env_name] = secret;
 		}
 		if (broker) await BrokerAgentService.auditGrant(broker, "allow", broker.reason);
-		return { env: values };
+		return { env: values, mcp };
 	}
 
 	/**
@@ -869,13 +903,46 @@ export class AccessTreeService {
 		}));
 	}
 
+	private static async mcpMaterial(caller: TokenVaultCaller, row: IntegrationRow) {
+		if (!row.mcp_url) {
+			throw new ValidationError("An MCP URL is required.", "ACCESS_MCP_URL_INVALID");
+		}
+		await assertSafeMcpUrl(row.mcp_url, "mcp_url");
+		const secret = row.vault_key ? (await readSecret(caller, row.vault_key))?.secret ?? "" : "";
+		const headers = { ...asHeaderMap(row.static_headers) };
+		if (row.header_name && secret) {
+			headers[row.header_name] = `${row.header_prefix ?? ""}${secret}`;
+		}
+		for (const extra of asSecretHeaders(row.secret_headers)) {
+			if (secret) headers[extra.name] = `${extra.prefix}${secret}`;
+		}
+		const query: Record<string, string> = {};
+		const injectedQueryKeys: string[] = [];
+		if (row.query_param && secret) {
+			query[row.query_param] = secret;
+			injectedQueryKeys.push(row.query_param);
+		}
+		return {
+			id: row.id,
+			name: row.name,
+			url: row.mcp_url,
+			transport: row.mcp_transport ?? "streamable-http",
+			headers,
+			query,
+			injected_query_keys: injectedQueryKeys,
+		};
+	}
+
 	private static materialResponse(row: IntegrationRow, secret: string, query: Record<string, string>) {
-		const headers: Record<string, string> = {};
+		const headers: Record<string, string> = { ...asHeaderMap(row.static_headers) };
 		const nextQuery = { ...query };
 		const injectedQueryKeys: string[] = [];
 		if (row.header_name && secret) {
 			const prefix = row.header_prefix ?? "";
 			headers[row.header_name] = `${prefix}${secret}`;
+		}
+		for (const extra of asSecretHeaders(row.secret_headers)) {
+			if (secret) headers[extra.name] = `${extra.prefix}${secret}`;
 		}
 		if (row.query_param && secret) {
 			nextQuery[row.query_param] = secret;

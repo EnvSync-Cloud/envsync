@@ -599,8 +599,9 @@ export interface TokenVaultAttachment extends BaseTable {
 	created_by: ColumnType<string>;
 }
 
-export type TokenVaultIntegrationKind = "api_key" | "header" | "oauth";
+export type TokenVaultIntegrationKind = "api_key" | "header" | "oauth" | "mcp";
 export type TokenVaultAuthStatus = "pending_auth" | "active";
+export type TokenVaultMcpTransport = "streamable-http" | "sse";
 
 export interface TokenVaultAccess extends BaseTable {
 	org_id: ColumnType<string>;
@@ -632,6 +633,12 @@ export interface TokenVaultIntegration {
 	vault_key: ColumnType<string | null>;
 	credential_hint: ColumnType<string | null>;
 	status: ColumnType<TokenVaultAuthStatus>;
+	mcp_url: ColumnType<string | null>;
+	mcp_transport: ColumnType<TokenVaultMcpTransport | null>;
+	static_headers: ColumnType<Record<string, string> | null>;
+	secret_headers: ColumnType<Array<{ name: string; prefix: string }> | null>;
+	catalog_id: ColumnType<string | null>;
+	catalog_version: ColumnType<string | null>;
 	created_at: ColumnType<Date>;
 	updated_at: ColumnType<Date>;
 }

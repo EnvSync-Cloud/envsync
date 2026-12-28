@@ -214,12 +214,18 @@ func (c *Client) Tree(ctx context.Context, name string) (treeView, error) {
 	return tree, err
 }
 
-func (c *Client) Env(ctx context.Context, name string) (map[string]string, error) {
-	var body struct {
-		Env map[string]string `json:"env"`
-	}
+type AccessEnv struct {
+	Env map[string]string `json:"env"`
+	Mcp []McpConnector    `json:"mcp"`
+}
+
+func (c *Client) Env(ctx context.Context, name string) (AccessEnv, error) {
+	var body AccessEnv
 	err := c.do(ctx, http.MethodPost, "/api/token_vault/access/"+url.PathEscape(name)+"/env", map[string]any{}, &body)
-	return body.Env, err
+	if body.Env == nil {
+		body.Env = map[string]string{}
+	}
+	return body, err
 }
 
 func (c *Client) Inject(ctx context.Context, name, host, path string, query map[string]string) (InjectResult, error) {

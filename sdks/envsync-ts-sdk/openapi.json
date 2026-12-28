@@ -7546,6 +7546,230 @@
           }
         }
       },
+      "CreateAccessGroupRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "example": "Research Group"
+          },
+          "step_up_required": {
+            "type": "boolean",
+            "example": false
+          },
+          "app_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": null,
+            "description": "Optional same-org project id."
+          },
+          "env_type_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ],
+            "example": null,
+            "description": "Optional environment id. Requires app_id."
+          }
+        },
+        "required": [
+          "name"
+        ]
+      },
+      "UpdateAccessGroupRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80
+          },
+          "step_up_required": {
+            "type": "boolean"
+          },
+          "app_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          },
+          "env_type_id": {
+            "anyOf": [
+              {
+                "type": "string",
+                "maxLength": 80
+              },
+              {
+                "type": "null"
+              }
+            ]
+          }
+        }
+      },
+      "DeleteAccessGroupQuery": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "maxLength": 80,
+            "description": "Confirmed Access Group id. When set, delete is refused if the name now points at a different row."
+          }
+        }
+      },
+      "AddAccessGroupIntegrationRequest": {
+        "type": "object",
+        "properties": {
+          "catalog_id": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "example": "firecrawl"
+          },
+          "catalog_version": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 40
+          },
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 80,
+            "example": "Firecrawl"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "api_key",
+              "header",
+              "oauth",
+              "mcp"
+            ],
+            "example": "header"
+          },
+          "host": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 253,
+            "example": "api.firecrawl.dev"
+          },
+          "header_name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "header_prefix": {
+            "type": "string",
+            "maxLength": 40
+          },
+          "query_param": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "env_name": {
+            "type": "string",
+            "maxLength": 80
+          },
+          "path_prefix": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "mcp_url": {
+            "type": "string",
+            "maxLength": 500,
+            "example": "https://mcp.linear.app/mcp"
+          },
+          "mcp_transport": {
+            "type": "string",
+            "enum": [
+              "streamable-http",
+              "sse"
+            ]
+          },
+          "static_headers": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 200
+            }
+          },
+          "secret_headers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "minLength": 1,
+                  "maxLength": 80
+                },
+                "prefix": {
+                  "type": "string",
+                  "maxLength": 40
+                }
+              },
+              "required": [
+                "name"
+              ]
+            },
+            "maxItems": 8
+          },
+          "user_fields": {
+            "type": "object",
+            "propertyNames": {
+              "type": "string",
+              "maxLength": 80
+            },
+            "additionalProperties": {
+              "type": "string",
+              "maxLength": 80
+            }
+          },
+          "secret": {
+            "type": "string"
+          },
+          "oauth_client_secret": {
+            "type": "string"
+          },
+          "oauth_authorize_url": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "oauth_token_url": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "oauth_scopes": {
+            "type": "string",
+            "maxLength": 500
+          },
+          "oauth_client_id": {
+            "type": "string",
+            "maxLength": 200
+          }
+        }
+      },
       "SystemStatusResponse": {
         "type": "object",
         "properties": {
@@ -20101,6 +20325,223 @@
         "description": "Every inject, read, denial, identity and policy change, with decision and reason. No secret values."
       }
     },
+    "/api/machine_vault/connector-catalog": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Connector catalog"
+          }
+        },
+        "operationId": "getMachineVaultConnectorCatalog",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [],
+        "summary": "Pre-built connector registry",
+        "description": "Versioned catalog of API and MCP connector presets. Never includes secrets."
+      }
+    },
+    "/api/machine_vault/access-groups": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Access Groups"
+          }
+        },
+        "operationId": "listAccessGroups",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [],
+        "summary": "List Access Groups",
+        "description": "Dashboard alias for access trees. Does not require the token_vault scope."
+      },
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Access Group created"
+          },
+          "403": {
+            "description": "Manager role required, or STEP_UP_REQUIRED"
+          }
+        },
+        "operationId": "createAccessGroup",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [],
+        "summary": "Create an Access Group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CreateAccessGroupRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/machine_vault/access-groups/{name}": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Access Group"
+          }
+        },
+        "operationId": "getAccessGroup",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Get an Access Group"
+      },
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Access Group updated"
+          },
+          "403": {
+            "description": "Manager role required, or STEP_UP_REQUIRED"
+          }
+        },
+        "operationId": "updateAccessGroup",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Update an Access Group stamp or step-up flag",
+        "description": "Group name is immutable. Patch app_id, env_type_id, and step_up_required only.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAccessGroupRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Access Group removed"
+          },
+          "404": {
+            "description": "Access Group not found"
+          },
+          "409": {
+            "description": "ACCESS_TREE_CHANGED: confirmed id does not match the group at this name"
+          }
+        },
+        "operationId": "deleteAccessGroup",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/DeleteAccessGroupQuery",
+            "schema": {
+              "$ref": "#/components/schemas/DeleteAccessGroupQuery"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Delete an Access Group",
+        "description": "Cascades connectors. Live brokers for this name then fail closed. Optional ?id= refuses the delete when the name now points at a different group."
+      }
+    },
+    "/api/machine_vault/access-groups/{name}/integrations": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Connector attached"
+          }
+        },
+        "operationId": "addAccessGroupIntegration",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Attach a connector to an Access Group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAccessGroupIntegrationRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/machine_vault/access-groups/{name}/integrations/{id}": {
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Connector removed"
+          }
+        },
+        "operationId": "deleteAccessGroupIntegration",
+        "tags": [
+          "Agent Access"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Remove a connector from an Access Group"
+      }
+    },
     "/api/machine_vault/step-up": {
       "post": {
         "responses": {
@@ -20331,6 +20772,117 @@
         ],
         "parameters": [],
         "summary": "Store a session token vault item"
+      }
+    },
+    "/api/token_vault/connector-catalog": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Connector catalog"
+          }
+        },
+        "operationId": "getTokenVaultConnectorCatalog",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [],
+        "summary": "Pre-built connector registry",
+        "description": "Same versioned catalog as the dashboard. Never includes secrets."
+      }
+    },
+    "/api/token_vault/access/{name}": {
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Access Group updated"
+          }
+        },
+        "operationId": "updateTokenVaultAccessGroup",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Update an Access Group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UpdateAccessGroupRequest"
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Access Group deleted"
+          }
+        },
+        "operationId": "deleteTokenVaultAccessGroup",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "in": "query",
+            "name": "#/components/schemas/DeleteAccessGroupQuery",
+            "schema": {
+              "$ref": "#/components/schemas/DeleteAccessGroupQuery"
+            }
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Delete an Access Group"
+      }
+    },
+    "/api/token_vault/access/{name}/integrations": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Connector attached"
+          }
+        },
+        "operationId": "addTokenVaultAccessIntegration",
+        "tags": [
+          "Token Vault"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "name",
+            "required": true
+          }
+        ],
+        "summary": "Attach a connector to an Access Group",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/AddAccessGroupIntegrationRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/token_vault/mcp": {

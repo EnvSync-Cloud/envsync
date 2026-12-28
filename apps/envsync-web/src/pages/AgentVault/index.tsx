@@ -314,7 +314,7 @@ export const AgentVault = () => {
             </CardHeader>
             <CardContent>
               {detail.integrations.length === 0 ? (
-                <p className="text-sm text-muted-foreground">No connectors yet. Attach a host and auth scheme.</p>
+                <p className="text-sm text-muted-foreground">No connectors yet. Attach a pre-built or custom connector.</p>
               ) : (
                 <Table>
                   <TableHeader>

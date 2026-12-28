@@ -2,6 +2,9 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { AddAccessGroupIntegrationRequest } from '../models/AddAccessGroupIntegrationRequest';
+import type { DeleteAccessGroupQuery } from '../models/DeleteAccessGroupQuery';
+import type { UpdateAccessGroupRequest } from '../models/UpdateAccessGroupRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
 export class TokenVaultService {
@@ -121,6 +124,82 @@ export class TokenVaultService {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/token_vault/sessions',
+        });
+    }
+    /**
+     * Pre-built connector registry
+     * Same versioned catalog as the dashboard. Never includes secrets.
+     * @returns any Connector catalog
+     * @throws ApiError
+     */
+    public getTokenVaultConnectorCatalog(): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/token_vault/connector-catalog',
+        });
+    }
+    /**
+     * Update an Access Group
+     * @param name
+     * @param requestBody
+     * @returns any Access Group updated
+     * @throws ApiError
+     */
+    public updateTokenVaultAccessGroup(
+        name: string,
+        requestBody?: UpdateAccessGroupRequest,
+    ): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'PATCH',
+            url: '/api/token_vault/access/{name}',
+            path: {
+                'name': name,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * Delete an Access Group
+     * @param name
+     * @param componentsSchemasDeleteAccessGroupQuery
+     * @returns any Access Group deleted
+     * @throws ApiError
+     */
+    public deleteTokenVaultAccessGroup(
+        name: string,
+        componentsSchemasDeleteAccessGroupQuery?: DeleteAccessGroupQuery,
+    ): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'DELETE',
+            url: '/api/token_vault/access/{name}',
+            path: {
+                'name': name,
+            },
+            query: {
+                '#/components/schemas/DeleteAccessGroupQuery': componentsSchemasDeleteAccessGroupQuery,
+            },
+        });
+    }
+    /**
+     * Attach a connector to an Access Group
+     * @param name
+     * @param requestBody
+     * @returns any Connector attached
+     * @throws ApiError
+     */
+    public addTokenVaultAccessIntegration(
+        name: string,
+        requestBody?: AddAccessGroupIntegrationRequest,
+    ): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/token_vault/access/{name}/integrations',
+            path: {
+                'name': name,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
         });
     }
     /**

@@ -1,0 +1,220 @@
+import { describe, expect, mock, test } from "bun:test";
+import { createElement, type ReactNode } from "react";
+import { renderToStaticMarkup } from "react-dom/server";
+import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
+
+mock.module("@envsync-cloud/envsync-ts-sdk", () => {
+  const cache = new Map<string, unknown>();
+  return new Proxy(
+    { __esModule: true },
+    {
+      get(target, prop) {
+        if (typeof prop === "string" && prop in target) return (target as Record<string, unknown>)[prop];
+        if (typeof prop !== "string") return undefined;
+        let value = cache.get(prop);
+        if (!value) {
+          value = class MockSdkExport {
+            constructor(..._args: unknown[]) {}
+          };
+          cache.set(prop, value);
+        }
+        return value;
+      },
+    },
+  );
+});
+
+mock.module("@/api", () => ({
+  api: {
+    agentVault: {
+      connectorCatalog: () => ({
+        data: { catalog_id: "envsync-prebuilt", version: "2026-12-28", connectors: [] },
+        isPending: false,
+      }),
+    },
+  },
+}));
+
+mock.module("@/components/ui/dialog", () => ({
+  Dialog: ({ children }: { children?: ReactNode }) => createElement("div", { "data-testid": "dialog" }, children),
+  DialogContent: ({ children, ...props }: { children?: ReactNode; className?: string }) =>
+    createElement("div", props, children),
+  DialogHeader: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+  DialogTitle: ({ children }: { children?: ReactNode }) => createElement("h2", null, children),
+  DialogDescription: ({ children }: { children?: ReactNode }) => createElement("p", null, children),
+  DialogFooter: ({ children }: { children?: ReactNode }) => createElement("div", null, children),
+}));
+
+import type { ConnectorCatalogEntry } from "@/api/agent-vault.api";
+import {
+  AddConnectorDialog,
+  CONNECTOR_CATEGORY_FILTERS,
+  filterConnectorCatalog,
+} from "./AddConnectorDialog";
+
+const catalog: ConnectorCatalogEntry[] = [
+  {
+    id: "firecrawl",
+    name: "Firecrawl",
+    kind: "api",
+    category: "AI",
+    host: "api.firecrawl.dev",
+    endpoint: null,
+    mcp_transport: null,
+    auth_scheme: "bearer",
+    header_name: "Authorization",
+    header_prefix: "Bearer ",
+    query_param: null,
+    env_name: "FIRECRAWL_API_KEY",
+    static_headers: {},
+    secret_headers: [],
+    user_fields: [],
+  },
+  {
+    id: "linear-mcp",
+    name: "Linear",
+    kind: "mcp",
+    category: "Developer tools",
+    host: "mcp.linear.app",
+    endpoint: "https://mcp.linear.app/mcp",
+    mcp_transport: "streamable-http",
+    auth_scheme: "bearer",
+    header_name: "Authorization",
+    header_prefix: "Bearer ",
+    query_param: null,
+    env_name: "LINEAR_API_KEY",
+    static_headers: {},
+    secret_headers: [],
+    user_fields: [],
+  },
+  {
+    id: "supabase",
+    name: "Supabase",
+    kind: "api",
+    category: "Database",
+    host: "{project_ref}.supabase.co",
+    endpoint: null,
+    mcp_transport: null,
+    auth_scheme: "bearer",
+    header_name: "Authorization",
+    header_prefix: "Bearer ",
+    query_param: null,
+    env_name: "SUPABASE_KEY",
+    static_headers: {},
+    secret_headers: [{ name: "apikey", prefix: "" }],
+    user_fields: [{ id: "project_ref", label: "Project ref", required: true, placeholder: "abcdefghijklmnop" }],
+  },
+  {
+    id: "openai-docs-mcp",
+    name: "OpenAI Docs",
+    kind: "mcp",
+    category: "AI",
+    host: "developers.openai.com",
+    endpoint: "https://developers.openai.com/mcp",
+    mcp_transport: "streamable-http",
+    auth_scheme: "none",
+    header_name: null,
+    header_prefix: null,
+    query_param: null,
+    env_name: null,
+    static_headers: {},
+    secret_headers: [],
+    user_fields: [],
+  },
+  {
+    id: "stripe",
+    name: "Stripe",
+    kind: "api",
+    category: "Payments",
+    host: "api.stripe.com",
+    endpoint: null,
+    mcp_transport: null,
+    auth_scheme: "bearer",
+    header_name: "Authorization",
+    header_prefix: "Bearer ",
+    query_param: null,
+    env_name: "STRIPE_API_KEY",
+    static_headers: {},
+    secret_headers: [],
+    user_fields: [],
+  },
+];
+
+function renderDialog(props: Partial<Parameters<typeof AddConnectorDialog>[0]> = {}) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } });
+  return renderToStaticMarkup(
+    createElement(
+      QueryClientProvider,
+      { client },
+      createElement(AddConnectorDialog, {
+        open: true,
+        onOpenChange: () => undefined,
+        groupName: "Research Group",
+        isSubmitting: false,
+        onSubmit: () => undefined,
+        connectors: catalog,
+        ...props,
+      }),
+    ),
+  );
+}
+
+describe("attach connector dialog", () => {
+  test("filters the registry by kind, category, and search", () => {
+    expect(filterConnectorCatalog(catalog, "", "api", "").map((item) => item.id)).toEqual([
+      "firecrawl",
+      "supabase",
+      "stripe",
+    ]);
+    expect(filterConnectorCatalog(catalog, "", "mcp", "").map((item) => item.id)).toEqual([
+      "linear-mcp",
+      "openai-docs-mcp",
+    ]);
+    expect(filterConnectorCatalog(catalog, "linear", "all", "").map((item) => item.id)).toEqual(["linear-mcp"]);
+    expect(filterConnectorCatalog(catalog, "", "all", "Payments").map((item) => item.id)).toEqual(["stripe"]);
+    expect(CONNECTOR_CATEGORY_FILTERS).toContain("Developer tools");
+  });
+
+  test("step 1 shows search, All/API/MCP, category, presets, and Custom", () => {
+    const html = renderDialog();
+    expect(html).toContain('data-testid="connector-picker"');
+    expect(html).toContain('data-testid="catalog-search"');
+    expect(html).toContain('data-testid="catalog-kind-all"');
+    expect(html).toContain('data-testid="catalog-kind-api"');
+    expect(html).toContain('data-testid="catalog-kind-mcp"');
+    expect(html).toContain('data-testid="catalog-category"');
+    expect(html).toContain('data-testid="catalog-custom"');
+    expect(html).toContain("Firecrawl");
+    expect(html).toContain("OpenAI Docs");
+    expect(html).toContain("Custom");
+    expect(html).not.toContain('data-testid="connector-configure"');
+  });
+
+  test("Firecrawl step 2 shows only the key and keeps Advanced collapsed", () => {
+    const html = renderDialog({ initialSelection: catalog[0] });
+    expect(html).toContain('data-testid="connector-configure"');
+    expect(html).toContain('data-testid="connector-secret"');
+    expect(html).toContain("API key or token");
+    expect(html).toContain('data-testid="connector-advanced-toggle"');
+    expect(html).not.toContain('data-testid="connector-host"');
+    expect(html).not.toContain('data-testid="connector-mcp-url"');
+    expect(html).not.toContain('id="connector-header-name"');
+    expect(html).not.toContain('data-testid="connector-env-name"');
+  });
+
+  test("Supabase step 2 asks for the project ref and key", () => {
+    const html = renderDialog({ initialSelection: catalog.find((item) => item.id === "supabase") });
+    expect(html).toContain('data-testid="connector-field-project_ref"');
+    expect(html).toContain("Project ref");
+    expect(html).toContain('data-testid="connector-secret"');
+    expect(html).not.toContain('data-testid="connector-host"');
+  });
+
+  test("OpenAI Docs attaches with no secret input", () => {
+    const html = renderDialog({ initialSelection: catalog.find((item) => item.id === "openai-docs-mcp") });
+    expect(html).toContain("Attach OpenAI Docs");
+    expect(html).not.toContain('data-testid="connector-secret"');
+    expect(html).toContain('data-testid="add-connector-submit"');
+    expect(html).not.toMatch(/data-testid="add-connector-submit"[^>]*disabled/);
+  });
+});

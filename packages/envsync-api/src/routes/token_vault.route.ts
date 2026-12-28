@@ -9,7 +9,11 @@ import { authMiddleware } from "@/middlewares/auth.middleware";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { flagGuard } from "@/middlewares/flag.middleware";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
-import { deleteAccessGroupQuerySchema, updateAccessGroupRequestSchema } from "@/validators/agent_vault.validator";
+import {
+	addAccessGroupIntegrationRequestSchema,
+	deleteAccessGroupQuerySchema,
+	updateAccessGroupRequestSchema,
+} from "@/validators/agent_vault.validator";
 import { mcpUnauthorizedChallenge } from "@/services/mcp/oauth-discovery";
 import { mcpTransportMethodNotAllowed } from "@/services/mcp/streamable-http";
 import { atriumTokenVaultAlias } from "@/services/mcp/token-vault-alias";
@@ -141,12 +145,53 @@ app.post(
 	TokenVaultController.storeSession,
 );
 
+app.get(
+	"/connector-catalog",
+	describeRoute({
+		operationId: "getTokenVaultConnectorCatalog",
+		summary: "Pre-built connector registry",
+		description: "Same versioned catalog as the dashboard. Never includes secrets.",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Connector catalog" } },
+	}),
+	AccessTreeController.catalog,
+);
 app.get("/access", AccessTreeController.list);
 app.get("/access/:name", AccessTreeController.get);
 app.post("/access", AccessTreeController.create);
-app.patch("/access/:name", zValidator("json", updateAccessGroupRequestSchema), AccessTreeController.update);
-app.delete("/access/:name", zValidator("query", deleteAccessGroupQuerySchema), AccessTreeController.remove);
-app.post("/access/:name/integrations", AccessTreeController.addIntegration);
+app.patch(
+	"/access/:name",
+	describeRoute({
+		operationId: "updateTokenVaultAccessGroup",
+		summary: "Update an Access Group",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Access Group updated" } },
+	}),
+	zValidator("json", updateAccessGroupRequestSchema),
+	AccessTreeController.update,
+);
+app.delete(
+	"/access/:name",
+	describeRoute({
+		operationId: "deleteTokenVaultAccessGroup",
+		summary: "Delete an Access Group",
+		tags: ["Token Vault"],
+		responses: { 200: { description: "Access Group deleted" } },
+	}),
+	zValidator("query", deleteAccessGroupQuerySchema),
+	AccessTreeController.remove,
+);
+app.post(
+	"/access/:name/integrations",
+	describeRoute({
+		operationId: "addTokenVaultAccessIntegration",
+		summary: "Attach a connector to an Access Group",
+		tags: ["Token Vault"],
+		responses: { 201: { description: "Connector attached" } },
+	}),
+	zValidator("json", addAccessGroupIntegrationRequestSchema),
+	AccessTreeController.addIntegration,
+);
 app.delete("/access/:name/integrations/:id", AccessTreeController.removeIntegration);
 app.post("/access/:name/inject", AccessTreeController.inject);
 app.post("/access/:name/env", AccessTreeController.env);
