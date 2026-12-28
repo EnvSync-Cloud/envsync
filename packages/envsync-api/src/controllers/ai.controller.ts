@@ -8,7 +8,7 @@ import {
 	providerCatalog,
 	type AiGatewayCaller,
 } from "@/services/ai-gateway.service";
-import { AiProxyService, type AiChatCaller } from "@/services/ai-proxy.service";
+import { AiProxyService, isAiChatStream, type AiChatCaller } from "@/services/ai-proxy.service";
 import { AiPolicyService } from "@/services/ai-policy.service";
 import { AiUsageService, type AiUsageGroupBy } from "@/services/ai-usage.service";
 import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
@@ -143,7 +143,7 @@ export class AiController {
 		try {
 			const caller = await callerOf(c);
 			if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
-			const body = await bodyOf(c);
+			const body = jsonBody(c) ?? await bodyOf(c);
 			const gateway = await AiGatewayService.create(caller as AiGatewayCaller, {
 				name: String(body.name ?? ""),
 				provider: String(body.provider ?? ""),
@@ -155,6 +155,7 @@ export class AiController {
 				provider_key: String(body.provider_key ?? ""),
 				daily_spend_cap: body.daily_spend_cap as number | string,
 				prices: (body.prices ?? []) as never,
+				is_default: body.is_default === true,
 			});
 			return c.json({ gateway }, 201);
 		} catch (error) {
@@ -180,7 +181,7 @@ export class AiController {
 		try {
 			const caller = await callerOf(c);
 			if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
-			const body = await bodyOf(c);
+			const body = jsonBody(c) ?? await bodyOf(c);
 			const gateway = await AiGatewayService.update(
 				caller as AiGatewayCaller,
 				caller.orgId,
@@ -215,12 +216,24 @@ export class AiController {
 		try {
 			const caller = await callerOf(c);
 			if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
-			const body = await bodyOf(c);
+			const body = jsonBody(c) ?? await bodyOf(c);
 			const done = await AiGatewayService.addAllowlistHost(
 				caller as AiGatewayCaller,
 				String(body.host ?? ""),
 			);
 			return c.json(done, 201);
+		} catch (error) {
+			return errorResponse(c, error);
+		}
+	};
+
+	public static readonly removeAllowlist = async (c: Context) => {
+		try {
+			const caller = await callerOf(c);
+			if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+			const host = c.req.query("host") ?? "";
+			await AiGatewayService.removeAllowlistHost(caller as AiGatewayCaller, host);
+			return c.body(null, 204);
 		} catch (error) {
 			return errorResponse(c, error);
 		}
@@ -248,9 +261,12 @@ export class AiController {
 	public static readonly chat = async (c: Context) => {
 		const caller = await callerOf(c);
 		if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
-		const body = await bodyOf(c);
+		const body = jsonBody(c) ?? await bodyOf(c);
 		const ref = c.req.header("x-envsync-gateway") ?? (typeof body.gateway === "string" ? body.gateway : null);
 		const result = await AiProxyService.chatCompletions(caller, ref, body);
+		if (isAiChatStream(result)) {
+			return c.body(result.stream, result.status as ContentfulStatusCode, result.headers);
+		}
 		return c.json(result.body, result.status as ContentfulStatusCode);
 	};
 

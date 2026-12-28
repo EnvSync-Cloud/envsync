@@ -26,6 +26,7 @@ mock.module("@envsync-cloud/envsync-ts-sdk", () => {
 import { ApiRequestError } from "@/api/base";
 import {
   AI_CHAT_COMPLETIONS_PATH,
+  AI_GATEWAY_ALLOWLIST_PATH,
   AI_POLICIES_PATH,
   AI_USAGE_PATH,
   AI_USAGE_RECORDS_PATH,
@@ -137,8 +138,33 @@ describe("byok agent stream client", () => {
       key_hint: "only",
       prices: [{ model: "gpt-4o-mini", input_per_million: "1", output_per_million: "2" }],
       base_url: null,
+      auth_group: null,
+      step_up_required: false,
+      app_id: null,
+      is_default: false,
     });
     expect(JSON.stringify(gateway).includes(secret)).toBe(false);
+    expect(AI_GATEWAY_ALLOWLIST_PATH).toBe("/api/ai/gateways/allowlist");
+    const scoped = orgGatewayFromApi({
+      id: "gw-2",
+      name: "Scoped",
+      provider: "openai",
+      allowed_models: ["gpt-4o"],
+      daily_spend_cap: "10",
+      key_hint: "hint",
+      auth_group: "manager",
+      step_up_required: true,
+      app_id: "app-1",
+      is_default: true,
+      provider_key: secret,
+    });
+    expect(scoped).toMatchObject({
+      auth_group: "manager",
+      step_up_required: true,
+      app_id: "app-1",
+      is_default: true,
+    });
+    expect(JSON.stringify(scoped).includes(secret)).toBe(false);
   });
 
   test("policy mapping keeps public fields and drops key material", () => {
@@ -278,6 +304,24 @@ describe("byok agent stream client", () => {
         streamConversationMessage("conversation-1", "hello", () => undefined, controller.signal),
       ).rejects.toBeInstanceOf(ApiRequestError);
       expect(seen).toBe(controller.signal);
+    } finally {
+      globalThis.fetch = original;
+    }
+  });
+
+  test("streamConversationMessage sends the selected model", async () => {
+    const original = globalThis.fetch;
+    let posted: string | null = null;
+    globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      posted = typeof init?.body === "string" ? init.body : null;
+      return new Response(
+        `event: done\ndata: ${JSON.stringify({ message: { id: "a", body: "Hi", status: "complete" } })}\n\n`,
+        { status: 200, headers: { "content-type": "text/event-stream" } },
+      );
+    }) as typeof fetch;
+    try {
+      await streamConversationMessage("conversation-1", "hello", () => undefined, undefined, "gpt-4o");
+      expect(JSON.parse(posted ?? "{}")).toEqual({ body: "hello", model: "gpt-4o" });
     } finally {
       globalThis.fetch = original;
     }

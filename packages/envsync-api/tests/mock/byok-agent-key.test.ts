@@ -43,7 +43,7 @@ function gatewayBody(name: string, providerKey: string) {
 		allowed_models: ["gpt-4o-mini"],
 		provider_key: providerKey,
 		daily_spend_cap: 25,
-		prices: [{ model: "gpt-4o-mini", input_per_million: 0, output_per_million: 0 }],
+		prices: [{ model: "gpt-4o-mini", input_per_million: 0.15, output_per_million: 0.6 }],
 	};
 }
 

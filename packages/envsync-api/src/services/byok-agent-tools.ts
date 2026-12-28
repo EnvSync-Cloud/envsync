@@ -253,18 +253,23 @@ export async function runReadOnlyTool(input: {
 	name: string;
 	arguments: string;
 	secret: string;
+	/** When set, list_projects returns only this project and get_project uses it as the default. */
+	pinnedProjectId?: string | null;
 }): Promise<ByokToolCard> {
 	const identity = toolIdentity(input.id, input.name, input.secret);
 	const { id, name } = identity;
 	if (!ALLOWED_TOOLS.has(name)) {
 		return scrubCard(emptyCard(id, name, "error", "tool_not_allowed"), input.secret);
 	}
+	const pinned = typeof input.pinnedProjectId === "string" ? input.pinnedProjectId.trim() : "";
 	try {
 		if (name === "list_projects") {
 			const projects = await listProjectCards(input.orgId, input.userId);
-			return scrubCard({ ...emptyCard(id, name, "complete", null), projects }, input.secret);
+			const scoped = pinned ? projects.filter(project => project.id === pinned) : projects;
+			return scrubCard({ ...emptyCard(id, name, "complete", null), projects: scoped }, input.secret);
 		}
-		const project = await readProjectCard(input.userId, input.orgId, projectIdFromArguments(input.arguments));
+		const requested = projectIdFromArguments(input.arguments) || pinned;
+		const project = await readProjectCard(input.userId, input.orgId, requested);
 		if (!project) return scrubCard(emptyCard(id, name, "error", "tool_error"), input.secret);
 		return scrubCard({ ...emptyCard(id, name, "complete", null), project }, input.secret);
 	} catch {

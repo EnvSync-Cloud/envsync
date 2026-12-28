@@ -17,7 +17,7 @@ const labelClass = "block text-xs text-muted-foreground";
 
 type ConnectProviderFormProps = {
   model: AiProvidersModel;
-  onForm?: (field: keyof AiProviderForm, value: string) => void;
+  onForm?: (field: keyof AiProviderForm, value: string | boolean) => void;
   onSelectProvider?: (provider: string) => void;
   onCreate?: (event: FormEvent<HTMLFormElement>) => void;
 };
@@ -44,7 +44,7 @@ export function ConnectProviderForm({
       <h2 className="text-sm font-medium text-foreground">Connect a provider</h2>
       {model.gateways.length > 0 ? (
         <p data-testid="ai-providers-second-gateway-warning" className="text-sm text-muted-foreground">
-          Chat completions clients that do not name a gateway will stop routing if another provider is added.
+          Unnamed chat completions use the organization default gateway. Send x-envsync-gateway to target a specific provider.
         </p>
       ) : null}
       {model.formError && !model.edit ? (
@@ -176,6 +176,46 @@ export function ConnectProviderForm({
                 />
               </label>
             </div>
+            <label className={labelClass}>
+              Auth group
+              <select
+                data-testid="ai-providers-auth-group"
+                name="auth_group"
+                value={model.form.auth_group}
+                onChange={(event) => onForm?.("auth_group", event.currentTarget.value)}
+                className={inputClass}
+              >
+                <option value="">Any role</option>
+                {(model.live.roles ?? []).map((role) => (
+                  <option key={role.id} value={role.name}>{role.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className={labelClass}>
+              Project scope
+              <select
+                data-testid="ai-providers-app-id"
+                name="app_id"
+                value={model.form.app_id}
+                onChange={(event) => onForm?.("app_id", event.currentTarget.value)}
+                className={inputClass}
+              >
+                <option value="">Organization</option>
+                {model.projects.map((project) => (
+                  <option key={project.id} value={project.id}>{project.name}</option>
+                ))}
+              </select>
+            </label>
+            <label className="flex items-center gap-2 text-xs text-muted-foreground">
+              <input
+                data-testid="ai-providers-step-up"
+                type="checkbox"
+                name="step_up_required"
+                checked={model.form.step_up_required}
+                onChange={(event) => onForm?.("step_up_required", event.currentTarget.checked)}
+              />
+              Require Atrium step-up
+            </label>
           </div>
         </TabsContent>
       </Tabs>

@@ -50,6 +50,7 @@ export type ByokGatewayCard = {
 	name: string;
 	key_hint: string | null;
 	model: string | null;
+	allowed_models: string[];
 };
 
 export type ByokProjectCard = {
@@ -124,6 +125,7 @@ function toCard(gateway: AiGatewayPublic): ByokGatewayCard {
 		name: gateway.name,
 		key_hint: gateway.key_hint,
 		model: gateway.allowed_models[0] ?? null,
+		allowed_models: gateway.allowed_models,
 	};
 }
 
@@ -833,6 +835,16 @@ async function assertSpendAllowed(caller: ByokAgentCaller, gateway: AiGatewayPub
 	}
 }
 
+function toolResultContent(card: ByokToolCard): string {
+	return JSON.stringify({
+		name: card.name,
+		status: card.status,
+		code: card.code,
+		project: card.project,
+		projects: card.projects,
+	});
+}
+
 async function* streamReply(input: {
 	orgId: string;
 	userId: string;
@@ -844,9 +856,10 @@ async function* streamReply(input: {
 	prices: PriceRow[];
 	/** Configured daily cap. Charged when a finished turn delivered text or tool cards without a usage object. */
 	dailySpendCap: string | number | null;
-	messages: Array<{ role: ByokMessageRole; content: string }>;
+	messages: Array<Record<string, unknown>>;
 	conversationId: string;
 	signal: AbortSignal;
+	pinnedProjectId?: string | null;
 }): AsyncGenerator<ByokStreamEvent> {
 	const secret = input.secret;
 	const redactor = createSecretRedactor(secret);
@@ -1000,9 +1013,80 @@ async function* streamReply(input: {
 						name: running.name,
 						arguments: call.arguments,
 						secret,
+						pinnedProjectId: input.pinnedProjectId,
 					});
 					results.push(result);
 					yield { event: "tool", tool: result };
+				}
+				const completed = results.some(card => card.status === "complete");
+				if (completed) {
+					pendingTools.clear();
+					let follow: Response;
+					try {
+						follow = await postChat(input.orgId, input.baseUrl, secret, {
+							model: input.model,
+							stream: true,
+							stream_options: { include_usage: true },
+							messages: [
+								...input.messages,
+								{
+									role: "assistant",
+									content: assembled || null,
+									tool_calls: calls.map((call, index) => ({
+										id: results[index]?.id ?? call.id,
+										type: "function",
+										function: {
+											name: results[index]?.name ?? call.name,
+											arguments: call.arguments,
+										},
+									})),
+								},
+								...results.map(card => ({
+									role: "tool",
+									tool_call_id: card.id,
+									content: toolResultContent(card),
+								})),
+							],
+						}, input.signal);
+					} catch {
+						follow = new Response(null, { status: 502 });
+					}
+					if (follow.status >= 200 && follow.status < 300 && follow.body) {
+						try {
+							for await (const piece of readPieces(follow)) {
+								if (piece.kind === "drop") {
+									finished = false;
+									break;
+								}
+								if (piece.kind === "done") {
+									finished = true;
+									break;
+								}
+								if (piece.usage) {
+									usage = {
+										input: usage.input + piece.usage.input,
+										output: usage.output + piece.usage.output,
+									};
+									sawUsage = true;
+								}
+								const text = redactor.push(piece.text);
+								if (text) {
+									const taken = takeAssembled(assembled, text);
+									assembled = taken.next;
+									if (taken.accepted) yield { event: "token", text: taken.accepted };
+									if (taken.capped) {
+										finished = false;
+										break;
+									}
+								}
+								if (piece.finished) finished = true;
+							}
+						} catch {
+							failureReason = "stream_incomplete";
+						}
+					} else {
+						await follow.body?.cancel().catch(() => undefined);
+					}
 				}
 			}
 		}
@@ -1204,11 +1288,23 @@ export class ByokAgentService {
 		const snapshot = await AiGatewayService.readInvocation(caller.orgId, conversation.gateway_id);
 		if (!snapshot) throw new ConflictError("No provider key is connected.", "no_key");
 		const gateway = snapshot.gateway;
-		const model = gateway.allowed_models.find(item => item.trim().length > 0) ?? "";
+		const allowed = gateway.allowed_models.map(item => item.trim()).filter(item => item.length > 0);
+		const requested = typeof input.model === "string" ? input.model.trim() : "";
+		const model = requested || allowed[0] || "";
 		// Auth group and step-up before model and spend, so a forbidden member
 		// is refused even when the gateway has no usable model.
 		await assertMayInvoke(caller, gateway, model || "unknown");
 		if (!model) throw new ValidationError("No model is configured.", "model_required");
+		if (requested && !allowed.includes(requested)) {
+			await denyInvocation({
+				caller,
+				gateway,
+				model: requested,
+				reason: "model_not_allowed",
+				code: "model_not_allowed",
+				message: "The requested model is not allowed.",
+			});
+		}
 		await assertSpendAllowed(caller, gateway, model);
 		if (!gateway.base_url) throw new ConflictError("No provider key is connected.", "no_key");
 
@@ -1227,10 +1323,22 @@ export class ByokAgentService {
 			body: text,
 			status: "complete",
 		});
-		const messages = [...prior, user].slice(-40).map(message => ({
+		const pin = conversation.project_id;
+		const history = [...prior, user].slice(-40).map(message => ({
 			role: message.role,
 			content: stripSecret(message.body, secret),
 		}));
+		const messages: Array<Record<string, unknown>> = pin
+			? [
+				{
+					role: "system",
+					content:
+						`The conversation is pinned to project ${pin}. `
+						+ "list_projects returns only that project. get_project uses it when project_id is omitted.",
+				},
+				...history,
+			]
+			: history;
 		return streamReply({
 			orgId: caller.orgId,
 			userId: caller.userId,
@@ -1244,7 +1352,15 @@ export class ByokAgentService {
 			messages,
 			conversationId: conversation.id,
 			signal: signal ?? new AbortController().signal,
+			pinnedProjectId: pin,
 		});
+	}
+
+	public static async removeConversation(caller: ByokAgentCaller, conversationId: string): Promise<void> {
+		const conversation = await requireOwned(caller, conversationId);
+		await requireUse(caller);
+		const db = await DB.getInstance();
+		await db.deleteFrom("byok_conversation").where("id", "=", conversation.id).execute();
 	}
 
 	public static async createConversation(

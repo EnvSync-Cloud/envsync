@@ -29,6 +29,7 @@ const BLOCKED_KEYS = new Set([
 ]);
 
 let upstreamCalls = 0;
+let upstreamBodies: string[] = [];
 
 function toolFrame(calls: Array<{ id: string; name: string; arguments: string }>, usage = true) {
 	return `data: ${JSON.stringify({
@@ -64,19 +65,33 @@ function sseBody(parts: string[]) {
 	});
 }
 
+function followUpSse() {
+	return [
+		`data: ${JSON.stringify({
+			choices: [{ index: 0, delta: { content: "ok" }, finish_reason: "stop" }],
+			usage: { prompt_tokens: 1, completion_tokens: 1 },
+		})}\n\n`,
+		"data: [DONE]\n\n",
+	];
+}
+
 function installUpstream(parts: string[]) {
 	upstreamCalls = 0;
+	upstreamBodies = [];
+	const first = [...parts];
 	setProviderHostResolverForTests(async () => ["93.184.216.34"]);
 	setByokAgentFetchForTests(async (url, init) => {
 		upstreamCalls += 1;
 		const headers = new Headers(init.headers ?? undefined);
 		const raw = typeof init.body === "string" ? init.body : "";
+		upstreamBodies.push(raw);
 		const authorized = headers.get("authorization") === `Bearer ${PROVIDER_KEY}`;
 		const hidden = !raw.includes(PROVIDER_KEY) && !raw.includes(SECRET_VALUE) && url.includes("/chat/completions");
 		if (!authorized || !hidden || init.method !== "POST") {
 			return new Response("{}", { status: 500, headers: { "content-type": "application/json" } });
 		}
-		return new Response(sseBody(parts), {
+		const payload = upstreamCalls === 1 ? first : followUpSse();
+		return new Response(sseBody(payload), {
 			status: 200,
 			headers: { "content-type": "text/event-stream" },
 		});
@@ -87,6 +102,7 @@ afterEach(() => {
 	setByokAgentFetchForTests(null);
 	setProviderHostResolverForTests(null);
 	upstreamCalls = 0;
+	upstreamBodies = [];
 });
 
 function gatewayBody(name: string, dailySpendCap = 25) {
@@ -96,7 +112,7 @@ function gatewayBody(name: string, dailySpendCap = 25) {
 		allowed_models: ["gpt-4o-mini"],
 		provider_key: PROVIDER_KEY,
 		daily_spend_cap: dailySpendCap,
-		prices: [{ model: "gpt-4o-mini", input_per_million: 0, output_per_million: 0 }],
+		prices: [{ model: "gpt-4o-mini", input_per_million: 0.15, output_per_million: 0.6 }],
 		name,
 	};
 }
@@ -243,7 +259,11 @@ describe("byok agent tools", () => {
 		const home = listed.find(project => project.name === "Home Ledger");
 		expect(home?.id).toBe(app.id);
 		expect(home?.environments).toEqual(["production"]);
-		expect(upstreamCalls).toBe(1);
+		expect(upstreamCalls).toBe(2);
+		expect(JSON.parse(upstreamBodies[0] ?? "{}").tools).toBeDefined();
+		expect(JSON.parse(upstreamBodies[1] ?? "{}").tools).toBeUndefined();
+		expect(JSON.parse(upstreamBodies[1] ?? "{}").messages.some((message: { role?: string }) => message.role === "tool")).toBe(true);
+		expect(parseSse(text).some(event => event.event === "token" && event.data.includes("ok"))).toBe(true);
 
 		const own = await testRequest(`/api/ai/agent/conversations/${conversationId}`, {
 			token: seed.masterUser.token,
@@ -296,6 +316,7 @@ describe("byok agent tools", () => {
 		expect(allowedTools[1]?.project?.id).toBe(home.id);
 		expect(allowedTools[1]?.project?.environments).toEqual(["staging"]);
 		expect(allowedText.includes("Foreign Ledger CLN206")).toBe(false);
+		expect(upstreamCalls).toBe(2);
 
 		installUpstream([`${toolFrame([{
 			id: "call-foreign",
@@ -316,6 +337,7 @@ describe("byok agent tools", () => {
 		expect(deniedTools[1]?.project).toBeNull();
 		expect(deniedText.includes("Foreign Ledger CLN206")).toBe(false);
 		expect(deniedText.includes("foreign-env")).toBe(false);
+		expect(upstreamCalls).toBe(1);
 	});
 
 	test("writes are not allowed on the read turn", async () => {
@@ -354,6 +376,7 @@ describe("byok agent tools", () => {
 			expect(denied.every(tool => tool.code === "tool_not_allowed")).toBe(true);
 			expect(createCalls).toBe(0);
 			expect(deleteCalls).toBe(0);
+			expect(upstreamCalls).toBe(1);
 			const events = parseSse(text);
 			expect(events.some(event => event.event === "error")).toBe(false);
 			expect(events.some(event => event.event === "done")).toBe(true);
@@ -435,6 +458,7 @@ describe("byok agent tools", () => {
 		const doneTools = JSON.parse(done?.data ?? "{}").message.tool_call as Array<{ id: string; name: string }>;
 		expect(doneTools.map(tool => tool.name).sort()).toEqual(["create_project", "get_project", "list_projects"]);
 		expect(JSON.stringify(doneTools).includes(PROVIDER_KEY)).toBe(false);
+		expect(upstreamCalls).toBe(2);
 
 		const db = await getDB();
 		await db.updateTable("env_type").set({ name: PROVIDER_KEY }).where("id", "=", env.id).execute();
@@ -593,5 +617,123 @@ describe("byok agent tools", () => {
 			.where("id", "=", conversationId)
 			.executeTakeFirst();
 		expect(after?.project_id).toBe(app.id);
+	});
+
+	test("pinned project is used at inference and conversation delete is member-scoped", async () => {
+		const seed = await seedOrg({ orgName: "CLN-206 Pin Inference" });
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		const pinned = await seedApp(seed.org.id, { name: "Pinned Ledger" });
+		const other = await seedApp(seed.org.id, { name: "Other Ledger" });
+		const gatewayId = await createGateway(seed.masterUser.token, "CLN-206 Pin Inference Gateway");
+		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
+		const path = `/api/ai/agent/conversations/${conversationId}`;
+		const saved = await testRequest(path, {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { project_id: pinned.id },
+		});
+		expect(saved.status).toBe(200);
+
+		installUpstream([`${toolFrame([{ id: "call-list", name: "list_projects", arguments: "{}" }])}data: [DONE]\n\n`]);
+		const listed = await testRequest(`${path}/messages`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { body: "List projects" },
+		});
+		expect(listed.status).toBe(200);
+		const listedText = await listed.text();
+		assertNoSecret(listedText);
+		const listCard = toolPayloads(listedText).find(tool => tool.status === "complete");
+		expect((listCard?.projects ?? []).map(project => project.name)).toEqual(["Pinned Ledger"]);
+		expect(listedText.includes("Other Ledger")).toBe(false);
+		expect(JSON.parse(upstreamBodies[0] ?? "{}").messages[0]).toMatchObject({ role: "system" });
+		expect(JSON.stringify(upstreamBodies[0]).includes(pinned.id)).toBe(true);
+		expect(other.id).toBeTruthy();
+
+		installUpstream([`${toolFrame([{ id: "call-get", name: "get_project", arguments: "{}" }])}data: [DONE]\n\n`]);
+		const got = await testRequest(`${path}/messages`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { body: "Read the pinned project" },
+		});
+		expect(got.status).toBe(200);
+		const gotText = await got.text();
+		assertNoSecret(gotText);
+		const getCard = toolPayloads(gotText).find(tool => tool.status === "complete");
+		expect(getCard?.project?.id).toBe(pinned.id);
+		expect(getCard?.project?.name).toBe("Pinned Ledger");
+
+		const member = await seedUser(seed.org.id, seed.roles.manager.id);
+		const denied = await testRequest(path, { method: "DELETE", token: member.token });
+		expect(denied.status).toBe(404);
+
+		const removed = await testRequest(path, { method: "DELETE", token: seed.masterUser.token });
+		expect(removed.status).toBe(204);
+		const missing = await testRequest(path, { token: seed.masterUser.token });
+		expect(missing.status).toBe(404);
+		const db = await getDB();
+		const leftover = await db
+			.selectFrom("byok_message")
+			.select("id")
+			.where("conversation_id", "=", conversationId)
+			.execute();
+		expect(leftover).toHaveLength(0);
+	});
+
+	test("stream uses the requested allowed model", async () => {
+		const seed = await seedOrg({ orgName: "CLN-206 Model Pick" });
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		setProviderHostResolverForTests(async () => ["93.184.216.34"]);
+		const created = await testRequest("/api/ai/gateways", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: {
+				...gatewayBody("CLN-206 Model Gateway"),
+				allowed_models: ["gpt-4o-mini", "gpt-4o"],
+				prices: [
+					{ model: "gpt-4o-mini", input_per_million: 0.15, output_per_million: 0.6 },
+					{ model: "gpt-4o", input_per_million: 2.5, output_per_million: 10 },
+				],
+			},
+		});
+		expect(created.status).toBe(201);
+		const gatewayId = JSON.parse(await created.text()).gateway.id as string;
+		const conversationId = await openConversation(seed.masterUser.token, gatewayId);
+
+		installUpstream([`${toolFrame([{ id: "call-list", name: "list_projects", arguments: "{}" }])}data: [DONE]\n\n`]);
+		const denied = await testRequest(`/api/ai/agent/conversations/${conversationId}/messages`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { body: "Use a blocked model", model: "gpt-other" },
+		});
+		expect(denied.status).toBe(403);
+		expect(JSON.parse(await denied.text()).code).toBe("model_not_allowed");
+		expect(upstreamCalls).toBe(0);
+
+		installUpstream([`data: ${JSON.stringify({
+			choices: [{ index: 0, delta: { content: "picked" }, finish_reason: "stop" }],
+			usage: { prompt_tokens: 1, completion_tokens: 1 },
+		})}\n\ndata: [DONE]\n\n`]);
+		const allowed = await testRequest(`/api/ai/agent/conversations/${conversationId}/messages`, {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { body: "Use gpt-4o", model: "gpt-4o" },
+		});
+		expect(allowed.status).toBe(200);
+		const allowedText = await allowed.text();
+		assertNoSecret(allowedText);
+		expect(upstreamCalls).toBe(1);
+		expect(JSON.parse(upstreamBodies[0] ?? "{}").model).toBe("gpt-4o");
+		expect(parseSse(allowedText).some(event => event.event === "token" && event.data.includes("picked"))).toBe(true);
 	});
 });

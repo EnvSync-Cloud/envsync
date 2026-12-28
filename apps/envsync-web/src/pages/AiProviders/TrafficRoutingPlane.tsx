@@ -102,8 +102,8 @@ export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNod
       <div className="flex items-center justify-between gap-3">
         <div>
           <h2 className="text-sm font-medium text-foreground">Traffic routing plane</h2>
-          <p className="text-xs text-muted-foreground">
-            Inventory of sources and connected providers — not a grant map.
+          <p data-testid="traffic-routing-plane-caption" className="text-xs text-muted-foreground">
+            Live visualization of connected providers. Selecting a node highlights traffic; it does not persist a route.
           </p>
         </div>
         <button

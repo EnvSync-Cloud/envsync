@@ -30,6 +30,7 @@ import { MemoryRouter } from "react-router-dom";
 
 import {
   AI_CHAT_COMPLETIONS_PATH,
+  AI_GATEWAY_ALLOWLIST_PATH,
   AI_POLICIES_PATH,
   AI_USAGE_PATH,
   AI_USAGE_RECORDS_PATH,
@@ -39,6 +40,7 @@ import {
   usageRecordFromApi,
   usageReportFromApi,
   type AiGatewayPolicy,
+  type OrgAiGateway,
 } from "@/api/byok-agent.api";
 import { coreWebModules } from "@/modules/core-modules";
 import { getWebNavItems, getWebRoutes } from "@/modules/load-modules";
@@ -88,6 +90,24 @@ import { AiProvidersView } from "@/pages/AiProviders";
 
 const SENTINEL = "sk-sentinel-ai-providers-key";
 
+if (typeof globalThis.sessionStorage === "undefined") {
+  const store = new Map<string, string>();
+  Object.defineProperty(globalThis, "sessionStorage", {
+    value: {
+      getItem: (key: string) => store.get(key) ?? null,
+      setItem: (key: string, value: string) => {
+        store.set(key, value);
+      },
+      removeItem: (key: string) => {
+        store.delete(key);
+      },
+      clear: () => {
+        store.clear();
+      },
+    },
+  });
+}
+
 function renderAt(path: string, node: ReactNode) {
   const client = new QueryClient({
     defaultOptions: { queries: { retry: false } },
@@ -132,23 +152,30 @@ function samplePolicy(overrides: Partial<AiGatewayPolicy> = {}): AiGatewayPolicy
   };
 }
 
+function sampleOrgGateway(overrides: Partial<OrgAiGateway> = {}): OrgAiGateway {
+  return {
+    id: "gw-1",
+    name: "OpenAI",
+    provider: "openai",
+    allowed_models: ["gpt-4o-mini"],
+    daily_spend_cap: "25.000000",
+    key_hint: "only",
+    prices: [{ model: "gpt-4o-mini", input_per_million: "1", output_per_million: "2" }],
+    base_url: "https://api.openai.com/v1",
+    auth_group: null,
+    step_up_required: false,
+    app_id: null,
+    is_default: true,
+    ...overrides,
+  };
+}
+
 function listedModel(overrides: Partial<AiProvidersModel> = {}): AiProvidersModel {
   return {
     ...initialAiProvidersModel(),
     state: "ready",
     canManage: true,
-    gateways: [
-      {
-        id: "gw-1",
-        name: "OpenAI",
-        provider: "openai",
-        allowed_models: ["gpt-4o-mini"],
-        daily_spend_cap: "25.000000",
-        key_hint: "only",
-        prices: [{ model: "gpt-4o-mini", input_per_million: "1", output_per_million: "2" }],
-        base_url: "https://api.openai.com/v1",
-      },
-    ],
+    gateways: [sampleOrgGateway()],
     ...overrides,
   };
 }
@@ -169,6 +196,11 @@ describe("AI Providers settings", () => {
     expect(html).toContain("only");
     expect(html).toContain('data-testid="ai-providers-connect-sheet"');
     expect(html).toContain('data-testid="ai-providers-connect-key"');
+    expect(html).toContain('data-testid="ai-providers-default-gw-1"');
+    expect(html).toContain('data-testid="ai-providers-auth-group"');
+    expect(html).toContain('data-testid="ai-providers-app-id"');
+    expect(html).toContain('data-testid="ai-providers-step-up"');
+    expect(html).toContain('data-testid="ai-providers-allowlist"');
     expect(html.includes(SENTINEL)).toBe(false);
     const key = html.match(/<input[^>]*data-testid="ai-providers-connect-key"[^>]*>/)?.[0] ?? "";
     expect(key).toContain('value=""');
@@ -213,6 +245,9 @@ describe("AI Providers settings", () => {
     expect(html).toContain('data-testid="ai-providers-rotate-key-gw-1"');
     expect(html).toContain('data-testid="ai-providers-delete-gw-1"');
     expect(html).toContain('data-testid="ai-providers-save-gw-1"');
+    expect(html).toContain('data-testid="ai-providers-edit-auth-group-gw-1"');
+    expect(html).toContain('data-testid="ai-providers-edit-app-id-gw-1"');
+    expect(html).toContain('data-testid="ai-providers-edit-step-up-gw-1"');
     expect(html.includes(SENTINEL)).toBe(false);
 
     const request = connectGatewayBody({
@@ -235,19 +270,13 @@ describe("AI Providers settings", () => {
       output_per_million: "15",
     }).prices).toEqual([{ model: "gpt-4o-mini", input_per_million: 5, output_per_million: 15 }]);
 
-    const multi = {
-      id: "gw-1",
-      name: "OpenAI",
-      provider: "openai",
+    const multi = sampleOrgGateway({
       allowed_models: ["gpt-4o-mini", "gpt-4o"],
-      daily_spend_cap: "25.000000",
-      key_hint: "only",
       prices: [
         { model: "gpt-4o-mini", input_per_million: "1", output_per_million: "2" },
         { model: "gpt-4o", input_per_million: "5", output_per_million: "15" },
       ],
-      base_url: "https://api.openai.com/v1",
-    };
+    });
     expect(editFormFor(multi).model).toBe("gpt-4o-mini, gpt-4o");
     const keyOnly = gatewayPatchFromEdit({
       gateway: multi,
@@ -276,16 +305,11 @@ describe("AI Providers settings", () => {
   });
 
   test("rejects an empty model edit and comma-only cap saves keep the stored id", () => {
-    const comma = {
-      id: "gw-1",
+    const comma = sampleOrgGateway({
       name: "Custom",
-      provider: "openai",
       allowed_models: ["custom,model"],
-      daily_spend_cap: "25.000000",
-      key_hint: "only",
       prices: [{ model: "custom,model", input_per_million: "1", output_per_million: "2" }],
-      base_url: "https://api.openai.com/v1",
-    };
+    });
     expect(editFormFor(comma).model).toBe("custom,model");
     expect(gatewayPatchFromEdit({
       gateway: comma,
@@ -381,6 +405,8 @@ describe("AI Providers settings", () => {
     expect(applied).toEqual(["fresh"]);
     expect(connectRequiresRealRates(0)).toBe(false);
     expect(connectRequiresRealRates(1)).toBe(true);
+    expect(connectRequiresRealRates(0, "25")).toBe(true);
+    expect(connectRequiresRealRates(0, "0")).toBe(false);
   });
 
   test("edit form keeps pricing fields and warns before a second gateway", () => {
@@ -395,7 +421,8 @@ describe("AI Providers settings", () => {
     expect(html).toContain('data-testid="ai-providers-form-error"');
     expect(html).toContain("Configure input/output prices on the provider Edit form before adding a model.");
     expect(html).toContain('data-testid="ai-providers-second-gateway-warning"');
-    expect(html).toContain("Chat completions clients that do not name a gateway will stop routing if another provider is added.");
+    expect(html).toContain("Unnamed chat completions use the organization default gateway.");
+    expect(html).toContain("Send x-envsync-gateway to target a specific provider.");
   });
 
   test("Model Proxy panel shows endpoint, header, auth, usage, and a secret-free snippet", () => {
@@ -462,9 +489,18 @@ describe("AI Providers settings", () => {
     expect(html.includes(SENTINEL)).toBe(false);
     expect(html).toContain('data-testid="ai-providers-usage"');
     expect(html).toContain('data-testid="ai-providers-usage-totals"');
+    expect(html).toContain("Estimated cost is not a bill.");
+    expect(html).toContain('data-testid="ai-providers-usage-group-by"');
+    expect(html).toContain('data-testid="ai-providers-usage-group-model"');
+    expect(html).toContain('data-testid="ai-providers-usage-group-day"');
+    expect(html).toContain('data-testid="ai-providers-usage-group-identity"');
+    expect(html).toContain('data-testid="ai-providers-usage-group-project"');
+    expect(html).toContain('data-testid="ai-providers-usage-groups"');
+    expect(html).toContain('data-testid="ai-providers-usage-group-row-gpt-4o-mini"');
     expect(html).toContain("120");
     expect(html).toContain("Ada");
     expect(html).toContain('data-testid="ai-providers-usage-row-u-1"');
+    expect(html).toContain("stream: true forwards upstream SSE");
 
     const leaked = usageRecordFromApi({
       id: "u-2",
@@ -595,6 +631,9 @@ describe("AI Providers settings", () => {
     expect("base_url" in withoutUrl).toBe(false);
     expect(withoutUrl.allowed_models).toEqual(["gpt-4o-mini"]);
     expect(withoutUrl.prices).toEqual([{ model: "gpt-4o-mini", input_per_million: 0, output_per_million: 0 }]);
+    expect(withoutUrl.auth_group).toBe(null);
+    expect(withoutUrl.step_up_required).toBe(false);
+    expect(withoutUrl.app_id).toBe(null);
 
     const withUrl = connectGatewayBody({
       name: "OpenAI",
@@ -622,6 +661,9 @@ describe("AI Providers settings", () => {
   test("routing plane nodes and edges follow page state and highlight a selected route", () => {
     const html = renderProviders(listedModel());
     expect(html).toContain('data-testid="traffic-routing-plane"');
+    expect(html).toContain('data-testid="traffic-routing-plane-caption"');
+    expect(html).toContain("Live visualization of connected providers");
+    expect(html).toContain("does not persist a route");
     expect(html).toContain('data-testid="plane-node-source-users"');
     expect(html).toContain('data-testid="plane-node-source-agents"');
     expect(html).toContain('data-testid="plane-node-source-threads"');
@@ -653,13 +695,13 @@ describe("AI Providers settings", () => {
         connectors: [{ id: "mcp-1", name: "GitHub", logoUrl: "/logos/connectors/github.svg" }],
       },
     });
-    expect(withConnectors.targets.some((node) => node.id === "target-connector-mcp-1")).toBe(true);
-    expect(withConnectors.edges.some((edge) => edge.from === "source-agents" && edge.to === "target-connector-mcp-1")).toBe(true);
-    const github = withConnectors.targets.find((node) => node.id === "target-connector-mcp-1");
-    expect(github?.routeIds).toEqual(["mcp-1"]);
-    expect(withConnectors.sources.find((node) => node.id === "source-agents")?.routeIds).toContain("mcp-1");
+    expect(withConnectors.targets.map((node) => node.id)).toEqual(["target-gw-1"]);
+    expect(withConnectors.targets.some((node) => node.id === "target-connector-mcp-1")).toBe(false);
+    expect(withConnectors.edges.some((edge) => edge.to === "target-connector-mcp-1")).toBe(false);
+    expect(withConnectors.sources.find((node) => node.id === "source-agents")?.routeIds).not.toContain("mcp-1");
     const agentHighlight = highlightedPlaneIds(withConnectors, "source-agents");
-    expect(agentHighlight.nodes.has("target-connector-mcp-1")).toBe(true);
+    expect(agentHighlight.nodes.has("target-connector-mcp-1")).toBe(false);
+    expect(agentHighlight.nodes.has("target-gw-1")).toBe(true);
     expect(compactCapLabel("0.001")).toBe("<$0.01/d cap");
     expect(compactCapLabel("25.000000")).toBe("$25/d cap");
     expect(catalogEntry("bedrock").placeholderBaseUrl).toContain("/openai/v1");
@@ -786,5 +828,87 @@ describe("AI Providers settings", () => {
     expect(mapped?.id).toBe("pol-1");
     expect(mapped?.enabled).toBe(true);
     expect(JSON.stringify(mapped).includes(secret)).toBe(false);
+  });
+
+  test("connect and edit keep auth group, step-up, app id, default gateway, and allowlist", () => {
+    expect(AI_GATEWAY_ALLOWLIST_PATH).toBe("/api/ai/gateways/allowlist");
+    const parsed = orgGatewayFromApi({
+      id: "gw-scoped",
+      name: "Scoped",
+      provider: "openai",
+      allowed_models: ["gpt-4o-mini"],
+      daily_spend_cap: "25",
+      key_hint: "only",
+      auth_group: "manager",
+      step_up_required: true,
+      app_id: "proj-1",
+      is_default: true,
+      provider_key: SENTINEL,
+    });
+    expect(parsed).toMatchObject({
+      auth_group: "manager",
+      step_up_required: true,
+      app_id: "proj-1",
+      is_default: true,
+    });
+    expect(JSON.stringify(parsed).includes(SENTINEL)).toBe(false);
+
+    const created = connectGatewayBody({
+      name: "Scoped",
+      provider: "openai",
+      model: "gpt-4o-mini",
+      daily_spend_cap: "25",
+      provider_key: SENTINEL,
+      input_per_million: "5",
+      output_per_million: "15",
+      auth_group: "manager",
+      step_up_required: true,
+      app_id: "proj-1",
+    });
+    expect(created.auth_group).toBe("manager");
+    expect(created.step_up_required).toBe(true);
+    expect(created.app_id).toBe("proj-1");
+
+    const gateway = sampleOrgGateway({
+      auth_group: "manager",
+      step_up_required: true,
+      app_id: "proj-1",
+      is_default: false,
+    });
+    expect(gatewayPatchFromEdit({
+      gateway,
+      model: editFormFor(gateway).model,
+      daily_spend_cap: gateway.daily_spend_cap ?? "",
+      provider_key: "",
+      auth_group: "",
+      step_up_required: false,
+      app_id: "",
+    })).toEqual({
+      ok: true,
+      patch: { auth_group: null, step_up_required: false, app_id: null },
+    });
+
+    const html = renderProviders(listedModel({
+      gateways: [
+        sampleOrgGateway({ is_default: true }),
+        sampleOrgGateway({ id: "gw-2", name: "Secondary", is_default: false }),
+      ],
+      allowlist: ["ollama.internal"],
+      projects: [{ id: "proj-1", name: "Billing" }],
+      live: {
+        ...initialAiProvidersModel().live,
+        roles: [{ id: "role-1", name: "manager" }],
+      },
+    }));
+    expect(html).toContain('data-testid="ai-providers-default-gw-1"');
+    expect(html).toContain('data-testid="ai-providers-set-default-gw-2"');
+    expect(html.includes('data-testid="ai-providers-set-default-gw-1"')).toBe(false);
+    expect(html).toContain('data-testid="ai-providers-allowlist-host"');
+    expect(html).toContain('data-testid="ai-providers-allowlist-add"');
+    expect(html).toContain('data-testid="ai-providers-allowlist-row-ollama.internal"');
+    expect(html).toContain('data-testid="ai-providers-allowlist-remove-ollama.internal"');
+    expect(html).toContain("manager");
+    expect(html).toContain("Billing");
+    expect(html.includes(SENTINEL)).toBe(false);
   });
 });

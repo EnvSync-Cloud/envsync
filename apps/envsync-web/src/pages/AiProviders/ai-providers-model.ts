@@ -24,6 +24,9 @@ export type AiProviderForm = {
   input_per_million: string;
   output_per_million: string;
   base_url: string;
+  auth_group: string;
+  step_up_required: boolean;
+  app_id: string;
 };
 
 export type AiProviderEditForm = {
@@ -33,6 +36,9 @@ export type AiProviderEditForm = {
   provider_key: string;
   input_per_million: string;
   output_per_million: string;
+  auth_group: string;
+  step_up_required: boolean;
+  app_id: string;
 };
 
 export type AiProvidersModel = {
@@ -48,6 +54,9 @@ export type AiProvidersModel = {
   records: AiUsageRecord[];
   formError: string | null;
   live: RoutingLiveCounts;
+  projects: Array<{ id: string; name: string }>;
+  allowlist: string[];
+  usageGroupBy: "model" | "identity" | "project" | "day";
 };
 
 export const MODEL_PROXY_METHOD = "POST";
@@ -83,6 +92,10 @@ export type GatewayPatch = {
   daily_spend_cap?: string;
   provider_key?: string;
   prices?: ConnectGatewayBody["prices"];
+  auth_group?: string | null;
+  step_up_required?: boolean;
+  app_id?: string | null;
+  is_default?: boolean;
 };
 
 export type GatewayPatchResult =
@@ -101,6 +114,9 @@ export function emptyProviderForm(): AiProviderForm {
     input_per_million: "",
     output_per_million: "",
     base_url: "https://api.openai.com/v1",
+    auth_group: "",
+    step_up_required: false,
+    app_id: "",
   };
 }
 
@@ -118,6 +134,9 @@ export function initialAiProvidersModel(): AiProvidersModel {
     records: [],
     formError: null,
     live: emptyLiveCounts(),
+    projects: [],
+    allowlist: [],
+    usageGroupBy: "model",
   };
 }
 
@@ -137,6 +156,9 @@ export function editFormFor(gateway: OrgAiGateway): AiProviderEditForm {
     provider_key: "",
     input_per_million: "",
     output_per_million: "",
+    auth_group: gateway.auth_group ?? "",
+    step_up_required: gateway.step_up_required === true,
+    app_id: gateway.app_id ?? "",
   };
 }
 
@@ -163,9 +185,15 @@ export function ratesAreZero(rates: { input_per_million: number; output_per_mill
   return rates.input_per_million === 0 && rates.output_per_million === 0;
 }
 
-/** Additional gateways must carry a real rate so usage counts toward the spend cap. */
-export function connectRequiresRealRates(gatewayCount: number): boolean {
-  return gatewayCount > 0;
+/** Additional gateways, or a first gateway with a spend cap, must carry a real rate. */
+export function connectRequiresRealRates(
+  gatewayCount: number,
+  dailySpendCap?: string | number | null,
+): boolean {
+  if (gatewayCount > 0) return true;
+  if (dailySpendCap === undefined || dailySpendCap === null || dailySpendCap === "") return false;
+  const cap = Number(dailySpendCap);
+  return Number.isFinite(cap) && cap > 0;
 }
 
 export function mergeGatewayPrices(
@@ -253,6 +281,9 @@ export function gatewayPatchFromEdit(input: {
   provider_key: string;
   input_per_million?: string;
   output_per_million?: string;
+  auth_group?: string;
+  step_up_required?: boolean;
+  app_id?: string;
 }): GatewayPatchResult {
   const patch: GatewayPatch = {};
   const models = parseAllowedModels(input.model);
@@ -282,6 +313,19 @@ export function gatewayPatchFromEdit(input: {
   if (cap !== previousCap) patch.daily_spend_cap = cap;
   const key = input.provider_key.trim();
   if (key) patch.provider_key = key;
+  if (input.auth_group !== undefined) {
+    const group = input.auth_group.trim();
+    const previous = input.gateway.auth_group ?? "";
+    if (group !== previous) patch.auth_group = group || null;
+  }
+  if (input.step_up_required !== undefined && input.step_up_required !== input.gateway.step_up_required) {
+    patch.step_up_required = input.step_up_required;
+  }
+  if (input.app_id !== undefined) {
+    const appId = input.app_id.trim();
+    const previous = input.gateway.app_id ?? "";
+    if (appId !== previous) patch.app_id = appId || null;
+  }
   return { ok: true, patch };
 }
 

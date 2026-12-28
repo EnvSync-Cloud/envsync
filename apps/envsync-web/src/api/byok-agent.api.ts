@@ -12,6 +12,7 @@ import {
 
 export const AI_GATEWAYS_PATH = "/api/ai/gateways";
 export const AI_GATEWAY_PROVIDERS_PATH = "/api/ai/gateways/providers";
+export const AI_GATEWAY_ALLOWLIST_PATH = "/api/ai/gateways/allowlist";
 export const AI_USAGE_PATH = "/api/ai/usage";
 export const AI_USAGE_RECORDS_PATH = "/api/ai/usage/records";
 export const AI_POLICIES_PATH = "/api/ai/policies";
@@ -28,6 +29,10 @@ export type ConnectGatewayBody = {
   daily_spend_cap: string;
   prices: Array<{ model: string; input_per_million: number; output_per_million: number }>;
   base_url?: string;
+  auth_group?: string | null;
+  step_up_required?: boolean;
+  app_id?: string | null;
+  is_default?: boolean;
 };
 
 /** Body for the existing gateway create route. The sheet must not keep this key. */
@@ -40,6 +45,10 @@ export function connectGatewayBody(input: {
   input_per_million?: string;
   output_per_million?: string;
   base_url?: string;
+  auth_group?: string;
+  step_up_required?: boolean;
+  app_id?: string;
+  is_default?: boolean;
 }): ConnectGatewayBody {
   const inputText = input.input_per_million?.trim() ?? "";
   const outputText = input.output_per_million?.trim() ?? "";
@@ -49,6 +58,8 @@ export function connectGatewayBody(input: {
     && Number.isFinite(inputRate) && Number.isFinite(outputRate)
     && inputRate >= 0 && outputRate >= 0;
   const baseUrl = input.base_url?.trim() ?? "";
+  const authGroup = input.auth_group?.trim() ?? "";
+  const appId = input.app_id?.trim() ?? "";
   return {
     name: input.name,
     provider: input.provider,
@@ -61,6 +72,10 @@ export function connectGatewayBody(input: {
       output_per_million: priced ? outputRate : 0,
     }],
     ...(baseUrl ? { base_url: baseUrl } : {}),
+    ...(authGroup ? { auth_group: authGroup } : { auth_group: null }),
+    step_up_required: input.step_up_required === true,
+    ...(appId ? { app_id: appId } : { app_id: null }),
+    ...(input.is_default === true ? { is_default: true } : {}),
   };
 }
 
@@ -107,6 +122,10 @@ export type OrgAiGateway = {
   key_hint: string | null;
   prices: OrgAiGatewayPrice[];
   base_url: string | null;
+  auth_group: string | null;
+  step_up_required: boolean;
+  app_id: string | null;
+  is_default: boolean;
 };
 
 export type AiProviderCatalogEntry = {
@@ -143,6 +162,10 @@ export function orgGatewayFromApi(value: unknown): OrgAiGateway | null {
     key_hint: typeof row.key_hint === "string" ? row.key_hint : null,
     prices,
     base_url: typeof row.base_url === "string" && row.base_url.trim() ? row.base_url : null,
+    auth_group: typeof row.auth_group === "string" && row.auth_group.trim() ? row.auth_group : null,
+    step_up_required: row.step_up_required === true,
+    app_id: typeof row.app_id === "string" && row.app_id.trim() ? row.app_id : null,
+    is_default: row.is_default === true,
   };
 }
 
@@ -175,6 +198,10 @@ export async function updateGateway(
     daily_spend_cap?: string;
     provider_key?: string;
     prices?: ConnectGatewayBody["prices"];
+    auth_group?: string | null;
+    step_up_required?: boolean;
+    app_id?: string | null;
+    is_default?: boolean;
   },
 ) {
   const payload: Record<string, unknown> = {};
@@ -182,6 +209,10 @@ export async function updateGateway(
   if (body.allowed_models !== undefined) payload.allowed_models = body.allowed_models;
   if (body.daily_spend_cap !== undefined) payload.daily_spend_cap = body.daily_spend_cap;
   if (body.prices !== undefined) payload.prices = body.prices;
+  if (body.auth_group !== undefined) payload.auth_group = body.auth_group;
+  if (body.step_up_required !== undefined) payload.step_up_required = body.step_up_required;
+  if (body.app_id !== undefined) payload.app_id = body.app_id;
+  if (body.is_default === true) payload.is_default = true;
   if (typeof body.provider_key === "string" && body.provider_key.trim()) {
     payload.provider_key = body.provider_key.trim();
   }
@@ -189,6 +220,29 @@ export async function updateGateway(
     method: "PATCH",
     body: JSON.stringify(payload),
   });
+}
+
+export async function listGatewayAllowlist(): Promise<string[]> {
+  const body = await apiRequest<{ hosts?: unknown[] }>(AI_GATEWAY_ALLOWLIST_PATH);
+  return (body?.hosts ?? []).filter((item): item is string => typeof item === "string" && item.trim().length > 0);
+}
+
+export async function addGatewayAllowlistHost(host: string) {
+  return apiRequest<{ host: string }>(AI_GATEWAY_ALLOWLIST_PATH, {
+    method: "POST",
+    body: JSON.stringify({ host }),
+  });
+}
+
+export async function removeGatewayAllowlistHost(host: string) {
+  const response = await apiFetch(`${AI_GATEWAY_ALLOWLIST_PATH}?host=${encodeURIComponent(host)}`, {
+    method: "DELETE",
+  });
+  if (!response.ok && response.status !== 204) {
+    const payload = await response.json().catch(() => null);
+    const record = payload && typeof payload === "object" ? (payload as { error?: string; code?: string }) : {};
+    throw new ApiRequestError(record.error || "Request failed", response.status, record.code || "", payload);
+  }
 }
 
 export async function deleteGateway(id: string) {
@@ -200,9 +254,17 @@ export async function deleteGateway(id: string) {
   }
 }
 
-export async function getAgentContext(): Promise<{ can_manage: boolean }> {
-  const body = await apiRequest<{ can_manage?: boolean }>(BYOK_CONTEXT_PATH);
-  return { can_manage: body?.can_manage === true };
+export type AgentContextProject = { id: string; name: string };
+
+export async function getAgentContext(): Promise<{ can_manage: boolean; projects: AgentContextProject[] }> {
+  const body = await apiRequest<{ can_manage?: boolean; projects?: unknown[] }>(BYOK_CONTEXT_PATH);
+  const projects = (body?.projects ?? []).flatMap((item) => {
+    if (!item || typeof item !== "object") return [];
+    const row = item as Record<string, unknown>;
+    if (typeof row.id !== "string" || typeof row.name !== "string") return [];
+    return [{ id: row.id, name: row.name }];
+  });
+  return { can_manage: body?.can_manage === true, projects };
 }
 
 export type AiUsageTotals = {
@@ -330,8 +392,9 @@ export function usageRecordFromApi(value: unknown): AiUsageRecord | null {
   };
 }
 
-export async function getAiUsage(): Promise<AiUsageReport> {
-  const body = await apiRequest<unknown>(AI_USAGE_PATH);
+export async function getAiUsage(groupBy?: string): Promise<AiUsageReport> {
+  const query = groupBy ? `?group_by=${encodeURIComponent(groupBy)}` : "";
+  const body = await apiRequest<unknown>(`${AI_USAGE_PATH}${query}`);
   return usageReportFromApi(body);
 }
 
@@ -771,15 +834,27 @@ export async function readAgentSse(
   }
 }
 
+export async function deleteConversation(id: string) {
+  const response = await apiFetch(`${BYOK_CONVERSATIONS_PATH}/${id}`, { method: "DELETE" });
+  if (!response.ok && response.status !== 204) {
+    const payload = await response.json().catch(() => null);
+    const record = payload && typeof payload === "object" ? (payload as { error?: string; code?: string }) : {};
+    throw new ApiRequestError(record.error || "Request failed", response.status, record.code || "", payload);
+  }
+}
+
 export async function streamConversationMessage(
   conversationId: string,
   body: string,
   onEvent: (event: AgentStreamEvent) => void,
   signal?: AbortSignal,
+  model?: string | null,
 ) {
+  const payload: Record<string, unknown> = { body };
+  if (typeof model === "string" && model.trim()) payload.model = model.trim();
   const response = await apiFetch(`${BYOK_CONVERSATIONS_PATH}/${conversationId}/messages`, {
     method: "POST",
-    body: JSON.stringify({ body }),
+    body: JSON.stringify(payload),
     signal,
   });
   if (!response.ok) {
