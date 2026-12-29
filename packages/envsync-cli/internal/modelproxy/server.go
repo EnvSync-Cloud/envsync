@@ -3,6 +3,7 @@ package modelproxy
 import (
 	"context"
 	"crypto/tls"
+	"errors"
 	"fmt"
 	"io"
 	"log"
@@ -17,6 +18,8 @@ type ServerConfig struct {
 	Material *Material
 	Handler  http.Handler
 	OnListen func(addr net.Addr)
+	// ShutdownTimeout limits graceful shutdown. Zero uses 10 seconds.
+	ShutdownTimeout time.Duration
 }
 
 // Serve listens on Bind with the local-proxy leaf cert until ctx is cancelled.
@@ -51,6 +54,13 @@ func Serve(ctx context.Context, cfg ServerConfig) error {
 		ErrorLog:          log.New(io.Discard, "", 0),
 	}
 
+	// shutdownTimeout bounds graceful shutdown. A timed-out Shutdown leaves
+	// handlers running unless Close is called.
+	shutdownTimeout := 10 * time.Second
+	if cfg.ShutdownTimeout > 0 {
+		shutdownTimeout = cfg.ShutdownTimeout
+	}
+
 	errCh := make(chan error, 1)
 	go func() {
 		err := srv.Serve(ln)
@@ -67,9 +77,16 @@ func Serve(ctx context.Context, cfg ServerConfig) error {
 
 	select {
 	case <-ctx.Done():
-		shutdownCtx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+		shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 		defer cancel()
-		_ = srv.Shutdown(shutdownCtx)
+		if err := srv.Shutdown(shutdownCtx); err != nil {
+			_ = srv.Close()
+			serveErr := <-errCh
+			if serveErr != nil {
+				return fmt.Errorf("local proxy shutdown: %w", errors.Join(err, serveErr))
+			}
+			return fmt.Errorf("local proxy shutdown: %w", err)
+		}
 		return <-errCh
 	case err := <-errCh:
 		return err

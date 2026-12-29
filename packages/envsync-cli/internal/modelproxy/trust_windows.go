@@ -2,33 +2,16 @@
 
 package modelproxy
 
-import (
-	"io"
-	"os"
-	"os/exec"
-	"strings"
-)
+import "os/exec"
 
 func TrustRoot(caPath string) TrustResult {
-	if _, err := os.Stat(caPath); err != nil {
-		return failedTrust(caPath, "could not read local proxy CA")
-	}
+	return trustRootWindows(caPath, runCertutil)
+}
 
-	verify := exec.Command("certutil", "-user", "-verifystore", "Root", caCommonName)
-	verify.Stdout = io.Discard
-	verify.Stderr = io.Discard
-	if err := verify.Run(); err == nil {
-		return trustedResult(caPath, "Windows user Root store (already trusted)")
+func runCertutil(args ...string) ([]byte, error) {
+	if len(args) == 0 {
+		return nil, exec.ErrNotFound
 	}
-
-	cmd := exec.Command("certutil", "-user", "-addstore", "Root", caPath)
-	out, err := cmd.CombinedOutput()
-	if err != nil {
-		_ = out
-		return failedTrust(caPath, "Windows user Root store trust failed")
-	}
-	if strings.Contains(strings.ToLower(string(out)), "error") {
-		return failedTrust(caPath, "Windows user Root store trust failed")
-	}
-	return trustedResult(caPath, "Windows user Root store")
+	cmd := exec.Command(args[0], args[1:]...)
+	return cmd.CombinedOutput()
 }
