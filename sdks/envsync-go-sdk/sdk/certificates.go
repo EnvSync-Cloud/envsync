@@ -325,6 +325,52 @@ func (c *CertificateChainResponse) String() string {
 
 type CertificateListResponse = []*BaseCertificateResponse
 
+type CreateOrgCaCsrResponse struct {
+	CsrPem string `json:"csr_pem" url:"csr_pem"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *CreateOrgCaCsrResponse) GetCsrPem() string {
+	if c == nil {
+		return ""
+	}
+	return c.CsrPem
+}
+
+func (c *CreateOrgCaCsrResponse) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *CreateOrgCaCsrResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler CreateOrgCaCsrResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = CreateOrgCaCsrResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *CreateOrgCaCsrResponse) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
 type CrlResponse struct {
 	CrlPem    string  `json:"crl_pem" url:"crl_pem"`
 	CrlNumber float64 `json:"crl_number" url:"crl_number"`

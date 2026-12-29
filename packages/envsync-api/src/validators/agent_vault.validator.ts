@@ -240,6 +240,40 @@ export const exchangeMachineVaultStepUpRequestSchema = z
 	})
 	.openapi({ ref: "ExchangeMachineVaultStepUpRequest" });
 
+export const beginMachineVaultStepUpRequestSchema = z
+	.object({
+		return_path: z.string().optional().openapi({
+			example: "/org/agent-vault",
+			description:
+				"Same-origin path to return to after step-up. Missing or unsafe values fall back to Agent Access.",
+		}),
+	})
+	.openapi({ ref: "BeginMachineVaultStepUpRequest" });
+
+export const beginMachineVaultStepUpResponseSchema = z
+	.object({
+		authorize_url: z.string().openapi({ example: "https://auth.example.com/realms/envsync/protocol/openid-connect/auth" }),
+		state: z.string().openapi({ example: "su_state" }),
+		return_path: z.string().openapi({ example: "/org/agent-vault" }),
+	})
+	.openapi({ ref: "BeginMachineVaultStepUpResponse" });
+
+export const accessGroupOAuthStartResponseSchema = z
+	.object({
+		integration_id: z.string(),
+		status: z.literal("pending_auth"),
+		authorize_url: z.string(),
+		state: z.string(),
+	})
+	.openapi({ ref: "AccessGroupOAuthStartResponse" });
+
+export const accessGroupOAuthCallbackResponseSchema = z
+	.object({
+		integration_id: z.string(),
+		status: z.literal("active"),
+	})
+	.openapi({ ref: "AccessGroupOAuthCallbackResponse" });
+
 export const machineVaultStepUpCompleteResponseSchema = z
 	.object({
 		elevated_until: z.string().openapi({ example: "2026-01-01T00:05:00.000Z" }),

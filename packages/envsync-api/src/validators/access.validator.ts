@@ -54,6 +54,15 @@ export const webSessionResponseSchema = z
 	})
 	.openapi({ ref: "WebSessionResponse" });
 
+export const refreshWebSessionRequestSchema = z
+	.object({
+		device_label: z.string().optional().openapi({
+			example: "Browser",
+			description: "Optional device label stored on the session device row.",
+		}),
+	})
+	.openapi({ ref: "RefreshWebSessionRequest" });
+
 export const callbackResponseSchema = z
 	.object({
 		message: z.string().openapi({ example: "Login callback successful." }),

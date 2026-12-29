@@ -107,7 +107,7 @@ func (c *Client) SetTokenVaultEnabled(
 func (c *Client) ListTokenVaultRequests(
 	ctx context.Context,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.ListTokenVaultRequestsResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -120,6 +120,7 @@ func (c *Client) ListTokenVaultRequests(
 		options.ToHeader(),
 	)
 
+	var response *sdk.ListTokenVaultRequestsResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -130,18 +131,21 @@ func (c *Client) ListTokenVaultRequests(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
+// Optional JSON object. Sending value, secret, plaintext, or resolved is rejected with TOKEN_VAULT_VALUE_REJECTED.
 func (c *Client) AuthorizeTokenVaultRequest(
 	ctx context.Context,
 	reference string,
+	request map[string]interface{},
 	opts ...option.RequestOption,
-) error {
+) (*sdk.TokenVaultPublicItem, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -156,7 +160,9 @@ func (c *Client) AuthorizeTokenVaultRequest(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.TokenVaultPublicItem
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -167,11 +173,13 @@ func (c *Client) AuthorizeTokenVaultRequest(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 func (c *Client) CreateTokenVaultAttachment(
@@ -820,7 +828,7 @@ func (c *Client) StartTokenVaultAccessOAuth(
 	integration string,
 	request *sdk.StartTokenVaultAccessOAuthRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AccessGroupOAuthStartResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -834,7 +842,7 @@ func (c *Client) StartTokenVaultAccessOAuth(
 	)
 	queryParams, err := internal.QueryValues(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(queryParams) > 0 {
 		endpointURL += "?" + queryParams.Encode()
@@ -844,6 +852,7 @@ func (c *Client) StartTokenVaultAccessOAuth(
 		options.ToHeader(),
 	)
 
+	var response *sdk.AccessGroupOAuthStartResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -854,11 +863,12 @@ func (c *Client) StartTokenVaultAccessOAuth(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Exchanges the authorization code for tokens and stores them in the vault. The response never includes tokens.
@@ -868,7 +878,7 @@ func (c *Client) CompleteTokenVaultAccessOAuth(
 	integration string,
 	request *sdk.OAuthCallbackRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AccessGroupOAuthCallbackResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -886,6 +896,7 @@ func (c *Client) CompleteTokenVaultAccessOAuth(
 	)
 	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.AccessGroupOAuthCallbackResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -897,15 +908,18 @@ func (c *Client) CompleteTokenVaultAccessOAuth(
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
 			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
+// JSON-RPC 2.0 tools/call for Token Vault. method is required. Notifications (jsonrpc 2.0 without id) return 202.
 func (c *Client) CallTokenVaultMcp(
 	ctx context.Context,
+	request *sdk.CallTokenVaultMcpRequest,
 	opts ...option.RequestOption,
 ) error {
 	options := core.NewRequestOptions(opts...)
@@ -919,6 +933,7 @@ func (c *Client) CallTokenVaultMcp(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 
 	if err := c.caller.Call(
 		ctx,
@@ -930,6 +945,7 @@ func (c *Client) CallTokenVaultMcp(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
 		},
 	); err != nil {
 		return err

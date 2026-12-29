@@ -31,13 +31,24 @@ export class SamlSsoService {
     }
     /**
      * SAML Assertion Consumer Service
-     * Receive and validate a SAML Response from the identity provider
+     * Receive and validate a SAML Response from the identity provider. Form fields SAMLResponse and RelayState. Missing or invalid fields return SAML_ACS_FAILED.
      * @param orgId
+     * @param formData
      * @returns void
      * @throws ApiError
      */
     public handlePublicSamlAcs(
         orgId: string,
+        formData: {
+            /**
+             * Base64-encoded SAML Response from the IdP
+             */
+            SAMLResponse: string;
+            /**
+             * Signed RelayState binding the ACS response to the stored AuthnRequest
+             */
+            RelayState: string;
+        },
     ): CancelablePromise<void> {
         return this.httpRequest.request({
             method: 'POST',
@@ -45,6 +56,8 @@ export class SamlSsoService {
             path: {
                 'orgId': orgId,
             },
+            formData: formData,
+            mediaType: 'application/x-www-form-urlencoded',
             errors: {
                 302: `Authentication successful`,
                 401: `Authentication failed`,

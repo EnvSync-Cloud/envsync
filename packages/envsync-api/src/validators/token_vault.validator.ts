@@ -68,6 +68,30 @@ export const tokenVaultPublicItemSchema = z
 	})
 	.openapi({ ref: "TokenVaultPublicItem" });
 
+export const tokenVaultRequestViewSchema = z
+	.object({
+		reference: z.string(),
+		name: z.string(),
+		secret_name: z.string(),
+		agent_label: z.string(),
+		app_id: z.string().nullable(),
+		app_name: z.string(),
+		env_type_id: z.string().nullable(),
+		environment_type: z.string(),
+		protected: z.boolean().nullable(),
+		session_id: z.string(),
+		status: z.enum(["active", "pending_collection"]),
+		kind: z.enum(["standing", "session", "llm_request"]),
+		stub: z.string(),
+	})
+	.openapi({ ref: "TokenVaultRequestView" });
+
+export const listTokenVaultRequestsResponseSchema = z
+	.object({
+		items: z.array(tokenVaultRequestViewSchema),
+	})
+	.openapi({ ref: "ListTokenVaultRequestsResponse" });
+
 export const accessGroupSchema = z
 	.object({
 		id: z.string(),

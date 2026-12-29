@@ -376,6 +376,9 @@ app.delete(
 		summary: "Delete AI gateway policy",
 		description: "Delete a policy. Requires manage_ai_gateway. Org-scoped.",
 		tags: ["AI Gateway"],
+		responses: {
+			204: { description: "Policy deleted" },
+		},
 	}),
 	AiController.deletePolicy,
 );

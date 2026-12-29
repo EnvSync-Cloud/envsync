@@ -8,6 +8,149 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type ApproveMcpChangeRequestRequest struct {
+	// Proposed secret value. Required when the change has no stored proposal.
+	Value *string `json:"value,omitempty" url:"-"`
+}
+
+type CallMcpJsonRpcRequest struct {
+	Jsonrpc string                 `json:"jsonrpc" url:"-"`
+	Method  string                 `json:"method" url:"-"`
+	Id      interface{}            `json:"id,omitempty" url:"-"`
+	Params  map[string]interface{} `json:"params,omitempty" url:"-"`
+
+	ExtraProperties map[string]interface{} `json:"-" url:"-"`
+}
+
+func (c *CallMcpJsonRpcRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler CallMcpJsonRpcRequest
+	var body unmarshaler
+	if err := json.Unmarshal(data, &body); err != nil {
+		return err
+	}
+	*c = CallMcpJsonRpcRequest(body)
+
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.ExtraProperties = extraProperties
+	return nil
+}
+
+func (c *CallMcpJsonRpcRequest) MarshalJSON() ([]byte, error) {
+	type embed CallMcpJsonRpcRequest
+	var marshaler = struct {
+		embed
+	}{
+		embed: embed(*c),
+	}
+	return internal.MarshalJSONWithExtraProperties(marshaler, c.ExtraProperties)
+}
+
+type ExecuteMcpOauthGrantRequest struct {
+	Operation *string `json:"operation,omitempty" url:"-"`
+
+	ExtraProperties map[string]interface{} `json:"-" url:"-"`
+}
+
+func (e *ExecuteMcpOauthGrantRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler ExecuteMcpOauthGrantRequest
+	var body unmarshaler
+	if err := json.Unmarshal(data, &body); err != nil {
+		return err
+	}
+	*e = ExecuteMcpOauthGrantRequest(body)
+
+	extraProperties, err := internal.ExtractExtraProperties(data, *e)
+	if err != nil {
+		return err
+	}
+	e.ExtraProperties = extraProperties
+	return nil
+}
+
+func (e *ExecuteMcpOauthGrantRequest) MarshalJSON() ([]byte, error) {
+	type embed ExecuteMcpOauthGrantRequest
+	var marshaler = struct {
+		embed
+	}{
+		embed: embed(*e),
+	}
+	return internal.MarshalJSONWithExtraProperties(marshaler, e.ExtraProperties)
+}
+
+type IssueMcpOauthTokenRequest struct {
+	GrantType    *string `json:"grant_type,omitempty" url:"-"`
+	ClientId     *string `json:"client_id,omitempty" url:"-"`
+	ClientSecret *string `json:"client_secret,omitempty" url:"-"`
+
+	ExtraProperties map[string]interface{} `json:"-" url:"-"`
+}
+
+func (i *IssueMcpOauthTokenRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler IssueMcpOauthTokenRequest
+	var body unmarshaler
+	if err := json.Unmarshal(data, &body); err != nil {
+		return err
+	}
+	*i = IssueMcpOauthTokenRequest(body)
+
+	extraProperties, err := internal.ExtractExtraProperties(data, *i)
+	if err != nil {
+		return err
+	}
+	i.ExtraProperties = extraProperties
+	return nil
+}
+
+func (i *IssueMcpOauthTokenRequest) MarshalJSON() ([]byte, error) {
+	type embed IssueMcpOauthTokenRequest
+	var marshaler = struct {
+		embed
+	}{
+		embed: embed(*i),
+	}
+	return internal.MarshalJSONWithExtraProperties(marshaler, i.ExtraProperties)
+}
+
+type RegisterMcpOauthClientRequest struct {
+	OrgId                   *string  `json:"org_id,omitempty" url:"-"`
+	ClientName              *string  `json:"client_name,omitempty" url:"-"`
+	RedirectUris            []string `json:"redirect_uris,omitempty" url:"-"`
+	GrantTypes              []string `json:"grant_types,omitempty" url:"-"`
+	ResponseTypes           []string `json:"response_types,omitempty" url:"-"`
+	TokenEndpointAuthMethod *string  `json:"token_endpoint_auth_method,omitempty" url:"-"`
+
+	ExtraProperties map[string]interface{} `json:"-" url:"-"`
+}
+
+func (r *RegisterMcpOauthClientRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler RegisterMcpOauthClientRequest
+	var body unmarshaler
+	if err := json.Unmarshal(data, &body); err != nil {
+		return err
+	}
+	*r = RegisterMcpOauthClientRequest(body)
+
+	extraProperties, err := internal.ExtractExtraProperties(data, *r)
+	if err != nil {
+		return err
+	}
+	r.ExtraProperties = extraProperties
+	return nil
+}
+
+func (r *RegisterMcpOauthClientRequest) MarshalJSON() ([]byte, error) {
+	type embed RegisterMcpOauthClientRequest
+	var marshaler = struct {
+		embed
+	}{
+		embed: embed(*r),
+	}
+	return internal.MarshalJSONWithExtraProperties(marshaler, r.ExtraProperties)
+}
+
 type ApproveMcpChangeResponse struct {
 	Id        string `json:"id" url:"id"`
 	Status    string `json:"status" url:"status"`
@@ -646,6 +789,254 @@ func (m *McpChangeRequestItem) UnmarshalJSON(data []byte) error {
 }
 
 func (m *McpChangeRequestItem) String() string {
+	if len(m.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(m.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(m); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", m)
+}
+
+type McpOauthClientResponse struct {
+	ClientId string   `json:"client_id" url:"client_id"`
+	Grants   []string `json:"grants" url:"grants"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (m *McpOauthClientResponse) GetClientId() string {
+	if m == nil {
+		return ""
+	}
+	return m.ClientId
+}
+
+func (m *McpOauthClientResponse) GetGrants() []string {
+	if m == nil {
+		return nil
+	}
+	return m.Grants
+}
+
+func (m *McpOauthClientResponse) GetExtraProperties() map[string]interface{} {
+	return m.extraProperties
+}
+
+func (m *McpOauthClientResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler McpOauthClientResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*m = McpOauthClientResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *m)
+	if err != nil {
+		return err
+	}
+	m.extraProperties = extraProperties
+	m.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (m *McpOauthClientResponse) String() string {
+	if len(m.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(m.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(m); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", m)
+}
+
+type McpOauthExecuteResponse struct {
+	Allowed bool     `json:"allowed" url:"allowed"`
+	Grants  []string `json:"grants" url:"grants"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (m *McpOauthExecuteResponse) GetAllowed() bool {
+	if m == nil {
+		return false
+	}
+	return m.Allowed
+}
+
+func (m *McpOauthExecuteResponse) GetGrants() []string {
+	if m == nil {
+		return nil
+	}
+	return m.Grants
+}
+
+func (m *McpOauthExecuteResponse) GetExtraProperties() map[string]interface{} {
+	return m.extraProperties
+}
+
+func (m *McpOauthExecuteResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler McpOauthExecuteResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*m = McpOauthExecuteResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *m)
+	if err != nil {
+		return err
+	}
+	m.extraProperties = extraProperties
+	m.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (m *McpOauthExecuteResponse) String() string {
+	if len(m.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(m.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(m); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", m)
+}
+
+type McpOauthRegisterResponse struct {
+	Id              string `json:"id" url:"id"`
+	ClientId        string `json:"client_id" url:"client_id"`
+	ClientSecret    string `json:"client_secret" url:"client_secret"`
+	ClientName      string `json:"client_name" url:"client_name"`
+	ApprovalStatus  string `json:"approval_status" url:"approval_status"`
+	ConsentRequired bool   `json:"consent_required" url:"consent_required"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (m *McpOauthRegisterResponse) GetId() string {
+	if m == nil {
+		return ""
+	}
+	return m.Id
+}
+
+func (m *McpOauthRegisterResponse) GetClientId() string {
+	if m == nil {
+		return ""
+	}
+	return m.ClientId
+}
+
+func (m *McpOauthRegisterResponse) GetClientSecret() string {
+	if m == nil {
+		return ""
+	}
+	return m.ClientSecret
+}
+
+func (m *McpOauthRegisterResponse) GetClientName() string {
+	if m == nil {
+		return ""
+	}
+	return m.ClientName
+}
+
+func (m *McpOauthRegisterResponse) GetApprovalStatus() string {
+	if m == nil {
+		return ""
+	}
+	return m.ApprovalStatus
+}
+
+func (m *McpOauthRegisterResponse) GetConsentRequired() bool {
+	if m == nil {
+		return false
+	}
+	return m.ConsentRequired
+}
+
+func (m *McpOauthRegisterResponse) GetExtraProperties() map[string]interface{} {
+	return m.extraProperties
+}
+
+func (m *McpOauthRegisterResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler McpOauthRegisterResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*m = McpOauthRegisterResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *m)
+	if err != nil {
+		return err
+	}
+	m.extraProperties = extraProperties
+	m.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (m *McpOauthRegisterResponse) String() string {
+	if len(m.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(m.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(m); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", m)
+}
+
+type McpOauthTokenResponse struct {
+	AccessToken string `json:"access_token" url:"access_token"`
+	TokenType   string `json:"token_type" url:"token_type"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (m *McpOauthTokenResponse) GetAccessToken() string {
+	if m == nil {
+		return ""
+	}
+	return m.AccessToken
+}
+
+func (m *McpOauthTokenResponse) GetTokenType() string {
+	if m == nil {
+		return ""
+	}
+	return m.TokenType
+}
+
+func (m *McpOauthTokenResponse) GetExtraProperties() map[string]interface{} {
+	return m.extraProperties
+}
+
+func (m *McpOauthTokenResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler McpOauthTokenResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*m = McpOauthTokenResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *m)
+	if err != nil {
+		return err
+	}
+	m.extraProperties = extraProperties
+	m.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (m *McpOauthTokenResponse) String() string {
 	if len(m.rawJSON) > 0 {
 		if value, err := internal.StringifyJSON(m.rawJSON); err == nil {
 			return value
