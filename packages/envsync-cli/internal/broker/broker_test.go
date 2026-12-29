@@ -115,11 +115,14 @@ func TestChildEnvKeepsNamedSecretsOffUnrelatedNames(t *testing.T) {
 	if strings.Contains(joined, "session") {
 		t.Fatal("child received the EnvSync session")
 	}
-	if !strings.Contains(joined, "ANTHROPIC_API_KEY=sk-ant") {
-		t.Fatal("missing provider env")
+	if strings.Contains(joined, "ANTHROPIC_API_KEY") || strings.Contains(joined, "sk-ant") {
+		t.Fatal("proxy mode put the provider secret in the child")
 	}
 	if strings.Contains(joined, "http://old") {
 		t.Fatal("old proxy was kept")
+	}
+	if !strings.Contains(joined, "HTTP_PROXY=http://127.0.0.1:9") || !strings.Contains(joined, "SSL_CERT_FILE=/tmp/ca.pem") {
+		t.Fatal("proxy mode dropped the proxy URL or CA bundle")
 	}
 }
 
@@ -134,7 +137,7 @@ func TestRunChildSeesOnlyRequestedEnv(t *testing.T) {
 		t.Fatal(err)
 	}
 	var stdout strings.Builder
-	err = RunChild(context.Background(), []string{"/bin/sh", "-c", "printf %s \"$ANTHROPIC_API_KEY\"; printf %s \"$GITHUB_TOKEN\""}, ChildEnv(nil, values, "http://127.0.0.1:9", ""), &stdout, io.Discard)
+	err = RunChild(context.Background(), []string{"/bin/sh", "-c", "printf %s \"$ANTHROPIC_API_KEY\"; printf %s \"$GITHUB_TOKEN\""}, ChildEnv(nil, values, "", ""), &stdout, io.Discard)
 	if err != nil {
 		t.Fatal(err)
 	}
