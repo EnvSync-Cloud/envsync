@@ -114,7 +114,12 @@ func (h *ModelHandler) Up(ctx context.Context, cmd *cli.Command) (err error) {
 		return h.formatError(cmd, modeluc.NewValidationError("API URL is not valid; set ENVSYNC_API_URL or run envsync config set", err))
 	}
 
-	handler := modelproxy.NewHandler(backend, provider.Name, h.orgID(), h.transport())
+	// The gateway id is stable across renames. The name is display-only.
+	selector := strings.TrimSpace(provider.ID)
+	if selector == "" {
+		selector = provider.Name
+	}
+	handler := modelproxy.NewHandler(backend, provider.Name, selector, h.orgID(), h.transport())
 
 	banner := formatters.UpBanner{
 		ListenURL:    bind.URL,

@@ -97,6 +97,10 @@ func TestModelUpValidatesProxyAndProvider(t *testing.T) {
 		if cfg.Material == nil || cfg.Handler == nil {
 			t.Fatal("missing material or handler")
 		}
+		proxyHandler, ok := cfg.Handler.(*modelproxy.Handler)
+		if !ok || proxyHandler.GatewayID != "gw-1" || proxyHandler.Provider != "openai-rearch-model" {
+			t.Fatalf("selector = %#v", cfg.Handler)
+		}
 		return nil
 	}
 	out, errOut, err := runCLI(t, spec, h.Up, "--provider", "openai-rearch-model", "--proxy", "https://localhost:14447", "--no-trust")
