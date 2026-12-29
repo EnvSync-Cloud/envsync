@@ -22,6 +22,7 @@ import {
   SSO_SLUG_KEY,
   SSO_START_ERROR,
   ssoErrorFromSearch,
+  withPasskeyLogin,
 } from "@/lib/login-auth";
 import { trackAction } from "@/telemetry";
 import { runtimeConfig } from "@/utils/runtime-config";
@@ -111,7 +112,7 @@ const Login = () => {
     trackLoginFailed("sso", "sso_returned");
   }, [searchParams]);
 
-  const handleSignIn = async () => {
+  const handleSignIn = async (passkey = false) => {
     if (actionsDisabled) return;
     setSignInError(null);
     setSignInPending(true);
@@ -119,9 +120,10 @@ const Login = () => {
       await ensureDeviceKey();
       const response = await getSDK().access.createWebLogin();
       if (response?.loginUrl) {
+        const loginUrl = passkey ? withPasskeyLogin(response.loginUrl) : response.loginUrl;
         rememberLoginState(response.loginUrl);
         rememberLoginMethod("envsync");
-        window.location.href = response.loginUrl;
+        window.location.href = loginUrl;
         return;
       }
       trackLoginFailed("envsync", "missing_login_url");
@@ -198,6 +200,17 @@ const Login = () => {
               ) : (
                 "Continue with EnvSync"
               )}
+            </Button>
+
+            <Button
+              type="button"
+              variant="outline"
+              data-testid="login-passkey"
+              className="w-full"
+              disabled={actionsDisabled}
+              onClick={() => void handleSignIn(true)}
+            >
+              Sign in with a passkey
             </Button>
 
             {signInError && (

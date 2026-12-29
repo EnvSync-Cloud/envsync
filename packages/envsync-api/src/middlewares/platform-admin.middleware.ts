@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 
 import type { MiddlewareHandler } from "hono";
 
+import { applyTraceAttribution } from "@/libs/telemetry";
 import { config } from "@/utils/env";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 
@@ -53,6 +54,12 @@ export function platformAdminMiddleware(): MiddlewareHandler {
 				401,
 			);
 		}
+
+		applyTraceAttribution({
+			actorType: "service",
+			enduserId: "platform",
+			authType: "PLATFORM_TOKEN",
+		});
 
 		await next();
 	};

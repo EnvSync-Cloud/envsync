@@ -4,6 +4,7 @@ import pino, { type LoggerOptions } from "pino";
 import { trace, isSpanContextValid, context } from "@opentelemetry/api";
 import { logs, SeverityNumber } from "@opentelemetry/api-logs";
 
+import { currentAttributionAttributes } from "@/libs/telemetry/span-attribution";
 import { redactLogPayload, redactWrittenLog } from "./redact";
 
 export enum LogTypes {
@@ -48,6 +49,18 @@ const apiResponseLogDestination = createFileDestination("api-responses.log");
 const logger = pino(
 	withRedaction({
 		mixin() {
+			const attribution = currentAttributionAttributes();
+			const actor = {
+				...(typeof attribution["envsync.user_id"] === "string"
+					? { user_id: attribution["envsync.user_id"] }
+					: {}),
+				...(typeof attribution["envsync.org_id"] === "string"
+					? { org_id: attribution["envsync.org_id"] }
+					: {}),
+				...(typeof attribution["envsync.actor_type"] === "string"
+					? { actor_type: attribution["envsync.actor_type"] }
+					: {}),
+			};
 			const span = trace.getActiveSpan();
 			if (span) {
 				const ctx = span.spanContext();
@@ -56,10 +69,11 @@ const logger = pino(
 						trace_id: ctx.traceId,
 						span_id: ctx.spanId,
 						trace_flags: `0${ctx.traceFlags.toString(16)}`,
+						...actor,
 					};
 				}
 			}
-			return {};
+			return actor;
 		},
 	}),
 	pino.multistream([
@@ -91,6 +105,7 @@ function emitOtelLog(
 		attributes: {
 			"log.source": "pino",
 			"log.generated_by": generatedBy,
+			...currentAttributionAttributes(),
 			...(isError
 				? {
 						"envsync.event_name": "api_error",

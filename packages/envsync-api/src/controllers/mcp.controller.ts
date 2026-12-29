@@ -1,6 +1,8 @@
 import type { Context } from "hono";
 
+import { applyTraceAttribution } from "@/libs/telemetry";
 import {
+	activeAtriumMemberUserId,
 	resolveAtriumMcpMembership,
 	resolveLinkedEnvSyncOrgId,
 } from "@/services/atrium-org-link.service";
@@ -280,13 +282,14 @@ export class McpController {
 		}
 		let agent: AgentRecord | null = null;
 		let linkedOrgId: string | null = null;
+		let atriumMemberUserId: string | undefined;
 		if (atrium?.ok) {
 			linkedOrgId = await resolveLinkedEnvSyncOrgId(atrium.orgId);
 			if (!linkedOrgId) {
 				return jsonError(c, 403, "This organization is not linked to a tenant", "MCP_ORG_UNLINKED");
 			}
 			const membership = await resolveAtriumMcpMembership(linkedOrgId, atrium.sub);
-			if (membership === "inactive") {
+			if (membership.status === "inactive") {
 				return jsonError(
 					c,
 					403,
@@ -294,9 +297,10 @@ export class McpController {
 					"MCP_MEMBER_INACTIVE",
 				);
 			}
-			if (membership !== "active") {
+			if (membership.status !== "active") {
 				return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
 			}
+			atriumMemberUserId = membership.userId;
 			if (!atrium.oauthClientId) {
 				return jsonError(
 					c,
@@ -359,6 +363,21 @@ export class McpController {
 		if (agent.approval_status === "revoked") {
 			return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
 		}
+		let agentUserId = atriumMemberUserId;
+		if (!agentUserId && agent.atrium?.sub) {
+			try {
+				agentUserId = await activeAtriumMemberUserId(agent.org_id, agent.atrium.sub);
+			} catch {
+				// Attribution-only. Authenticated RPC continues without userId.
+			}
+		}
+		applyTraceAttribution({
+			actorType: "agent",
+			agentId: agent.id,
+			orgId: agent.org_id,
+			userId: agentUserId,
+			enduserId: agent.atrium?.sub ?? agentUserId ?? agent.id,
+		});
 		if (isJsonRpcNotification(body)) {
 			return c.newResponse(null, 202);
 		}

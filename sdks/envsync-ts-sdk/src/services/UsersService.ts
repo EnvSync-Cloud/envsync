@@ -6,9 +6,14 @@ import type { AccountMessageResponse } from '../models/AccountMessageResponse';
 import type { AccountSecurityResponse } from '../models/AccountSecurityResponse';
 import type { ConfirmMfaRequest } from '../models/ConfirmMfaRequest';
 import type { DisableMfaRequest } from '../models/DisableMfaRequest';
+import type { FinishPasskeyRequest } from '../models/FinishPasskeyRequest';
 import type { MfaSetupResponse } from '../models/MfaSetupResponse';
+import type { PasskeyBeginResponse } from '../models/PasskeyBeginResponse';
+import type { PasskeysResponse } from '../models/PasskeysResponse';
+import type { PasskeyView } from '../models/PasskeyView';
 import type { ProductTourEventRequest } from '../models/ProductTourEventRequest';
 import type { ProductTourState } from '../models/ProductTourState';
+import type { RenamePasskeyRequest } from '../models/RenamePasskeyRequest';
 import type { SetOwnPasswordRequest } from '../models/SetOwnPasswordRequest';
 import type { UpdateRoleRequest } from '../models/UpdateRoleRequest';
 import type { UpdateUserRequest } from '../models/UpdateUserRequest';
@@ -88,6 +93,82 @@ export class UsersService {
             url: '/api/user/me/mfa/disable',
             body: requestBody,
             mediaType: 'application/json',
+        });
+    }
+    /**
+     * List passkeys for the current account
+     * @returns PasskeysResponse Enrolled passkeys
+     * @throws ApiError
+     */
+    public listPasskeys(): CancelablePromise<PasskeysResponse> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/user/me/passkeys',
+        });
+    }
+    /**
+     * Start passkey enrollment
+     * @returns PasskeyBeginResponse WebAuthn creation options
+     * @throws ApiError
+     */
+    public beginPasskeyRegister(): CancelablePromise<PasskeyBeginResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/user/me/passkeys/register/begin',
+        });
+    }
+    /**
+     * Finish passkey enrollment
+     * @param requestBody
+     * @returns PasskeyView Passkey enrolled
+     * @throws ApiError
+     */
+    public finishPasskeyRegister(
+        requestBody: FinishPasskeyRequest,
+    ): CancelablePromise<PasskeyView> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/user/me/passkeys/register/finish',
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * Rename a passkey
+     * @param id
+     * @param requestBody
+     * @returns AccountMessageResponse Passkey renamed
+     * @throws ApiError
+     */
+    public renamePasskey(
+        id: string,
+        requestBody: RenamePasskeyRequest,
+    ): CancelablePromise<AccountMessageResponse> {
+        return this.httpRequest.request({
+            method: 'PATCH',
+            url: '/api/user/me/passkeys/{id}',
+            path: {
+                'id': id,
+            },
+            body: requestBody,
+            mediaType: 'application/json',
+        });
+    }
+    /**
+     * Remove a passkey
+     * @param id
+     * @returns AccountMessageResponse Passkey removed
+     * @throws ApiError
+     */
+    public deletePasskey(
+        id: string,
+    ): CancelablePromise<AccountMessageResponse> {
+        return this.httpRequest.request({
+            method: 'DELETE',
+            url: '/api/user/me/passkeys/{id}',
+            path: {
+                'id': id,
+            },
         });
     }
     /**

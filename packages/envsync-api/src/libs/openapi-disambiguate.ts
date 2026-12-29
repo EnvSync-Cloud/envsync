@@ -89,7 +89,13 @@ export function disambiguateOpenApiOperationIds<T extends OpenApiDocument>(doc: 
  * hono-openapi leaves JSON request bodies optional.
  * These routes reject a missing body, so the document marks them required.
  */
-const REQUIRED_REQUEST_BODIES = new Set(["setOwnPassword", "confirmMfa", "disableMfa"]);
+const REQUIRED_REQUEST_BODIES = new Set([
+	"setOwnPassword",
+	"confirmMfa",
+	"disableMfa",
+	"finishPasskeyRegister",
+	"renamePasskey",
+]);
 
 export function requireDocumentedRequestBodies<T extends OpenApiDocument>(doc: T): T {
 	const paths = doc.paths;

@@ -10,7 +10,7 @@ import {
 import { AppError } from "@/libs/errors";
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { config } from "@/utils/env";
-import { getActiveSpan } from "@/libs/telemetry";
+import { applyTraceAttribution, type TraceActorType } from "@/libs/telemetry";
 import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
 import { SystemCertificateProvisioningService } from "@/services/system-certificate-provisioning.service";
@@ -32,6 +32,12 @@ import { captureInboundKmsProof, runWithInboundKmsProof } from "@/libs/kms/reque
 
 function isQueryCredentialAttempt(ctx: Context) {
 	return Boolean(ctx.req.query("access_token") || ctx.req.query("api_key"));
+}
+
+function actorTypeForAuth(authType: ReturnType<typeof detectAuthType> | "API_KEY"): TraceActorType {
+	if (authType === "API_KEY") return "api_key";
+	if (authType === "SERVICE_TOKEN") return "service";
+	return "user";
 }
 
 export const authMiddleware = (): MiddlewareHandler => {
@@ -180,6 +186,7 @@ export const authMiddleware = (): MiddlewareHandler => {
 			});
 			return await runWithInboundKmsProof(inboundProof, async () => {
 				let user = await UserService.getUser(access_info.user_id);
+				const actorOrgId = user.org_id;
 				if (verifyAs !== "SAML" && usesBrowserSession && access_info.auth_service_id) {
 					const requestedMembershipId = readActiveMembershipCookie(ctx);
 					user = await UserService.resolveActiveMembershipByIdpId(
@@ -266,6 +273,17 @@ export const authMiddleware = (): MiddlewareHandler => {
 					ctx.set("service_token", access_info.service_token);
 				}
 
+				applyTraceAttribution({
+					actorType: actorTypeForAuth(access_info.auth_type),
+					userId: user.id,
+					enduserId: access_info.auth_service_id ?? user.id,
+					orgId: user.org_id,
+					actorOrgId,
+					targetOrgId: user.org_id,
+					apiKeyId: access_info.api_key_id,
+					authType: access_info.auth_type,
+				});
+
 				if (access_info.auth_type === "SERVICE_TOKEN" && !isServiceTokenAllowedPath(ctx.req.path)) {
 					return ctx.json(
 						{
@@ -288,18 +306,6 @@ export const authMiddleware = (): MiddlewareHandler => {
 						LogTypes.ERROR,
 						"AuthMiddleware",
 					);
-				}
-
-				const span = getActiveSpan();
-				if (span) {
-					span.setAttributes({
-						"envsync.user_id": user.id,
-						"envsync.org_id": user.org_id,
-						"envsync.org_name": org.name,
-						"envsync.role_name": role.name,
-						"envsync.auth_type": access_info.auth_type,
-						"enduser.id": access_info.auth_service_id ?? access_info.user_id,
-					});
 				}
 
 				await next();

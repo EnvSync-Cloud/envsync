@@ -53,6 +53,24 @@ func configFilePath() (string, error) {
 	return filepath.Join(configDir, "envsync", "config.json"), nil
 }
 
+// Dir is the EnvSync CLI config directory ({os.UserConfigDir}/envsync).
+func Dir() (string, error) {
+	path, err := configFilePath()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Dir(path), nil
+}
+
+// CertsDir is where the local Model Proxy CA and leaf TLS material live.
+func CertsDir() (string, error) {
+	dir, err := Dir()
+	if err != nil {
+		return "", err
+	}
+	return filepath.Join(dir, "certs"), nil
+}
+
 var (
 	cfg     AppConfig
 	once    sync.Once
