@@ -9,12 +9,12 @@ import type { TelemetryConfig } from "./config";
 let loggerProvider: LoggerProvider | null = null;
 let currentSurface: TelemetryConfig["surface"] = "landing";
 
-function canAddLogRecordProcessor(
-  provider: LoggerProvider,
-): provider is LoggerProvider & {
+function canAddLogRecordProcessor(provider: LoggerProvider): provider is LoggerProvider & {
   addLogRecordProcessor: (recordProcessor: BatchLogRecordProcessor) => void;
 } {
-  return typeof (provider as { addLogRecordProcessor?: unknown }).addLogRecordProcessor === "function";
+  return (
+    typeof (provider as { addLogRecordProcessor?: unknown }).addLogRecordProcessor === "function"
+  );
 }
 
 export function initLogs(config: TelemetryConfig): LoggerProvider {
@@ -37,7 +37,9 @@ export function initLogs(config: TelemetryConfig): LoggerProvider {
   if (canAddLogRecordProcessor(provider)) {
     provider.addLogRecordProcessor(processor);
   } else {
-    console.warn("OpenTelemetry LoggerProvider does not support addLogRecordProcessor; browser log export disabled");
+    console.warn(
+      "OpenTelemetry LoggerProvider does not support addLogRecordProcessor; browser log export disabled",
+    );
   }
 
   loggerProvider = provider;

@@ -11,7 +11,7 @@ import { XMLHttpRequestInstrumentation } from "@opentelemetry/instrumentation-xm
 import { UserInteractionInstrumentation } from "@opentelemetry/instrumentation-user-interaction";
 import { trace } from "@opentelemetry/api";
 import type { TelemetryConfig } from "./config";
-import { runtimeConfig } from "@/utils/runtime-config";
+import { runtimeConfig } from "@/lib/runtime-config";
 
 let provider: WebTracerProvider | null = null;
 
@@ -27,20 +27,19 @@ export function initTracing(config: TelemetryConfig): WebTracerProvider {
     headers: config.apiKey ? { Authorization: config.apiKey } : undefined,
   });
 
-  provider = new WebTracerProvider(
-    {
-      resource: resource as ConstructorParameters<typeof WebTracerProvider>[0]["resource"],
-      spanProcessors: [new BatchSpanProcessor(exporter)],
-      sampler: {
-        shouldSample: () => ({
-          decision: Math.random() < config.sampleRate
+  provider = new WebTracerProvider({
+    resource,
+    spanProcessors: [new BatchSpanProcessor(exporter)],
+    sampler: {
+      shouldSample: () => ({
+        decision:
+          Math.random() < config.sampleRate
             ? SamplingDecision.RECORD_AND_SAMPLED
             : SamplingDecision.NOT_RECORD,
-          attributes: {},
-        }),
-      },
-    } as ConstructorParameters<typeof WebTracerProvider>[0],
-  );
+        attributes: {},
+      }),
+    },
+  } as ConstructorParameters<typeof WebTracerProvider>[0]);
 
   provider.register({
     contextManager: new ZoneContextManager(),
@@ -52,11 +51,15 @@ export function initTracing(config: TelemetryConfig): WebTracerProvider {
     instrumentations: [
       new DocumentLoadInstrumentation(),
       new FetchInstrumentation({
-        propagateTraceHeaderCorsUrls: [new RegExp(apiBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))],
+        propagateTraceHeaderCorsUrls: [
+          new RegExp(apiBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+        ],
         clearTimingResources: true,
       }),
       new XMLHttpRequestInstrumentation({
-        propagateTraceHeaderCorsUrls: [new RegExp(apiBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))],
+        propagateTraceHeaderCorsUrls: [
+          new RegExp(apiBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")),
+        ],
       }),
       new UserInteractionInstrumentation(),
     ],

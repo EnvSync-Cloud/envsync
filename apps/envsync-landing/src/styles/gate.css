@@ -1,0 +1,173 @@
+/* The broker gate, the wires around it and what travels along them, for the agent story. */
+@layer components {
+  .stage > :not(.haze, .stage-wires, .cargo) {
+    position: relative;
+  }
+  .stage-wires {
+    fill: none;
+    stroke: var(--color-wire);
+    stroke-width: 1.6px;
+    stroke-dasharray: 5 6;
+    stroke-linecap: round;
+    position: absolute;
+    inset: 0;
+  }
+  .stage-wires path {
+    transition: stroke 0.3s;
+  }
+  .stage-wires path[data-live] {
+    stroke: var(--color-accent);
+    animation: 0.7s linear infinite flow;
+  }
+  .stage-wires path[data-back] {
+    animation-direction: reverse;
+  }
+  .stage-wires path[data-live][data-leak] {
+    stroke: var(--color-danger);
+  }
+  .cargo {
+    width: calc(var(--gate) * 0.1);
+    height: calc(var(--gate) * 0.1);
+    border-radius: calc(var(--gate) * 0.035);
+    background: var(--color-ink);
+    offset-rotate: 0deg;
+    place-items: center;
+    display: grid;
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+  .cargo[data-cargo="key"],
+  .cargo[data-cargo="leak"] {
+    width: calc(var(--gate) * 0.205);
+    height: calc(var(--gate) * 0.14);
+    border-radius: calc(var(--gate) * 0.05);
+    background: var(--color-accent);
+    color: var(--color-on-accent);
+  }
+  .cargo[data-cargo="leak"],
+  .cargo[data-cargo="no"] {
+    background: var(--color-danger);
+    color: var(--color-ground);
+  }
+  .cargo:is([data-cargo="reply"], [data-cargo="no"]) {
+    border-radius: 50%;
+  }
+  .cargo svg {
+    width: calc(var(--gate) * 0.125);
+    height: calc(var(--gate) * 0.0625);
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7px;
+    stroke-linecap: round;
+  }
+  .gate {
+    width: var(--gate);
+    height: var(--gate);
+    fill: none;
+    stroke-width: 9px;
+    stroke-linecap: round;
+    display: block;
+  }
+  .gate > path {
+    stroke: var(--color-off);
+    stroke-dasharray: 1 1;
+    stroke-dashoffset: 0;
+    transform-origin: 100px 100px;
+    transition:
+      transform 0.42s var(--ease-quint),
+      stroke 0.25s,
+      stroke-dasharray 0.3s,
+      stroke-dashoffset 0.3s;
+  }
+  .gate > path:nth-of-type(2) {
+    transition-delay: 30ms, 0s, 0s, 0s;
+  }
+  .gate > path:nth-of-type(3) {
+    transition-delay: 60ms, 0s, 0s, 0s;
+  }
+  .gate > path:first-of-type {
+    transform: rotate(-60deg);
+  }
+  .gate > path:nth-of-type(2) {
+    transform: rotate(150deg);
+  }
+  .gate > path:nth-of-type(3) {
+    transform: rotate(-190deg);
+  }
+  .gate:is([data-gate="check"], [data-gate="you"], [data-gate="empty"]) > path {
+    stroke: var(--color-wire-lit);
+  }
+  .gate[data-gate="check"] > path:first-of-type {
+    transform: rotate(-20deg);
+  }
+  .gate[data-gate="check"] > path:nth-of-type(2) {
+    transform: rotate(80deg);
+  }
+  .gate[data-gate="check"] > path:nth-of-type(3) {
+    transform: rotate(-110deg);
+  }
+  .gate:is([data-gate="key"], [data-gate="open"]) > path,
+  .gate > path[data-check="ok"] {
+    stroke: var(--color-accent);
+  }
+  .gate > path[data-check="no"] {
+    stroke: var(--color-danger);
+  }
+  .gate[data-opens="agent"] > path:nth-of-type(n) {
+    transform: rotate(-135deg);
+  }
+  .gate[data-opens="vault"] > path:nth-of-type(n) {
+    transform: rotate(-45deg);
+  }
+  .gate[data-opens="site"] > path:nth-of-type(n) {
+    transform: rotate(45deg);
+  }
+  .gate[data-opens] > path:nth-of-type(3) {
+    stroke-dasharray: 0.9 1;
+    stroke-dashoffset: -0.05px;
+  }
+  .gate[data-gate="off"] {
+    opacity: 0.45;
+  }
+  .gate-key rect {
+    fill: var(--color-accent);
+  }
+  .gate-key path {
+    stroke: var(--color-on-accent);
+    stroke-width: 1.7px;
+  }
+  .gate-dot {
+    fill: var(--color-off);
+    opacity: 0;
+  }
+  .gate:is([data-gate="idle"], [data-gate="off"]):not([data-opens]) .gate-dot {
+    opacity: 1;
+    transition: opacity 0.3s 0.2s;
+  }
+  .gate-dot[data-holds] {
+    fill: var(--color-ink);
+    opacity: 1;
+  }
+  .gate[data-gate="you"] .gate-dot {
+    fill: var(--color-accent);
+    transform-origin: 100px 100px;
+    animation: call 1.6s var(--ease-in-out) infinite;
+  }
+  .story[data-broker="off"] :is(.stage-vault, .stage-broker) {
+    opacity: 0.45;
+  }
+  .story[data-paused] :is(.stage, .steps) :not(.haze, .bubble span, .stage-sites span) {
+    animation-play-state: paused;
+  }
+  @keyframes flow {
+    to {
+      stroke-dashoffset: -11px;
+    }
+  }
+  @keyframes call {
+    50% {
+      transform: scale(1.4);
+    }
+  }
+}

@@ -1,0 +1,9 @@
+# Built files carry a hash in their name, so a new version is always a new address.
+/assets/*
+  Cache-Control: public, max-age=31536000, immutable
+
+/fonts/*
+  Cache-Control: public, max-age=2592000
+
+/share/*
+  Cache-Control: public, max-age=86400

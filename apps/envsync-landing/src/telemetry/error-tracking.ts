@@ -33,7 +33,7 @@ export function initErrorTracking(): void {
 
   window.addEventListener("unhandledrejection", (event) => {
     const message = event.reason instanceof Error ? event.reason.message : String(event.reason);
-    const stack = event.reason instanceof Error ? event.reason.stack ?? "" : "";
+    const stack = event.reason instanceof Error ? (event.reason.stack ?? "") : "";
 
     const activeSpan = trace.getSpan(context.active());
     if (activeSpan) {
