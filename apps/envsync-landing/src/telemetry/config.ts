@@ -1,5 +1,5 @@
-import { firstPartyOtelUrl } from "@/utils/first-party-otel";
-import { runtimeConfig } from "@/utils/runtime-config";
+import { firstPartyOtelUrl } from "@/lib/first-party-otel";
+import { runtimeConfig } from "@/lib/runtime-config";
 
 export interface TelemetryConfig {
   endpoint: string;
@@ -11,9 +11,10 @@ export interface TelemetryConfig {
 }
 
 export function getTelemetryConfig(): TelemetryConfig {
-  const disabled = runtimeConfig.hyperdxDisabled === true
-    || import.meta.env.VITE_HYPERDX_DISABLED === "true"
-    || import.meta.env.VITE_OTEL_SDK_DISABLED === "true";
+  const disabled =
+    runtimeConfig.hyperdxDisabled === true ||
+    import.meta.env.VITE_HYPERDX_DISABLED === "true" ||
+    import.meta.env.VITE_OTEL_SDK_DISABLED === "true";
   return {
     endpoint:
       firstPartyOtelUrl(runtimeConfig.hyperdxUrl) ||

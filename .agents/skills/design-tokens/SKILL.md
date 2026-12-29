@@ -18,4 +18,4 @@ Tokens live in MIT `envsync-ui`: `tokens.css` (`:root` / `.dark`), `tailwind-pre
 - Light `--primary` is EnvSync green `153 74% 44%` with dark label text.
 - Dark `--primary` is near-white `0 0% 98%` with near-black label text — primary buttons on dark stay readable this way.
 - Green on dark surfaces is `--accent-ink` / `--accent-tint`, never `--primary`.
-- `apps/envsync-landing` forces dark theme (`forcedTheme="dark"`); its design system lives in [DESIGN.md](../../../apps/envsync-landing/DESIGN.md) — no full-bleed green hero with white type; green `#0f7a45` is diagram/status color and the closing band only.
+- `apps/envsync-landing` has its own tokens and does not use this package. See the `landing-pages` skill and its [DESIGN.md](../../../apps/envsync-landing/DESIGN.md).

@@ -22,6 +22,14 @@ Sign-in uses EnvSync identity. Three token planes stay separate and are never co
 - MCP `create_project` creates Development. Add Staging and Production with `create_environment`.
 - [CLI](https://docs.envsync.cloud/cli): `onboard`, `auth`, `app create --name`, `init`, `push`, `pull`, `export`
 
+## What it does
+
+- [Agent Access](https://envsync.cloud/products/agent-access): agents use a secret and never see it.
+- [Zero Trust Secret Management](https://envsync.cloud/products/secret-management): every key in one place, each use checked.
+- [miniKMS](https://envsync.cloud/products/minikms): three layers of encryption, one of them post-quantum.
+- Use cases: [coding agents](https://envsync.cloud/use-cases/coding-agents), [CI and background agents](https://envsync.cloud/use-cases/background-agents), [database access](https://envsync.cloud/use-cases/database-access), [model spend](https://envsync.cloud/use-cases/model-spend), [production changes](https://envsync.cloud/use-cases/production-changes), [a leaked key](https://envsync.cloud/use-cases/leaked-key).
+- [Pricing](https://envsync.cloud/pricing) and [trust center](https://envsync.cloud/trust)
+
 ## Rules
 
 - [Agent guide](https://mcp.envsync.cloud): `get_agent_guide` name `onboarding`. Do not set `skip_consent` on MCP clients.

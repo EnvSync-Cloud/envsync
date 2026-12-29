@@ -1,5 +1,5 @@
 import HyperDX from "@hyperdx/browser";
-import { runtimeConfig } from "@/utils/runtime-config";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { capturePostHogEvent } from "./posthog";
 
 let hdxActive = false;
@@ -7,17 +7,23 @@ let hdxActive = false;
 type SearchableValue = string | number | boolean | null | undefined;
 
 function normalizeActionAttributes(attributes: Record<string, SearchableValue>) {
-  return Object.fromEntries(
-    Object.entries(attributes).filter(([, value]) => value !== undefined),
-  );
+  return Object.fromEntries(Object.entries(attributes).filter(([, value]) => value !== undefined));
+}
+
+export function stopSessionReplay(): void {
+  if (!hdxActive) return;
+  hdxActive = false;
+  HyperDX.stopSessionRecorder();
 }
 
 export function initSessionReplay(): void {
   const apiKey = runtimeConfig.hyperdxApiKey || import.meta.env.VITE_HYPERDX_API_KEY;
-  const url = runtimeConfig.hyperdxUrl || runtimeConfig.otelEndpoint || import.meta.env.VITE_HYPERDX_URL;
-  const disabled = runtimeConfig.hyperdxDisabled === true
-    || import.meta.env.VITE_HYPERDX_DISABLED === "true"
-    || import.meta.env.VITE_OTEL_SDK_DISABLED === "true";
+  const url =
+    runtimeConfig.hyperdxUrl || runtimeConfig.otelEndpoint || import.meta.env.VITE_HYPERDX_URL;
+  const disabled =
+    runtimeConfig.hyperdxDisabled === true ||
+    import.meta.env.VITE_HYPERDX_DISABLED === "true" ||
+    import.meta.env.VITE_OTEL_SDK_DISABLED === "true";
   const apiBaseUrl = runtimeConfig.apiBaseUrl;
   if (!apiKey || !url || disabled) return;
 
@@ -44,5 +50,5 @@ export function initSessionReplay(): void {
 export function trackAction(name: string, attributes: Record<string, SearchableValue> = {}): void {
   capturePostHogEvent(name, attributes);
   if (!hdxActive) return;
-  HyperDX.addAction(name, normalizeActionAttributes(attributes));
+  HyperDX.addAction(name, normalizeActionAttributes(attributes) as Record<string, string>);
 }

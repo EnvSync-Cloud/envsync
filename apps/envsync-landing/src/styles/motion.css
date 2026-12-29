@@ -1,0 +1,69 @@
+/* Keyframes named from Tailwind `animate-[…]` utilities. */
+
+@keyframes page-in {
+  0% {
+    opacity: 0;
+    transform: translate(28px);
+  }
+}
+@keyframes page-out {
+  0% {
+    opacity: 0;
+    transform: translate(-28px);
+  }
+}
+@keyframes rise {
+  0% {
+    opacity: 0;
+    transform: translateY(20px);
+  }
+}
+@keyframes say {
+  0% {
+    opacity: 0;
+    transform: translateY(5px);
+  }
+}
+@keyframes pop {
+  0% {
+    opacity: 0;
+    scale: 0.6;
+  }
+}
+@keyframes refuse {
+  0% {
+    transform: none;
+  }
+  30% {
+    transform: translate(-14px);
+  }
+  60% {
+    transform: translate(8px);
+  }
+  to {
+    transform: none;
+  }
+}
+@keyframes rise-small {
+  0% {
+    opacity: 0;
+    transform: translateY(8px);
+  }
+}
+/* Runs a ring down to nothing. Its circle has a `pathLength` of 1. */
+@keyframes drain {
+  to {
+    stroke-dashoffset: 1;
+  }
+}
+@keyframes toast-in {
+  0% {
+    opacity: 0;
+    translate: 0 110%;
+  }
+}
+@keyframes fade-in {
+  0% {
+    opacity: 0;
+  }
+}

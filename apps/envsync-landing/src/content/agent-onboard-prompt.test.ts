@@ -5,8 +5,12 @@ import { AGENT_ONBOARD_PROMPT, copyAgentPrompt } from "./agent-onboard-prompt";
 
 test("prompt covers the onboard path and forbids MCP secret values", () => {
   expect(AGENT_ONBOARD_PROMPT).toContain("envsync onboard --json");
-  expect(AGENT_ONBOARD_PROMPT).toContain("Do NOT inspect CLI source code, onboard.go, --help, or browser tabs.");
-  expect(AGENT_ONBOARD_PROMPT).toContain("Do NOT re-prompt the user to confirm when they finish in the browser.");
+  expect(AGENT_ONBOARD_PROMPT).toContain(
+    "Do NOT inspect CLI source code, onboard.go, --help, or browser tabs.",
+  );
+  expect(AGENT_ONBOARD_PROMPT).toContain(
+    "Do NOT re-prompt the user to confirm when they finish in the browser.",
+  );
   expect(AGENT_ONBOARD_PROMPT).toContain("session_started");
   expect(AGENT_ONBOARD_PROMPT).toContain(
     "Opening EnvSync in your browser — finish email OTP and org setup there; I'll continue automatically.",
@@ -30,9 +34,11 @@ test("prompt covers the onboard path and forbids MCP secret values", () => {
 
 test("copy helper writes the prompt and reports failure", async () => {
   let written = "";
-  expect(await copyAgentPrompt(async (text) => {
-    written = text;
-  })).toBe(true);
+  expect(
+    await copyAgentPrompt(async (text) => {
+      written = text;
+    }),
+  ).toBe(true);
   expect(written).toBe(AGENT_ONBOARD_PROMPT);
 
   expect(

@@ -1,79 +1,81 @@
-import { defineConfig, type Plugin } from "vite";
-import react from "@vitejs/plugin-react-swc";
-import fs from "node:fs";
-import path from "path";
-import { componentTagger } from "lovable-tagger";
+import { writeFileSync } from "node:fs";
+import { resolve } from "node:path";
 
-function hostedRuntimeConfigPlugin(): Plugin {
+import tailwindcss from "@tailwindcss/vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import react from "@vitejs/plugin-react";
+import { defineConfig, type Plugin } from "vite";
+
+import packageJson from "./package.json" with { type: "json" };
+import { HIDDEN_PATHS, PAGE_PATHS } from "./src/content/pages";
+import { hostedRuntimeConfig, runtimeConfigScript } from "./src/lib/hosted-runtime-config";
+import { redirectsFile } from "./src/lib/legacy-paths";
+
+const appDir = import.meta.dirname;
+const repoRoot = resolve(appDir, "../..");
+const outDir = resolve(appDir, "dist");
+
+/** Files that depend on the build's environment, written next to the prerendered pages. */
+function deployFiles(): Plugin {
   return {
-    name: "hosted-runtime-config",
-    closeBundle() {
-      const api = process.env.VITE_API_BASE_URL;
-      if (!api) return;
-      let apiUrl: URL;
-      try {
-        apiUrl = new URL(api);
-      } catch {
-        return;
-      }
-      if (apiUrl.hostname === "localhost" || apiUrl.hostname.endsWith(".lvh.me")) return;
-      const root = apiUrl.hostname.replace(/^api\./, "");
-      const proto = apiUrl.protocol;
-      const apiBase = api.replace(/\/$/, "");
-      const track = `${proto}//t.${root}`;
-      const otel = `${track}/obs`;
-      const docsUrl = process.env.VITE_DOCS_URL || "https://docs.envsync.cloud";
-      const config = {
-        apiBaseUrl: apiBase,
-        appBaseUrl: `${proto}//app.${root}`,
-        authBaseUrl: `${proto}//auth.${root}`,
-        webClientId: "envsync-web",
-        docsUrl,
-        apiDocsUrl: process.env.VITE_API_DOCS_URL || `${docsUrl.replace(/\/$/, "")}/api`,
-        contactHref: process.env.VITE_CONTACT_HREF || "mailto:team@envsync.cloud",
-        otelEndpoint: otel,
-        hyperdxUrl: otel,
-        hyperdxApiKey: process.env.VITE_HYPERDX_API_KEY || undefined,
-        hyperdxDisabled: process.env.VITE_HYPERDX_DISABLED === "true",
-        posthogKey: process.env.VITE_POSTHOG_KEY || process.env.VITE_POSTHOG_PROJECT_TOKEN || undefined,
-        posthogHost: process.env.VITE_POSTHOG_HOST || `${track}/ph`,
-        posthogDisabled: process.env.VITE_POSTHOG_DISABLED === "true",
-      };
-      fs.writeFileSync(
-        path.resolve(__dirname, "dist/runtime-config.js"),
-        `window.__ENVSYNC_RUNTIME_CONFIG__ = ${JSON.stringify(config, null, 2)};\n`,
-      );
+    name: "envsync-deploy-files",
+    applyToEnvironment: (environment) => environment.name === "client",
+    writeBundle() {
+      const config = hostedRuntimeConfig(process.env);
+      if (config) writeFileSync(resolve(outDir, "runtime-config.js"), runtimeConfigScript(config));
+      writeFileSync(resolve(outDir, "_redirects"), redirectsFile("/shell"));
     },
   };
 }
 
-// Load .env from monorepo root (single source of truth)
-const rootDir = path.resolve(__dirname, "../..");
-const appVersion = JSON.parse(
-  fs.readFileSync(path.resolve(__dirname, "package.json"), "utf8"),
-).version as string;
-
-// https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
-  envDir: rootDir,
-  define: {
-    __APP_VERSION__: JSON.stringify(appVersion),
-  },
+export default defineConfig({
+  // One `.env` at the repo root serves every app.
+  envDir: repoRoot,
+  define: { __APP_VERSION__: JSON.stringify(packageJson.version) },
+  resolve: { alias: { "@": resolve(appDir, "src") }, dedupe: ["react", "react-dom"] },
   server: {
     host: "0.0.0.0",
     port: 8002,
+    strictPort: true,
     allowedHosts: ["localhost", "127.0.0.1", "landing.lvh.me"],
   },
-  plugins: [
-    react(),
-    hostedRuntimeConfigPlugin(),
-    mode === 'development' &&
-    componentTagger(),
-  ].filter(Boolean),
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
+  preview: { host: "0.0.0.0", port: 8002 },
+  // The deploy uploads `dist` as it is, so the server bundle, which only prerenders, stays out of it.
+  environments: {
+    client: { build: { outDir } },
+    ssr: {
+      build: { outDir: resolve(appDir, ".output/server") },
+      // Other apps keep React 18 at the repo root. A package left outside the bundle would load that copy.
+      resolve: { noExternal: true },
+      // The dev server runs modules as they are and can't read CommonJS, so React is converted first.
+      optimizeDeps: {
+        noDiscovery: false,
+        include: [
+          "react",
+          "react/jsx-runtime",
+          "react/jsx-dev-runtime",
+          "react-dom",
+          "react-dom/server",
+        ],
+      },
     },
-    dedupe: ['react', 'react-dom'],
   },
-}));
+  plugins: [
+    tailwindcss(),
+    tanstackStart({
+      prerender: { enabled: true, crawlLinks: false, autoSubfolderIndex: false, failOnError: true },
+      pages: PAGE_PATHS.map((path) => ({
+        path,
+        ...(HIDDEN_PATHS.includes(path) ? { sitemap: { exclude: true } } : {}),
+      })),
+      sitemap: { host: "https://envsync.cloud" },
+      spa: {
+        enabled: true,
+        maskPath: "/onboarding/accept-org-invite/shell",
+        prerender: { outputPath: "/shell" },
+      },
+    }),
+    react(),
+    deployFiles(),
+  ],
+});

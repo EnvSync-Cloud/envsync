@@ -1,0 +1,332 @@
+@import "tailwindcss";
+@import "./agent.css";
+@import "./gate.css";
+@import "./drawings.css";
+@import "./motion.css";
+
+/*
+ * Every color is a theme token with its dark value here. The light look swaps
+ * the same tokens below, so components never need a `light:` or `dark:` class.
+ */
+@theme static {
+  --color-*: initial;
+  --color-white: #ffffff;
+  --color-transparent: transparent;
+  --color-ground: #0a0a0a;
+  --color-frame: #161616;
+  --color-surface: #222222;
+  --color-raised: #222222;
+  --color-ink: #f1f0ee;
+  --color-muted: #a3a3a3;
+  --color-line: #292929;
+  --color-line-strong: #5c5c5c;
+  --color-draw: #383838;
+  --color-edge: #666666;
+  --color-key: #333333;
+  --color-mark: #8f8f8f;
+  --color-faint: #6a6a6a;
+  --color-off: #3d3d3d;
+  --color-accent: #1dc379;
+  --color-accent-press: #2bda8b;
+  --color-accent-ink: #2bda8b;
+  --color-on-accent: #07130d;
+  --color-danger: #f26b6b;
+  --color-warn: #f7d79a;
+  --color-focus: #1dc379;
+  --color-main-hover: #ffffff;
+  --color-soft-hover: #2c2c2c;
+  --color-haze-ground: #0b1410;
+  --color-wire: #35483e;
+  --color-wire-lit: #6f8b7d;
+  --color-bot: #eef4ef;
+  --color-bot-face: #10231a;
+
+  /*
+   * The dashboard demo has the product's own palette, which is close to the
+   * page's but not the same. Only `components/dashboard` uses these.
+   */
+  --color-dash: #0a0a0a;
+  --color-dash-surface: #141414;
+  --color-dash-raised: #1c1c1c;
+  --color-dash-hover: rgb(255 255 255 / 0.05);
+  --color-dash-press: rgb(255 255 255 / 0.085);
+  --color-dash-text: #f1f0ee;
+  --color-dash-soft: #a3a3a3;
+  --color-dash-line: #292929;
+  --color-dash-line-strong: #454545;
+  --color-dash-edge: #666666;
+  --color-dash-good: #2bda8b;
+  --color-dash-good-wash: #0d2517;
+  --color-dash-bad: #f26b6b;
+  --color-dash-bad-wash: #2b1414;
+  --color-dash-warn: #f0b03f;
+  --color-dash-warn-wash: #2a2110;
+
+  --font-display: "Funnel Display", "Funnel Display Fallback", system-ui, sans-serif;
+  --font-sans: "Funnel Sans", "Funnel Sans Fallback", system-ui, sans-serif;
+  --font-dash: "EnvSync Sans", system-ui, sans-serif;
+  --font-mono: "EnvSync Mono", ui-monospace, monospace;
+
+  --radius-mark: 4px;
+  --radius-control: 8px;
+  --radius-card: 12px;
+  --radius-panel: 16px;
+  --radius-stage: 24px;
+
+  --ease-quint: cubic-bezier(0.23, 1, 0.32, 1);
+  --ease-settle: cubic-bezier(0.16, 1, 0.3, 1);
+  --ease-in-out: cubic-bezier(0.77, 0, 0.175, 1);
+
+  /* Always used as `max-*`: the wide layout is the base and narrows from there. */
+  --breakpoint-*: initial;
+  --breakpoint-xs: 381px;
+  --breakpoint-sm: 481px;
+  --breakpoint-md: 761px;
+  --breakpoint-lg: 1021px;
+  --breakpoint-xl: 1101px;
+  --breakpoint-2xl: 1221px;
+}
+
+:root {
+  color-scheme: dark;
+  --page: 1360px;
+  --section-gap: clamp(80px, 9.2vw, 128px);
+  --window-shade: #00000059;
+  --haze-faint: #0d261b;
+  --haze-low: #0d3222;
+  --haze-mid: #125a3b;
+  --haze-1: #0c3f2a;
+  --haze-2: #17a368;
+  --haze-3: #58dba3;
+  --haze-4: #d2f4e1;
+  --scramble: #5f8f79;
+  --scramble-lit: #4fd69c;
+  --square: #1c1c1c;
+  --square-mid: #189a62;
+  --square-lit: #8ff0c0;
+}
+
+:root[data-look="light"] {
+  color-scheme: light;
+  --color-ground: #fafaf8;
+  --color-frame: #f1f0ee;
+  --color-surface: #ffffff;
+  --color-raised: #e8e8e6;
+  --color-ink: #1a1a1a;
+  --color-muted: #5e5e5e;
+  --color-line: #dddbd8;
+  --color-line-strong: #b9b7b3;
+  --color-draw: #d6d4d0;
+  --color-edge: #8b8985;
+  --color-key: #ececea;
+  --color-mark: #6f6f6f;
+  --color-faint: #a09e9a;
+  --color-off: #cfcdc9;
+  --color-accent-press: #18b06c;
+  --color-accent-ink: #0f7b4c;
+  --color-danger: #b72a31;
+  --color-warn: #8a5300;
+  --color-focus: #0f7b4c;
+  --color-main-hover: #000000;
+  --color-soft-hover: #dedddb;
+  --color-haze-ground: #eef5ef;
+  --color-wire: #a9beb2;
+  --color-wire-lit: #6b8478;
+  --color-bot: #1c3227;
+  --color-bot-face: #f2f7f2;
+  --color-dash: #f1f0ee;
+  --color-dash-surface: #fafaf8;
+  --color-dash-raised: #ffffff;
+  --color-dash-hover: rgb(10 10 10 / 0.045);
+  --color-dash-press: rgb(10 10 10 / 0.08);
+  --color-dash-text: #1a1a1a;
+  --color-dash-soft: #5e5e5e;
+  --color-dash-line: #dddbd8;
+  --color-dash-line-strong: #c3c0bb;
+  --color-dash-edge: #8b8985;
+  --color-dash-good: #0f7b4c;
+  --color-dash-good-wash: #e6f5ec;
+  --color-dash-bad: #b72a31;
+  --color-dash-bad-wash: #f7e2e1;
+  --color-dash-warn: #8a5a00;
+  --color-dash-warn-wash: #f6ead0;
+  --window-shade: #1a1a1a12;
+  --haze-faint: #dff1e7;
+  --haze-low: #cfeedd;
+  --haze-mid: #9fdfc0;
+  --haze-1: #86d8b0;
+  --haze-2: #2fbb80;
+  --haze-3: #b4edd2;
+  --haze-4: #f6f8ee;
+  --scramble: #7fa593;
+  --scramble-lit: #129a5c;
+  --square: #e6e5e1;
+  --square-mid: #5fcf9c;
+  --square-lit: #0f9a5c;
+}
+
+@media (max-width: 760px) {
+  :root {
+    --section-gap: 80px;
+  }
+}
+
+@font-face {
+  font-family: "EnvSync Sans";
+  src: url("/fonts/EnvSyncSans-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "EnvSync Sans";
+  src: url("/fonts/EnvSyncSans-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "EnvSync Mono";
+  src: url("/fonts/EnvSyncMono-Regular.woff2") format("woff2");
+  font-weight: 400;
+  font-display: swap;
+}
+@font-face {
+  font-family: "EnvSync Mono";
+  src: url("/fonts/EnvSyncMono-Medium.woff2") format("woff2");
+  font-weight: 500;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Funnel Display";
+  src: url("/fonts/FunnelDisplay.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+@font-face {
+  font-family: "Funnel Sans";
+  src: url("/fonts/FunnelSans.woff2") format("woff2");
+  font-weight: 300 800;
+  font-display: swap;
+}
+/* The fallbacks are sized to the web fonts so text does not shift when they load. */
+@font-face {
+  font-family: "Funnel Sans Fallback";
+  src: local(Arial), local(Roboto);
+  ascent-override: 100%;
+  descent-override: 25%;
+  line-gap-override: 0%;
+}
+@font-face {
+  font-family: "Funnel Display Fallback";
+  src: local(Arial), local(Roboto);
+  size-adjust: 105.9%;
+  ascent-override: 94.4%;
+  descent-override: 23.6%;
+  line-gap-override: 0%;
+}
+
+/*
+ * The dashboard demo answers to the width of its own window, not the screen's,
+ * because that is what it would do as a page of its own.
+ */
+@custom-variant phone (@container dash (max-width: 820px));
+@custom-variant slim (@container dash (max-width: 1000px));
+
+/* The header folds on scroll, unless someone is moving through it by keyboard. */
+@custom-variant folded (.group\/nav[data-folded]:not(:has(:focus-visible)) &);
+
+@layer base {
+  html {
+    scroll-behavior: smooth;
+    scroll-padding-top: 96px;
+    background: var(--color-ground);
+    -webkit-tap-highlight-color: transparent;
+  }
+  body {
+    background: var(--color-ground);
+    color: var(--color-ink);
+    font: 400 18px/1.5 var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    overflow-x: clip;
+  }
+  button,
+  a,
+  [role="tab"],
+  [role="option"],
+  [role="switch"] {
+    touch-action: manipulation;
+  }
+  h1,
+  h2 {
+    font-family: var(--font-display);
+  }
+  h1,
+  h2,
+  h3 {
+    text-wrap: balance;
+    font-weight: 500;
+  }
+  p {
+    text-wrap: pretty;
+  }
+  :where(main a) {
+    text-decoration: underline;
+    text-decoration-color: var(--color-line-strong);
+    text-underline-offset: 4px;
+  }
+  @media (hover: hover) {
+    :where(main a):hover {
+      text-decoration-color: currentColor;
+    }
+  }
+  :focus-visible {
+    outline: 2px solid var(--color-focus);
+    outline-offset: 3px;
+  }
+  [tabindex="-1"]:focus {
+    outline: none;
+  }
+  /* iOS zooms the page when a field under 16px takes focus. */
+  @media (pointer: coarse) {
+    input,
+    textarea,
+    select {
+      font-size: 16px !important;
+    }
+  }
+}
+
+@media (max-width: 760px) {
+  body {
+    font-size: 17px;
+  }
+}
+
+/* Set for one frame while the look changes, so colors swap at once instead of fading. */
+[data-switching] *,
+[data-switching] ::before,
+[data-switching] ::after {
+  transition: none !important;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+  /* The hold bar is the only sign that holding works, so it keeps its time. */
+  [data-hold-progress] {
+    transition-duration: 0.9s !important;
+  }
+  /* The same goes for the ring that counts down a shown value. */
+  [data-peek-ring] {
+    animation-duration: 15s !important;
+  }
+  :not([data-hold-progress], [data-peek-ring]),
+  ::before,
+  ::after {
+    transition-duration: 0.01ms !important;
+    transition-delay: 0s !important;
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    animation-delay: 0s !important;
+  }
+}

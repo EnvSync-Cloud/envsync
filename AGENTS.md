@@ -9,7 +9,7 @@ Bun 1.3+ workspaces + Turborepo monorepo with one Go package (`packages/envsync-
 | `packages/envsync-api`   | Backend API — Hono on Bun; one process serves product `/api/*` and EE manage `/api/v1/manage/{module}/...` — has its own `packages/envsync-api/AGENTS.md` |
 | `packages/envsync-cli`   | Go CLI `envsync` — has its own `packages/envsync-cli/AGENTS.md`                                                                              |
 | `apps/envsync-web`       | Dashboard (React 18 + Vite 7, port 8001) — has its own `apps/envsync-web/AGENTS.md`                                                          |
-| `apps/envsync-landing`   | Marketing site, Hosted only (port 8002)                                                                                                      |
+| `apps/envsync-landing`   | Marketing site, Hosted only (port 8002) — has its own `apps/envsync-landing/AGENTS.md`                                                       |
 | `packages/envsync-kernel` | Shared MIT kernel: HTTP errors, `ApiModule`/`ModuleRegistry`/`mountModules`                                                                  |
 | `packages/envsync-ui`    | Shared MIT design tokens, Tailwind preset, primitives (`Button`, `Badge`, `Card`, `Input`)                                                   |
 | `packages/envsync-analytics` | Shared MIT event names + audit→PostHog mapping (no PostHog runtime)                                                                       |
@@ -69,7 +69,9 @@ Never hand-edit generated files: `sdks/envsync-ts-sdk/src/**`, `sdks/envsync-go-
 - `edition-policy` — edition, deployment mode, entitlements, org-create channels
 - `design-tokens` — `envsync-ui` tokens, primitives, theme traps
 - `product-copy` — user-facing text and naming
+- `landing-pages` — marketing site pages, copy, SEO, redirects, cookies, build
+- `landing-demos` — marketing site demos, homepage story, dashboard demo
 
 ## API, CLI, Dashboard
 
-Before working on anything in `packages/envsync-api`, `packages/envsync-cli`, or `apps/envsync-web`, read that package's `AGENTS.md` — it maps tasks to skills and covers orientation and repo-specific traps.
+Before working on anything in `packages/envsync-api`, `packages/envsync-cli`, `apps/envsync-web`, or `apps/envsync-landing`, read that package's `AGENTS.md` — it maps tasks to skills and covers orientation and repo-specific traps.

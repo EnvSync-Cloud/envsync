@@ -1,0 +1,480 @@
+/* Smaller drawn or animated parts: rings, dial, paths, arcs, charts, the haze canvas and the arrow. */
+@layer components {
+  .arrow {
+    width: 16px;
+    height: 16px;
+    margin: 0 calc(-1 * 4px) 0 4px;
+    fill: none;
+    stroke: currentColor;
+    stroke-width: 1.7px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+    overflow: visible;
+  }
+  .arrow path {
+    transition:
+      transform 0.19s var(--ease-settle),
+      stroke-dashoffset 0.19s var(--ease-settle),
+      opacity 0.1s;
+  }
+  .arrow-tail {
+    stroke-dasharray: 1;
+    stroke-dashoffset: -1px;
+    opacity: 0;
+  }
+  .arrow-head {
+    transform: translate(-3px);
+  }
+  :is(a, button):focus-visible .arrow-tail {
+    stroke-dashoffset: 0;
+    opacity: 1;
+  }
+  :is(a, button):focus-visible .arrow-head {
+    transform: none;
+  }
+  .hold {
+    touch-action: manipulation;
+    -webkit-touch-callout: none;
+    position: relative;
+    overflow: hidden;
+  }
+  .hold > span {
+    position: relative;
+  }
+  .hold > i {
+    transform-origin: 0;
+    transition: transform 0.18s var(--ease-quint);
+    background: #0000003d;
+    position: absolute;
+    inset: 0;
+    transform: scaleX(0);
+  }
+  .hold[data-holding] > i {
+    transition-timing-function: linear;
+    transform: none;
+  }
+  .hold[data-holding] {
+    transform: scale(0.98);
+  }
+  .scramble-field {
+    z-index: -1;
+    pointer-events: none;
+    width: 100vw;
+    height: calc(100% + 250px);
+    position: absolute;
+    top: 72px;
+    left: 50%;
+    translate: -50%;
+    mask-image: linear-gradient(#0000, #000 90px calc(100% - 270px), #0000);
+  }
+  .haze {
+    opacity: 0;
+    pointer-events: none;
+    width: 100%;
+    height: 100%;
+    transition: opacity 0.7s;
+    position: absolute;
+    inset: 0;
+  }
+  .haze[data-ready] {
+    opacity: 1;
+  }
+  .sign-arcs {
+    fill: none;
+    width: 480px;
+    height: 480px;
+    stroke: var(--color-draw);
+    stroke-linecap: round;
+    position: absolute;
+    bottom: -108px;
+    right: -86px;
+    mask-image: linear-gradient(200deg, #000 38%, #0000 58%);
+  }
+  .sign-arcs circle {
+    transform-origin: 200px 200px;
+    transition: rotate 0.9s var(--ease-quint);
+  }
+  .scramble > div {
+    padding: 8px 0;
+    align-content: space-between;
+    display: grid;
+    position: absolute;
+    inset: 0;
+    overflow: hidden;
+    mask-image: linear-gradient(#0000, #000 22%);
+  }
+  .scramble > div code {
+    white-space: nowrap;
+    color: var(--color-faint);
+    transition: transform 0.9s var(--ease-quint);
+  }
+  .scramble > div code:nth-child(odd) {
+    transform: translate(-46px);
+  }
+  .scramble > div code:nth-child(2n) {
+    transform: translate(-92px);
+  }
+  .scramble > p {
+    transition: translate 0.28s var(--ease-quint);
+    padding: 8px 16px 12px;
+    border: 1px solid var(--color-draw);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+    box-shadow: 0 0 0 8px var(--color-frame);
+    pointer-events: none;
+    margin: 0;
+    position: absolute;
+    top: calc(50% - 32px);
+    left: 24px;
+  }
+  .scramble > p span {
+    color: var(--color-accent-ink);
+    font-size: 13px;
+    display: block;
+  }
+  .dial {
+    cursor: grab;
+    touch-action: pan-y;
+    outline-offset: -6px;
+    border-radius: var(--radius-panel);
+  }
+  .dial:active {
+    cursor: grabbing;
+  }
+  .dial svg {
+    fill: none;
+    width: 350px;
+    height: 350px;
+    stroke: var(--color-draw);
+    stroke-width: 1.5px;
+    stroke-linecap: round;
+    position: absolute;
+    bottom: -176px;
+    left: 50%;
+    translate: -50%;
+  }
+  .dial line {
+    stroke-width: 3px;
+    transition:
+      stroke 0.14s,
+      stroke-width 0.14s;
+  }
+  .dial line[data-lit] {
+    stroke: var(--color-accent);
+  }
+  .dial line[data-near] {
+    stroke-width: 4.5px;
+  }
+  .dial-hand {
+    stroke: var(--color-ink);
+    stroke-width: 5px;
+    transform-origin: 160px 160px;
+    transition: transform 0.18s var(--ease-quint);
+  }
+  .dial p {
+    text-align: center;
+    font: 500 24px/1.2 var(--font-display);
+    letter-spacing: -0.02em;
+    font-variant-numeric: tabular-nums;
+    position: absolute;
+    inset: auto 0 22px;
+  }
+  .dial[data-over] p {
+    color: var(--color-danger);
+  }
+  .paths svg {
+    fill: none;
+    width: 270px;
+    height: 224px;
+    stroke: var(--color-draw);
+    stroke-width: 1.5px;
+    position: absolute;
+    top: 0;
+    left: 0;
+  }
+  .paths-live {
+    stroke: var(--color-muted);
+    stroke-width: 2.2px;
+    stroke-dasharray: 1;
+    animation: draw 0.42s var(--ease-quint);
+  }
+  .paths-live[data-open] {
+    stroke: var(--color-accent);
+  }
+  .hash {
+    display: inline-flex;
+    overflow: hidden;
+  }
+  .hash span {
+    animation: roll 0.26s calc(var(--at) * 28ms) var(--ease-quint) backwards;
+  }
+  .keys-rings {
+    width: min(100%, 236px);
+  }
+  .keys-rings path {
+    fill: none;
+    stroke: var(--color-off);
+    stroke-width: 11px;
+    stroke-linecap: round;
+    transform-origin: 100px 100px;
+    transition:
+      transform 0.6s var(--ease-in-out),
+      stroke 0.3s;
+  }
+  .keys-rings path:first-of-type:not([data-lit]) {
+    transform: rotate(-70deg);
+  }
+  .keys-rings path:nth-of-type(2):not([data-lit]) {
+    transform: rotate(-150deg);
+  }
+  .keys-rings path:nth-of-type(3):not([data-lit]) {
+    transform: rotate(120deg);
+  }
+  .keys-rings path[data-lit] {
+    stroke: var(--color-accent);
+  }
+  .keys-rings circle:not(.keys-hit) {
+    fill: var(--color-off);
+    transition: fill 0.3s 0.35s;
+  }
+  .keys-rings[data-open] circle:not(.keys-hit) {
+    fill: var(--color-ink);
+  }
+  .keys-rings .keys-hit {
+    fill: #0000;
+    cursor: pointer;
+  }
+  .foot .haze {
+    height: min(100%, 480px);
+    top: auto;
+    bottom: 0;
+    mask-image: linear-gradient(#0000, #000 60%);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    :is(a, button):hover .arrow-tail {
+      stroke-dashoffset: 0;
+      opacity: 1;
+    }
+    :is(a, button):hover .arrow-head {
+      transform: none;
+    }
+    .card:hover .sign-arcs circle {
+      rotate: 40deg;
+    }
+    .card:hover .sign-arcs circle:nth-child(2n) {
+      rotate: -30deg;
+    }
+  }
+  @media (max-width: 760px) {
+    .scramble-field {
+      display: none;
+    }
+    .keys-rings {
+      width: 220px;
+    }
+  }
+  .case-stage > :not(.haze) {
+    position: relative;
+  }
+  .case-how li svg {
+    fill: none;
+    width: 62px;
+    height: 62px;
+    stroke: var(--color-off);
+    stroke-width: 13px;
+    stroke-linecap: round;
+  }
+  .case-how li path[data-lit] {
+    stroke: var(--color-accent);
+  }
+  .jobs li .arrow {
+    color: var(--color-mark);
+    grid-area: 1/2/3;
+  }
+  input[type="range"] {
+    appearance: none;
+    cursor: pointer;
+    touch-action: pan-y;
+    background: 0 0;
+    width: 100%;
+    height: 44px;
+    margin: 0;
+  }
+  input[type="range"]::-webkit-slider-runnable-track {
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      var(--color-accent) calc(var(--at) * 100%),
+      var(--color-off) 0
+    );
+    height: 6px;
+  }
+  input[type="range"]::-moz-range-track {
+    border-radius: 999px;
+    background: linear-gradient(
+      90deg,
+      var(--color-accent) calc(var(--at) * 100%),
+      var(--color-off) 0
+    );
+    height: 6px;
+  }
+  input[type="range"]::-webkit-slider-thumb {
+    -webkit-appearance: none;
+    background: var(--color-ink);
+    width: 28px;
+    height: 28px;
+    box-shadow: 0 0 0 5px var(--slider-ground, var(--color-ground));
+    transition: transform 0.16s var(--ease-quint);
+    border: 0;
+    border-radius: 50%;
+    margin-top: -11px;
+  }
+  input[type="range"]::-moz-range-thumb {
+    background: var(--color-ink);
+    width: 28px;
+    height: 28px;
+    box-shadow: 0 0 0 5px var(--slider-ground, var(--color-ground));
+    border: 0;
+    border-radius: 50%;
+  }
+  input[type="range"]:active::-webkit-slider-thumb {
+    transform: scale(1.1);
+  }
+  .night-track {
+    stroke: var(--color-wire);
+  }
+  .night-token .night-track:last-child {
+    stroke-width: 5px;
+    opacity: 0.6;
+  }
+  .night-left {
+    stroke: var(--color-accent);
+  }
+  .night-token[data-over] .night-left {
+    opacity: 0;
+  }
+  .spend-plot svg {
+    width: 100%;
+    display: block;
+    overflow: visible;
+  }
+  .spend-plot text {
+    fill: var(--color-muted);
+    font: 400 14px/1 var(--font-sans);
+    font-variant-numeric: tabular-nums;
+  }
+  .spend-plot .spend-name {
+    fill: var(--color-ink);
+    font-weight: 500;
+  }
+  .spend-grid {
+    stroke: var(--color-wire);
+    opacity: 0.5;
+  }
+  .spend-cap {
+    stroke: var(--color-ink);
+    stroke-width: 1.5px;
+    stroke-dasharray: 2 6;
+    stroke-linecap: round;
+  }
+  .spend-free {
+    fill: none;
+    stroke: var(--color-wire-lit);
+    stroke-width: 2px;
+    stroke-dasharray: 5 6;
+    stroke-linecap: round;
+  }
+  .spend-held {
+    fill: none;
+    stroke: var(--color-accent);
+    stroke-width: 3px;
+    stroke-linecap: round;
+    stroke-linejoin: round;
+  }
+  .spend-stop,
+  .spend-dot {
+    fill: var(--color-accent);
+    stroke: var(--color-haze-ground);
+    stroke-width: 2.5px;
+  }
+  .spend-hair {
+    stroke: var(--color-wire-lit);
+  }
+  @media (hover: hover) and (pointer: fine) {
+    .jobs li a:hover .arrow {
+      color: var(--color-ink);
+    }
+  }
+  @media (max-width: 760px) {
+    .case-how li svg {
+      grid-row: 1/3;
+      width: 52px;
+      height: 52px;
+    }
+  }
+  .duo-try > :not(.haze) {
+    position: relative;
+  }
+  .locks-rings svg {
+    fill: none;
+    stroke-linecap: round;
+    width: 100%;
+    display: block;
+  }
+  .locks-rings svg > path {
+    transform-origin: 100px 100px;
+    stroke: var(--color-accent);
+    stroke-width: 10px;
+    transition:
+      transform 0.8s var(--ease-in-out),
+      stroke 0.35s;
+  }
+  .locks-rings svg > path[data-twice] {
+    stroke-width: 14px;
+  }
+  .locks-rings svg > path:first-of-type {
+    transform: rotate(-64deg);
+  }
+  .locks-rings svg > path:nth-of-type(2) {
+    transform: rotate(150deg);
+  }
+  .locks-rings svg > path:nth-of-type(3) {
+    transform: rotate(-150deg);
+  }
+  .locks-rings svg > path:not([data-holds], .locks-key) {
+    stroke: var(--color-danger);
+    transform: none;
+  }
+  .locks-rings rect {
+    fill: var(--color-ink);
+  }
+  .locks-rings svg > .locks-key {
+    transform-origin: 0 0;
+    stroke: var(--color-ground);
+    stroke-width: 1.7px;
+  }
+  .shares > svg {
+    fill: none;
+    width: 100%;
+    height: 118px;
+    stroke: var(--color-wire-lit);
+    stroke-width: 1.6px;
+    stroke-dasharray: 5 6;
+    stroke-linecap: round;
+    display: block;
+    overflow: visible;
+  }
+  .shares path {
+    vector-effect: non-scaling-stroke;
+    transition: stroke 0.25s;
+  }
+  .shares > svg path[data-lit] {
+    stroke: var(--color-accent);
+    stroke-dasharray: none;
+  }
+  @keyframes roll {
+    0% {
+      transform: translateY(-1.1em);
+    }
+  }
+}
