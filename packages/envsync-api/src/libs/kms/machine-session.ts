@@ -1,5 +1,5 @@
 import { AppError } from "@/libs/errors";
-import { KMSClient, type DecryptResult } from "@/libs/kms/client";
+import { KMSClient, type DecryptResult, type EncryptResult } from "@/libs/kms/client";
 import { bootstrapSessionUsable } from "@/libs/kms/org-session";
 
 const cache = new Map<string, string>();
@@ -26,8 +26,9 @@ export class MachineSessionBackoffError extends AppError {
 	}
 }
 
-function cacheKey(orgId: string, appId: string): string {
-	return `${orgId}:${appId}`;
+function cacheKey(orgId: string, appId: string, scopes?: readonly string[]): string {
+	const scopeKey = scopes && scopes.length > 0 ? [...scopes].sort().join(",") : "";
+	return scopeKey ? `${orgId}:${appId}:${scopeKey}` : `${orgId}:${appId}`;
 }
 
 function isRetryableSessionError(error: unknown): boolean {
@@ -48,8 +49,9 @@ export function invalidateMachineSession(
 	orgId: string,
 	appId: string,
 	expectedToken?: string,
+	scopes?: readonly string[],
 ): void {
-	const key = cacheKey(orgId, appId);
+	const key = cacheKey(orgId, appId, scopes);
 	if (expectedToken !== undefined && cache.get(key) !== expectedToken) {
 		return;
 	}
@@ -73,12 +75,27 @@ export function setMachineSessionNowForTests(clock: () => number): void {
 }
 
 /**
+ * Encrypt requires `vault:write`. A default machine token is `vault:read`
+ * only, which miniKMS rejects on Encrypt. Decrypt callers omit scopes.
+ */
+const MACHINE_ENCRYPT_SCOPES = ["vault:write"] as const;
+
+/**
  * KindService bootstrap Decrypt needs a user DPoP proof under
  * MINIKMS_DPOP_MODE=enforce. MCP and other platform jobs have no Atrium
  * proof, so they mint a KindMachine workload session bound to `appId`
  * (Flagsmith: the envelope scope) and decrypt with that token instead.
+ *
+ * `scopes` selects a separate cached token. Encrypt passes vault:write.
+ * The session is not environment-bound: raw KMS Encrypt and Decrypt reject
+ * a machine token whose env claim is set, because those RPCs have no env
+ * field. scope_id on the data call must equal this app id.
  */
-export async function getMachineSessionToken(orgId: string, appId: string): Promise<string> {
+export async function getMachineSessionToken(
+	orgId: string,
+	appId: string,
+	scopes?: readonly string[],
+): Promise<string> {
 	if (!orgId || !appId) {
 		throw new AppError(
 			"miniKMS sidecar does not support machine session issuance.",
@@ -86,7 +103,7 @@ export async function getMachineSessionToken(orgId: string, appId: string): Prom
 			"MINIKMS_MACHINE_SESSION_UNAVAILABLE",
 		);
 	}
-	const key = cacheKey(orgId, appId);
+	const key = cacheKey(orgId, appId, scopes);
 	const cached = cache.get(key);
 	if (cached && bootstrapSessionUsable(cached)) {
 		return cached;
@@ -104,7 +121,11 @@ export async function getMachineSessionToken(orgId: string, appId: string): Prom
 	}
 	const next = (async () => {
 		const client = await KMSClient.getInstance();
-		const issued = await client.issueMachineSession({ orgId, appId });
+		const issued = await client.issueMachineSession({
+			orgId,
+			appId,
+			scopes: scopes ? [...scopes] : undefined,
+		});
 		if (!issued.sessionToken) {
 			throw new AppError(
 				"miniKMS session is not available.",
@@ -121,6 +142,41 @@ export async function getMachineSessionToken(orgId: string, appId: string): Prom
 	return next;
 }
 
+async function callWithMachineSession<T>(
+	orgId: string,
+	appId: string,
+	scopes: readonly string[] | undefined,
+	op: (client: KMSClient, token: string) => Promise<T>,
+): Promise<T> {
+	const client = await KMSClient.getInstance();
+	let usedToken: string | undefined;
+	const attempt = async () => {
+		const token = await getMachineSessionToken(orgId, appId, scopes);
+		usedToken = token;
+		return op(client, token);
+	};
+	try {
+		const opened = await attempt();
+		reissueBackoffUntil.delete(cacheKey(orgId, appId, scopes));
+		return opened;
+	} catch (error) {
+		if (!isRetryableSessionError(error)) {
+			throw error;
+		}
+		invalidateMachineSession(orgId, appId, usedToken, scopes);
+		try {
+			const opened = await attempt();
+			reissueBackoffUntil.delete(cacheKey(orgId, appId, scopes));
+			return opened;
+		} catch (retryError) {
+			if (!(retryError instanceof MachineSessionBackoffError)) {
+				reissueBackoffUntil.set(cacheKey(orgId, appId, scopes), nowMs() + reissueBackoffMs);
+			}
+			throw retryError;
+		}
+	}
+}
+
 export async function decryptWithMachineSession(
 	orgId: string,
 	appId: string,
@@ -128,31 +184,25 @@ export async function decryptWithMachineSession(
 	aad: string,
 	keyVersionId: string,
 ): Promise<DecryptResult> {
-	const client = await KMSClient.getInstance();
-	let usedToken: string | undefined;
-	const attempt = async () => {
-		const token = await getMachineSessionToken(orgId, appId);
-		usedToken = token;
-		return client.decryptWithSession(orgId, appId, ciphertext, aad, keyVersionId, token);
-	};
-	try {
-		const opened = await attempt();
-		reissueBackoffUntil.delete(cacheKey(orgId, appId));
-		return opened;
-	} catch (error) {
-		if (!isRetryableSessionError(error)) {
-			throw error;
-		}
-		invalidateMachineSession(orgId, appId, usedToken);
-		try {
-			const opened = await attempt();
-			reissueBackoffUntil.delete(cacheKey(orgId, appId));
-			return opened;
-		} catch (retryError) {
-			if (!(retryError instanceof MachineSessionBackoffError)) {
-				reissueBackoffUntil.set(cacheKey(orgId, appId), nowMs() + reissueBackoffMs);
-			}
-			throw retryError;
-		}
-	}
+	return callWithMachineSession(orgId, appId, undefined, (client, token) =>
+		client.decryptWithSession(orgId, appId, ciphertext, aad, keyVersionId, token),
+	);
+}
+
+/**
+ * KindService Encrypt needs a forwarded Atrium token and DPoP proof under
+ * MINIKMS_DPOP_MODE=enforce. Hosted signup and invite acceptance only have
+ * an onboard nonce, so they mint a KindMachine session bound to `appId`
+ * (the certificate id) with no env claim and encrypt with that token.
+ * `encryptWithSession` sets omitInboundProof.
+ */
+export async function encryptWithMachineSession(
+	orgId: string,
+	appId: string,
+	plaintext: string,
+	aad: string,
+): Promise<EncryptResult> {
+	return callWithMachineSession(orgId, appId, MACHINE_ENCRYPT_SCOPES, (client, token) =>
+		client.encryptWithSession(orgId, appId, plaintext, aad, token),
+	);
 }

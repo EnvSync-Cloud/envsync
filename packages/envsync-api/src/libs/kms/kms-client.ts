@@ -645,6 +645,43 @@ export class KMSClient {
 	}
 
 	/**
+	 * Encrypt with an explicit session token (KindMachine workload).
+	 * `encrypt()` uses the org bootstrap session, which still needs user DPoP
+	 * under MINIKMS_DPOP_MODE=enforce.
+	 */
+	public async encryptWithSession(
+		orgId: string,
+		appId: string,
+		plaintext: string,
+		aad: string,
+		sessionToken: string,
+	): Promise<EncryptResult> {
+		await KMSClient.beforeTenantOp(orgId, appId);
+		try {
+			const response = await this.rpcCallWithAuth<GrpcEncryptResponse>(this.kmsStub, "Encrypt", {
+				tenant_id: orgId,
+				scope_id: appId,
+				plaintext: Buffer.from(plaintext, "utf-8"),
+				aad,
+			}, sessionToken, 10_000, true); // KindMachine: do not copy inbound user DPoP or access token.
+
+			return {
+				ciphertext: response.ciphertext,
+				keyVersionId: response.key_version_id,
+			};
+		} catch (error) {
+			if (error instanceof Error) {
+				infoLogs(
+					`KMS Encrypt error: ${error.message}`,
+					LogTypes.ERROR,
+					"KMSClient",
+				);
+			}
+			throw error;
+		}
+	}
+
+	/**
 	 * Decrypt with an explicit session token (KindMachine workload).
 	 * `decrypt()` uses the org bootstrap session, which still needs user DPoP
 	 * under MINIKMS_DPOP_MODE=enforce.
