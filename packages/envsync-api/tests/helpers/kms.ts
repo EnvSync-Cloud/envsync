@@ -292,6 +292,23 @@ export const MockKMSClient = {
 		return decryptAes(orgId, appId, ciphertext, aad, _keyVersionId);
 	},
 
+	async encryptWithSession(
+		orgId: string,
+		appId: string,
+		plaintext: string,
+		aad: string,
+		sessionToken: string,
+	): Promise<{ ciphertext: string; keyVersionId: string }> {
+		if (!sessionToken) {
+			throw new AppError(
+				"miniKMS session is not available.",
+				503,
+				"MINIKMS_SESSION_UNAVAILABLE",
+			);
+		}
+		return this.encrypt(orgId, appId, plaintext, aad);
+	},
+
 	async decryptWithSession(
 		orgId: string,
 		appId: string,
@@ -683,6 +700,7 @@ export const MockKMSClient = {
 		}
 		await beforeTenantOp(req.orgId, req.appId);
 		const exp = Math.floor(Date.now() / 1000) + 3600;
+		const scopes = req.scopes && req.scopes.length > 0 ? [...req.scopes] : ["vault:read"];
 		return {
 			sessionToken: mintMockSessionJwt({
 				kind: "machine",
@@ -690,10 +708,11 @@ export const MockKMSClient = {
 				app: req.appId,
 				env: req.envId ?? "",
 				sub: `workload:${req.orgId}:${req.appId}`,
+				scopes,
 				exp,
 			}),
 			expiresAt: String(exp),
-			scopes: ["vault:read"],
+			scopes,
 		};
 	},
 
