@@ -174,6 +174,24 @@ export async function resolveAtriumMcpMembership(
 	return "inactive";
 }
 
+export async function activeAtriumMemberUserId(
+	orgId: string,
+	authServiceId: string,
+): Promise<string | undefined> {
+	const org = directoryUserId(orgId);
+	const id = directoryUserId(authServiceId);
+	if (!org || !id) return undefined;
+	const db = await DB.getInstance();
+	const user = await db
+		.selectFrom("users")
+		.select(["id"])
+		.where("org_id", "=", org)
+		.where("auth_service_id", "=", id)
+		.where("is_active", "=", true)
+		.executeTakeFirst();
+	return user?.id;
+}
+
 /**
  * Atrium org ids for tenants this directory user belongs to in EnvSync.
  * Tenants they are not a member of are omitted. This is the allow-list an

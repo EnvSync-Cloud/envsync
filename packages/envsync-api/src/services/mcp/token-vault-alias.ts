@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from "hono";
 
 import { DB } from "@/libs/db";
 import { ForbiddenError } from "@/libs/errors";
+import { applyTraceAttribution } from "@/libs/telemetry";
 import {
 	resolveAtriumMcpMembership,
 	resolveLinkedEnvSyncOrgId,
@@ -147,6 +148,14 @@ async function respondAtriumTokenVaultAlias(c: Context, atrium: VerifiedAtrium):
 	if (!caller) {
 		return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
 	}
+
+	applyTraceAttribution({
+		actorType: "agent",
+		agentId: bound.id,
+		orgId: linkedOrgId,
+		userId: caller.userId,
+		enduserId: atrium.sub,
+	});
 
 	await TokenVaultService.assertPrincipal(caller);
 	try {

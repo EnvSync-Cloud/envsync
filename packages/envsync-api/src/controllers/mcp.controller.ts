@@ -1,6 +1,8 @@
 import type { Context } from "hono";
 
+import { applyTraceAttribution } from "@/libs/telemetry";
 import {
+	activeAtriumMemberUserId,
 	resolveAtriumMcpMembership,
 	resolveLinkedEnvSyncOrgId,
 } from "@/services/atrium-org-link.service";
@@ -359,6 +361,16 @@ export class McpController {
 		if (agent.approval_status === "revoked") {
 			return jsonError(c, 403, "Agent access was revoked", "AGENT_REVOKED");
 		}
+		const agentUserId = agent.atrium?.sub
+			? await activeAtriumMemberUserId(agent.org_id, agent.atrium.sub)
+			: undefined;
+		applyTraceAttribution({
+			actorType: "agent",
+			agentId: agent.id,
+			orgId: agent.org_id,
+			userId: agentUserId,
+			enduserId: agent.atrium?.sub ?? agentUserId ?? agent.id,
+		});
 		if (isJsonRpcNotification(body)) {
 			return c.newResponse(null, 202);
 		}

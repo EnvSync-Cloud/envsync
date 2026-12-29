@@ -36,6 +36,7 @@ export const validateAccess = async ({
 	org_id?: string;
 	auth_service_id?: string;
 	auth_type: AuthTokenType;
+	api_key_id?: string;
 	service_token?: Awaited<ReturnType<typeof ServiceTokenService.validateTokenByHash>>;
 	/** Claims from `verifyJWTToken`, set only after the signature check succeeds. */
 	jwt_payload?: Record<string, unknown>;
@@ -121,6 +122,15 @@ export const validateAccess = async ({
 			await ApiKeyService.registerKeyUsage(apiKey.id);
 
 			userId = apiKey.user_id;
+			orgId = apiKey.org_id;
+
+			return {
+				user_id: userId,
+				org_id: orgId,
+				auth_service_id: authServiceId,
+				auth_type: type,
+				api_key_id: apiKey.id,
+			};
 		}
 
 		return {
