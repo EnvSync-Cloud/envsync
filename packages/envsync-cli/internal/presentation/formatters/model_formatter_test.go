@@ -62,8 +62,8 @@ func TestFormatUpBannerAndJSON(t *testing.T) {
 		"https://localhost:14447/model",
 		"OPENAI_BASE_URL=https://localhost:14447/v1",
 		"ANTHROPIC_BASE_URL=https://localhost:14447/anthropic",
-		"NODE_EXTRA_CA_CERTS=/tmp/ca.pem",
-		"SSL_CERT_FILE=/tmp/ca.pem",
+		"NODE_EXTRA_CA_CERTS='/tmp/ca.pem'",
+		"SSL_CERT_FILE='/tmp/ca.pem'",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("banner missing %q", want)
@@ -80,5 +80,20 @@ func TestFormatUpBannerAndJSON(t *testing.T) {
 	}
 	if payload["openai_base_url"] != "https://localhost:14447/v1" {
 		t.Fatalf("json = %s", buf.String())
+	}
+
+	buf.Reset()
+	banner.CAPath = `/Users/ada/Library/Application Support/envsync/certs/it's-ca.pem`
+	if err := f.FormatUpBanner(&buf, banner); err != nil {
+		t.Fatal(err)
+	}
+	out = buf.String()
+	for _, want := range []string{
+		"NODE_EXTRA_CA_CERTS='/Users/ada/Library/Application Support/envsync/certs/it'\"'\"'s-ca.pem'",
+		"SSL_CERT_FILE='/Users/ada/Library/Application Support/envsync/certs/it'\"'\"'s-ca.pem'",
+	} {
+		if !strings.Contains(out, want) {
+			t.Errorf("banner missing %q in %q", want, out)
+		}
 	}
 }

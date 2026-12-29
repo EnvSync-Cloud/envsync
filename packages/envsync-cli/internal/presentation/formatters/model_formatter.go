@@ -67,13 +67,20 @@ func (f *ModelFormatter) FormatUpBanner(writer io.Writer, b UpBanner) error {
 	sb.WriteString(fmt.Sprintf("export ANTHROPIC_BASE_URL=%s/anthropic\n", b.ListenURL))
 	if b.TrustHint {
 		sb.WriteString("\nThe OS keychain was not updated. Point TLS clients at the CA:\n")
-		sb.WriteString(fmt.Sprintf("  export NODE_EXTRA_CA_CERTS=%s\n", b.CAPath))
-		sb.WriteString(fmt.Sprintf("  export SSL_CERT_FILE=%s\n", b.CAPath))
+		quotedCA := posixSingleQuote(b.CAPath)
+		sb.WriteString(fmt.Sprintf("  export NODE_EXTRA_CA_CERTS=%s\n", quotedCA))
+		sb.WriteString(fmt.Sprintf("  export SSL_CERT_FILE=%s\n", quotedCA))
 	}
 	sb.WriteString("\nPress Ctrl+C to stop.\n")
 
 	_, err := writer.Write([]byte(style.Render(style.BoxStyle, sb.String())))
 	return err
+}
+
+// posixSingleQuote wraps a path for a POSIX shell. The default CA path contains
+// spaces, and a single quote inside the path must not end the quoted string.
+func posixSingleQuote(value string) string {
+	return "'" + strings.ReplaceAll(value, "'", `'"'"'`) + "'"
 }
 
 func (f *ModelFormatter) FormatUpJSON(writer io.Writer, b UpBanner) error {

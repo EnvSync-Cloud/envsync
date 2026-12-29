@@ -3,9 +3,11 @@ package modelproxy
 import (
 	"bufio"
 	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
 	"net/url"
 	"strings"
 	"testing"
@@ -39,7 +41,7 @@ func TestHandlerHealthAndRoutes(t *testing.T) {
 	})
 	rec := &roundTripRecorder{upstream: upstream}
 	backend, _ := url.Parse("http://envsync.example")
-	h := NewHandler(backend, "openai-rearch-model", "org-1", rec)
+	h := NewHandler(backend, "openai-rearch-model", "gw-1", "org-1", rec)
 
 	health := httptest.NewRecorder()
 	h.ServeHTTP(health, httptest.NewRequest(http.MethodGet, "/healthz", nil))
@@ -95,7 +97,7 @@ func TestHandlerHealthAndRoutes(t *testing.T) {
 		if lastAPIKey != "" {
 			t.Fatalf("%s forwarded X-Api-Key", tc.path)
 		}
-		if lastGateway != "openai-rearch-model" {
+		if lastGateway != "gw-1" {
 			t.Fatalf("gateway header = %q", lastGateway)
 		}
 		if rec.last.Header.Get("X-EnvSync-Org-Id") != "org-1" {
@@ -128,7 +130,7 @@ func TestHandlerSSEPassthrough(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := NewHandler(backend, "openai-rearch-model", "", nil)
+	h := NewHandler(backend, "openai-rearch-model", "gw-1", "", nil)
 	proxy := httptest.NewServer(h)
 	t.Cleanup(proxy.Close)
 
@@ -158,5 +160,48 @@ func TestHandlerSSEPassthrough(t *testing.T) {
 	joined := strings.Join(frames, ",")
 	if !strings.Contains(joined, "one") || !strings.Contains(joined, "two") || !strings.Contains(joined, "[DONE]") {
 		t.Fatalf("frames = %v", frames)
+	}
+}
+
+func TestHandlerRejectsDotSegments(t *testing.T) {
+	rec := &roundTripRecorder{upstream: http.HandlerFunc(func(http.ResponseWriter, *http.Request) {
+		t.Fatal("dot-segment path was forwarded")
+	})}
+	backend, _ := url.Parse("http://envsync.example")
+	h := NewHandler(backend, "display-name", "gw-1", "org-1", rec)
+
+	attacks := []string{
+		"http://127.0.0.1/v1/%2e%2e/gateways/gw-1",
+		"http://127.0.0.1/v1/%2e%2e%2fgateways/gw-1",
+		"http://127.0.0.1/v1/%252e%252e/gateways/gw-1",
+		"http://127.0.0.1/v1/foo/../../gateways/gw-1",
+		"http://127.0.0.1/v1/./chat",
+		"http://127.0.0.1/anthropic/../gateways/gw-1",
+		"http://127.0.0.1/model/../../gateways/gw-1",
+		"http://127.0.0.1/v1/..\\gateways/gw-1",
+	}
+	for _, raw := range attacks {
+		req := httptest.NewRequest(http.MethodDelete, raw, nil)
+		rr := httptest.NewRecorder()
+		h.ServeHTTP(rr, req)
+		if rr.Code != http.StatusNotFound {
+			t.Fatalf("%s status = %d path=%q", raw, rr.Code, req.URL.Path)
+		}
+		if rec.last != nil {
+			t.Fatalf("%s forwarded to %s", raw, rec.last.URL.Path)
+		}
+
+		out := req.Clone(req.Context())
+		h.rewrite(&httputil.ProxyRequest{In: req, Out: out})
+		if out.URL.Host == backend.Host {
+			t.Fatalf("%s rewrite kept API host path=%q", raw, out.URL.Path)
+		}
+		if strings.Contains(out.URL.Path, "..") || strings.Contains(out.URL.EscapedPath(), "..") {
+			t.Fatalf("%s outbound path %q", raw, out.URL.EscapedPath())
+		}
+		_, err := h.Proxy.Transport.RoundTrip(out)
+		if !errors.Is(err, errOutsideMount) {
+			t.Fatalf("%s guard err = %v", raw, err)
+		}
 	}
 }
