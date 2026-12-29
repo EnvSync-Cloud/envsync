@@ -57,6 +57,15 @@ func EnsureMaterial(dir string) (*Material, error) {
 		return nil, fmt.Errorf("failed to set certs directory permissions: %w", err)
 	}
 
+	// Two processes can bind different ports and still share this directory.
+	// Hold the lock across CA and leaf load/create/persist so they cannot
+	// publish different generations.
+	release, err := acquireCertLock(dir)
+	if err != nil {
+		return nil, err
+	}
+	defer release()
+
 	caCertPath := filepath.Join(dir, caCertFile)
 	caKeyPath := filepath.Join(dir, caKeyFile)
 	leafCertPath := filepath.Join(dir, leafCertFile)
@@ -87,7 +96,9 @@ func EnsureMaterial(dir string) (*Material, error) {
 func loadOrCreateCA(certPath, keyPath string) (*x509.Certificate, *ecdsa.PrivateKey, []byte, error) {
 	if certPEM, keyPEM, err := readPair(certPath, keyPath); err == nil {
 		cert, key, err := parseCertKey(certPEM, keyPEM)
-		if err == nil && cert.IsCA && time.Now().Before(cert.NotAfter.Add(-24*time.Hour)) {
+		// A crashed rotation can leave a new certificate beside the previous key.
+		// Both PEMs parse; signing a leaf then fails on every later startup.
+		if err == nil && cert.IsCA && certMatchesKey(cert, key) && time.Now().Before(cert.NotAfter.Add(-24*time.Hour)) {
 			return cert, key, certPEM, nil
 		}
 	}
@@ -189,6 +200,13 @@ func loadOrCreateLeaf(certPath, keyPath string, ca *x509.Certificate, caKey *ecd
 	return cert, tlsCert, nil
 }
 
+func certMatchesKey(cert *x509.Certificate, key *ecdsa.PrivateKey) bool {
+	if cert == nil || key == nil || cert.PublicKey == nil {
+		return false
+	}
+	return key.PublicKey.Equal(cert.PublicKey)
+}
+
 func leafSignedByCA(cert, ca *x509.Certificate) bool {
 	if cert == nil || ca == nil {
 		return false
@@ -285,6 +303,18 @@ func writeFile(path string, data []byte, mode os.FileMode) error {
 
 func chmodUnsupported() bool {
 	return runtime.GOOS == "windows"
+}
+
+func loadCACert(path string) (*x509.Certificate, error) {
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		return nil, err
+	}
+	block, _ := pem.Decode(raw)
+	if block == nil || block.Type != "CERTIFICATE" {
+		return nil, os.ErrInvalid
+	}
+	return x509.ParseCertificate(block.Bytes)
 }
 
 // CAFingerprint is a hex SHA-256 of the CA DER, for idempotent trust checks.

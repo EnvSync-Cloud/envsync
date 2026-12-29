@@ -85,20 +85,27 @@ func listenHostForListen(host string) string {
 	}
 }
 
+// isLoopbackHost accepts only names covered by the leaf certificate SANs.
+// net.IP.IsLoopback is the whole 127.0.0.0/8 range; the leaf only has 127.0.0.1 and ::1.
 func isLoopbackHost(host string) bool {
-	if strings.EqualFold(host, "localhost") {
+	switch strings.ToLower(host) {
+	case "localhost", "127.0.0.1", "::1":
 		return true
+	default:
+		return false
 	}
-	ip := net.ParseIP(host)
-	return ip != nil && ip.IsLoopback()
+}
+
+func isSupportedLoopbackIP(ip net.IP) bool {
+	if ip == nil {
+		return false
+	}
+	return ip.Equal(net.ParseIP("127.0.0.1")) || ip.Equal(net.ParseIP("::1"))
 }
 
 func checkBoundLoopback(bound net.Addr) error {
 	host, _, err := net.SplitHostPort(bound.String())
-	if err != nil {
-		return fmt.Errorf("proxy bound address %q must be loopback", bound)
-	}
-	if ip := net.ParseIP(host); ip == nil || !ip.IsLoopback() {
+	if err != nil || !isSupportedLoopbackIP(net.ParseIP(host)) {
 		return fmt.Errorf("proxy bound address %q must be loopback", bound)
 	}
 	return nil

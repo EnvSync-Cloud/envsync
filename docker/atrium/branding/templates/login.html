@@ -139,12 +139,13 @@
     var el=document.querySelector('input[name="username"]');
     return el ? el.value : "";
   }
-  async function begin(conditional){
+  async function begin(conditional, signal){
     var res=await fetch("/login/passkey/begin",{
       method:"POST",
       credentials:"same-origin",
       headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},
-      body: JSON.stringify({username: username(), conditional: !!conditional})
+      body: JSON.stringify({username: username(), conditional: !!conditional}),
+      signal: signal
     });
     if(!res.ok){
       var err=await res.json().catch(function(){return {};});
@@ -166,29 +167,78 @@
     if(!res.ok) throw new Error(data.error_description||"Passkey sign-in could not be completed");
     if(data.redirect_to) window.location.href=data.redirect_to;
   }
+  // One live WebAuthn request. An AbortController cannot be reused after
+  // abort, so the next ceremony replaces it only after the previous get
+  // rejects. A second get while the first is still pending throws
+  // InvalidStateError ("A request is already pending.").
+  var active=null;
+  var requestGen=0;
+  var modalFromClick=false;
+  var autoPasskey={{if .AutoPasskey}}true{{else}}false{{end}};
+  function focusUsername(){
+    var el=document.getElementById("username");
+    if(el && typeof el.focus==="function") el.focus();
+  }
+  function quiet(e, conditional, signal){
+    if(signal.aborted) return true;
+    if(!conditional || !e) return false;
+    return e.name==="AbortError" || e.name==="NotAllowedError";
+  }
   async function signIn(conditional){
     if(!window.PublicKeyCredential){
       status("Passkeys are not available in this browser.");
       return;
     }
+    var resolveDone;
+    var done=new Promise(function(resolve){ resolveDone=resolve; });
+    var controller=new AbortController();
+    var session={controller:controller, done:done};
+    active=session;
     try{
       if(!conditional) status("Waiting for your passkey…");
-      var started=await begin(conditional);
-      var options={publicKey: decodeGetOptions(started.publicKey)};
+      var started=await begin(conditional, controller.signal);
+      if(controller.signal.aborted) return;
+      var options={publicKey: decodeGetOptions(started.publicKey), signal: controller.signal};
       if(conditional) options.mediation="conditional";
-      var cred=await navigator.credentials.get(options);
+      var credPromise=navigator.credentials.get(options);
+      if(conditional && autoPasskey) focusUsername();
+      var cred=await credPromise;
+      if(controller.signal.aborted) return;
       if(!cred) { if(!conditional) status(""); return; }
       await finish(started.challenge_id, encodeAssertion(cred));
     }catch(e){
-      if(conditional && (e.name==="NotAllowedError"||e.name==="AbortError")) return;
-      status(e.message||"Passkey sign-in could not be completed");
+      if(quiet(e, conditional, controller.signal)) return;
+      status((e && e.message) || "Passkey sign-in could not be completed");
+    }finally{
+      resolveDone();
+      if(active===session) active=null;
     }
   }
+  async function abortActive(){
+    var current=active;
+    if(!current) return;
+    current.controller.abort();
+    await current.done;
+  }
+  async function onPasskeyClick(){
+    // Modal get consumes this click's transient activation, so it stays on
+    // this handler. Wait until the conditional request rejects first.
+    modalFromClick=true;
+    var gen=++requestGen;
+    await abortActive();
+    if(gen!==requestGen) return;
+    await signIn(false);
+  }
   var btn=document.getElementById("passkey-login");
-  if(btn) btn.addEventListener("click", function(){ signIn(false); });
-  if({{if .AutoPasskey}}true{{else}}false{{end}}) signIn(false);
+  if(btn) btn.addEventListener("click", function(){ onPasskeyClick(); });
+  // passkey=1 was activated on the EnvSync origin. This document has no
+  // user activation, so a load-time modal get is rejected. Stay conditional
+  // and focus the username field for the autofill UI.
+  if(autoPasskey) focusUsername();
   if(window.PublicKeyCredential && PublicKeyCredential.isConditionalMediationAvailable){
-    PublicKeyCredential.isConditionalMediationAvailable().then(function(ok){ if(ok) signIn(true); }).catch(function(){});
+    PublicKeyCredential.isConditionalMediationAvailable().then(function(ok){
+      if(ok && !modalFromClick) signIn(true);
+    }).catch(function(){});
   }
 })();
 </script>

@@ -1,6 +1,9 @@
 package modelproxy
 
-import "testing"
+import (
+	"net"
+	"testing"
+)
 
 func TestParseBindURLDefaultAndValid(t *testing.T) {
 	got, err := ParseBindURL("")
@@ -41,6 +44,9 @@ func TestParseBindURLRejects(t *testing.T) {
 		"http://localhost:14447",
 		"https://example.com:14447",
 		"https://0.0.0.0:14447",
+		"https://127.0.0.2:9443",
+		"https://127.0.0.0:9443",
+		"https://[::ffff:127.0.0.2]:9443",
 		"https://localhost",
 		"https://localhost:14447/v1",
 		"https://localhost:14447?x=1",
@@ -54,3 +60,22 @@ func TestParseBindURLRejects(t *testing.T) {
 		}
 	}
 }
+
+func TestCheckBoundLoopbackMatchesCertificateSANs(t *testing.T) {
+	if err := checkBoundLoopback(boundAddr("127.0.0.1:14447")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBoundLoopback(boundAddr("[::1]:14447")); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkBoundLoopback(boundAddr("127.0.0.2:9443")); err == nil {
+		t.Fatal("accepted 127.0.0.2, which is not in the leaf certificate")
+	}
+}
+
+type boundAddr string
+
+func (a boundAddr) Network() string { return "tcp" }
+func (a boundAddr) String() string  { return string(a) }
+
+var _ net.Addr = boundAddr("")

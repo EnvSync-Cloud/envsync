@@ -19,7 +19,15 @@ func TestTrustResultHelpers(t *testing.T) {
 		t.Fatalf("trusted = %#v", ok)
 	}
 	hint := linuxTrustHint("/tmp/ca.pem")
-	if !strings.Contains(hint, "NODE_EXTRA_CA_CERTS") || !strings.Contains(hint, "/tmp/ca.pem") {
+	if !strings.Contains(hint, "NODE_EXTRA_CA_CERTS") || !strings.Contains(hint, "'/tmp/ca.pem'") {
 		t.Fatalf("hint = %q", hint)
+	}
+	spaced := linuxTrustHint("/home/ada/Application Support/ca.pem")
+	if !strings.Contains(spaced, "'/home/ada/Application Support/ca.pem'") {
+		t.Fatalf("spaced hint = %q", spaced)
+	}
+	quoted := linuxTrustHint(`/tmp/it's/ca.pem`)
+	if !strings.Contains(quoted, `'/tmp/it'"'"'s/ca.pem'`) {
+		t.Fatalf("quoted hint = %q", quoted)
 	}
 }
