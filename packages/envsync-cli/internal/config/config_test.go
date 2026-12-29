@@ -29,6 +29,24 @@ func isolateConfigDir(t *testing.T) string {
 // Regression: WriteConfigFile used to call os.WriteFile without MkdirAll, so
 // the first write on a fresh machine failed with ENOENT and no config.json was
 // ever produced.
+func TestCertsDirIsUnderConfigDir(t *testing.T) {
+	path := isolateConfigDir(t)
+	dir, err := Dir()
+	if err != nil {
+		t.Fatalf("Dir(): %v", err)
+	}
+	if dir != filepath.Dir(path) {
+		t.Fatalf("Dir() = %q, want %q", dir, filepath.Dir(path))
+	}
+	certs, err := CertsDir()
+	if err != nil {
+		t.Fatalf("CertsDir(): %v", err)
+	}
+	if certs != filepath.Join(dir, "certs") {
+		t.Fatalf("CertsDir() = %q, want %q", certs, filepath.Join(dir, "certs"))
+	}
+}
+
 func TestWriteConfigFileCreatesMissingDirectory(t *testing.T) {
 	path := isolateConfigDir(t)
 

@@ -201,6 +201,6 @@ export function extractResponseSummary(payload: unknown): string {
 			if (typeof text === "string") parts.push(text);
 		}
 	}
-	if (parts.length === 0 && typeof row.content === "string") parts.push(row.content);
+	if (parts.length === 0 && row.content !== undefined) collectText(row.content, parts);
 	return parts.join("\n");
 }

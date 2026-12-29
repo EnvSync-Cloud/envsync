@@ -145,6 +145,7 @@ func (r *CommandRegistry) RegisterCLI() *cli.Command {
 			IdentityCommands(handlers.NewIdentityHandler()),
 			ApiKeyCommands(handlers.NewApiKeyHandler()),
 			WebhookCommands(handlers.NewWebhookHandler()),
+			ModelCommands(handlers.NewModelHandler()),
 		},
 	}
 	return observe(root, "")

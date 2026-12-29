@@ -57,11 +57,49 @@ export type AiChatStream = {
 	headers: Record<string, string>;
 };
 
-export type AiChatOutcome = (AiChatResult & { kind?: "json" }) | AiChatStream;
+export type AiChatRaw = {
+	kind: "raw";
+	status: number;
+	body: string | ReadableStream<Uint8Array>;
+	headers: Record<string, string>;
+};
+
+export type AiChatOutcome = (AiChatResult & { kind?: "json" }) | AiChatStream | AiChatRaw;
 
 export function isAiChatStream(result: AiChatOutcome): result is AiChatStream {
 	return result.kind === "stream";
 }
+
+export function isAiChatRaw(result: AiChatOutcome): result is AiChatRaw {
+	return result.kind === "raw";
+}
+
+export type AiProxyAuthMode = "anthropic" | "auto";
+
+export type AiProxyRequestInput = {
+	method: string;
+	remainingPath: string;
+	search: string;
+	requestHeaders: Headers;
+	rawBody: ArrayBuffer | null;
+	jsonBody: Record<string, unknown> | null;
+	auth: AiProxyAuthMode;
+};
+
+const ANTHROPIC_VERSION_DEFAULT = "2023-06-01";
+
+type AuthorizedGateway = {
+	gateway: Awaited<ReturnType<typeof AiProxyService.resolveGateway>>;
+	identity: AiUsageIdentity;
+	model: string;
+	guardrails: EffectiveGuardrails;
+	prices: Awaited<ReturnType<typeof loadPrices>>;
+	capRaw: string;
+	target: URL;
+	providerKey: string;
+};
+
+type AuthorizeOutcome = { kind: "denied"; result: AiChatResult } | ({ kind: "ok" } & AuthorizedGateway);
 
 type ProviderFetch = (url: string, init: ProviderFetchInit) => Promise<Response>;
 
@@ -130,7 +168,11 @@ function completionsUrl(baseUrl: string): string {
 }
 
 function readTokenUsage(payload: unknown): { input: number; output: number } {
-	const usage = (payload as { usage?: Record<string, unknown> } | null)?.usage;
+	const row = payload as {
+		usage?: Record<string, unknown>;
+		message?: { usage?: Record<string, unknown> };
+	} | null;
+	const usage = row?.usage ?? row?.message?.usage;
 	if (!usage || typeof usage !== "object") return { input: 0, output: 0 };
 	const input = Number(usage.prompt_tokens ?? usage.input_tokens ?? 0);
 	const output = Number(usage.completion_tokens ?? usage.output_tokens ?? 0);
@@ -138,6 +180,50 @@ function readTokenUsage(payload: unknown): { input: number; output: number } {
 		input: Number.isFinite(input) && input > 0 ? input : 0,
 		output: Number.isFinite(output) && output > 0 ? output : 0,
 	};
+}
+
+function payloadHasUsage(payload: unknown): boolean {
+	if (!payload || typeof payload !== "object") return false;
+	const row = payload as { usage?: unknown; message?: { usage?: unknown } };
+	return Boolean(row.usage) || Boolean(row.message?.usage);
+}
+
+function mergeTokenUsage(
+	current: { input: number; output: number },
+	next: { input: number; output: number } | null,
+): { input: number; output: number } {
+	if (!next) return current;
+	return {
+		input: next.input > 0 ? next.input : current.input,
+		output: next.output > 0 ? next.output : current.output,
+	};
+}
+
+/** Join a gateway base URL with the remaining proxy path and query string. */
+export function joinGatewayUpstream(baseUrl: string, remainingPath: string, search = ""): string {
+	const base = baseUrl.trim().replace(/\/+$/, "");
+	const path = remainingPath === "/" ? "" : remainingPath.startsWith("/") ? remainingPath : `/${remainingPath}`;
+	return `${base}${path}${search}`;
+}
+
+function providerCredentialHeaders(
+	provider: string,
+	key: string,
+	mode: AiProxyAuthMode,
+): Record<string, string> {
+	const id = provider.trim().toLowerCase();
+	if (mode === "anthropic" || id === "anthropic") {
+		return { "x-api-key": key };
+	}
+	if (id === "google") {
+		return { "x-goog-api-key": key };
+	}
+	return { authorization: `Bearer ${key}` };
+}
+
+function copyClientHeader(from: Headers, name: string): string | null {
+	const value = from.get(name);
+	return value && value.trim() ? value : null;
 }
 
 async function loadPrices(gatewayId: string) {
@@ -326,16 +412,13 @@ export class AiProxyService {
 		);
 	}
 
-	public static async chatCompletions(
+	private static async authorizeCall(
 		caller: AiChatCaller,
 		ref: string | null,
-		body: Record<string, unknown>,
-	): Promise<AiChatOutcome> {
-		const model = typeof body.model === "string" ? body.model.trim() : "";
+		model: string,
+	): Promise<AuthorizeOutcome> {
 		const identity = caller.identity;
-		const wantsStream = Boolean(body.stream);
 
-		// Default-deny. A role without use_ai_gateway never reaches the provider.
 		if (!(await callerCanUseAiGateway(caller))) {
 			await AiUsageService.record({
 				orgId: caller.orgId,
@@ -351,10 +434,13 @@ export class AiProxyService {
 				estimatedCost: "0.000000",
 			});
 			return {
-				status: 403,
-				body: {
-					error: "You do not have permission to use AI gateways.",
-					code: "ai_gateway_forbidden",
+				kind: "denied",
+				result: {
+					status: 403,
+					body: {
+						error: "You do not have permission to use AI gateways.",
+						code: "ai_gateway_forbidden",
+					},
 				},
 			};
 		}
@@ -378,10 +464,13 @@ export class AiProxyService {
 					estimatedCost: "0.000000",
 				});
 				return {
-					status: 422,
-					body: {
-						error: error.message,
-						code: error.code || "gateway_required",
+					kind: "denied",
+					result: {
+						status: 422,
+						body: {
+							error: error.message,
+							code: error.code || "gateway_required",
+						},
 					},
 				};
 			}
@@ -402,12 +491,15 @@ export class AiProxyService {
 				estimatedCost: "0.000000",
 			});
 			return {
-				status: 404,
-				body: { error: "Gateway not found.", code: "gateway_not_found" },
+				kind: "denied",
+				result: {
+					status: 404,
+					body: { error: "Gateway not found.", code: "gateway_not_found" },
+				},
 			};
 		}
 
-		const denied = async (decision: { reason: string; result: AiChatResult }) => {
+		const denied = async (decision: { reason: string; result: AiChatResult }): Promise<AuthorizeOutcome> => {
 			await AiUsageService.record({
 				orgId: caller.orgId,
 				gatewayId: gateway ? gateway.id : null,
@@ -421,16 +513,13 @@ export class AiProxyService {
 				decisionReason: decision.reason,
 				estimatedCost: "0.000000",
 			});
-			return decision.result;
+			return { kind: "denied", result: decision.result };
 		};
 
-		// Project scope: an identity of another project gets 403.
 		if (gateway.app_id && identity.appId && identity.appId !== gateway.app_id) {
 			return denied(deny("project_mismatch", "This gateway is scoped to another project.", "ai_gateway_forbidden"));
 		}
 
-		// Auth group gate: managers and admins pass; otherwise the role must match.
-		// The match ignores case (Cut 15 Dec, Item 6).
 		if (gateway.auth_group) {
 			const manages = await RoleService.checkPermission(caller.roleId, "manage_ai_gateway").catch(
 				() => false,
@@ -442,7 +531,6 @@ export class AiProxyService {
 			}
 		}
 
-		// Step-up gate: Atrium re-login elevation only. No local grant exists.
 		if (gateway.step_up_required) {
 			const elevated = Boolean(caller.elevatedUntil && caller.elevatedUntil.getTime() > Date.now());
 			if (!elevated) {
@@ -454,7 +542,6 @@ export class AiProxyService {
 			}
 		}
 
-		// Model policy: a model not allowed returns 403 and is never forwarded.
 		const allowedModels = Array.isArray(gateway.allowed_models) ? (gateway.allowed_models as string[]) : [];
 		if (!model || !allowedModels.includes(model)) {
 			return denied(deny("model_not_allowed", "The requested model is not allowed.", "model_not_allowed"));
@@ -469,39 +556,11 @@ export class AiProxyService {
 		const overLimit = await policyLimitDenial(matching, caller.orgId, gateway.id, identity.id);
 		if (overLimit) return denied(overLimit);
 
-		let outbound = body;
-		if (guardrails.piiEnabled) {
-			const redacted = redactChatBody(body);
-			if (redacted.detected && guardrails.piiMode === "block") {
-				const blocked = await denied(
-					deny("pii_detected", "The request contains PII and was blocked.", "pii_detected", {}, 400),
-				);
-				await maybeCapture({
-					guardrails,
-					orgId: caller.orgId,
-					gatewayId: gateway.id,
-					usageId: null,
-					identityId: identity.id,
-					model,
-					promptText: extractPromptText(redacted.body),
-					responseSummary: null,
-				});
-				return blocked;
-			}
-			outbound = redacted.body;
-		}
-		const promptText = extractPromptText(outbound);
-
-		// Price policy (Cut 15 Dec, Item 6): no price row means no call, so
-		// every call can be priced and counted against the spend ceiling.
 		const prices = await loadPrices(gateway.id);
 		if (!prices.some(price => price.model === model)) {
 			return denied(deny("price_missing", "No price is configured for this model.", "model_price_missing"));
 		}
 
-		// Hard spend ceiling (Cut 15 Dec, Item 6): per gateway per UTC day, the
-		// sum of estimated_cost. A null cap denies; crossing the cap denies.
-		// Both fail before any outbound request.
 		const capRaw = gateway.daily_spend_cap;
 		if (capRaw === null || capRaw === undefined) {
 			return denied(
@@ -515,7 +574,6 @@ export class AiProxyService {
 			);
 		}
 
-		// Base URL safety runs again before any outbound request.
 		let target: URL;
 		try {
 			target = await assertGatewayBaseUrlAllowed(caller.orgId, gateway.base_url ?? "");
@@ -532,150 +590,125 @@ export class AiProxyService {
 			return denied(deny("key_unavailable", "The provider key could not be read.", "ai_gateway_key_error"));
 		}
 
-		const outboundPayload: Record<string, unknown> = { ...outbound };
+		return {
+			kind: "ok",
+			gateway,
+			identity,
+			model,
+			guardrails,
+			prices,
+			capRaw: String(capRaw),
+			target,
+			providerKey,
+		};
+	}
+
+	public static async chatCompletions(
+		caller: AiChatCaller,
+		ref: string | null,
+		body: Record<string, unknown>,
+	): Promise<AiChatOutcome> {
+		const model = typeof body.model === "string" ? body.model.trim() : "";
+		const wantsStream = Boolean(body.stream);
+		const prepared = await this.authorizeCall(caller, ref, model);
+		if (prepared.kind === "denied") return prepared.result;
+
+		const pii = await this.applyPii(caller, prepared, body);
+		if (pii.kind === "denied") return pii.result;
+		const outboundPayload: Record<string, unknown> = { ...pii.outbound };
 		delete outboundPayload.gateway;
 		if (wantsStream) {
 			outboundPayload.stream = true;
 			outboundPayload.stream_options = { include_usage: true };
-			return this.forwardUpstreamStream({
-				caller,
-				gateway,
-				identity,
-				model,
-				prices,
-				capRaw: String(capRaw),
-				target,
-				providerKey,
-				outbound: outboundPayload,
-				guardrails,
-				promptText,
-			});
 		}
 
-		const started = Date.now();
-		let upstreamStatus = 502;
-		let payload: unknown = null;
-		let redirectBlocked = false;
-		let bodyDropped = false;
-		try {
-			const url = completionsUrl(target.toString());
-			const init: RequestInit = {
-				method: "POST",
-				headers: {
-					"content-type": "application/json",
-					authorization: `Bearer ${providerKey}`,
-				},
-				body: JSON.stringify(outboundPayload),
-				redirect: "manual",
-			};
-			const allowlisted = await AiProxyService.hostAllowlisted(caller.orgId, target.hostname);
-			// Both paths connect to the address that was checked and send one
-			// request. A 3xx is never followed.
-			const response = allowlisted
-				? await pinnedProviderFetch(providerFetch, url, init, "base URL")
-				: await safeProviderFetch(providerFetch, url, init, "base URL");
-			upstreamStatus = response.status;
-			if (upstreamStatus >= 300 && upstreamStatus < 400) {
-				// Fail closed (Cut 15 Dec, Item 6): no redirect is followed.
-				redirectBlocked = true;
-				payload = {};
-				await response.body?.cancel().catch(() => undefined);
-			} else {
-				const text = await readBodyCapped(response);
-				if (text === null) {
-					// Over the cap: the body is dropped and replaced with an empty body.
-					payload = {};
-					bodyDropped = true;
-				} else {
-					try {
-						payload = text ? JSON.parse(text) : {};
-					} catch {
-						payload = {};
-					}
-				}
-			}
-		} catch (error) {
-			// safeProviderFetch only raises ACCESS_OAUTH_FAILED after a 3xx: the
-			// same fail-closed answer as the allowlisted path, no second request.
-			redirectBlocked =
-				error instanceof ValidationError && error.code === "ACCESS_OAUTH_FAILED";
-			payload = redirectBlocked ? {} : null;
-		}
-		const latencyMs = Date.now() - started;
-
-		if (redirectBlocked) {
-			await AiUsageService.record({
-				orgId: caller.orgId,
-				gatewayId: gateway.id,
-				identity,
-				provider: gateway.provider,
-				model,
-				inputTokens: 0,
-				outputTokens: 0,
-				latencyMs,
-				status: "denied",
-				decisionReason: "redirect_blocked",
-				estimatedCost: "0.000000",
-			});
-			return {
-				status: 403,
-				body: {
-					error: "The upstream attempted a redirect.",
-					code: "ai_gateway_redirect_blocked",
-				},
-			};
-		}
-
-		const tokens = readTokenUsage(payload);
-		let estimatedCost = estimateCost(prices, model, tokens.input, tokens.output);
-		let status: "ok" | "error" = upstreamStatus >= 200 && upstreamStatus < 300 ? "ok" : "error";
-		let decisionReason: string | null = status === "ok" ? null : `upstream_${upstreamStatus}`;
-		if (bodyDropped) {
-			// Usage is inside the body we dropped. A zero cost would let
-			// oversized replies bypass the daily ceiling, so charge the cap.
-			// An unreadable cap charges the numeric(18, 6) maximum instead.
-			const capNumber = Number(capRaw);
-			estimatedCost =
-				Number.isFinite(capNumber) && capNumber > 0 ? capNumber.toFixed(6) : "999999999999.000000";
-			status = "error";
-			decisionReason = "upstream_body_dropped";
-		}
-
-		const usageId = await AiUsageService.record({
-			orgId: caller.orgId,
-			gatewayId: gateway.id,
-			identity,
-			provider: gateway.provider,
-			model,
-			inputTokens: tokens.input,
-			outputTokens: tokens.output,
-			latencyMs,
-			status,
-			decisionReason,
-			estimatedCost,
-		});
-
-		if (status === "ok") {
-			const responseBody = responseWithoutProviderKey(payload, providerKey);
-			const responseSummary = extractResponseSummary(responseBody);
-			await maybeCapture({
-				guardrails,
-				orgId: caller.orgId,
-				gatewayId: gateway.id,
-				usageId,
-				identityId: identity.id,
-				model,
-				promptText,
-				responseSummary,
-			});
-			return { status: upstreamStatus, body: responseBody };
-		}
-
-		// The caller never receives the provider key, even when the upstream echoes it.
-		return {
-			status: upstreamStatus,
-			body: responseWithoutProviderKey(payload, providerKey),
+		const headers: Record<string, string> = {
+			"content-type": "application/json",
+			...providerCredentialHeaders(prepared.gateway.provider, prepared.providerKey, "auto"),
 		};
+		if (wantsStream) headers.accept = "text/event-stream";
+
+		return this.executeUpstream({
+			caller,
+			authorized: prepared,
+			promptText: pii.promptText,
+			url: completionsUrl(prepared.target.toString()),
+			method: "POST",
+			headers,
+			body: JSON.stringify(outboundPayload),
+			preferStream: wantsStream,
+		});
+	}
+
+	/**
+	 * Path-preserving proxy for `/api/ai/anthropic/*` and `/api/ai/model/*`.
+	 * Auth, policy, spend cap, and usage recording match chat completions.
+	 */
+	public static async proxyRequest(
+		caller: AiChatCaller,
+		ref: string | null,
+		input: AiProxyRequestInput,
+	): Promise<AiChatOutcome> {
+		const searchParams = new URLSearchParams(input.search.startsWith("?") ? input.search.slice(1) : input.search);
+		const modelFromBody = typeof input.jsonBody?.model === "string" ? input.jsonBody.model.trim() : "";
+		const modelFromQuery = (searchParams.get("model") ?? "").trim();
+		const model = modelFromBody || modelFromQuery;
+		const prepared = await this.authorizeCall(caller, ref, model);
+		if (prepared.kind === "denied") return prepared.result;
+
+		let jsonBody = input.jsonBody;
+		let promptText = jsonBody ? extractPromptText(jsonBody) : "";
+		if (jsonBody) {
+			const pii = await this.applyPii(caller, prepared, jsonBody);
+			if (pii.kind === "denied") return pii.result;
+			jsonBody = pii.outbound;
+			promptText = pii.promptText;
+		}
+
+		const outboundJson = jsonBody ? { ...jsonBody } : null;
+		if (outboundJson) delete outboundJson.gateway;
+		const wantsStream = Boolean(outboundJson?.stream)
+			|| (copyClientHeader(input.requestHeaders, "accept") ?? "").toLowerCase().includes("text/event-stream");
+
+		const headers: Record<string, string> = {
+			...providerCredentialHeaders(prepared.gateway.provider, prepared.providerKey, input.auth),
+		};
+		const contentType = copyClientHeader(input.requestHeaders, "content-type");
+		if (outboundJson) {
+			headers["content-type"] = contentType && contentType.toLowerCase().includes("json")
+				? contentType
+				: "application/json";
+		} else if (contentType) {
+			headers["content-type"] = contentType;
+		}
+		const accept = copyClientHeader(input.requestHeaders, "accept");
+		if (accept) headers.accept = accept;
+		else if (wantsStream) headers.accept = "text/event-stream";
+
+		if (input.auth === "anthropic" || prepared.gateway.provider.trim().toLowerCase() === "anthropic") {
+			headers["anthropic-version"] =
+				copyClientHeader(input.requestHeaders, "anthropic-version") ?? ANTHROPIC_VERSION_DEFAULT;
+			const beta = copyClientHeader(input.requestHeaders, "anthropic-beta");
+			if (beta) headers["anthropic-beta"] = beta;
+		}
+
+		const method = input.method.toUpperCase();
+		let body: string | ArrayBuffer | null = null;
+		if (method !== "GET" && method !== "HEAD") {
+			if (outboundJson) body = JSON.stringify(outboundJson);
+			else body = input.rawBody;
+		}
+
+		return this.executeUpstream({
+			caller,
+			authorized: prepared,
+			promptText,
+			url: joinGatewayUpstream(prepared.target.toString(), input.remainingPath, input.search),
+			method,
+			headers,
+			body,
+			preferStream: wantsStream,
+		});
 	}
 
 	private static async hostAllowlisted(orgId: string, hostname: string): Promise<boolean> {
@@ -683,50 +716,91 @@ export class AiProxyService {
 		return hosts.includes(hostname.trim().toLowerCase().replace(/^\[|\]$/g, ""));
 	}
 
-	/**
-	 * Forward upstream SSE. Policy denials stay JSON. A 3xx is never followed.
-	 * Frames that still contain the provider key after redaction are dropped.
-	 */
-	private static async forwardUpstreamStream(input: {
+	private static async applyPii(
+		caller: AiChatCaller,
+		authorized: AuthorizedGateway,
+		body: Record<string, unknown>,
+	): Promise<
+		| { kind: "denied"; result: AiChatResult }
+		| { kind: "ok"; outbound: Record<string, unknown>; promptText: string }
+	> {
+		const { gateway, identity, model, guardrails } = authorized;
+		if (!guardrails.piiEnabled) {
+			return { kind: "ok", outbound: body, promptText: extractPromptText(body) };
+		}
+		const redacted = redactChatBody(body);
+		if (redacted.detected && guardrails.piiMode === "block") {
+			await AiUsageService.record({
+				orgId: caller.orgId,
+				gatewayId: gateway.id,
+				identity,
+				provider: gateway.provider,
+				model: model || "unknown",
+				inputTokens: 0,
+				outputTokens: 0,
+				latencyMs: 0,
+				status: "denied",
+				decisionReason: "pii_detected",
+				estimatedCost: "0.000000",
+			});
+			await maybeCapture({
+				guardrails,
+				orgId: caller.orgId,
+				gatewayId: gateway.id,
+				usageId: null,
+				identityId: identity.id,
+				model,
+				promptText: extractPromptText(redacted.body),
+				responseSummary: null,
+			});
+			return {
+				kind: "denied",
+				result: {
+					status: 400,
+					body: { error: "The request contains PII and was blocked.", code: "pii_detected" },
+				},
+			};
+		}
+		return { kind: "ok", outbound: redacted.body, promptText: extractPromptText(redacted.body) };
+	}
+
+	private static async executeUpstream(input: {
 		caller: AiChatCaller;
-		gateway: Awaited<ReturnType<typeof AiProxyService.resolveGateway>>;
-		identity: AiUsageIdentity;
-		model: string;
-		prices: Awaited<ReturnType<typeof loadPrices>>;
-		capRaw: string;
-		target: URL;
-		providerKey: string;
-		outbound: Record<string, unknown>;
-		guardrails: EffectiveGuardrails;
+		authorized: AuthorizedGateway;
 		promptText: string;
+		url: string;
+		method: string;
+		headers: Record<string, string>;
+		body: string | ArrayBuffer | null;
+		preferStream: boolean;
 	}): Promise<AiChatOutcome> {
+		const { gateway, identity, model, prices, capRaw, providerKey, guardrails, target } = input.authorized;
 		const started = Date.now();
-		const url = completionsUrl(input.target.toString());
+		const outboundBody: BodyInit | undefined =
+			input.method === "GET" || input.method === "HEAD" || input.body === null
+				? undefined
+				: input.body;
 		const init: RequestInit = {
-			method: "POST",
-			headers: {
-				"content-type": "application/json",
-				accept: "text/event-stream",
-				authorization: `Bearer ${input.providerKey}`,
-			},
-			body: JSON.stringify(input.outbound),
+			method: input.method,
+			headers: input.headers,
+			body: outboundBody,
 			redirect: "manual",
 		};
 
 		let response: Response;
 		try {
-			const allowlisted = await this.hostAllowlisted(input.caller.orgId, input.target.hostname);
+			const allowlisted = await this.hostAllowlisted(input.caller.orgId, target.hostname);
 			response = allowlisted
-				? await pinnedProviderFetch(providerFetch, url, init, "base URL")
-				: await safeProviderFetch(providerFetch, url, init, "base URL");
+				? await pinnedProviderFetch(providerFetch, input.url, init, "base URL")
+				: await safeProviderFetch(providerFetch, input.url, init, "base URL");
 		} catch (error) {
 			const redirectBlocked = error instanceof ValidationError && error.code === "ACCESS_OAUTH_FAILED";
 			await AiUsageService.record({
 				orgId: input.caller.orgId,
-				gatewayId: input.gateway.id,
-				identity: input.identity,
-				provider: input.gateway.provider,
-				model: input.model,
+				gatewayId: gateway.id,
+				identity,
+				provider: gateway.provider,
+				model,
 				inputTokens: 0,
 				outputTokens: 0,
 				latencyMs: Date.now() - started,
@@ -753,10 +827,10 @@ export class AiProxyService {
 			await response.body?.cancel().catch(() => undefined);
 			await AiUsageService.record({
 				orgId: input.caller.orgId,
-				gatewayId: input.gateway.id,
-				identity: input.identity,
-				provider: input.gateway.provider,
-				model: input.model,
+				gatewayId: gateway.id,
+				identity,
+				provider: gateway.provider,
+				model,
 				inputTokens: 0,
 				outputTokens: 0,
 				latencyMs: Date.now() - started,
@@ -775,38 +849,103 @@ export class AiProxyService {
 
 		const contentType = (response.headers.get("content-type") ?? "").toLowerCase();
 		const looksSse = contentType.includes("text/event-stream")
-			|| (response.ok && contentType.includes("text/plain"));
-		if (!looksSse) {
-			const text = await readBodyCapped(response);
-			let payload: unknown = {};
-			let bodyDropped = false;
-			if (text === null) {
-				payload = {};
-				bodyDropped = true;
-			} else {
-				try {
-					payload = text ? JSON.parse(text) : {};
-				} catch {
-					payload = {};
-				}
-			}
-			return this.finishJsonUpstream({
+			|| (input.preferStream && response.ok && contentType.includes("text/plain"));
+		if (looksSse) {
+			return this.forwardUpstreamStream({
 				caller: input.caller,
-				gateway: input.gateway,
-				identity: input.identity,
-				model: input.model,
-				prices: input.prices,
-				capRaw: input.capRaw,
-				providerKey: input.providerKey,
-				guardrails: input.guardrails,
+				gateway,
+				identity,
+				model,
+				prices,
+				capRaw,
+				providerKey,
+				guardrails,
 				promptText: input.promptText,
-				upstreamStatus: response.status,
-				payload,
-				bodyDropped,
-				latencyMs: Date.now() - started,
+				started,
+				response,
 			});
 		}
 
+		const text = await readBodyCapped(response);
+		let payload: unknown = {};
+		let bodyDropped = false;
+		let parsedJson = false;
+		if (text === null) {
+			payload = {};
+			bodyDropped = true;
+		} else if (text) {
+			try {
+				payload = JSON.parse(text);
+				parsedJson = true;
+			} catch {
+				payload = {};
+			}
+		}
+
+		if (!parsedJson && !bodyDropped && text !== null && !contentType.includes("json")) {
+			const usageId = await AiUsageService.record({
+				orgId: input.caller.orgId,
+				gatewayId: gateway.id,
+				identity,
+				provider: gateway.provider,
+				model,
+				inputTokens: 0,
+				outputTokens: 0,
+				latencyMs: Date.now() - started,
+				status: response.ok ? "ok" : "error",
+				decisionReason: response.ok ? null : `upstream_${response.status}`,
+				estimatedCost: estimateCost(prices, model, 0, 0),
+			});
+			void usageId;
+			const safeText = providerKey && text.includes(providerKey)
+				? text.split(providerKey).join("[redacted]")
+				: text;
+			return {
+				kind: "raw",
+				status: response.status,
+				body: safeText,
+				headers: {
+					"content-type": response.headers.get("content-type") || "application/octet-stream",
+				},
+			};
+		}
+
+		return this.finishJsonUpstream({
+			caller: input.caller,
+			gateway,
+			identity,
+			model,
+			prices,
+			capRaw,
+			providerKey,
+			guardrails,
+			promptText: input.promptText,
+			upstreamStatus: response.status,
+			payload,
+			bodyDropped,
+			latencyMs: Date.now() - started,
+		});
+	}
+
+	/**
+	 * Forward upstream SSE. Policy denials stay JSON. A 3xx is never followed.
+	 * Frames that still contain the provider key after redaction are dropped.
+	 */
+	private static async forwardUpstreamStream(input: {
+		caller: AiChatCaller;
+		gateway: Awaited<ReturnType<typeof AiProxyService.resolveGateway>>;
+		identity: AiUsageIdentity;
+		model: string;
+		prices: Awaited<ReturnType<typeof loadPrices>>;
+		capRaw: string;
+		providerKey: string;
+		guardrails: EffectiveGuardrails;
+		promptText: string;
+		started: number;
+		response: Response;
+	}): Promise<AiChatOutcome> {
+		const response = input.response;
+		const started = input.started;
 		const upstream = response.body;
 		if (!upstream) {
 			await AiUsageService.record({
@@ -907,7 +1046,7 @@ export class AiProxyService {
 						for (const frame of split.frames) {
 							const parsed = parseSsePayload(frame);
 							if (parsed.usage) {
-								tokens = parsed.usage;
+								tokens = mergeTokenUsage(tokens, parsed.usage);
 								sawUsage = true;
 							}
 							if (parsed.content) assembled += parsed.content;
@@ -918,7 +1057,7 @@ export class AiProxyService {
 					if (buffer.trim()) {
 						const parsed = parseSsePayload(buffer.endsWith("\n\n") ? buffer : `${buffer}\n\n`);
 						if (parsed.usage) {
-							tokens = parsed.usage;
+							tokens = mergeTokenUsage(tokens, parsed.usage);
 							sawUsage = true;
 						}
 						if (parsed.content) assembled += parsed.content;
@@ -952,10 +1091,10 @@ export class AiProxyService {
 
 		return {
 			kind: "stream",
-			status: 200,
+			status: response.status || 200,
 			stream,
 			headers: {
-				"content-type": "text/event-stream; charset=utf-8",
+				"content-type": response.headers.get("content-type") || "text/event-stream; charset=utf-8",
 				"cache-control": "no-cache, no-transform",
 				"x-accel-buffering": "no",
 			},
@@ -1050,8 +1189,7 @@ function parseSsePayload(frame: string): { usage: { input: number; output: numbe
 	try {
 		const json: unknown = JSON.parse(payload);
 		const usage = readTokenUsage(json);
-		const hasUsage = usage.input > 0 || usage.output > 0
-			|| Boolean((json as { usage?: unknown } | null)?.usage);
+		const hasUsage = usage.input > 0 || usage.output > 0 || payloadHasUsage(json);
 		return {
 			usage: hasUsage ? usage : null,
 			content: streamDeltaContent(json),
@@ -1063,13 +1201,19 @@ function parseSsePayload(frame: string): { usage: { input: number; output: numbe
 
 function streamDeltaContent(payload: unknown): string {
 	if (!payload || typeof payload !== "object") return "";
-	const choices = (payload as { choices?: unknown }).choices;
+	const row = payload as {
+		choices?: unknown;
+		delta?: { text?: unknown; content?: unknown };
+	};
+	if (typeof row.delta?.text === "string") return row.delta.text;
+	if (typeof row.delta?.content === "string") return row.delta.content;
+	const choices = row.choices;
 	if (!Array.isArray(choices)) return "";
 	let text = "";
 	for (const choice of choices) {
 		if (!choice || typeof choice !== "object") continue;
-		const row = choice as { delta?: { content?: unknown }; message?: { content?: unknown } };
-		const content = row.delta?.content ?? row.message?.content;
+		const item = choice as { delta?: { content?: unknown }; message?: { content?: unknown } };
+		const content = item.delta?.content ?? item.message?.content;
 		if (typeof content === "string") text += content;
 	}
 	return text;
