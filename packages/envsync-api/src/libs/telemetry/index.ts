@@ -8,6 +8,7 @@ import {
 
 import { spanAttributesWithAttribution } from "./span-attribution";
 
+export { telemetryHttpUrl } from "./http-url";
 export {
 	TRACE_ATTR,
 	applyTraceAttribution,

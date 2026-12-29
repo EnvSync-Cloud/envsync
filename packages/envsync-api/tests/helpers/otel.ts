@@ -3,6 +3,13 @@
  * Registers once; later calls reset the exporter.
  */
 import { SpanKind, type Attributes } from "@opentelemetry/api";
+import { logs } from "@opentelemetry/api-logs";
+import {
+	InMemoryLogRecordExporter,
+	LoggerProvider,
+	SimpleLogRecordProcessor,
+	type ReadableLogRecord,
+} from "@opentelemetry/sdk-logs";
 import {
 	InMemorySpanExporter,
 	SimpleSpanProcessor,
@@ -12,6 +19,8 @@ import { NodeTracerProvider } from "@opentelemetry/sdk-trace-node";
 
 let exporter: InMemorySpanExporter | null = null;
 let registered = false;
+let logExporter: InMemoryLogRecordExporter | null = null;
+let logsRegistered = false;
 
 export function ensureTestTracer(): InMemorySpanExporter {
 	if (!exporter) {
@@ -27,8 +36,30 @@ export function ensureTestTracer(): InMemorySpanExporter {
 	return exporter;
 }
 
+export function ensureTestOtelLogs(): InMemoryLogRecordExporter {
+	if (!logExporter) {
+		logExporter = new InMemoryLogRecordExporter();
+	}
+	if (!logsRegistered) {
+		const provider = new LoggerProvider({
+			processors: [new SimpleLogRecordProcessor({ exporter: logExporter })],
+		});
+		logs.setGlobalLoggerProvider(provider);
+		logsRegistered = true;
+	}
+	return logExporter;
+}
+
 export function resetTestSpans(): void {
 	exporter?.reset();
+}
+
+export function resetTestLogs(): void {
+	logExporter?.reset();
+}
+
+export function finishedLogRecords(): ReadableLogRecord[] {
+	return logExporter?.getFinishedLogRecords() ?? [];
 }
 
 export function finishedSpans(): ReadableSpan[] {

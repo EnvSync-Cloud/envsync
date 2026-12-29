@@ -147,6 +147,12 @@ export async function resolveLinkedEnvSyncOrgId(atriumOrgId: string): Promise<st
 	return row?.org_id ?? null;
 }
 
+export type AtriumMcpMembership = {
+	status: "active" | "inactive" | "absent";
+	/** EnvSync `users.id` when an active membership row exists. */
+	userId?: string;
+};
+
 /**
  * EnvSync membership of the Atrium token subject in the linked tenant.
  * The subject is the directory user id stored as `users.auth_service_id`.
@@ -158,20 +164,21 @@ export async function resolveLinkedEnvSyncOrgId(atriumOrgId: string): Promise<st
 export async function resolveAtriumMcpMembership(
 	orgId: string,
 	authServiceId: string,
-): Promise<"active" | "inactive" | "absent"> {
+): Promise<AtriumMcpMembership> {
 	const org = directoryUserId(orgId);
 	const id = directoryUserId(authServiceId);
-	if (!org || !id) return "absent";
+	if (!org || !id) return { status: "absent" };
 	const db = await DB.getInstance();
 	const rows = await db
 		.selectFrom("users")
-		.select(["is_active"])
+		.select(["id", "is_active"])
 		.where("org_id", "=", org)
 		.where("auth_service_id", "=", id)
 		.execute();
-	if (rows.length === 0) return "absent";
-	if (rows.some(row => row.is_active === true)) return "active";
-	return "inactive";
+	if (rows.length === 0) return { status: "absent" };
+	const active = rows.find(row => row.is_active === true);
+	if (active) return { status: "active", userId: active.id };
+	return { status: "inactive" };
 }
 
 export async function activeAtriumMemberUserId(

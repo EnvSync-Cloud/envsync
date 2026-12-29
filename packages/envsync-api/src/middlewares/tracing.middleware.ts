@@ -4,6 +4,7 @@ import type { MiddlewareHandler } from "hono";
 
 import { apiResponseLogger } from "@/libs/logger";
 import { getTracer } from "@/libs/telemetry";
+import { telemetryHttpUrl } from "@/libs/telemetry/http-url";
 import {
 	currentAttributionAttributes,
 	runWithTraceAttributionStore,
@@ -30,6 +31,7 @@ export function httpTracingMiddleware(): MiddlewareHandler {
 		const method = ctx.req.method;
 		const url = new URL(ctx.req.url);
 		const path = url.pathname;
+		const safeHttpUrl = telemetryHttpUrl(ctx.req.url);
 
 		if (method === "OPTIONS") {
 			await next();
@@ -55,9 +57,9 @@ export function httpTracingMiddleware(): MiddlewareHandler {
 					kind: SpanKind.SERVER,
 					attributes: {
 						"http.method": method,
-						"http.url": ctx.req.url,
+						"http.url": safeHttpUrl,
 						"url.path": path,
-						"http.target": url.pathname + url.search,
+						"http.target": path,
 					},
 				},
 				async span => {
@@ -108,7 +110,7 @@ export function httpTracingMiddleware(): MiddlewareHandler {
 									"http.route": route,
 									"http.status_code": status,
 									"http.duration_ms": Math.round(duration),
-									"http.url": ctx.req.url,
+									"http.url": safeHttpUrl,
 									"log.type": "http_request",
 									"trace.id": span.spanContext().traceId,
 									"span.id": span.spanContext().spanId,
@@ -123,7 +125,7 @@ export function httpTracingMiddleware(): MiddlewareHandler {
 								route,
 								status,
 								duration_ms: Math.round(duration),
-								url: ctx.req.url,
+								url: safeHttpUrl,
 								...(typeof attribution["envsync.user_id"] === "string"
 									? { user_id: attribution["envsync.user_id"] }
 									: {}),

@@ -1,18 +1,23 @@
 import { randomUUID } from "node:crypto";
 
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { SpanKind, trace, type Span } from "@opentelemetry/api";
+import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
 
 import { createMcpApp } from "@/app/mcp";
 import { DB } from "@/libs/db";
+import { apiResponseLogger } from "@/libs/logger";
 import {
 	TRACE_ATTR,
 	applyTraceAttribution,
 	currentAttributionAttributes,
 	runWithTraceAttributionStore,
+	telemetryHttpUrl,
 	toSpanAttributes,
 	withSpan,
 } from "@/libs/telemetry";
+import * as atriumOrgLink from "@/services/atrium-org-link.service";
+import { AgentClientService } from "@/services/mcp/agent-client.service";
 import { ServiceTokenService } from "@/services/service_token.service";
 import { config } from "@/utils/env";
 
@@ -21,15 +26,77 @@ import { seedApp, seedEnvType, seedOrg, type SeedOrgResult } from "../helpers/db
 import { setupUserOrgTuples } from "../helpers/fga";
 import {
 	attributionOf,
+	ensureTestOtelLogs,
 	ensureTestTracer,
+	finishedLogRecords,
 	finishedSpans,
 	hasAttribution,
+	resetTestLogs,
 	resetTestSpans,
 	serverSpanForPath,
 } from "../helpers/otel";
 import { testRequest } from "../helpers/request";
 
 const MCP_ORIGIN = "https://mcp.envsync.cloud";
+const QUERY_ACCESS_TOKEN = "query-cred-secret-9f2c41aa";
+const QUERY_API_KEY = "query-api-key-secret-7c1e88";
+
+function captureApiResponseLogs() {
+	const entries: unknown[] = [];
+	const spy = spyOn(apiResponseLogger, "info").mockImplementation((payload: unknown) => {
+		entries.push(payload);
+		return apiResponseLogger;
+	});
+	return {
+		entries,
+		restore() {
+			spy.mockRestore();
+		},
+	};
+}
+
+function assertTelemetryOmitsQueryCredentials(span: ReadableSpan | undefined, logPayloads: unknown[]) {
+	const httpUrl = span?.attributes["http.url"];
+	const httpTarget = span?.attributes["http.target"];
+	expect(typeof httpUrl).toBe("string");
+	expect(typeof httpTarget).toBe("string");
+	expect(String(httpUrl)).not.toContain("?");
+	expect(String(httpUrl)).not.toContain("#");
+	expect(String(httpTarget)).not.toContain("?");
+	expect(String(httpUrl)).not.toContain(QUERY_ACCESS_TOKEN);
+	expect(String(httpUrl)).not.toContain(QUERY_API_KEY);
+	expect(String(httpTarget)).not.toContain(QUERY_ACCESS_TOKEN);
+	expect(String(httpTarget)).not.toContain(QUERY_API_KEY);
+
+	const logUrls = finishedLogRecords()
+		.map(record => record.attributes["http.url"])
+		.filter((value): value is string => typeof value === "string");
+	expect(logUrls.length).toBeGreaterThan(0);
+	for (const url of logUrls) {
+		expect(url).not.toContain("?");
+		expect(url).not.toContain(QUERY_ACCESS_TOKEN);
+		expect(url).not.toContain(QUERY_API_KEY);
+	}
+
+	expect(logPayloads.length).toBeGreaterThan(0);
+	for (const payload of logPayloads) {
+		if (payload && typeof payload === "object" && "url" in payload) {
+			expect(String((payload as { url: unknown }).url)).not.toContain("?");
+			expect(String((payload as { url: unknown }).url)).not.toContain(QUERY_ACCESS_TOKEN);
+			expect(String((payload as { url: unknown }).url)).not.toContain(QUERY_API_KEY);
+		}
+	}
+
+	const serialized = JSON.stringify({
+		span: span?.attributes,
+		logs: finishedLogRecords().map(record => record.attributes),
+		pino: logPayloads,
+	});
+	expect(serialized).not.toContain(QUERY_ACCESS_TOKEN);
+	expect(serialized).not.toContain(QUERY_API_KEY);
+	expect(serialized).not.toContain("access_token=");
+	expect(serialized).not.toContain("api_key=");
+}
 
 function recordingSpan() {
 	const attributes: Record<string, string | number | boolean> = {};
@@ -45,6 +112,18 @@ function recordingSpan() {
 	};
 	return span;
 }
+
+describe("telemetryHttpUrl", () => {
+	test("drops query, fragment, and userinfo", () => {
+		expect(
+			telemetryHttpUrl(
+				`https://user:pass@mcp.envsync.cloud/rpc?access_token=${QUERY_ACCESS_TOKEN}&api_key=${QUERY_API_KEY}#frag`,
+			),
+		).toBe("https://mcp.envsync.cloud/rpc");
+		expect(telemetryHttpUrl(`/health?access_token=${QUERY_ACCESS_TOKEN}`)).toBe("/health");
+		expect(telemetryHttpUrl("http://localhost/api/auth/me?page=1")).toBe("http://localhost/api/auth/me");
+	});
+});
 
 describe("toSpanAttributes", () => {
 	test("sets executor and executee IDs for a user actor", () => {
@@ -205,6 +284,7 @@ describe.serial("authenticated request span attribution", () => {
 
 	beforeAll(async () => {
 		ensureTestTracer();
+		ensureTestOtelLogs();
 		seed = await seedOrg();
 		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
 			is_master: true,
@@ -219,14 +299,17 @@ describe.serial("authenticated request span attribution", () => {
 
 	beforeEach(() => {
 		resetTestSpans();
+		resetTestLogs();
 	});
 
 	afterEach(() => {
 		resetTestSpans();
+		resetTestLogs();
 	});
 
 	afterAll(() => {
 		resetTestSpans();
+		resetTestLogs();
 	});
 
 	test("JWT session sets enduser.id, user_id, actor_type, and org_id", async () => {
@@ -327,6 +410,40 @@ describe.serial("authenticated request span attribution", () => {
 		expect(attrs[TRACE_ATTR.ENDUSER_ID]).toBe(seed.masterUser.authServiceId);
 	});
 
+	test("rejected query credentials and successful query strings are omitted from telemetry URLs", async () => {
+		const logs = captureApiResponseLogs();
+		try {
+			const res = await testRequest("/api/auth/me", {
+				token: seed.masterUser.token,
+				query: {
+					access_token: QUERY_ACCESS_TOKEN,
+					api_key: QUERY_API_KEY,
+					page: "1",
+				},
+			});
+			expect(res.status).toBe(400);
+			expect((await res.json<{ code?: string }>()).code).toBe("AUTH_QUERY_UNSUPPORTED");
+			assertTelemetryOmitsQueryCredentials(serverSpanForPath("/api/auth/me"), logs.entries);
+
+			resetTestSpans();
+			resetTestLogs();
+			logs.entries.length = 0;
+
+			const ok = await testRequest("/api/auth/me", {
+				token: seed.masterUser.token,
+				query: { page: "1", ref: "next" },
+			});
+			expect(ok.status).toBe(200);
+			assertTelemetryOmitsQueryCredentials(serverSpanForPath("/api/auth/me"), logs.entries);
+			expect(serverSpanForPath("/api/auth/me")?.attributes["http.url"]).toBe(
+				"http://localhost/api/auth/me",
+			);
+			expect(serverSpanForPath("/api/auth/me")?.attributes["http.target"]).toBe("/api/auth/me");
+		} finally {
+			logs.restore();
+		}
+	});
+
 	test("MCP agent ping sets actor_type agent, agent_id, and org_id", async () => {
 		const enabled = await testRequest("/api/mcp/agent-dcr", {
 			method: "PATCH",
@@ -385,6 +502,166 @@ describe.serial("authenticated request span attribution", () => {
 		expect(JSON.stringify(attrs)).not.toContain(token);
 	});
 
+	test("MCP telemetry drops query credentials on an authenticated ping", async () => {
+		const enabled = await testRequest("/api/mcp/agent-dcr", {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+
+		const registrar = Buffer.from(
+			`${config.ATRIUM_AGENT_DCR_CLIENT_ID}:${config.ATRIUM_AGENT_DCR_CLIENT_SECRET}`,
+		).toString("base64");
+		const registered = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: { Authorization: `Basic ${registrar}` },
+			body: { client_name: "OTel query agent", org_id: seed.org.id },
+		});
+		expect(registered.status).toBe(201);
+		const created = (await registered.json()) as {
+			id: string;
+			client_id: string;
+			client_secret: string;
+		};
+		const issued = await testRequest("/api/mcp/oauth/token", {
+			method: "POST",
+			body: {
+				grant_type: "client_credentials",
+				client_id: created.client_id,
+				client_secret: created.client_secret,
+			},
+		});
+		expect(issued.status).toBe(200);
+		const token = ((await issued.json()) as { access_token: string }).access_token;
+		const approved = await testRequest(`/api/mcp/agent-access/${created.id}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect(approved.status).toBe(200);
+
+		resetTestSpans();
+		resetTestLogs();
+		const logs = captureApiResponseLogs();
+		try {
+			const app = await createMcpApp();
+			const response = await app.request(
+				`${MCP_ORIGIN}/?access_token=${QUERY_ACCESS_TOKEN}&api_key=${QUERY_API_KEY}`,
+				{
+					method: "POST",
+					headers: {
+						"content-type": "application/json",
+						authorization: `Bearer ${token}`,
+					},
+					body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+				},
+			);
+			expect(response.status).toBe(200);
+			assertTelemetryOmitsQueryCredentials(serverSpanForPath("/"), logs.entries);
+			expect(serverSpanForPath("/")?.attributes["http.url"]).toBe(`${MCP_ORIGIN}/`);
+			expect(serverSpanForPath("/")?.attributes["http.target"]).toBe("/");
+			expect(JSON.stringify(attributionOf(serverSpanForPath("/")))).not.toContain(token);
+		} finally {
+			logs.restore();
+		}
+	});
+
+	test("attribution lookup failure does not break an authenticated MCP ping or notification", async () => {
+		const enabled = await testRequest("/api/mcp/agent-dcr", {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { enabled: true },
+		});
+		expect(enabled.status).toBe(200);
+
+		const registrar = Buffer.from(
+			`${config.ATRIUM_AGENT_DCR_CLIENT_ID}:${config.ATRIUM_AGENT_DCR_CLIENT_SECRET}`,
+		).toString("base64");
+		const registered = await testRequest("/api/mcp/oauth/register", {
+			method: "POST",
+			headers: { Authorization: `Basic ${registrar}` },
+			body: { client_name: "OTel lookup agent", org_id: seed.org.id },
+		});
+		expect(registered.status).toBe(201);
+		const created = (await registered.json()) as {
+			id: string;
+			client_id: string;
+			client_secret: string;
+		};
+		const issued = await testRequest("/api/mcp/oauth/token", {
+			method: "POST",
+			body: {
+				grant_type: "client_credentials",
+				client_id: created.client_id,
+				client_secret: created.client_secret,
+			},
+		});
+		expect(issued.status).toBe(200);
+		const token = ((await issued.json()) as { access_token: string }).access_token;
+		const approved = await testRequest(`/api/mcp/agent-access/${created.id}/approve`, {
+			method: "POST",
+			token: seed.masterUser.token,
+		});
+		expect(approved.status).toBe(200);
+
+		const findOriginal = AgentClientService.findByAccessToken.bind(AgentClientService);
+		const findSpy = spyOn(AgentClientService, "findByAccessToken").mockImplementation(async presented => {
+			const agent = await findOriginal(presented);
+			if (!agent) return agent;
+			return {
+				...agent,
+				atrium: {
+					sub: "otel-attribution-sub",
+					oauthClientId: null,
+					oauthClientName: null,
+				},
+			};
+		});
+		const lookupSpy = spyOn(atriumOrgLink, "activeAtriumMemberUserId").mockRejectedValue(
+			new Error("attribution lookup failed"),
+		);
+		try {
+			const app = await createMcpApp();
+			resetTestSpans();
+			const ping = await app.request(`${MCP_ORIGIN}/`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+			});
+			expect(ping.status).toBe(200);
+			expect(lookupSpy).toHaveBeenCalled();
+			const pingAttrs = attributionOf(serverSpanForPath("/"));
+			expect(pingAttrs[TRACE_ATTR.ACTOR_TYPE]).toBe("agent");
+			expect(pingAttrs[TRACE_ATTR.AGENT_ID]).toBe(created.id);
+			expect(pingAttrs[TRACE_ATTR.ORG_ID]).toBe(seed.org.id);
+			expect(pingAttrs[TRACE_ATTR.USER_ID]).toBeUndefined();
+
+			const noted = await app.request(`${MCP_ORIGIN}/`, {
+				method: "POST",
+				headers: {
+					"content-type": "application/json",
+					authorization: `Bearer ${token}`,
+				},
+				body: JSON.stringify({ jsonrpc: "2.0", method: "notifications/initialized" }),
+			});
+			expect(noted.status).toBe(202);
+
+			const unauthenticated = await app.request(`${MCP_ORIGIN}/`, {
+				method: "POST",
+				headers: { "content-type": "application/json" },
+				body: JSON.stringify({ jsonrpc: "2.0", id: 2, method: "ping" }),
+			});
+			expect(unauthenticated.status).toBe(401);
+			expect(((await unauthenticated.json()) as { code?: string }).code).toBe("AGENT_AUTH_REJECTED");
+		} finally {
+			lookupSpy.mockRestore();
+			findSpy.mockRestore();
+		}
+	});
+
 	test("child spans created after auth inherit attribution", async () => {
 		ensureTestTracer();
 		resetTestSpans();
@@ -410,10 +687,12 @@ describe.serial("authenticated request span attribution", () => {
 describe.serial("unauthenticated routes do not leak attribution", () => {
 	beforeAll(() => {
 		ensureTestTracer();
+		ensureTestOtelLogs();
 	});
 
 	beforeEach(() => {
 		resetTestSpans();
+		resetTestLogs();
 	});
 
 	test("/health does not crash and does not set user or org attributes", async () => {
@@ -449,5 +728,46 @@ describe.serial("unauthenticated routes do not leak attribution", () => {
 		const span = serverSpanForPath("/health");
 		expect(span).toBeDefined();
 		expect(hasAttribution(span)).toBe(false);
+	});
+
+	test("query credentials on unauthenticated requests never appear in telemetry", async () => {
+		const logs = captureApiResponseLogs();
+		try {
+			const rejected = await testRequest("/api/auth/me", {
+				query: { access_token: QUERY_ACCESS_TOKEN, api_key: QUERY_API_KEY },
+			});
+			expect(rejected.status).toBe(400);
+			expect((await rejected.json<{ code?: string }>()).code).toBe("AUTH_QUERY_UNSUPPORTED");
+			assertTelemetryOmitsQueryCredentials(serverSpanForPath("/api/auth/me"), logs.entries);
+
+			resetTestSpans();
+			resetTestLogs();
+			logs.entries.length = 0;
+
+			const health = await testRequest("/health", {
+				query: { access_token: QUERY_ACCESS_TOKEN, api_key: QUERY_API_KEY },
+			});
+			expect([200, 503]).toContain(health.status);
+			assertTelemetryOmitsQueryCredentials(serverSpanForPath("/health"), logs.entries);
+			expect(hasAttribution(serverSpanForPath("/health"))).toBe(false);
+
+			resetTestSpans();
+			resetTestLogs();
+			logs.entries.length = 0;
+
+			const app = await createMcpApp();
+			const mcpRejected = await app.request(
+				`${MCP_ORIGIN}/?access_token=${QUERY_ACCESS_TOKEN}&api_key=${QUERY_API_KEY}`,
+				{
+					method: "POST",
+					headers: { "content-type": "application/json" },
+					body: JSON.stringify({ jsonrpc: "2.0", id: 1, method: "ping" }),
+				},
+			);
+			expect(mcpRejected.status).toBe(401);
+			assertTelemetryOmitsQueryCredentials(serverSpanForPath("/"), logs.entries);
+		} finally {
+			logs.restore();
+		}
 	});
 });
