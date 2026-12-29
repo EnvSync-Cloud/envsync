@@ -29,11 +29,22 @@ async function settle() {
   }
 }
 
+function indexOfIgnoreCase(text: string, search: string, from = 0) {
+  for (let i = text.indexOf("<", from); i !== -1; i = text.indexOf("<", i + 1)) {
+    if (text.slice(i, i + search.length).toLowerCase() === search) return i;
+  }
+  return -1;
+}
+
 function passkeyScript(autoPasskey: boolean) {
   const html = readFileSync(LOGIN_HTML, "utf8");
-  const match = html.match(/<script>([\s\S]*?)<\/script>/);
-  if (!match?.[1]?.includes(AUTO_TOKEN)) throw new Error("passkey script or AutoPasskey flag missing");
-  return match[1].replaceAll(AUTO_TOKEN, autoPasskey ? "true" : "false");
+  const openTag = "<script>";
+  const open = indexOfIgnoreCase(html, openTag);
+  const start = open + openTag.length;
+  const end = open === -1 ? -1 : indexOfIgnoreCase(html, "</script>", start);
+  const script = open !== -1 && end !== -1 ? html.slice(start, end) : "";
+  if (!script.includes(AUTO_TOKEN)) throw new Error("passkey script or AutoPasskey flag missing");
+  return script.replaceAll(AUTO_TOKEN, autoPasskey ? "true" : "false");
 }
 
 function boot(autoPasskey: boolean, conditional: boolean) {
