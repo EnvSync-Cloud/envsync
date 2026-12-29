@@ -6,6 +6,7 @@ import { createApiApp } from "@/app/factory";
 import {
 	disambiguateOpenApiOperationIds,
 	findDuplicateOperationIds,
+	includeUsedOpenApiTags,
 	requireDocumentedRequestBodies,
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
@@ -107,6 +108,29 @@ describe("OpenAPI operationId disambiguation", () => {
 			(doc.paths!["/api/user/{id}"]!.patch as { requestBody?: { required?: boolean } }).requestBody
 				?.required,
 		).toBeUndefined();
+	});
+
+	test("includeUsedOpenApiTags keeps declared descriptions and appends tags operations use", () => {
+		const enterprise =
+			"**Only available in Enterprise deployment.** Served at `/api/v1/manage/{module}/...` on this API process (not a separate service).";
+		const doc: OpenApiDocument = {
+			tags: [{ name: "License", description: enterprise }, { name: "License", description: "duplicate" }],
+			paths: {
+				"/api/user": { get: { operationId: "listUsers", tags: ["Users"] } },
+				"/api/v1/manage/license/status": {
+					get: { operationId: "getManagementLicenseStatus", tags: ["License"] },
+				},
+				"/api/acme/{orgSlug}/directory": {
+					get: { operationId: "getPublicAcmeDirectory", tags: ["ACME", "Users"] },
+				},
+			},
+		};
+		includeUsedOpenApiTags(doc);
+		expect(doc.tags).toEqual([
+			{ name: "License", description: enterprise },
+			{ name: "Users" },
+			{ name: "ACME" },
+		]);
 	});
 
 	test("unified core+manage /openapi has unique operationIds", async () => {
@@ -302,6 +326,53 @@ describe("OpenAPI operationId disambiguation", () => {
 		expect(deletePolicy?.responses?.["204"]).toBeDefined();
 		expect(spec.paths?.["/api/mcp/oauth/client"]?.get).toBeDefined();
 		expect(spec.paths?.["/api/acme/{orgSlug}/directory"]?.get).toBeDefined();
+
+		const docTagNames = new Set(
+			(spec.tags ?? []).flatMap(tag => {
+				if (typeof tag === "string") return tag ? [tag] : [];
+				return tag.name ? [tag.name] : [];
+			}),
+		);
+		const usedTags = new Set<string>();
+		for (const item of Object.values(spec.paths ?? {})) {
+			if (!item || typeof item !== "object") continue;
+			for (const [method, raw] of Object.entries(item)) {
+				if (!["get", "post", "put", "patch", "delete"].includes(method)) continue;
+				if (!raw || typeof raw !== "object") continue;
+				const tags = (raw as { tags?: unknown }).tags;
+				if (!Array.isArray(tags)) continue;
+				for (const tag of tags) {
+					if (typeof tag === "string") usedTags.add(tag);
+				}
+			}
+		}
+		expect([...usedTags].filter(tag => !docTagNames.has(tag))).toEqual([]);
+		const license = (spec.tags ?? []).find(tag => typeof tag !== "string" && tag.name === "License");
+		expect(license).toMatchObject({
+			description:
+				"**Only available in Enterprise deployment.** Served at `/api/v1/manage/{module}/...` on this API process (not a separate service).",
+		});
+
+		// These mutations read no JSON body: path params, headers, or server-side state only.
+		for (const [path, method, operationId] of [
+			["/api/user/password/{id}", "patch", "updatePassword"],
+			["/api/v1/manage/license/activate", "post", "activateManagementLicense"],
+			["/api/v1/manage/kms/attach", "post", "attachOrgKms"],
+			["/api/v1/manage/kms/detach", "post", "detachOrgKms"],
+			["/api/v1/manage/kms/{orgId}/break-glass-detach", "post", "breakGlassDetachOrgKms"],
+			["/api/v1/manage/kms/verify", "post", "verifyOrgKms"],
+			["/api/v1/manage/kms/rotate-kek", "post", "rotateOrgKmsKek"],
+			["/api/v1/manage/acme/eab", "post", "createAcmeEab"],
+			["/api/access/cli/session", "post", "registerCliSession"],
+			["/api/token_vault/access/{name}/env", "post", "resolveTokenVaultAccessEnv"],
+		] as const) {
+			const operation = spec.paths?.[path]?.[method] as {
+				operationId?: string;
+				requestBody?: unknown;
+			};
+			expect(operation?.operationId).toBe(operationId);
+			expect(operation?.requestBody).toBeUndefined();
+		}
 	});
 });
 

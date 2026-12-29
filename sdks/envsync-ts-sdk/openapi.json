@@ -45,6 +45,114 @@
     {
       "name": "Enterprise CMK",
       "description": "**Only available in Enterprise deployment.** Served at `/api/v1/manage/{module}/...` on this API process (not a separate service)."
+    },
+    {
+      "name": "Access"
+    },
+    {
+      "name": "Applications"
+    },
+    {
+      "name": "API Keys"
+    },
+    {
+      "name": "Audit Logs"
+    },
+    {
+      "name": "Authentication"
+    },
+    {
+      "name": "Environment Types"
+    },
+    {
+      "name": "Environment Variables"
+    },
+    {
+      "name": "Environment Variables - Point in Time"
+    },
+    {
+      "name": "Environment Variables - Rollback"
+    },
+    {
+      "name": "Feature Flags"
+    },
+    {
+      "name": "Roles"
+    },
+    {
+      "name": "Organizations"
+    },
+    {
+      "name": "Onboarding"
+    },
+    {
+      "name": "Onboard"
+    },
+    {
+      "name": "Secrets"
+    },
+    {
+      "name": "Secrets - Point in Time"
+    },
+    {
+      "name": "Secrets - Rollback"
+    },
+    {
+      "name": "File Upload"
+    },
+    {
+      "name": "Users"
+    },
+    {
+      "name": "Teams"
+    },
+    {
+      "name": "Permissions"
+    },
+    {
+      "name": "Webhooks"
+    },
+    {
+      "name": "GPG Keys"
+    },
+    {
+      "name": "Certificates"
+    },
+    {
+      "name": "Change Requests"
+    },
+    {
+      "name": "Service Tokens"
+    },
+    {
+      "name": "Agent Vault"
+    },
+    {
+      "name": "Agent Access"
+    },
+    {
+      "name": "Token Vault"
+    },
+    {
+      "name": "AI Gateway"
+    },
+    {
+      "name": "BYOK Agent"
+    },
+    {
+      "name": "System"
+    },
+    {
+      "name": "Setup"
+    },
+    {
+      "name": "Platform"
+    },
+    {
+      "name": "MCP"
+    },
+    {
+      "name": "ACME"
     }
   ],
   "components": {
