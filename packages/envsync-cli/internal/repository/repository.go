@@ -82,6 +82,33 @@ func createSDKClient() *sdkclient.Client {
 	return sdkclient.NewClient(opts...)
 }
 
+// NewAPIRoundTripper is the authenticated transport used by the SDK client.
+// The local Model Proxy reuses it so forwarded calls carry DPoP or X-API-Key
+// the same way list/get calls do. It never logs the token or API key.
+func NewAPIRoundTripper() http.RoundTripper {
+	apiKey, hasAPIKey := os.LookupEnv("API_KEY")
+	transport := http.RoundTripper(telemetry.NewInstrumentedTransport(http.DefaultTransport))
+	if hasAPIKey && apiKey != "" {
+		return &staticHeaderTransport{base: transport, name: "X-API-Key", value: apiKey}
+	}
+	if token := resolveAccessToken(); token != "" {
+		return &sessionProofTransport{base: transport, token: token}
+	}
+	return transport
+}
+
+type staticHeaderTransport struct {
+	base        http.RoundTripper
+	name, value string
+}
+
+func (t *staticHeaderTransport) RoundTrip(req *http.Request) (*http.Response, error) {
+	clone := req.Clone(req.Context())
+	clone.Header = req.Header.Clone()
+	clone.Header.Set(t.name, t.value)
+	return t.base.RoundTrip(clone)
+}
+
 // createHTTPClient initializes and returns a new HTTP client with proper authentication
 // and configuration for API requests. Used only for auth login flows.
 func createHTTPClient() *resty.Client {

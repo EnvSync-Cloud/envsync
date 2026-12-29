@@ -175,6 +175,25 @@ describe("OpenAPI operationId disambiguation", () => {
 		expect(chat?.requestBody).toBeDefined();
 		expect(JSON.stringify(chat)).toContain("text/event-stream");
 		expect(JSON.stringify(chat).toLowerCase()).toContain("stream");
+		const anthropicMessages = spec.paths?.["/api/ai/anthropic/v1/messages"]?.post as {
+			operationId?: string;
+		};
+		expect(anthropicMessages?.operationId).toBe("aiAnthropicMessages");
+		const anthropicCount = spec.paths?.["/api/ai/anthropic/v1/messages/count_tokens"]?.post as {
+			operationId?: string;
+		};
+		expect(anthropicCount?.operationId).toBe("aiAnthropicCountTokens");
+		const modelPaths = Object.keys(spec.paths ?? {}).filter(
+			p => p.includes("/ai/model") || p.includes("/ai/anthropic"),
+		);
+		expect(modelPaths).toContain("/api/ai/anthropic/v1/messages");
+		expect(modelPaths).toContain("/api/ai/anthropic/v1/messages/count_tokens");
+		expect(modelPaths.some(p => p.startsWith("/api/ai/model"))).toBe(true);
+		const modelPath = modelPaths.find(p => p.startsWith("/api/ai/model")) as string;
+		const modelProxy = spec.paths?.[modelPath]?.post as {
+			operationId?: string;
+		};
+		expect(modelProxy?.operationId).toBe("aiModelProxy");
 		expect(
 			(spec.paths?.["/api/ai/gateways"]?.post as { requestBody?: unknown })?.requestBody,
 		).toBeDefined();
