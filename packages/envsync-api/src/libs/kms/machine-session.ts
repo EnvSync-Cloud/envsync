@@ -18,11 +18,7 @@ let nowMs = () => Date.now();
  */
 export class MachineSessionBackoffError extends AppError {
 	constructor() {
-		super(
-			"miniKMS session is not available.",
-			503,
-			"MINIKMS_SESSION_UNAVAILABLE",
-		);
+		super("miniKMS session is not available.", 503, "MINIKMS_SESSION_UNAVAILABLE");
 	}
 }
 
@@ -66,6 +62,21 @@ export function resetMachineSessionCacheForTests(): void {
 	nowMs = () => Date.now();
 }
 
+/** Test-only view of the maps a one-use certificate encrypt must not grow. */
+export function machineSessionCacheSnapshotForTests(): {
+	size: number;
+	keys: string[];
+	pendingKeys: string[];
+	backoffKeys: string[];
+} {
+	return {
+		size: cache.size,
+		keys: [...cache.keys()].sort(),
+		pendingKeys: [...pending.keys()].sort(),
+		backoffKeys: [...reissueBackoffUntil.keys()].sort(),
+	};
+}
+
 export function setMachineSessionReissueBackoffForTests(ms: number): void {
 	reissueBackoffMs = ms;
 }
@@ -77,6 +88,9 @@ export function setMachineSessionNowForTests(clock: () => number): void {
 /**
  * Encrypt requires `vault:write`. A default machine token is `vault:read`
  * only, which miniKMS rejects on Encrypt. Decrypt callers omit scopes.
+ *
+ * Each system certificate is its own scope id, so that vault:write session
+ * is one-use and must not stay in the reusable cache.
  */
 const MACHINE_ENCRYPT_SCOPES = ["vault:write"] as const;
 
@@ -86,11 +100,42 @@ const MACHINE_ENCRYPT_SCOPES = ["vault:write"] as const;
  * proof, so they mint a KindMachine workload session bound to `appId`
  * (Flagsmith: the envelope scope) and decrypt with that token instead.
  *
- * `scopes` selects a separate cached token. Encrypt passes vault:write.
+ * `scopes` selects a separate cached token. Decrypt callers omit scopes.
  * The session is not environment-bound: raw KMS Encrypt and Decrypt reject
  * a machine token whose env claim is set, because those RPCs have no env
  * field. scope_id on the data call must equal this app id.
  */
+async function issueMachineSessionToken(
+	orgId: string,
+	appId: string,
+	scopes?: readonly string[],
+): Promise<string> {
+	if (!orgId || !appId) {
+		throw new AppError(
+			"miniKMS sidecar does not support machine session issuance.",
+			503,
+			"MINIKMS_MACHINE_SESSION_UNAVAILABLE",
+		);
+	}
+	const client = await KMSClient.getInstance();
+	const issued = await client.issueMachineSession({
+		orgId,
+		appId,
+		scopes: scopes ? [...scopes] : undefined,
+	});
+	if (!issued.sessionToken) {
+		throw new AppError("miniKMS session is not available.", 503, "MINIKMS_SESSION_UNAVAILABLE");
+	}
+	return issued.sessionToken;
+}
+
+function forgetMachineSession(orgId: string, appId: string, scopes?: readonly string[]): void {
+	const key = cacheKey(orgId, appId, scopes);
+	cache.delete(key);
+	pending.delete(key);
+	reissueBackoffUntil.delete(key);
+}
+
 export async function getMachineSessionToken(
 	orgId: string,
 	appId: string,
@@ -120,21 +165,9 @@ export async function getMachineSessionToken(
 		throw new MachineSessionBackoffError();
 	}
 	const next = (async () => {
-		const client = await KMSClient.getInstance();
-		const issued = await client.issueMachineSession({
-			orgId,
-			appId,
-			scopes: scopes ? [...scopes] : undefined,
-		});
-		if (!issued.sessionToken) {
-			throw new AppError(
-				"miniKMS session is not available.",
-				503,
-				"MINIKMS_SESSION_UNAVAILABLE",
-			);
-		}
-		cache.set(key, issued.sessionToken);
-		return issued.sessionToken;
+		const token = await issueMachineSessionToken(orgId, appId, scopes);
+		cache.set(key, token);
+		return token;
 	})().finally(() => {
 		pending.delete(key);
 	});
@@ -147,32 +180,52 @@ async function callWithMachineSession<T>(
 	appId: string,
 	scopes: readonly string[] | undefined,
 	op: (client: KMSClient, token: string) => Promise<T>,
+	options?: { retain?: boolean },
 ): Promise<T> {
+	const retain = options?.retain !== false;
+	const key = cacheKey(orgId, appId, scopes);
 	const client = await KMSClient.getInstance();
 	let usedToken: string | undefined;
 	const attempt = async () => {
-		const token = await getMachineSessionToken(orgId, appId, scopes);
+		const token = retain
+			? await getMachineSessionToken(orgId, appId, scopes)
+			: await issueMachineSessionToken(orgId, appId, scopes);
 		usedToken = token;
 		return op(client, token);
 	};
 	try {
-		const opened = await attempt();
-		reissueBackoffUntil.delete(cacheKey(orgId, appId, scopes));
-		return opened;
-	} catch (error) {
-		if (!isRetryableSessionError(error)) {
-			throw error;
-		}
-		invalidateMachineSession(orgId, appId, usedToken, scopes);
 		try {
 			const opened = await attempt();
-			reissueBackoffUntil.delete(cacheKey(orgId, appId, scopes));
-			return opened;
-		} catch (retryError) {
-			if (!(retryError instanceof MachineSessionBackoffError)) {
-				reissueBackoffUntil.set(cacheKey(orgId, appId, scopes), nowMs() + reissueBackoffMs);
+			if (retain) {
+				reissueBackoffUntil.delete(key);
 			}
-			throw retryError;
+			return opened;
+		} catch (error) {
+			if (!isRetryableSessionError(error)) {
+				throw error;
+			}
+			if (retain) {
+				invalidateMachineSession(orgId, appId, usedToken, scopes);
+			}
+			try {
+				const opened = await attempt();
+				if (retain) {
+					reissueBackoffUntil.delete(key);
+				}
+				return opened;
+			} catch (retryError) {
+				if (retain && !(retryError instanceof MachineSessionBackoffError)) {
+					reissueBackoffUntil.set(key, nowMs() + reissueBackoffMs);
+				}
+				throw retryError;
+			}
+		}
+	} finally {
+		// Expired reusable entries are dropped on the next lookup of that key.
+		// A one-use certificate id is never looked up again, so drop it here
+		// whether encrypt or issuance succeeded or failed.
+		if (!retain) {
+			forgetMachineSession(orgId, appId, scopes);
 		}
 	}
 }
@@ -195,6 +248,9 @@ export async function decryptWithMachineSession(
  * an onboard nonce, so they mint a KindMachine session bound to `appId`
  * (the certificate id) with no env claim and encrypt with that token.
  * `encryptWithSession` sets omitInboundProof.
+ *
+ * The session is not cached. Certificate scope ids are unique, and nothing
+ * reads that cache key again, so retaining it would leak one entry per cert.
  */
 export async function encryptWithMachineSession(
 	orgId: string,
@@ -202,7 +258,11 @@ export async function encryptWithMachineSession(
 	plaintext: string,
 	aad: string,
 ): Promise<EncryptResult> {
-	return callWithMachineSession(orgId, appId, MACHINE_ENCRYPT_SCOPES, (client, token) =>
-		client.encryptWithSession(orgId, appId, plaintext, aad, token),
+	return callWithMachineSession(
+		orgId,
+		appId,
+		MACHINE_ENCRYPT_SCOPES,
+		(client, token) => client.encryptWithSession(orgId, appId, plaintext, aad, token),
+		{ retain: false },
 	);
 }
