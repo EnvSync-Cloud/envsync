@@ -6,6 +6,7 @@ import { UserSettingsErrorPage } from "./error";
 import { ProfileInformationCard } from "@/components/user-settings/ProfileInformationCard";
 import { AccountSettingsCard } from "@/components/user-settings/AccountSettingsCard";
 import { TwoFactorCard } from "@/components/user-settings/TwoFactorCard";
+import { PasskeysCard } from "@/components/user-settings/PasskeysCard";
 import { DangerZoneCard } from "@/components/user-settings/DangerZoneCard";
 import { PasswordResetModal } from "@/components/user-settings/PasswordResetModal";
 import { DeleteAccountModal } from "@/components/user-settings/DeleteAccountModal";
@@ -21,6 +22,7 @@ const NAV = [
   ["#profile", "Profile"],
   ["#password", "Password"],
   ["#security", "Two-factor auth"],
+  ["#passkeys", "Passkeys"],
   ["#api-keys", "API keys"],
   ["#devices", "Devices"],
   ["#certificates", "Certificates"],
@@ -138,6 +140,18 @@ export const UserSettings = () => {
               disablePassword={account.disablePassword}
               onDisablePassword={account.setDisablePassword}
               onDisable={account.disableMfa}
+            />
+          </div>
+
+          <div id="passkeys">
+            <PasskeysCard
+              passkeys={account.security?.passkeys ?? []}
+              error={account.passkeyError}
+              isWorking={account.isPasskeyWorking}
+              onBegin={account.beginPasskey}
+              onFinish={account.finishPasskey}
+              onRename={account.renamePasskey}
+              onDelete={account.deletePasskey}
             />
           </div>
 

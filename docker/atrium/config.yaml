@@ -19,6 +19,14 @@ security:
   disable_social_registration: false
   mfa:
     issuer: EnvSync
+  webauthn:
+    enabled: true
+    rp_id: lvh.me
+    rp_display_name: EnvSync
+    origins:
+      - http://auth.lvh.me:8080
+      - http://app.lvh.me:8001
+    challenge_ttl: 5m
   hash_algo: internal/hashalgo/algo.go
   # Local and CI only. Atrium refuses to serve without a 32-byte key.
   data_key: "MDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDAwMDA=" # gitleaks:allow
