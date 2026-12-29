@@ -71,7 +71,7 @@ export default function OrgEgressAllowlist() {
   return (
     <EnterprisePageFrame
       title="Egress allowlist"
-      description="Hosts this organization may dial for Postgres and MySQL dynamic secrets and for Postgres, MySQL, and MongoDB rotation. New engines fail at dial (EGRESS_HOST_BLOCKED) until the host is allowlisted. Adding a host uses the same Atrium step-up that unlocks Agent Vault."
+      description="Hosts this organization may dial for Postgres and MySQL dynamic secrets and for Postgres, MySQL, and MongoDB rotation. New engines fail at dial (EGRESS_HOST_BLOCKED) until the host is allowlisted. Adding a host uses the same step-up verification that unlocks Agent Vault."
       icon={<Globe className="size-7" />}
       enabled={enabled}
       isError={isError}

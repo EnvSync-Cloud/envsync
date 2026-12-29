@@ -69,7 +69,7 @@ export function GatewayAllowlist({ hosts, write, onChanged }: GatewayAllowlistPr
     <section data-testid="ai-providers-allowlist" className="space-y-3 rounded-xl border border-border bg-card p-4">
       <h2 className="text-sm font-medium text-foreground">Private host allowlist</h2>
       <p className="text-xs text-muted-foreground">
-        Self-hosted base URLs on private networks need an allowlisted host. Adding a host requires Atrium step-up.
+        Self-hosted base URLs on private networks need an allowlisted host. Adding a host requires step-up verification.
       </p>
       {stepUpUrl ? <StepUpNotice authorizeUrl={stepUpUrl} returnPath={orgAiProvidersPath()} /> : null}
       {error ? (

@@ -342,7 +342,7 @@ export class DynamicSecretsService {
     }
     /**
      * Add Egress Allowlist Host
-     * Allowlist a host for dynamic and rotation dials. Requires Atrium step-up; metadata and loopback hosts are refused.
+     * Allowlist a host for dynamic and rotation dials. Requires step-up verification; metadata and loopback hosts are refused.
      * @param requestBody
      * @returns EgressHostResponse Host added successfully
      * @throws ApiError
@@ -356,7 +356,7 @@ export class DynamicSecretsService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
-                403: `STEP_UP_REQUIRED with the Atrium authorize_url, or the host is blocked`,
+                403: `STEP_UP_REQUIRED with the step-up authorize_url, or the host is blocked`,
                 422: `Validation error`,
                 500: `Internal server error`,
             },

@@ -62,11 +62,11 @@ app.post(
 		operationId: "createMachineIdentity",
 		summary: "Create a machine identity",
 		description:
-			"Create a short-lived, device-bound machine identity for an agent or CI job. Requires Atrium step-up. The token is returned once and never again.",
+			"Create a short-lived, device-bound machine identity for an agent or CI job. Requires step-up verification. The token is returned once and never again.",
 		tags: ["Agent Vault"],
 		responses: {
 			201: { description: "Identity created; token returned exactly once" },
-			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url, or role denied" },
+			403: { description: "STEP_UP_REQUIRED with the step-up authorize_url, or role denied" },
 		},
 	}),
 	zValidator("json", createMachineIdentityRequestSchema),
@@ -102,11 +102,11 @@ app.post(
 	describeRoute({
 		operationId: "rotateMachineIdentityToken",
 		summary: "Rotate a machine identity token",
-		description: "Requires Atrium step-up. The new token is returned once.",
+		description: "Requires step-up verification. The new token is returned once.",
 		tags: ["Agent Vault"],
 		responses: {
 			200: { description: "New token issued" },
-			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url" },
+			403: { description: "STEP_UP_REQUIRED with the step-up authorize_url" },
 		},
 	}),
 	AgentVaultController.rotateIdentity,
@@ -117,11 +117,11 @@ app.post(
 	describeRoute({
 		operationId: "revokeMachineIdentity",
 		summary: "Revoke a machine identity",
-		description: "Requires Atrium step-up. The token fails on its next use.",
+		description: "Requires step-up verification. The token fails on its next use.",
 		tags: ["Agent Vault"],
 		responses: {
 			200: { description: "Identity revoked" },
-			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url" },
+			403: { description: "STEP_UP_REQUIRED with the step-up authorize_url" },
 		},
 	}),
 	AgentVaultController.revokeIdentity,
@@ -144,11 +144,11 @@ app.put(
 		operationId: "upsertMachineIdentityPolicy",
 		summary: "Create or update an access policy",
 		description:
-			"Deny by default: only listed project/environment/path/action tuples are allowed. Requires Atrium step-up.",
+			"Deny by default: only listed project/environment/path/action tuples are allowed. Requires step-up verification.",
 		tags: ["Agent Vault"],
 		responses: {
 			201: { description: "Policy stored" },
-			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url" },
+			403: { description: "STEP_UP_REQUIRED with the step-up authorize_url" },
 		},
 	}),
 	zValidator("json", machineIdentityPolicyRequestSchema),
@@ -160,11 +160,11 @@ app.delete(
 	describeRoute({
 		operationId: "deleteMachineIdentityPolicy",
 		summary: "Remove an access policy",
-		description: "Requires Atrium step-up.",
+		description: "Requires step-up verification.",
 		tags: ["Agent Vault"],
 		responses: {
 			200: { description: "Policy removed" },
-			403: { description: "STEP_UP_REQUIRED with the Atrium authorize_url" },
+			403: { description: "STEP_UP_REQUIRED with the step-up authorize_url" },
 		},
 	}),
 	AgentVaultController.removePolicy,
@@ -360,7 +360,7 @@ app.post(
 		operationId: "beginMachineVaultStepUp",
 		summary: "Start an Agent Vault step-up",
 		description:
-			"Stores a single-use state for the current user and returns an Atrium authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.",
+			"Stores a single-use state for the current user and returns a step-up authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.",
 		tags: ["Agent Vault"],
 		responses: {
 			200: {
@@ -403,7 +403,7 @@ app.post(
 		operationId: "exchangeMachineVaultStepUp",
 		summary: "Complete an Agent Vault step-up",
 		description:
-			"Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.",
+			"Verifies the stored state, exchanges the authorization code for the same user, and records elevation for 5 minutes.",
 		tags: ["Agent Vault"],
 		responses: {
 			200: {

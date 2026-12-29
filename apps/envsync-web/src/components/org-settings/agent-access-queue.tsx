@@ -243,7 +243,7 @@ export function AgentAccessQueue({
         <CardHeader>
           <CardTitle className="text-base font-medium text-foreground">Registered agents</CardTitle>
           <CardDescription>
-            Pending agents wait here until someone approves them. Deny or revoke DCR, Atrium OAuth,
+            Pending agents wait here until someone approves them. Deny or revoke DCR, OAuth,
             and CIMD clients. Pending and revoked clients cannot call MCP tools. CIMD is an HTTPS
             client ID shape only; EnvSync does not fetch or verify a metadata document.
           </CardDescription>
@@ -302,7 +302,7 @@ export function AgentAccessQueue({
                                 data-testid={`agent-source-${item.id}`}
                                 className="w-fit font-normal text-muted-foreground"
                               >
-                                {source === "atrium_oauth" ? "Atrium OAuth" : "DCR"}
+                                {source === "atrium_oauth" ? "OAuth" : "DCR"}
                               </Badge>
                               {cimd ? (
                                 <Badge

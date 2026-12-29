@@ -2204,7 +2204,7 @@ function ensureAtriumHealthcheckBinary() {
 	const target = renderHelpers.atriumHealthcheckHostPath(DEPLOY_ROOT);
 	const stampPath = `${target}.image`;
 	if (currentOptions.dryRun) {
-		logDryRun(`Would install ${renderHelpers.ATRIUM_HEALTHCHECK_IMAGE} at ${target} for the Atrium /health check`);
+		logDryRun(`Would install ${renderHelpers.ATRIUM_HEALTHCHECK_IMAGE} at ${target} for the auth service /health check`);
 		return;
 	}
 	if (exists(target) && exists(stampPath) && fs.readFileSync(stampPath, "utf8") === ATRIUM_HEALTHCHECK_STAMP) {
@@ -2212,7 +2212,7 @@ function ensureAtriumHealthcheckBinary() {
 	}
 	ensureDir(path.dirname(target));
 	const name = `envsync-atrium-healthcheck-${process.pid}`;
-	logStep("Installing Atrium HTTP healthcheck helper");
+	logStep("Installing the auth HTTP healthcheck helper");
 	run("docker", ["rm", "-f", name]);
 	run("docker", ["create", "--name", name, renderHelpers.ATRIUM_HEALTHCHECK_IMAGE]);
 	try {
@@ -2564,11 +2564,11 @@ function copyAtriumBranding(repoRoot = REPO_ROOT) {
 	const source = path.join(repoRoot, "docker", "atrium", "branding");
 	const target = path.join(DEPLOY_ROOT, "atrium-branding");
 	if (!exists(source)) {
-		logWarn(`Atrium branding was not found at ${source}. The stock Atrium pages will be used.`);
+		logWarn(`Sign-in branding was not found at ${source}. The stock sign-in pages will be used.`);
 		return;
 	}
 	if (currentOptions.dryRun) {
-		logDryRun(`Would copy Atrium branding from ${source} to ${target}`);
+		logDryRun(`Would copy sign-in branding from ${source} to ${target}`);
 		return;
 	}
 	fs.cpSync(source, target, { recursive: true, force: true });
@@ -3667,7 +3667,7 @@ function deployStackFile(config: DeployConfig, label: string, stackFile: string)
 	if (currentOptions.dryRun) {
 		logDryRun(`Would deploy ${label} stack for ${config.services.stack_name}`);
 		logCommand("docker", ["stack", "deploy", "-c", stackFile, config.services.stack_name]);
-		logDryRun("Would wait until miniKMS and Atrium updates complete and their specs match");
+		logDryRun("Would wait until miniKMS and sign-in updates complete and their specs match");
 		return;
 	}
 	logStep(`Deploying ${label} stack`);
@@ -3743,7 +3743,7 @@ function describeRollingDecision(
 
 function waitForRequestedRollingServices(config: DeployConfig) {
 	if (currentOptions.dryRun) {
-		logDryRun("Would wait for miniKMS and Atrium update completion, health, and requested spec");
+		logDryRun("Would wait for miniKMS and sign-in update completion, health, and the requested spec");
 		return;
 	}
 	const deployStartedAtMs = lastRenderedStackDeployAtMs ?? Date.now();
@@ -3780,13 +3780,13 @@ function waitForRequestedRollingServices(config: DeployConfig) {
 			pending.push(detail);
 		}
 		if (ready === services.length) {
-			logSuccess("miniKMS and Atrium updates completed with the requested spec");
+			logSuccess("miniKMS and sign-in updates completed with the requested spec");
 			return;
 		}
 		logInfo(pending.join("; "));
 		sleepSeconds(3);
 	}
-	throw new Error(`Timed out waiting for miniKMS and Atrium updates to complete: ${pending.join("; ")}`);
+	throw new Error(`Timed out waiting for miniKMS and sign-in updates to complete: ${pending.join("; ")}`);
 }
 
 function persistGeneratedState(config: DeployConfig, generated: DeployGeneratedState) {
@@ -4508,7 +4508,7 @@ async function cmdDeploy() {
 				waitForRequestedRollingServices(config);
 			} catch (rollingError) {
 				throw new Error(
-					`Deploy failed and rollback recovery did not converge miniKMS and Atrium. ${error instanceof Error ? error.message : String(error)}\n${rollingError instanceof Error ? rollingError.message : String(rollingError)}`,
+					`Deploy failed and rollback recovery did not converge miniKMS and sign-in. ${error instanceof Error ? error.message : String(error)}\n${rollingError instanceof Error ? rollingError.message : String(rollingError)}`,
 				);
 			}
 			waitForDeployRuntime(config);

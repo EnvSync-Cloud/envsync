@@ -76,7 +76,7 @@ export class AiGatewayService {
     }
     /**
      * List allowlisted gateway hosts
-     * Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs.
+     * Hosts an admin allowlisted with step-up verification for self-hosted base URLs.
      * @returns AiGatewayAllowlistList Allowlisted hosts
      * @throws ApiError
      */
@@ -88,7 +88,7 @@ export class AiGatewayService {
     }
     /**
      * Allowlist a gateway host
-     * Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.
+     * Allowlist a private or self-hosted base-URL host. Requires step-up verification; there is no local step-up grant.
      * @param requestBody
      * @returns AiGatewayAllowlistHost Host allowlisted
      * @throws ApiError

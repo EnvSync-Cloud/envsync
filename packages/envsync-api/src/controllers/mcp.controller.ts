@@ -257,7 +257,7 @@ export class McpController {
 		const body = await readObject(c);
 		const operation = typeof body?.operation === "string" ? body.operation : "";
 		if (!atriumAgentDcrAllows(operation)) {
-			return jsonError(c, 403, "Atrium client is not granted this operation", "ATRIUM_GRANT_DENIED");
+			return jsonError(c, 403, "OAuth client is not granted this operation", "ATRIUM_GRANT_DENIED");
 		}
 		return c.json({ allowed: true, grants: atriumAgentDcrClientView().grants });
 	};

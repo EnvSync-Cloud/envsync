@@ -394,7 +394,7 @@ export function AiProvidersView({
                               checked={model.edit.step_up_required}
                               onChange={(event) => onEditField?.("step_up_required", event.currentTarget.checked)}
                             />
-                            Require Atrium step-up
+                            Require step-up verification
                           </label>
                         </div>
                         <p className="text-xs text-muted-foreground">

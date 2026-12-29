@@ -812,7 +812,7 @@ func (c *Client) ListEgressAllowlistHosts(
 	return response, nil
 }
 
-// Allowlist a host for dynamic and rotation dials. Requires Atrium step-up; metadata and loopback hosts are refused.
+// Allowlist a host for dynamic and rotation dials. Requires step-up verification; metadata and loopback hosts are refused.
 func (c *Client) AddEgressAllowlistHost(
 	ctx context.Context,
 	request *sdk.AddEgressHostRequest,

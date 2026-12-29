@@ -23,7 +23,7 @@ export const marketingDocs: MarketingDoc[] = [
     illustrationAlt: "A team around an open toolbox",
     capabilities: [
       { title: "One process", body: "envsync-api serves product routes. No second management API." },
-      { title: "Deploy yourself", body: "Public @envsync-cloud/deploy. Postgres, Redis, miniKMS, Atrium." },
+      { title: "Deploy yourself", body: "Public @envsync-cloud/deploy. Postgres, Redis, miniKMS, and EnvSync identity." },
       { title: "Honest editions", body: "OSS is one org. Hosted signup and SSO are not in the MIT graph." },
     ],
     steps: [

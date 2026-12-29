@@ -262,7 +262,7 @@ func (c *Client) RefreshWebSession(
 	return response, nil
 }
 
-// Clear API-managed web session cookies and return the Atrium logout URL
+// Clear API-managed web session cookies and return the identity logout URL
 func (c *Client) LogoutWebLogin(
 	ctx context.Context,
 	opts ...option.RequestOption,
@@ -350,7 +350,7 @@ func (c *Client) CreateApiLogin(
 	return response, nil
 }
 
-// Handle API login callback from Atrium
+// Handle the API login callback
 func (c *Client) CallbackApiLogin(
 	ctx context.Context,
 	request *sdk.CallbackApiLoginRequest,

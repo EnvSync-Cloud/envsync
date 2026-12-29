@@ -81,8 +81,8 @@ export function CreateIdentityDialog({ open, onOpenChange, onCreated }: CreateId
         <DialogHeader>
           <DialogTitle>Create machine identity</DialogTitle>
           <DialogDescription>
-            A short-lived, device-bound identity for an agent or CI job. Creation needs an Atrium
-            step-up re-login. The token is shown once and never again.
+            A short-lived, device-bound identity for an agent or CI job. Creation needs you to
+            confirm your session. The token is shown once and never again.
           </DialogDescription>
         </DialogHeader>
 

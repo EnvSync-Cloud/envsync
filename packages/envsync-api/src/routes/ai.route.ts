@@ -101,7 +101,7 @@ app.get(
 	describeRoute({
 		operationId: "listAiGatewayAllowlist",
 		summary: "List allowlisted gateway hosts",
-		description: "Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs.",
+		description: "Hosts an admin allowlisted with step-up verification for self-hosted base URLs.",
 		tags: ["AI Gateway"],
 		responses: {
 			200: {
@@ -119,7 +119,7 @@ app.post(
 		operationId: "allowlistAiGatewayHost",
 		summary: "Allowlist a gateway host",
 		description:
-			"Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.",
+			"Allowlist a private or self-hosted base-URL host. Requires step-up verification; there is no local step-up grant.",
 		tags: ["AI Gateway"],
 		responses: {
 			201: {

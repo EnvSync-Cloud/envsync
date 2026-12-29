@@ -621,7 +621,7 @@ app.post(
 		operationId: "addEgressAllowlistHost",
 		summary: "Add Egress Allowlist Host",
 		description:
-			"Allowlist a host for dynamic and rotation dials. Requires Atrium step-up; metadata and loopback hosts are refused.",
+			"Allowlist a host for dynamic and rotation dials. Requires step-up verification; metadata and loopback hosts are refused.",
 		tags: ["Dynamic Secrets"],
 		responses: {
 			201: {
@@ -633,7 +633,7 @@ app.post(
 				},
 			},
 			403: {
-				description: "STEP_UP_REQUIRED with the Atrium authorize_url, or the host is blocked",
+				description: "STEP_UP_REQUIRED with the step-up authorize_url, or the host is blocked",
 				content: {
 					"application/json": {
 						schema: resolver(errorResponseSchema),

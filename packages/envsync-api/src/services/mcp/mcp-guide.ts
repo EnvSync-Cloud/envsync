@@ -14,7 +14,7 @@ export type GuideTool = {
 export const ONBOARDING_GUIDE = {
 	name: "onboarding",
 	description:
-		"URL-only MCP at https://mcp.envsync.cloud/mcp. First tool call is OAuth 2.1 + DCR + PKCE in the browser (Atrium SSO). Do not copy CLI DPoP tokens. Do not set skip_consent. Secret values move only through envsync push / envsync pull. Connecting a sync provider is optional; default skip.",
+		"URL-only MCP at https://mcp.envsync.cloud/mcp. First tool call is OAuth 2.1 + DCR + PKCE in the browser (EnvSync sign-in). Do not copy CLI DPoP tokens. Do not set skip_consent. Secret values move only through envsync push / envsync pull. Connecting a sync provider is optional; default skip.",
 	scope: null,
 	step_up: false,
 	input_schema: { type: "object" },
@@ -29,7 +29,7 @@ export const ONBOARDING_GUIDE = {
 		url: "https://mcp.envsync.cloud/mcp",
 		transport: "streamable-http",
 		auth: "oauth_2.1_dcr_pkce",
-		config: "URL only. First tool call runs OAuth in the browser and reuses the Atrium SSO session.",
+		config: "URL only. First tool call runs OAuth in the browser and reuses the EnvSync sign-in session.",
 		skip_consent: false,
 		token_planes: [
 			"dashboard DPoP (in-memory access token + HttpOnly refresh cookie)",

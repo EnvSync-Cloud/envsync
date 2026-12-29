@@ -163,7 +163,7 @@ func (c *Client) ListAiProviders(
 	return response, nil
 }
 
-// Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs.
+// Hosts an admin allowlisted with step-up verification for self-hosted base URLs.
 func (c *Client) ListAiGatewayAllowlist(
 	ctx context.Context,
 	opts ...option.RequestOption,
@@ -199,7 +199,7 @@ func (c *Client) ListAiGatewayAllowlist(
 	return response, nil
 }
 
-// Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.
+// Allowlist a private or self-hosted base-URL host. Requires step-up verification; there is no local step-up grant.
 func (c *Client) AllowlistAiGatewayHost(
 	ctx context.Context,
 	request *sdk.AiGatewayAllowlistRequest,

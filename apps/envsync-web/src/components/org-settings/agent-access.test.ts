@@ -255,7 +255,7 @@ describe("agent access queue", () => {
 
     const pendingAtrium = rowHtml(html, "agent-row-4");
     expect(pendingAtrium).toContain('data-source="atrium_oauth"');
-    expect(pendingAtrium).toContain(">Atrium OAuth<");
+    expect(pendingAtrium).toContain(">OAuth<");
     expect(pendingAtrium).toContain(">Unverified metadata<");
     expect(pendingAtrium).toContain('data-testid="approve-agent-agent-row-4"');
     expect(pendingAtrium).toContain("Approve");
@@ -264,7 +264,7 @@ describe("agent access queue", () => {
 
     const approvedAtrium = rowHtml(html, "agent-row-5");
     expect(approvedAtrium).toContain('data-source="atrium_oauth"');
-    expect(approvedAtrium).toContain(">Atrium OAuth<");
+    expect(approvedAtrium).toContain(">OAuth<");
     expect(approvedAtrium).toContain(">Unverified metadata<");
     expect(approvedAtrium).toContain('data-testid="revoke-agent-agent-row-5"');
     expect(approvedAtrium).toContain("Revoke");
@@ -307,7 +307,7 @@ describe("agent access queue", () => {
     const cimdRow = rowHtml(html, "agent-row-6");
     expect(cimdRow).toContain('data-is-cimd="true"');
     expect(cimdRow).toContain(">CIMD<");
-    expect(cimdRow).toContain(">Atrium OAuth<");
+    expect(cimdRow).toContain(">OAuth<");
     expect(cimdRow).toContain(">Unverified metadata<");
     expect(cimdRow).toContain("Docs");
     expect(cimdRow).toContain("Bot");
