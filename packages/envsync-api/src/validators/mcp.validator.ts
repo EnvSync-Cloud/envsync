@@ -83,3 +83,35 @@ export const approveMcpChangeResponseSchema = z
 		reference: z.string().openapi({ example: "change-request://550e8400-e29b-41d4-a716-446655440000" }),
 	})
 	.openapi({ ref: "ApproveMcpChangeResponse" });
+
+export const mcpOauthRegisterResponseSchema = z
+	.object({
+		id: z.string(),
+		client_id: z.string(),
+		client_secret: z.string(),
+		client_name: z.string(),
+		approval_status: z.string(),
+		consent_required: z.literal(true),
+	})
+	.openapi({ ref: "McpOauthRegisterResponse" });
+
+export const mcpOauthTokenResponseSchema = z
+	.object({
+		access_token: z.string(),
+		token_type: z.string(),
+	})
+	.openapi({ ref: "McpOauthTokenResponse" });
+
+export const mcpOauthExecuteResponseSchema = z
+	.object({
+		allowed: z.literal(true),
+		grants: z.array(z.string()),
+	})
+	.openapi({ ref: "McpOauthExecuteResponse" });
+
+export const mcpOauthClientResponseSchema = z
+	.object({
+		client_id: z.string(),
+		grants: z.array(z.string()),
+	})
+	.openapi({ ref: "McpOauthClientResponse" });

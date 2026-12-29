@@ -38,9 +38,31 @@ app.post(
 	describeRoute({
 		operationId: "handlePublicSamlAcs",
 		summary: "SAML Assertion Consumer Service",
-		description: "Receive and validate a SAML Response from the identity provider",
+		description:
+			"Receive and validate a SAML Response from the identity provider. Form fields SAMLResponse and RelayState. Missing or invalid fields return SAML_ACS_FAILED.",
 		tags: ["SAML SSO"],
 		security: [],
+		requestBody: {
+			required: true,
+			content: {
+				"application/x-www-form-urlencoded": {
+					schema: {
+						type: "object",
+						required: ["SAMLResponse", "RelayState"],
+						properties: {
+							SAMLResponse: {
+								type: "string",
+								description: "Base64-encoded SAML Response from the IdP",
+							},
+							RelayState: {
+								type: "string",
+								description: "Signed RelayState binding the ACS response to the stored AuthnRequest",
+							},
+						},
+					},
+				},
+			},
+		},
 		responses: {
 			302: {
 				description: "Authentication successful",

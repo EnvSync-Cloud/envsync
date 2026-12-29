@@ -466,11 +466,12 @@ func (c *Client) ListMachineIdentityAudit(
 	return nil
 }
 
-// Stores a single-use state for the current user and returns an Atrium authorize URL. The browser returns to the web callback, then exchanges the code.
+// Stores a single-use state for the current user and returns an Atrium authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.
 func (c *Client) BeginMachineVaultStepUp(
 	ctx context.Context,
+	request *sdk.BeginMachineVaultStepUpRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.BeginMachineVaultStepUpResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -482,6 +483,7 @@ func (c *Client) BeginMachineVaultStepUp(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 	errorCodes := internal.ErrorCodes{
 		401: func(apiError *core.APIError) error {
 			return &sdk.UnauthorizedError{
@@ -495,6 +497,7 @@ func (c *Client) BeginMachineVaultStepUp(
 		},
 	}
 
+	var response *sdk.BeginMachineVaultStepUpResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -505,12 +508,14 @@ func (c *Client) BeginMachineVaultStepUp(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
 			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Checks the device-code challenge bound to this CLI DPoP key, verifies the step_up access token from that key, and records elevation for 5 minutes. A browser session cannot complete it.

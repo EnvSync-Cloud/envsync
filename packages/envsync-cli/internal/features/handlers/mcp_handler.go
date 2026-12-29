@@ -48,11 +48,11 @@ func (liveMcpAPI) ListChangeRequests(ctx context.Context) (*sdk.ListMcpChangeReq
 }
 
 func (liveMcpAPI) ApproveChangeRequest(ctx context.Context, id string, value string) (*sdk.ApproveMcpChangeResponse, error) {
-	var body any
+	// Nil is an omitted body. The approve route treats the body as optional and
+	// only requires value when the change has no stored proposal.
+	var body *sdk.ApproveMcpChangeRequestRequest
 	if value != "" {
-		body = map[string]string{"value": value}
-	} else {
-		body = map[string]any{}
+		body = &sdk.ApproveMcpChangeRequestRequest{Value: &value}
 	}
 	return repository.GetManagementClient().Mcp.ApproveMcpChangeRequest(ctx, id, body)
 }

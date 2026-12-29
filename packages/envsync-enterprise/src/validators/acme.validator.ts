@@ -69,3 +69,38 @@ export const revokeAcmeCertificateResponseSchema = z
 		revoked_by: z.string(),
 	})
 	.openapi({ ref: "RevokeAcmeCertificateResponse" });
+
+export const publicAcmeDirectoryResponseSchema = z
+	.object({
+		newNonce: z.string(),
+		newAccount: z.string(),
+		newOrder: z.string(),
+		revokeCert: z.string(),
+		meta: z.object({
+			website: z.string(),
+			caaIdentities: z.array(z.string()),
+			externalAccountRequired: z.boolean(),
+			envsyncInternalNamesSkipChallenges: z.boolean().optional(),
+			envsyncInternalNamesSkipChallengesNote: z.string().optional(),
+		}),
+	})
+	.openapi({ ref: "PublicAcmeDirectory" });
+
+export const publicAcmeAccountResponseSchema = z
+	.object({
+		id: z.string(),
+		org_id: z.string(),
+		status: z.string(),
+	})
+	.openapi({ ref: "PublicAcmeAccount" });
+
+export const publicAcmeOrderResponseSchema = z
+	.object({
+		id: z.string(),
+		status: z.string(),
+		identifiers: z.array(acmeIdentifierSchema),
+		finalize: z.boolean().optional(),
+		certificate: z.string().optional(),
+		cert_id: z.string().optional(),
+	})
+	.openapi({ ref: "PublicAcmeOrder" });

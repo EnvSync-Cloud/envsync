@@ -7,11 +7,107 @@ import type { ListMcpAgentAccessResponse } from '../models/ListMcpAgentAccessRes
 import type { ListMcpChangeRequestsResponse } from '../models/ListMcpChangeRequestsResponse';
 import type { McpAgentAccessMutationResponse } from '../models/McpAgentAccessMutationResponse';
 import type { McpAgentDcrResponse } from '../models/McpAgentDcrResponse';
+import type { McpOauthClientResponse } from '../models/McpOauthClientResponse';
+import type { McpOauthExecuteResponse } from '../models/McpOauthExecuteResponse';
+import type { McpOauthRegisterResponse } from '../models/McpOauthRegisterResponse';
+import type { McpOauthTokenResponse } from '../models/McpOauthTokenResponse';
 import type { UpdateMcpAgentDcrRequest } from '../models/UpdateMcpAgentDcrRequest';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
 export class McpService {
     constructor(public readonly httpRequest: BaseHttpRequest) {}
+    /**
+     * Register an MCP OAuth client
+     * RFC 7591 dynamic client registration for MCP agents. Registrar Basic auth. JSON body may include org_id, client_name, and RFC 7591 metadata. Invalid bodies keep MCP DCR error codes.
+     * @param requestBody
+     * @returns McpOauthRegisterResponse Client registered
+     * @throws ApiError
+     */
+    public registerMcpOauthClient(
+        requestBody?: Record<string, any>,
+    ): CancelablePromise<McpOauthRegisterResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/mcp/oauth/register',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                401: `Registrar authentication failed`,
+            },
+        });
+    }
+    /**
+     * Issue an MCP client-credentials token
+     * JSON grant_type must be client_credentials with client_id and client_secret. Failures stay AGENT_AUTH_REJECTED.
+     * @param requestBody
+     * @returns McpOauthTokenResponse Access token issued
+     * @throws ApiError
+     */
+    public issueMcpOauthToken(
+        requestBody?: Record<string, any>,
+    ): CancelablePromise<McpOauthTokenResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/mcp/oauth/token',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                401: `MCP client authentication failed`,
+            },
+        });
+    }
+    /**
+     * Execute an Atrium MCP DCR grant
+     * Registrar Basic auth. JSON operation must be a granted Atrium DCR operation.
+     * @param requestBody
+     * @returns McpOauthExecuteResponse Grant allowed
+     * @throws ApiError
+     */
+    public executeMcpOauthGrant(
+        requestBody?: Record<string, any>,
+    ): CancelablePromise<McpOauthExecuteResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/mcp/oauth/execute',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                403: `Atrium client is not granted this operation`,
+            },
+        });
+    }
+    /**
+     * Read the Atrium MCP DCR registrar client
+     * @returns McpOauthClientResponse Registrar client view
+     * @throws ApiError
+     */
+    public getMcpOauthClient(): CancelablePromise<McpOauthClientResponse> {
+        return this.httpRequest.request({
+            method: 'GET',
+            url: '/api/mcp/oauth/client',
+        });
+    }
+    /**
+     * MCP JSON-RPC
+     * Streamable HTTP JSON-RPC 2.0. jsonrpc must be "2.0" and method is required. Invalid bodies return MCP_INVALID. Notifications return 202.
+     * @param requestBody
+     * @returns any JSON-RPC result
+     * @throws ApiError
+     */
+    public callMcpJsonRpc(
+        requestBody: Record<string, any>,
+    ): CancelablePromise<any> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/mcp',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `MCP request is invalid`,
+                401: `MCP client authentication failed`,
+            },
+        });
+    }
     /**
      * List MCP agent access
      * List pending, approved, and revoked MCP agent clients for the organization.
@@ -132,7 +228,12 @@ export class McpService {
      */
     public approveMcpChangeRequest(
         id: string,
-        requestBody?: any,
+        requestBody?: {
+            /**
+             * Proposed secret value. Required when the change has no stored proposal.
+             */
+            value?: string;
+        },
     ): CancelablePromise<ApproveMcpChangeResponse> {
         return this.httpRequest.request({
             method: 'POST',

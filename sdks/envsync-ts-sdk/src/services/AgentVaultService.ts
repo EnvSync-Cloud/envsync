@@ -2,6 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { BeginMachineVaultStepUpRequest } from '../models/BeginMachineVaultStepUpRequest';
+import type { BeginMachineVaultStepUpResponse } from '../models/BeginMachineVaultStepUpResponse';
 import type { CompleteCliMachineVaultStepUpRequest } from '../models/CompleteCliMachineVaultStepUpRequest';
 import type { CreateMachineIdentityRequest } from '../models/CreateMachineIdentityRequest';
 import type { ExchangeMachineVaultStepUpRequest } from '../models/ExchangeMachineVaultStepUpRequest';
@@ -212,14 +214,19 @@ export class AgentVaultService {
     }
     /**
      * Start an Agent Vault step-up
-     * Stores a single-use state for the current user and returns an Atrium authorize URL. The browser returns to the web callback, then exchanges the code.
-     * @returns any Authorize URL, state, and return path
+     * Stores a single-use state for the current user and returns an Atrium authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.
+     * @param requestBody
+     * @returns BeginMachineVaultStepUpResponse Authorize URL, state, and return path
      * @throws ApiError
      */
-    public beginMachineVaultStepUp(): CancelablePromise<any> {
+    public beginMachineVaultStepUp(
+        requestBody?: BeginMachineVaultStepUpRequest,
+    ): CancelablePromise<BeginMachineVaultStepUpResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/machine_vault/step-up',
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 401: `Authentication required`,
                 403: `Manager role required`,

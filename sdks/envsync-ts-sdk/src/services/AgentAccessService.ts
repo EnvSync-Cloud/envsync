@@ -3,6 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AccessGroupIntegration } from '../models/AccessGroupIntegration';
+import type { AccessGroupOAuthCallbackResponse } from '../models/AccessGroupOAuthCallbackResponse';
+import type { AccessGroupOAuthStartResponse } from '../models/AccessGroupOAuthStartResponse';
 import type { AddAccessGroupIntegrationRequest } from '../models/AddAccessGroupIntegrationRequest';
 import type { ConnectorCatalog } from '../models/ConnectorCatalog';
 import type { CreateAccessGroupRequest } from '../models/CreateAccessGroupRequest';
@@ -199,14 +201,14 @@ export class AgentAccessService {
      * @param name
      * @param integration
      * @param componentsSchemasOAuthStartQuery
-     * @returns any Authorize URL
+     * @returns AccessGroupOAuthStartResponse Authorize URL
      * @throws ApiError
      */
     public startAccessGroupOAuth(
         name: string,
         integration: string,
         componentsSchemasOAuthStartQuery?: OAuthStartQuery,
-    ): CancelablePromise<any> {
+    ): CancelablePromise<AccessGroupOAuthStartResponse> {
         return this.httpRequest.request({
             method: 'GET',
             url: '/api/machine_vault/access-groups/{name}/oauth/{integration}/start',
@@ -225,14 +227,14 @@ export class AgentAccessService {
      * @param name
      * @param integration
      * @param requestBody
-     * @returns any Grant stored
+     * @returns AccessGroupOAuthCallbackResponse Grant stored
      * @throws ApiError
      */
     public completeAccessGroupOAuth(
         name: string,
         integration: string,
         requestBody?: OAuthCallbackRequest,
-    ): CancelablePromise<any> {
+    ): CancelablePromise<AccessGroupOAuthCallbackResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/machine_vault/access-groups/{name}/oauth/{integration}/callback',

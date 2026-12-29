@@ -11,6 +11,8 @@ import { flagGuard } from "@/middlewares/flag.middleware";
 import { mcpApiAliasesEnabled } from "@/modules/mcp-host";
 import {
 	accessGroupIntegrationSchema,
+	accessGroupOAuthCallbackResponseSchema,
+	accessGroupOAuthStartResponseSchema,
 	addAccessGroupIntegrationRequestSchema,
 	connectorCatalogSchema,
 	createAccessGroupRequestSchema,
@@ -28,6 +30,7 @@ import {
 	injectTokenVaultAccessResponseSchema,
 	listTokenVaultAccessQuerySchema,
 	listTokenVaultAccessResponseSchema,
+	listTokenVaultRequestsResponseSchema,
 	resolveTokenVaultAccessEnvResponseSchema,
 	setTokenVaultEnabledRequestSchema,
 	storeTokenVaultCollectionRequestSchema,
@@ -107,7 +110,12 @@ app.get(
 		operationId: "listTokenVaultRequests",
 		summary: "List Token Vault requests",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Request metadata" } },
+		responses: {
+			200: {
+				description: "Request metadata",
+				content: { "application/json": { schema: resolver(listTokenVaultRequestsResponseSchema) } },
+			},
+		},
 	}),
 	TokenVaultController.listRequests,
 );
@@ -117,8 +125,28 @@ app.post(
 	describeRoute({
 		operationId: "authorizeTokenVaultRequest",
 		summary: "Authorize a Token Vault request",
+		description:
+			"Optional JSON object. Sending value, secret, plaintext, or resolved is rejected with TOKEN_VAULT_VALUE_REJECTED.",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Reference metadata" } },
+		requestBody: {
+			required: false,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						additionalProperties: true,
+						description:
+							"Optional. Keys value, secret, plaintext, and resolved are rejected; other fields are ignored.",
+					},
+				},
+			},
+		},
+		responses: {
+			200: {
+				description: "Reference metadata",
+				content: { "application/json": { schema: resolver(tokenVaultPublicItemSchema) } },
+			},
+		},
 	}),
 	TokenVaultController.authorizeRequest,
 );
@@ -368,7 +396,12 @@ app.get(
 		summary: "Start connector OAuth",
 		description: "Creates a PKCE transaction and returns the provider authorize URL. Never includes tokens or client secrets.",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Authorize URL" } },
+		responses: {
+			200: {
+				description: "Authorize URL",
+				content: { "application/json": { schema: resolver(accessGroupOAuthStartResponseSchema) } },
+			},
+		},
 	}),
 	zValidator("query", oauthStartQuerySchema),
 	AccessTreeController.oauthStart,
@@ -380,7 +413,12 @@ app.post(
 		summary: "Complete connector OAuth",
 		description: "Exchanges the authorization code for tokens and stores them in the vault. The response never includes tokens.",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "Grant stored" } },
+		responses: {
+			200: {
+				description: "Grant stored",
+				content: { "application/json": { schema: resolver(accessGroupOAuthCallbackResponseSchema) } },
+			},
+		},
 	}),
 	zValidator("json", oauthCallbackRequestSchema),
 	AccessTreeController.oauthCallback,
@@ -391,8 +429,30 @@ app.post(
 	describeRoute({
 		operationId: "callTokenVaultMcp",
 		summary: "Token Vault MCP endpoint",
+		description: "JSON-RPC 2.0 tools/call for Token Vault. method is required. Notifications (jsonrpc 2.0 without id) return 202.",
 		tags: ["Token Vault"],
-		responses: { 200: { description: "MCP result" } },
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						additionalProperties: true,
+						required: ["method"],
+						properties: {
+							method: { type: "string", description: "JSON-RPC method name" },
+							jsonrpc: { type: "string", example: "2.0" },
+							id: { description: "JSON-RPC request id. Omit for a notification." },
+							params: { type: "object", additionalProperties: true },
+						},
+					},
+				},
+			},
+		},
+		responses: {
+			200: { description: "MCP result" },
+			202: { description: "JSON-RPC notification accepted" },
+		},
 	}),
 	TokenVaultController.mcp,
 );

@@ -8,7 +8,11 @@ import { cliMiddleware } from "@/middlewares/cli.middleware";
 import { flagGuard } from "@/middlewares/flag.middleware";
 import {
 	accessGroupIntegrationSchema,
+	accessGroupOAuthCallbackResponseSchema,
+	accessGroupOAuthStartResponseSchema,
 	addAccessGroupIntegrationRequestSchema,
+	beginMachineVaultStepUpRequestSchema,
+	beginMachineVaultStepUpResponseSchema,
 	completeCliMachineVaultStepUpRequestSchema,
 	connectorCatalogSchema,
 	createAccessGroupRequestSchema,
@@ -321,7 +325,12 @@ app.get(
 		summary: "Start connector OAuth from the dashboard",
 		description: "Same PKCE start as the CLI. Cookie sessions do not need the token_vault scope. Never includes tokens or client secrets.",
 		tags: ["Agent Access"],
-		responses: { 200: { description: "Authorize URL" } },
+		responses: {
+			200: {
+				description: "Authorize URL",
+				content: { "application/json": { schema: resolver(accessGroupOAuthStartResponseSchema) } },
+			},
+		},
 	}),
 	zValidator("query", oauthStartQuerySchema),
 	AgentVaultController.startAccessGroupOAuth,
@@ -334,7 +343,12 @@ app.post(
 		summary: "Complete connector OAuth from the dashboard",
 		description: "Exchanges the authorization code and stores the grant. The response never includes tokens.",
 		tags: ["Agent Access"],
-		responses: { 200: { description: "Grant stored" } },
+		responses: {
+			200: {
+				description: "Grant stored",
+				content: { "application/json": { schema: resolver(accessGroupOAuthCallbackResponseSchema) } },
+			},
+		},
 	}),
 	zValidator("json", oauthCallbackRequestSchema),
 	AgentVaultController.completeAccessGroupOAuth,
@@ -346,14 +360,18 @@ app.post(
 		operationId: "beginMachineVaultStepUp",
 		summary: "Start an Agent Vault step-up",
 		description:
-			"Stores a single-use state for the current user and returns an Atrium authorize URL. The browser returns to the web callback, then exchanges the code.",
+			"Stores a single-use state for the current user and returns an Atrium authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.",
 		tags: ["Agent Vault"],
 		responses: {
-			200: { description: "Authorize URL, state, and return path" },
+			200: {
+				description: "Authorize URL, state, and return path",
+				content: { "application/json": { schema: resolver(beginMachineVaultStepUpResponseSchema) } },
+			},
 			401: { description: "Authentication required" },
 			403: { description: "Manager role required" },
 		},
 	}),
+	zValidator("json", beginMachineVaultStepUpRequestSchema),
 	AgentVaultController.beginStepUp,
 );
 

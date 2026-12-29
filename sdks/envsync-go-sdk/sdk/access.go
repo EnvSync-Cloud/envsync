@@ -18,6 +18,11 @@ type ExchangeWebLoginRequest struct {
 	DeviceLabel *string `json:"device_label,omitempty" url:"-"`
 }
 
+type RefreshWebSessionRequest struct {
+	// Optional device label stored on the session device row.
+	DeviceLabel *string `json:"device_label,omitempty" url:"-"`
+}
+
 type CallbackResponse struct {
 	Message   string                     `json:"message" url:"message"`
 	TokenData *CallbackResponseTokenData `json:"tokenData,omitempty" url:"tokenData,omitempty"`

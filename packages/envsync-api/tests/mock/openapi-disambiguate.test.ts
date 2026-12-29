@@ -6,6 +6,7 @@ import { createApiApp } from "@/app/factory";
 import {
 	disambiguateOpenApiOperationIds,
 	findDuplicateOperationIds,
+	includeUsedOpenApiTags,
 	requireDocumentedRequestBodies,
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
@@ -107,6 +108,29 @@ describe("OpenAPI operationId disambiguation", () => {
 			(doc.paths!["/api/user/{id}"]!.patch as { requestBody?: { required?: boolean } }).requestBody
 				?.required,
 		).toBeUndefined();
+	});
+
+	test("includeUsedOpenApiTags keeps declared descriptions and appends tags operations use", () => {
+		const enterprise =
+			"**Only available in Enterprise deployment.** Served at `/api/v1/manage/{module}/...` on this API process (not a separate service).";
+		const doc: OpenApiDocument = {
+			tags: [{ name: "License", description: enterprise }, { name: "License", description: "duplicate" }],
+			paths: {
+				"/api/user": { get: { operationId: "listUsers", tags: ["Users"] } },
+				"/api/v1/manage/license/status": {
+					get: { operationId: "getManagementLicenseStatus", tags: ["License"] },
+				},
+				"/api/acme/{orgSlug}/directory": {
+					get: { operationId: "getPublicAcmeDirectory", tags: ["ACME", "Users"] },
+				},
+			},
+		};
+		includeUsedOpenApiTags(doc);
+		expect(doc.tags).toEqual([
+			{ name: "License", description: enterprise },
+			{ name: "Users" },
+			{ name: "ACME" },
+		]);
 	});
 
 	test("unified core+manage /openapi has unique operationIds", async () => {
@@ -245,5 +269,125 @@ describe("OpenAPI operationId disambiguation", () => {
 		expect(schemas?.ExchangeMachineVaultStepUpRequest).toBeDefined();
 		expect(schemas?.InjectTokenVaultAccessRequest).toBeDefined();
 		expect(schemas?.UpdateMcpAgentDcrRequest).toBeDefined();
+		expect(schemas?.RefreshWebSessionRequest).toBeDefined();
+		expect(schemas?.BeginMachineVaultStepUpRequest).toBeDefined();
+		expect(schemas?.BeginMachineVaultStepUpResponse).toBeDefined();
+		expect(schemas?.CreateOrgCaCsrResponse).toBeDefined();
+		expect(schemas?.ListTokenVaultRequestsResponse).toBeDefined();
+
+		const bodyReadingMutations = [
+			["/api/access/web/exchange", "post", "exchangeWebLogin"],
+			["/api/access/web/refresh", "post", "refreshWebSession"],
+			["/api/machine_vault/step-up", "post", "beginMachineVaultStepUp"],
+			["/api/mcp/change-requests/{id}/approve", "post", "approveMcpChangeRequest"],
+			["/api/token_vault/requests/{reference}/authorize", "post", "authorizeTokenVaultRequest"],
+			["/api/token_vault/mcp", "post", "callTokenVaultMcp"],
+			["/api/mcp", "post", "callMcpJsonRpc"],
+			["/api/mcp/oauth/register", "post", "registerMcpOauthClient"],
+			["/api/mcp/oauth/token", "post", "issueMcpOauthToken"],
+			["/api/mcp/oauth/execute", "post", "executeMcpOauthGrant"],
+			["/api/saml/acs/{orgId}", "post", "handlePublicSamlAcs"],
+			["/api/acme/{orgSlug}/new-account", "post", "createPublicAcmeAccount"],
+			["/api/acme/{orgSlug}/new-order", "post", "createPublicAcmeOrder"],
+			["/api/acme/{orgSlug}/order/{orderId}/finalize", "post", "finalizePublicAcmeOrder"],
+			["/api/acme/{orgSlug}/revoke-cert", "post", "revokePublicAcmeCertificate"],
+		] as const;
+		for (const [path, method, operationId] of bodyReadingMutations) {
+			const operation = spec.paths?.[path]?.[method] as {
+				operationId?: string;
+				requestBody?: { content?: Record<string, { schema?: unknown }> };
+			};
+			expect(operation?.operationId).toBe(operationId);
+			expect(requestBodySchema(operation)).toBeDefined();
+			expect(isEmptyObjectSchema(requestBodySchema(operation))).toBe(false);
+		}
+
+		const emptyBodySchemas: string[] = [];
+		for (const [path, item] of Object.entries(spec.paths ?? {})) {
+			if (!item || typeof item !== "object") continue;
+			for (const [method, raw] of Object.entries(item as Record<string, unknown>)) {
+				if (!["post", "put", "patch"].includes(method)) continue;
+				if (!raw || typeof raw !== "object") continue;
+				const op = raw as {
+					operationId?: string;
+					requestBody?: { content?: Record<string, { schema?: unknown }> };
+				};
+				if (!op.requestBody) continue;
+				if (isEmptyObjectSchema(requestBodySchema(op))) {
+					emptyBodySchemas.push(`${method.toUpperCase()} ${path} (${op.operationId ?? "no-id"})`);
+				}
+			}
+		}
+		expect(emptyBodySchemas).toEqual([]);
+
+		const deletePolicy = spec.paths?.["/api/ai/policies/{id}"]?.delete as {
+			responses?: Record<string, unknown>;
+		};
+		expect(deletePolicy?.responses?.["204"]).toBeDefined();
+		expect(spec.paths?.["/api/mcp/oauth/client"]?.get).toBeDefined();
+		expect(spec.paths?.["/api/acme/{orgSlug}/directory"]?.get).toBeDefined();
+
+		const docTagNames = new Set(
+			(spec.tags ?? []).flatMap(tag => {
+				if (typeof tag === "string") return tag ? [tag] : [];
+				return tag.name ? [tag.name] : [];
+			}),
+		);
+		const usedTags = new Set<string>();
+		for (const item of Object.values(spec.paths ?? {})) {
+			if (!item || typeof item !== "object") continue;
+			for (const [method, raw] of Object.entries(item)) {
+				if (!["get", "post", "put", "patch", "delete"].includes(method)) continue;
+				if (!raw || typeof raw !== "object") continue;
+				const tags = (raw as { tags?: unknown }).tags;
+				if (!Array.isArray(tags)) continue;
+				for (const tag of tags) {
+					if (typeof tag === "string") usedTags.add(tag);
+				}
+			}
+		}
+		expect([...usedTags].filter(tag => !docTagNames.has(tag))).toEqual([]);
+		const license = (spec.tags ?? []).find(tag => typeof tag !== "string" && tag.name === "License");
+		expect(license).toMatchObject({
+			description:
+				"**Only available in Enterprise deployment.** Served at `/api/v1/manage/{module}/...` on this API process (not a separate service).",
+		});
+
+		// These mutations read no JSON body: path params, headers, or server-side state only.
+		for (const [path, method, operationId] of [
+			["/api/user/password/{id}", "patch", "updatePassword"],
+			["/api/v1/manage/license/activate", "post", "activateManagementLicense"],
+			["/api/v1/manage/kms/attach", "post", "attachOrgKms"],
+			["/api/v1/manage/kms/detach", "post", "detachOrgKms"],
+			["/api/v1/manage/kms/{orgId}/break-glass-detach", "post", "breakGlassDetachOrgKms"],
+			["/api/v1/manage/kms/verify", "post", "verifyOrgKms"],
+			["/api/v1/manage/kms/rotate-kek", "post", "rotateOrgKmsKek"],
+			["/api/v1/manage/acme/eab", "post", "createAcmeEab"],
+			["/api/access/cli/session", "post", "registerCliSession"],
+			["/api/token_vault/access/{name}/env", "post", "resolveTokenVaultAccessEnv"],
+		] as const) {
+			const operation = spec.paths?.[path]?.[method] as {
+				operationId?: string;
+				requestBody?: unknown;
+			};
+			expect(operation?.operationId).toBe(operationId);
+			expect(operation?.requestBody).toBeUndefined();
+		}
 	});
 });
+
+function requestBodySchema(op: {
+	requestBody?: { content?: Record<string, { schema?: unknown }> };
+}): unknown {
+	const content = op.requestBody?.content;
+	if (!content) return undefined;
+	const first = Object.values(content)[0];
+	return first?.schema;
+}
+
+function isEmptyObjectSchema(schema: unknown): boolean {
+	if (schema === undefined || schema === null) return true;
+	if (typeof schema !== "object") return false;
+	const keys = Object.keys(schema as object);
+	return keys.length === 0;
+}

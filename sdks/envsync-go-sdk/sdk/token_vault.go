@@ -8,6 +8,42 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type CallTokenVaultMcpRequest struct {
+	// JSON-RPC method name
+	Method  string                 `json:"method" url:"-"`
+	Jsonrpc *string                `json:"jsonrpc,omitempty" url:"-"`
+	Id      interface{}            `json:"id,omitempty" url:"-"`
+	Params  map[string]interface{} `json:"params,omitempty" url:"-"`
+
+	ExtraProperties map[string]interface{} `json:"-" url:"-"`
+}
+
+func (c *CallTokenVaultMcpRequest) UnmarshalJSON(data []byte) error {
+	type unmarshaler CallTokenVaultMcpRequest
+	var body unmarshaler
+	if err := json.Unmarshal(data, &body); err != nil {
+		return err
+	}
+	*c = CallTokenVaultMcpRequest(body)
+
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.ExtraProperties = extraProperties
+	return nil
+}
+
+func (c *CallTokenVaultMcpRequest) MarshalJSON() ([]byte, error) {
+	type embed CallTokenVaultMcpRequest
+	var marshaler = struct {
+		embed
+	}{
+		embed: embed(*c),
+	}
+	return internal.MarshalJSONWithExtraProperties(marshaler, c.ExtraProperties)
+}
+
 type CreateTokenVaultAttachmentRequest struct {
 	AppId      string  `json:"app_id" url:"-"`
 	EnvTypeId  *string `json:"env_type_id,omitempty" url:"-"`
@@ -253,6 +289,52 @@ func (l *ListTokenVaultAccessResponse) UnmarshalJSON(data []byte) error {
 }
 
 func (l *ListTokenVaultAccessResponse) String() string {
+	if len(l.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(l.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(l); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", l)
+}
+
+type ListTokenVaultRequestsResponse struct {
+	Items []*TokenVaultRequestView `json:"items" url:"items"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (l *ListTokenVaultRequestsResponse) GetItems() []*TokenVaultRequestView {
+	if l == nil {
+		return nil
+	}
+	return l.Items
+}
+
+func (l *ListTokenVaultRequestsResponse) GetExtraProperties() map[string]interface{} {
+	return l.extraProperties
+}
+
+func (l *ListTokenVaultRequestsResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler ListTokenVaultRequestsResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*l = ListTokenVaultRequestsResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *l)
+	if err != nil {
+		return err
+	}
+	l.extraProperties = extraProperties
+	l.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (l *ListTokenVaultRequestsResponse) String() string {
 	if len(l.rawJSON) > 0 {
 		if value, err := internal.StringifyJSON(l.rawJSON); err == nil {
 			return value
@@ -768,5 +850,194 @@ func NewTokenVaultPublicItemStatusFromString(s string) (TokenVaultPublicItemStat
 }
 
 func (t TokenVaultPublicItemStatus) Ptr() *TokenVaultPublicItemStatus {
+	return &t
+}
+
+type TokenVaultRequestView struct {
+	Reference       string                      `json:"reference" url:"reference"`
+	Name            string                      `json:"name" url:"name"`
+	SecretName      string                      `json:"secret_name" url:"secret_name"`
+	AgentLabel      string                      `json:"agent_label" url:"agent_label"`
+	AppId           *string                     `json:"app_id,omitempty" url:"app_id,omitempty"`
+	AppName         string                      `json:"app_name" url:"app_name"`
+	EnvTypeId       *string                     `json:"env_type_id,omitempty" url:"env_type_id,omitempty"`
+	EnvironmentType string                      `json:"environment_type" url:"environment_type"`
+	Protected       *bool                       `json:"protected,omitempty" url:"protected,omitempty"`
+	SessionId       string                      `json:"session_id" url:"session_id"`
+	Status          TokenVaultRequestViewStatus `json:"status" url:"status"`
+	Kind            TokenVaultRequestViewKind   `json:"kind" url:"kind"`
+	Stub            string                      `json:"stub" url:"stub"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (t *TokenVaultRequestView) GetReference() string {
+	if t == nil {
+		return ""
+	}
+	return t.Reference
+}
+
+func (t *TokenVaultRequestView) GetName() string {
+	if t == nil {
+		return ""
+	}
+	return t.Name
+}
+
+func (t *TokenVaultRequestView) GetSecretName() string {
+	if t == nil {
+		return ""
+	}
+	return t.SecretName
+}
+
+func (t *TokenVaultRequestView) GetAgentLabel() string {
+	if t == nil {
+		return ""
+	}
+	return t.AgentLabel
+}
+
+func (t *TokenVaultRequestView) GetAppId() *string {
+	if t == nil {
+		return nil
+	}
+	return t.AppId
+}
+
+func (t *TokenVaultRequestView) GetAppName() string {
+	if t == nil {
+		return ""
+	}
+	return t.AppName
+}
+
+func (t *TokenVaultRequestView) GetEnvTypeId() *string {
+	if t == nil {
+		return nil
+	}
+	return t.EnvTypeId
+}
+
+func (t *TokenVaultRequestView) GetEnvironmentType() string {
+	if t == nil {
+		return ""
+	}
+	return t.EnvironmentType
+}
+
+func (t *TokenVaultRequestView) GetProtected() *bool {
+	if t == nil {
+		return nil
+	}
+	return t.Protected
+}
+
+func (t *TokenVaultRequestView) GetSessionId() string {
+	if t == nil {
+		return ""
+	}
+	return t.SessionId
+}
+
+func (t *TokenVaultRequestView) GetStatus() TokenVaultRequestViewStatus {
+	if t == nil {
+		return ""
+	}
+	return t.Status
+}
+
+func (t *TokenVaultRequestView) GetKind() TokenVaultRequestViewKind {
+	if t == nil {
+		return ""
+	}
+	return t.Kind
+}
+
+func (t *TokenVaultRequestView) GetStub() string {
+	if t == nil {
+		return ""
+	}
+	return t.Stub
+}
+
+func (t *TokenVaultRequestView) GetExtraProperties() map[string]interface{} {
+	return t.extraProperties
+}
+
+func (t *TokenVaultRequestView) UnmarshalJSON(data []byte) error {
+	type unmarshaler TokenVaultRequestView
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*t = TokenVaultRequestView(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *t)
+	if err != nil {
+		return err
+	}
+	t.extraProperties = extraProperties
+	t.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (t *TokenVaultRequestView) String() string {
+	if len(t.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(t.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(t); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", t)
+}
+
+type TokenVaultRequestViewKind string
+
+const (
+	TokenVaultRequestViewKindStanding   TokenVaultRequestViewKind = "standing"
+	TokenVaultRequestViewKindSession    TokenVaultRequestViewKind = "session"
+	TokenVaultRequestViewKindLlmRequest TokenVaultRequestViewKind = "llm_request"
+)
+
+func NewTokenVaultRequestViewKindFromString(s string) (TokenVaultRequestViewKind, error) {
+	switch s {
+	case "standing":
+		return TokenVaultRequestViewKindStanding, nil
+	case "session":
+		return TokenVaultRequestViewKindSession, nil
+	case "llm_request":
+		return TokenVaultRequestViewKindLlmRequest, nil
+	}
+	var t TokenVaultRequestViewKind
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (t TokenVaultRequestViewKind) Ptr() *TokenVaultRequestViewKind {
+	return &t
+}
+
+type TokenVaultRequestViewStatus string
+
+const (
+	TokenVaultRequestViewStatusActive            TokenVaultRequestViewStatus = "active"
+	TokenVaultRequestViewStatusPendingCollection TokenVaultRequestViewStatus = "pending_collection"
+)
+
+func NewTokenVaultRequestViewStatusFromString(s string) (TokenVaultRequestViewStatus, error) {
+	switch s {
+	case "active":
+		return TokenVaultRequestViewStatusActive, nil
+	case "pending_collection":
+		return TokenVaultRequestViewStatusPendingCollection, nil
+	}
+	var t TokenVaultRequestViewStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (t TokenVaultRequestViewStatus) Ptr() *TokenVaultRequestViewStatus {
 	return &t
 }

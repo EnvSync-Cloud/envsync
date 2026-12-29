@@ -1,6 +1,6 @@
 import { Hono } from "hono";
 import { describeRoute } from "hono-openapi";
-import { resolver } from "hono-openapi/zod";
+import { resolver, validator as zValidator } from "hono-openapi/zod";
 
 import { AccessController } from "@/controllers/access.controller";
 import {
@@ -8,6 +8,7 @@ import {
 	callbackResponseSchema,
 	cliSessionResponseSchema,
 	logoutUrlResponseSchema,
+	refreshWebSessionRequestSchema,
 	webSessionResponseSchema,
 } from "@/validators/access.validator";
 import { errorResponseSchema } from "@/validators/common";
@@ -164,7 +165,7 @@ app.post(
 		operationId: "refreshWebSession",
 		summary: "Refresh Web Session",
 		description:
-			"Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint.",
+			"Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint. Optional JSON body may include device_label.",
 		tags: ["Access"],
 		responses: {
 			200: {
@@ -185,6 +186,7 @@ app.post(
 			},
 		},
 	}),
+	zValidator("json", refreshWebSessionRequestSchema),
 	AccessController.refreshWebSession,
 );
 

@@ -8,8 +8,44 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type CreatePublicAcmeAccountRequest struct {
+	// Base64url-encoded JWS protected header
+	Protected string `json:"protected" url:"-"`
+	// Base64url-encoded JWS payload
+	Payload string `json:"payload" url:"-"`
+	// Base64url-encoded JWS signature
+	Signature string `json:"signature" url:"-"`
+}
+
+type CreatePublicAcmeOrderRequest struct {
+	// Base64url-encoded JWS protected header
+	Protected string `json:"protected" url:"-"`
+	// Base64url-encoded JWS payload
+	Payload string `json:"payload" url:"-"`
+	// Base64url-encoded JWS signature
+	Signature string `json:"signature" url:"-"`
+}
+
+type FinalizePublicAcmeOrderRequest struct {
+	// Base64url-encoded JWS protected header
+	Protected string `json:"protected" url:"-"`
+	// Base64url-encoded JWS payload
+	Payload string `json:"payload" url:"-"`
+	// Base64url-encoded JWS signature
+	Signature string `json:"signature" url:"-"`
+}
+
 type RevokeAcmeCertificateRequest struct {
 	Reason *int `json:"reason,omitempty" url:"-"`
+}
+
+type RevokePublicAcmeCertificateRequest struct {
+	// Base64url-encoded JWS protected header
+	Protected string `json:"protected" url:"-"`
+	// Base64url-encoded JWS payload
+	Payload string `json:"payload" url:"-"`
+	// Base64url-encoded JWS signature
+	Signature string `json:"signature" url:"-"`
 }
 
 type AcmeCertificateListResponse = []*AcmeCertificateResponse
@@ -326,6 +362,364 @@ func (a *AcmeEabListedItem) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", a)
+}
+
+type PublicAcmeAccount struct {
+	Id     string `json:"id" url:"id"`
+	OrgId  string `json:"org_id" url:"org_id"`
+	Status string `json:"status" url:"status"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PublicAcmeAccount) GetId() string {
+	if p == nil {
+		return ""
+	}
+	return p.Id
+}
+
+func (p *PublicAcmeAccount) GetOrgId() string {
+	if p == nil {
+		return ""
+	}
+	return p.OrgId
+}
+
+func (p *PublicAcmeAccount) GetStatus() string {
+	if p == nil {
+		return ""
+	}
+	return p.Status
+}
+
+func (p *PublicAcmeAccount) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PublicAcmeAccount) UnmarshalJSON(data []byte) error {
+	type unmarshaler PublicAcmeAccount
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PublicAcmeAccount(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PublicAcmeAccount) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PublicAcmeDirectory struct {
+	NewNonce   string                   `json:"newNonce" url:"newNonce"`
+	NewAccount string                   `json:"newAccount" url:"newAccount"`
+	NewOrder   string                   `json:"newOrder" url:"newOrder"`
+	RevokeCert string                   `json:"revokeCert" url:"revokeCert"`
+	Meta       *PublicAcmeDirectoryMeta `json:"meta" url:"meta"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PublicAcmeDirectory) GetNewNonce() string {
+	if p == nil {
+		return ""
+	}
+	return p.NewNonce
+}
+
+func (p *PublicAcmeDirectory) GetNewAccount() string {
+	if p == nil {
+		return ""
+	}
+	return p.NewAccount
+}
+
+func (p *PublicAcmeDirectory) GetNewOrder() string {
+	if p == nil {
+		return ""
+	}
+	return p.NewOrder
+}
+
+func (p *PublicAcmeDirectory) GetRevokeCert() string {
+	if p == nil {
+		return ""
+	}
+	return p.RevokeCert
+}
+
+func (p *PublicAcmeDirectory) GetMeta() *PublicAcmeDirectoryMeta {
+	if p == nil {
+		return nil
+	}
+	return p.Meta
+}
+
+func (p *PublicAcmeDirectory) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PublicAcmeDirectory) UnmarshalJSON(data []byte) error {
+	type unmarshaler PublicAcmeDirectory
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PublicAcmeDirectory(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PublicAcmeDirectory) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PublicAcmeDirectoryMeta struct {
+	Website                                string   `json:"website" url:"website"`
+	CaaIdentities                          []string `json:"caaIdentities" url:"caaIdentities"`
+	ExternalAccountRequired                bool     `json:"externalAccountRequired" url:"externalAccountRequired"`
+	EnvsyncInternalNamesSkipChallenges     *bool    `json:"envsyncInternalNamesSkipChallenges,omitempty" url:"envsyncInternalNamesSkipChallenges,omitempty"`
+	EnvsyncInternalNamesSkipChallengesNote *string  `json:"envsyncInternalNamesSkipChallengesNote,omitempty" url:"envsyncInternalNamesSkipChallengesNote,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PublicAcmeDirectoryMeta) GetWebsite() string {
+	if p == nil {
+		return ""
+	}
+	return p.Website
+}
+
+func (p *PublicAcmeDirectoryMeta) GetCaaIdentities() []string {
+	if p == nil {
+		return nil
+	}
+	return p.CaaIdentities
+}
+
+func (p *PublicAcmeDirectoryMeta) GetExternalAccountRequired() bool {
+	if p == nil {
+		return false
+	}
+	return p.ExternalAccountRequired
+}
+
+func (p *PublicAcmeDirectoryMeta) GetEnvsyncInternalNamesSkipChallenges() *bool {
+	if p == nil {
+		return nil
+	}
+	return p.EnvsyncInternalNamesSkipChallenges
+}
+
+func (p *PublicAcmeDirectoryMeta) GetEnvsyncInternalNamesSkipChallengesNote() *string {
+	if p == nil {
+		return nil
+	}
+	return p.EnvsyncInternalNamesSkipChallengesNote
+}
+
+func (p *PublicAcmeDirectoryMeta) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PublicAcmeDirectoryMeta) UnmarshalJSON(data []byte) error {
+	type unmarshaler PublicAcmeDirectoryMeta
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PublicAcmeDirectoryMeta(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PublicAcmeDirectoryMeta) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PublicAcmeOrder struct {
+	Id          string                            `json:"id" url:"id"`
+	Status      string                            `json:"status" url:"status"`
+	Identifiers []*PublicAcmeOrderIdentifiersItem `json:"identifiers" url:"identifiers"`
+	Finalize    *bool                             `json:"finalize,omitempty" url:"finalize,omitempty"`
+	Certificate *string                           `json:"certificate,omitempty" url:"certificate,omitempty"`
+	CertId      *string                           `json:"cert_id,omitempty" url:"cert_id,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PublicAcmeOrder) GetId() string {
+	if p == nil {
+		return ""
+	}
+	return p.Id
+}
+
+func (p *PublicAcmeOrder) GetStatus() string {
+	if p == nil {
+		return ""
+	}
+	return p.Status
+}
+
+func (p *PublicAcmeOrder) GetIdentifiers() []*PublicAcmeOrderIdentifiersItem {
+	if p == nil {
+		return nil
+	}
+	return p.Identifiers
+}
+
+func (p *PublicAcmeOrder) GetFinalize() *bool {
+	if p == nil {
+		return nil
+	}
+	return p.Finalize
+}
+
+func (p *PublicAcmeOrder) GetCertificate() *string {
+	if p == nil {
+		return nil
+	}
+	return p.Certificate
+}
+
+func (p *PublicAcmeOrder) GetCertId() *string {
+	if p == nil {
+		return nil
+	}
+	return p.CertId
+}
+
+func (p *PublicAcmeOrder) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PublicAcmeOrder) UnmarshalJSON(data []byte) error {
+	type unmarshaler PublicAcmeOrder
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PublicAcmeOrder(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PublicAcmeOrder) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
+}
+
+type PublicAcmeOrderIdentifiersItem struct {
+	Type  string `json:"type" url:"type"`
+	Value string `json:"value" url:"value"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (p *PublicAcmeOrderIdentifiersItem) GetType() string {
+	if p == nil {
+		return ""
+	}
+	return p.Type
+}
+
+func (p *PublicAcmeOrderIdentifiersItem) GetValue() string {
+	if p == nil {
+		return ""
+	}
+	return p.Value
+}
+
+func (p *PublicAcmeOrderIdentifiersItem) GetExtraProperties() map[string]interface{} {
+	return p.extraProperties
+}
+
+func (p *PublicAcmeOrderIdentifiersItem) UnmarshalJSON(data []byte) error {
+	type unmarshaler PublicAcmeOrderIdentifiersItem
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*p = PublicAcmeOrderIdentifiersItem(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *p)
+	if err != nil {
+		return err
+	}
+	p.extraProperties = extraProperties
+	p.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (p *PublicAcmeOrderIdentifiersItem) String() string {
+	if len(p.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(p.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(p); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", p)
 }
 
 type RevokeAcmeCertificateResponse struct {

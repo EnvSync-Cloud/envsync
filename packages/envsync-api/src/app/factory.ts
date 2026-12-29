@@ -9,6 +9,7 @@ import { prettyJSON } from "hono/pretty-json";
 import { generateSpecs, uniqueSymbol } from "hono-openapi";
 import {
 	disambiguateOpenApiOperationIds,
+	includeUsedOpenApiTags,
 	requireDocumentedRequestBodies,
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
@@ -299,7 +300,11 @@ export async function createApiApp(surface: ApiSurface) {
 		const raw = (await generateSpecs(app, {
 			documentation: openApiDocumentation,
 		})) as OpenApiDocument;
-		return c.json(requireDocumentedRequestBodies(disambiguateOpenApiOperationIds(raw)));
+		return c.json(
+			includeUsedOpenApiTags(
+				requireDocumentedRequestBodies(disambiguateOpenApiOperationIds(raw)),
+			),
+		);
 	});
 
 	app.get(

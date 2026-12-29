@@ -8,6 +8,11 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type BeginMachineVaultStepUpRequest struct {
+	// Same-origin path to return to after step-up. Missing or unsafe values fall back to Agent Access.
+	ReturnPath *string `json:"return_path,omitempty" url:"-"`
+}
+
 type CompleteCliMachineVaultStepUpRequest struct {
 	State      string `json:"state" url:"-"`
 	DeviceCode string `json:"device_code" url:"-"`
@@ -36,6 +41,68 @@ type ListMachineIdentityAuditRequest struct {
 
 type OpenBrokerSessionRequest struct {
 	Access string `json:"access" url:"-"`
+}
+
+type BeginMachineVaultStepUpResponse struct {
+	AuthorizeUrl string `json:"authorize_url" url:"authorize_url"`
+	State        string `json:"state" url:"state"`
+	ReturnPath   string `json:"return_path" url:"return_path"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (b *BeginMachineVaultStepUpResponse) GetAuthorizeUrl() string {
+	if b == nil {
+		return ""
+	}
+	return b.AuthorizeUrl
+}
+
+func (b *BeginMachineVaultStepUpResponse) GetState() string {
+	if b == nil {
+		return ""
+	}
+	return b.State
+}
+
+func (b *BeginMachineVaultStepUpResponse) GetReturnPath() string {
+	if b == nil {
+		return ""
+	}
+	return b.ReturnPath
+}
+
+func (b *BeginMachineVaultStepUpResponse) GetExtraProperties() map[string]interface{} {
+	return b.extraProperties
+}
+
+func (b *BeginMachineVaultStepUpResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler BeginMachineVaultStepUpResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*b = BeginMachineVaultStepUpResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *b)
+	if err != nil {
+		return err
+	}
+	b.extraProperties = extraProperties
+	b.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (b *BeginMachineVaultStepUpResponse) String() string {
+	if len(b.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(b.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(b); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", b)
 }
 
 type MachineAuditQuery struct {
