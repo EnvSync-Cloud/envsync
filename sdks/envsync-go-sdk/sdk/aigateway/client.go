@@ -163,7 +163,7 @@ func (c *Client) ListAiProviders(
 	return response, nil
 }
 
-// Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs.
+// Hosts an admin allowlisted with step-up verification for self-hosted base URLs.
 func (c *Client) ListAiGatewayAllowlist(
 	ctx context.Context,
 	opts ...option.RequestOption,
@@ -199,7 +199,7 @@ func (c *Client) ListAiGatewayAllowlist(
 	return response, nil
 }
 
-// Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.
+// Allowlist a private or self-hosted base-URL host. Requires step-up verification; there is no local step-up grant.
 func (c *Client) AllowlistAiGatewayHost(
 	ctx context.Context,
 	request *sdk.AiGatewayAllowlistRequest,
@@ -586,6 +586,177 @@ func (c *Client) AiChatCompletionsAlias(
 			Client:          options.HTTPClient,
 			Request:         request,
 			Response:        &response,
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway.
+func (c *Client) AiAnthropicMessages(
+	ctx context.Context,
+	opts ...option.RequestOption,
+) (*sdk.AiChatCompletionsResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/ai/anthropic/v1/messages"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+		422: func(apiError *core.APIError) error {
+			return &sdk.UnprocessableEntityError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.AiChatCompletionsResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway.
+func (c *Client) AiAnthropicCountTokens(
+	ctx context.Context,
+	opts ...option.RequestOption,
+) (*sdk.AiChatCompletionsResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/ai/anthropic/v1/messages/count_tokens"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.AiChatCompletionsResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Generic model-provider proxy. Forwards the path after /api/ai/model to the gateway base URL with stored credentials (Bearer or provider-specific). Preserves query string, method, content-type, status, and SSE. x-envsync-gateway or body.gateway selects a gateway.
+func (c *Client) AiModelProxy(
+	ctx context.Context,
+	path string,
+	opts ...option.RequestOption,
+) (*sdk.AiChatCompletionsResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := internal.EncodeURL(
+		baseURL+"/api/ai/model/%v",
+		path,
+	)
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+		422: func(apiError *core.APIError) error {
+			return &sdk.UnprocessableEntityError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.AiChatCompletionsResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
 		return nil, err

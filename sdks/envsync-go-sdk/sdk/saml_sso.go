@@ -8,6 +8,13 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type HandlePublicSamlAcsRequest struct {
+	// Base64-encoded SAML Response from the IdP
+	SamlResponse string `json:"SAMLResponse" url:"-"`
+	// Signed RelayState binding the ACS response to the stored AuthnRequest
+	RelayState string `json:"RelayState" url:"-"`
+}
+
 type PublicSamlSsoRequest struct {
 	// Optional SAML provider ID. Must belong to the organization and be enabled.
 	ProviderId *string `json:"provider_id,omitempty" url:"-"`

@@ -48,6 +48,16 @@ export const accountSecurityResponseSchema = z
 		email: z.string().email().openapi({ example: "ada@example.com" }),
 		has_password: z.boolean().openapi({ example: true }),
 		mfa_enabled: z.boolean().openapi({ example: false }),
+		passkeys: z
+			.array(
+				z.object({
+					id: z.string().openapi({ example: "pk_123" }),
+					name: z.string().openapi({ example: "Laptop" }),
+					created_at: z.string().openapi({ example: "2026-01-01T00:00:00Z" }),
+					last_used_at: z.string().nullable().optional().openapi({ example: "2026-01-02T00:00:00Z" }),
+				}),
+			)
+			.openapi({ example: [] }),
 		sign_in_methods: z
 			.array(
 				z.object({
@@ -59,6 +69,41 @@ export const accountSecurityResponseSchema = z
 			.openapi({ example: [{ id: "password", name: "Password", linked: true }] }),
 	})
 	.openapi({ ref: "AccountSecurityResponse" });
+
+export const passkeyViewSchema = z
+	.object({
+		id: z.string().openapi({ example: "pk_123" }),
+		name: z.string().openapi({ example: "Laptop" }),
+		created_at: z.string().openapi({ example: "2026-01-01T00:00:00Z" }),
+		last_used_at: z.string().nullable().optional(),
+		transports: z.string().optional(),
+		aaguid: z.string().optional(),
+	})
+	.openapi({ ref: "PasskeyView" });
+
+export const passkeysResponseSchema = z.array(passkeyViewSchema).openapi({ ref: "PasskeysResponse" });
+
+export const passkeyBeginResponseSchema = z
+	.object({
+		challenge_id: z.string().openapi({ example: "chal_123" }),
+		publicKey: z.record(z.string(), z.unknown()),
+		mediation: z.string().optional(),
+	})
+	.openapi({ ref: "PasskeyBeginResponse" });
+
+export const finishPasskeyRequestSchema = z
+	.object({
+		challenge_id: z.string().min(1).openapi({ example: "chal_123" }),
+		name: z.string().max(64).optional().openapi({ example: "Laptop" }),
+		credential: z.record(z.string(), z.unknown()),
+	})
+	.openapi({ ref: "FinishPasskeyRequest" });
+
+export const renamePasskeyRequestSchema = z
+	.object({
+		name: z.string().min(1).max(64).openapi({ example: "Work laptop" }),
+	})
+	.openapi({ ref: "RenamePasskeyRequest" });
 
 export const setOwnPasswordRequestSchema = z
 	.object({

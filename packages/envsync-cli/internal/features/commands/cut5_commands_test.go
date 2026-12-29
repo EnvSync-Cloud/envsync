@@ -108,6 +108,7 @@ func TestCut5CommandNames(t *testing.T) {
 		{"webhook", WebhookCommands(handlers.NewWebhookHandler()), []string{"test"}},
 		{"access-group", AccessGroupCommands(handlers.NewAccessGroupHandler()), []string{"list", "get", "create", "update", "delete"}},
 		{"identity", IdentityCommands(handlers.NewIdentityHandler()), []string{"list", "create", "rotate", "revoke"}},
+		{"model", ModelCommands(handlers.NewModelHandler()), []string{"list", "up"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {

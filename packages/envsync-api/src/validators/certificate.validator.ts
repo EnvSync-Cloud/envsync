@@ -16,6 +16,12 @@ export const createOrgCaCsrRequestSchema = z
 	})
 	.openapi({ ref: "CreateOrgCaCsrRequest" });
 
+export const createOrgCaCsrResponseSchema = z
+	.object({
+		csr_pem: z.string().openapi({ example: "-----BEGIN CERTIFICATE REQUEST-----" }),
+	})
+	.openapi({ ref: "CreateOrgCaCsrResponse" });
+
 export const installOrgCaRequestSchema = z
 	.object({
 		cert_pem: z.string().min(32),

@@ -202,6 +202,166 @@ func (a AccessGroupIntegrationKind) Ptr() *AccessGroupIntegrationKind {
 	return &a
 }
 
+type AccessGroupOAuthCallbackResponse struct {
+	IntegrationId string `json:"integration_id" url:"integration_id"`
+	status        string
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AccessGroupOAuthCallbackResponse) GetIntegrationId() string {
+	if a == nil {
+		return ""
+	}
+	return a.IntegrationId
+}
+
+func (a *AccessGroupOAuthCallbackResponse) Status() string {
+	return a.status
+}
+
+func (a *AccessGroupOAuthCallbackResponse) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AccessGroupOAuthCallbackResponse) UnmarshalJSON(data []byte) error {
+	type embed AccessGroupOAuthCallbackResponse
+	var unmarshaler = struct {
+		embed
+		Status string `json:"status"`
+	}{
+		embed: embed(*a),
+	}
+	if err := json.Unmarshal(data, &unmarshaler); err != nil {
+		return err
+	}
+	*a = AccessGroupOAuthCallbackResponse(unmarshaler.embed)
+	if unmarshaler.Status != "active" {
+		return fmt.Errorf("unexpected value for literal on type %T; expected %v got %v", a, "active", unmarshaler.Status)
+	}
+	a.status = unmarshaler.Status
+	extraProperties, err := internal.ExtractExtraProperties(data, *a, "status")
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AccessGroupOAuthCallbackResponse) MarshalJSON() ([]byte, error) {
+	type embed AccessGroupOAuthCallbackResponse
+	var marshaler = struct {
+		embed
+		Status string `json:"status"`
+	}{
+		embed:  embed(*a),
+		Status: "active",
+	}
+	return json.Marshal(marshaler)
+}
+
+func (a *AccessGroupOAuthCallbackResponse) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
+type AccessGroupOAuthStartResponse struct {
+	IntegrationId string `json:"integration_id" url:"integration_id"`
+	AuthorizeUrl  string `json:"authorize_url" url:"authorize_url"`
+	State         string `json:"state" url:"state"`
+	status        string
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (a *AccessGroupOAuthStartResponse) GetIntegrationId() string {
+	if a == nil {
+		return ""
+	}
+	return a.IntegrationId
+}
+
+func (a *AccessGroupOAuthStartResponse) GetAuthorizeUrl() string {
+	if a == nil {
+		return ""
+	}
+	return a.AuthorizeUrl
+}
+
+func (a *AccessGroupOAuthStartResponse) GetState() string {
+	if a == nil {
+		return ""
+	}
+	return a.State
+}
+
+func (a *AccessGroupOAuthStartResponse) Status() string {
+	return a.status
+}
+
+func (a *AccessGroupOAuthStartResponse) GetExtraProperties() map[string]interface{} {
+	return a.extraProperties
+}
+
+func (a *AccessGroupOAuthStartResponse) UnmarshalJSON(data []byte) error {
+	type embed AccessGroupOAuthStartResponse
+	var unmarshaler = struct {
+		embed
+		Status string `json:"status"`
+	}{
+		embed: embed(*a),
+	}
+	if err := json.Unmarshal(data, &unmarshaler); err != nil {
+		return err
+	}
+	*a = AccessGroupOAuthStartResponse(unmarshaler.embed)
+	if unmarshaler.Status != "pending_auth" {
+		return fmt.Errorf("unexpected value for literal on type %T; expected %v got %v", a, "pending_auth", unmarshaler.Status)
+	}
+	a.status = unmarshaler.Status
+	extraProperties, err := internal.ExtractExtraProperties(data, *a, "status")
+	if err != nil {
+		return err
+	}
+	a.extraProperties = extraProperties
+	a.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (a *AccessGroupOAuthStartResponse) MarshalJSON() ([]byte, error) {
+	type embed AccessGroupOAuthStartResponse
+	var marshaler = struct {
+		embed
+		Status string `json:"status"`
+	}{
+		embed:  embed(*a),
+		Status: "pending_auth",
+	}
+	return json.Marshal(marshaler)
+}
+
+func (a *AccessGroupOAuthStartResponse) String() string {
+	if len(a.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(a.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(a); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", a)
+}
+
 type AddAccessGroupIntegrationRequest struct {
 	CatalogId         *string                                              `json:"catalog_id,omitempty" url:"catalog_id,omitempty"`
 	CatalogVersion    *string                                              `json:"catalog_version,omitempty" url:"catalog_version,omitempty"`

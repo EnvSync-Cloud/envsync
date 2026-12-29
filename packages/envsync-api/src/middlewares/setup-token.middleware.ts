@@ -2,6 +2,7 @@ import { timingSafeEqual } from "node:crypto";
 
 import type { MiddlewareHandler } from "hono";
 
+import { applyTraceAttribution } from "@/libs/telemetry";
 import { config } from "@/utils/env";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 
@@ -62,6 +63,12 @@ export function setupTokenMiddleware(options: { requireToken?: boolean } = {}): 
 				401,
 			);
 		}
+
+		applyTraceAttribution({
+			actorType: "service",
+			enduserId: "setup",
+			authType: "SETUP_TOKEN",
+		});
 
 		await next();
 	};

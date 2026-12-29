@@ -76,7 +76,7 @@ export class AiGatewayService {
     }
     /**
      * List allowlisted gateway hosts
-     * Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs.
+     * Hosts an admin allowlisted with step-up verification for self-hosted base URLs.
      * @returns AiGatewayAllowlistList Allowlisted hosts
      * @throws ApiError
      */
@@ -88,7 +88,7 @@ export class AiGatewayService {
     }
     /**
      * Allowlist a gateway host
-     * Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.
+     * Allowlist a private or self-hosted base-URL host. Requires step-up verification; there is no local step-up grant.
      * @param requestBody
      * @returns AiGatewayAllowlistHost Host allowlisted
      * @throws ApiError
@@ -255,6 +255,64 @@ export class AiGatewayService {
             url: '/api/ai/chat/completions',
             body: requestBody,
             mediaType: 'application/json',
+        });
+    }
+    /**
+     * Anthropic messages through an AI gateway
+     * Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway.
+     * @returns AiChatCompletionsResponse Message or SSE stream
+     * @throws ApiError
+     */
+    public aiAnthropicMessages(): CancelablePromise<AiChatCompletionsResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/ai/anthropic/v1/messages',
+            errors: {
+                401: `Authentication failed`,
+                403: `Denied by policy`,
+                404: `Gateway not found`,
+                422: `Gateway required`,
+            },
+        });
+    }
+    /**
+     * Anthropic count_tokens through an AI gateway
+     * Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway.
+     * @returns AiChatCompletionsResponse Token count
+     * @throws ApiError
+     */
+    public aiAnthropicCountTokens(): CancelablePromise<AiChatCompletionsResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/ai/anthropic/v1/messages/count_tokens',
+            errors: {
+                401: `Authentication failed`,
+                403: `Denied by policy`,
+            },
+        });
+    }
+    /**
+     * Generic model provider proxy
+     * Generic model-provider proxy. Forwards the path after /api/ai/model to the gateway base URL with stored credentials (Bearer or provider-specific). Preserves query string, method, content-type, status, and SSE. x-envsync-gateway or body.gateway selects a gateway.
+     * @param path
+     * @returns AiChatCompletionsResponse Upstream response or SSE stream
+     * @throws ApiError
+     */
+    public aiModelProxy(
+        path: string,
+    ): CancelablePromise<AiChatCompletionsResponse> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/ai/model/{path}',
+            path: {
+                'path': path,
+            },
+            errors: {
+                401: `Authentication failed`,
+                403: `Denied by policy`,
+                404: `Gateway not found`,
+                422: `Gateway required`,
+            },
         });
     }
     /**

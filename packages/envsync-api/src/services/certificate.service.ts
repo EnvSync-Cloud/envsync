@@ -8,6 +8,7 @@ import { kmsDecrypt } from "@/helpers/key-store";
 import { generateMemberKeyAndCsr } from "@/helpers/member-cert-csr";
 import { runSaga } from "@/helpers/saga";
 import { KMSClient } from "@/libs/kms/client";
+import { encryptWithMachineSession } from "@/libs/kms/machine-session";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
 import { AuthorizationService } from "@/services/authorization.service";
 import { AppService } from "@/services/app.service";
@@ -78,8 +79,7 @@ export class CertificateService {
 	}
 
 	private static async encryptPrivateKeyForSystemCert(org_id: string, cert_id: string, key_pem: string) {
-		const kms = await KMSClient.getInstance();
-		const result = await kms.encrypt(org_id, cert_id, key_pem, systemKeyAAD(cert_id));
+		const result = await encryptWithMachineSession(org_id, cert_id, key_pem, systemKeyAAD(cert_id));
 		return `KMS:v1:${result.keyVersionId}:${result.ciphertext}`;
 	}
 

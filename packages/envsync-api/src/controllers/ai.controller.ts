@@ -8,7 +8,13 @@ import {
 	providerCatalog,
 	type AiGatewayCaller,
 } from "@/services/ai-gateway.service";
-import { AiProxyService, isAiChatStream, type AiChatCaller } from "@/services/ai-proxy.service";
+import {
+	AiProxyService,
+	isAiChatRaw,
+	isAiChatStream,
+	type AiChatCaller,
+	type AiProxyAuthMode,
+} from "@/services/ai-proxy.service";
 import { AiPolicyService } from "@/services/ai-policy.service";
 import { AiUsageService, type AiUsageGroupBy } from "@/services/ai-usage.service";
 import { stepUpAuthorizeUrl } from "@/services/access-tree.service";
@@ -116,6 +122,61 @@ function jsonBody(c: Context): Record<string, unknown> | null {
 		// Route did not run zValidator.
 	}
 	return null;
+}
+
+function remainingProxyPath(pathname: string, marker: "/anthropic" | "/model"): string | null {
+	const needle = `/ai${marker}`;
+	const idx = pathname.indexOf(needle);
+	if (idx === -1) return null;
+	const rest = pathname.slice(idx + needle.length);
+	if (rest.includes("..") || rest.includes("\\") || rest.includes("://")) return null;
+	if (!rest) return "/";
+	return rest.startsWith("/") ? rest : `/${rest}`;
+}
+
+async function proxyPath(c: Context, marker: "/anthropic" | "/model", auth: AiProxyAuthMode) {
+	const caller = await callerOf(c);
+	if (!caller) return c.json({ error: "Authentication failed", code: "AUTH_INVALID" }, 401);
+	const url = new URL(c.req.url);
+	const remaining = remainingProxyPath(url.pathname, marker);
+	if (remaining === null) {
+		return c.json({ error: "The proxy path is not valid.", code: "invalid_proxy_path" }, 400);
+	}
+
+	const method = c.req.method.toUpperCase();
+	let rawBody: ArrayBuffer | null = null;
+	if (method !== "GET" && method !== "HEAD") {
+		rawBody = await c.req.arrayBuffer();
+	}
+	let jsonBodyValue: Record<string, unknown> | null = null;
+	if (rawBody && rawBody.byteLength > 0) {
+		try {
+			const parsed: unknown = JSON.parse(new TextDecoder().decode(rawBody));
+			if (parsed && typeof parsed === "object" && !Array.isArray(parsed)) {
+				jsonBodyValue = parsed as Record<string, unknown>;
+			}
+		} catch {
+			jsonBodyValue = null;
+		}
+	}
+	const ref = c.req.header("x-envsync-gateway")
+		?? (typeof jsonBodyValue?.gateway === "string" ? jsonBodyValue.gateway : null);
+	const result = await AiProxyService.proxyRequest(caller, ref, {
+		method,
+		remainingPath: remaining,
+		search: url.search,
+		requestHeaders: c.req.raw.headers,
+		rawBody,
+		jsonBody: jsonBodyValue,
+		auth,
+	});
+	if (isAiChatStream(result)) {
+		return c.body(result.stream, result.status as ContentfulStatusCode, result.headers);
+	}
+	if (isAiChatRaw(result)) {
+		return c.body(result.body, result.status as ContentfulStatusCode, result.headers);
+	}
+	return c.json(result.body, result.status as ContentfulStatusCode);
 }
 
 function errorResponse(c: Context, error: unknown) {
@@ -268,6 +329,14 @@ export class AiController {
 			return c.body(result.stream, result.status as ContentfulStatusCode, result.headers);
 		}
 		return c.json(result.body, result.status as ContentfulStatusCode);
+	};
+
+	public static readonly anthropicProxy = async (c: Context) => {
+		return proxyPath(c, "/anthropic", "anthropic");
+	};
+
+	public static readonly modelProxy = async (c: Context) => {
+		return proxyPath(c, "/model", "auto");
 	};
 
 	public static readonly listPolicies = async (c: Context) => {

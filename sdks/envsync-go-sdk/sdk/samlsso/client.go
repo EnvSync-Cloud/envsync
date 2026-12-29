@@ -77,10 +77,11 @@ func (c *Client) GetPublicSamlMetadata(
 	return nil
 }
 
-// Receive and validate a SAML Response from the identity provider
+// Receive and validate a SAML Response from the identity provider. Form fields SAMLResponse and RelayState. Missing or invalid fields return SAML_ACS_FAILED.
 func (c *Client) HandlePublicSamlAcs(
 	ctx context.Context,
 	orgId string,
+	request *sdk.HandlePublicSamlAcsRequest,
 	opts ...option.RequestOption,
 ) error {
 	options := core.NewRequestOptions(opts...)
@@ -97,6 +98,7 @@ func (c *Client) HandlePublicSamlAcs(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/x-www-form-urlencoded")
 	errorCodes := internal.ErrorCodes{
 		401: func(apiError *core.APIError) error {
 			return &sdk.UnauthorizedError{
@@ -115,6 +117,7 @@ func (c *Client) HandlePublicSamlAcs(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
 			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {

@@ -2,6 +2,8 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
+import type { BeginMachineVaultStepUpRequest } from '../models/BeginMachineVaultStepUpRequest';
+import type { BeginMachineVaultStepUpResponse } from '../models/BeginMachineVaultStepUpResponse';
 import type { CompleteCliMachineVaultStepUpRequest } from '../models/CompleteCliMachineVaultStepUpRequest';
 import type { CreateMachineIdentityRequest } from '../models/CreateMachineIdentityRequest';
 import type { ExchangeMachineVaultStepUpRequest } from '../models/ExchangeMachineVaultStepUpRequest';
@@ -36,7 +38,7 @@ export class AgentVaultService {
     }
     /**
      * Create a machine identity
-     * Create a short-lived, device-bound machine identity for an agent or CI job. Requires Atrium step-up. The token is returned once and never again.
+     * Create a short-lived, device-bound machine identity for an agent or CI job. Requires step-up verification. The token is returned once and never again.
      * @param requestBody
      * @returns any Identity created; token returned exactly once
      * @throws ApiError
@@ -50,7 +52,7 @@ export class AgentVaultService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
-                403: `STEP_UP_REQUIRED with the Atrium authorize_url, or role denied`,
+                403: `STEP_UP_REQUIRED with the step-up authorize_url, or role denied`,
             },
         });
     }
@@ -86,7 +88,7 @@ export class AgentVaultService {
     }
     /**
      * Rotate a machine identity token
-     * Requires Atrium step-up. The new token is returned once.
+     * Requires step-up verification. The new token is returned once.
      * @param id
      * @returns any New token issued
      * @throws ApiError
@@ -101,13 +103,13 @@ export class AgentVaultService {
                 'id': id,
             },
             errors: {
-                403: `STEP_UP_REQUIRED with the Atrium authorize_url`,
+                403: `STEP_UP_REQUIRED with the step-up authorize_url`,
             },
         });
     }
     /**
      * Revoke a machine identity
-     * Requires Atrium step-up. The token fails on its next use.
+     * Requires step-up verification. The token fails on its next use.
      * @param id
      * @returns any Identity revoked
      * @throws ApiError
@@ -122,7 +124,7 @@ export class AgentVaultService {
                 'id': id,
             },
             errors: {
-                403: `STEP_UP_REQUIRED with the Atrium authorize_url`,
+                403: `STEP_UP_REQUIRED with the step-up authorize_url`,
             },
         });
     }
@@ -145,7 +147,7 @@ export class AgentVaultService {
     }
     /**
      * Create or update an access policy
-     * Deny by default: only listed project/environment/path/action tuples are allowed. Requires Atrium step-up.
+     * Deny by default: only listed project/environment/path/action tuples are allowed. Requires step-up verification.
      * @param id
      * @param requestBody
      * @returns any Policy stored
@@ -164,13 +166,13 @@ export class AgentVaultService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
-                403: `STEP_UP_REQUIRED with the Atrium authorize_url`,
+                403: `STEP_UP_REQUIRED with the step-up authorize_url`,
             },
         });
     }
     /**
      * Remove an access policy
-     * Requires Atrium step-up.
+     * Requires step-up verification.
      * @param id
      * @param policyId
      * @returns any Policy removed
@@ -188,7 +190,7 @@ export class AgentVaultService {
                 'policyId': policyId,
             },
             errors: {
-                403: `STEP_UP_REQUIRED with the Atrium authorize_url`,
+                403: `STEP_UP_REQUIRED with the step-up authorize_url`,
             },
         });
     }
@@ -212,14 +214,19 @@ export class AgentVaultService {
     }
     /**
      * Start an Agent Vault step-up
-     * Stores a single-use state for the current user and returns an Atrium authorize URL. The browser returns to the web callback, then exchanges the code.
-     * @returns any Authorize URL, state, and return path
+     * Stores a single-use state for the current user and returns a step-up authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.
+     * @param requestBody
+     * @returns BeginMachineVaultStepUpResponse Authorize URL, state, and return path
      * @throws ApiError
      */
-    public beginMachineVaultStepUp(): CancelablePromise<any> {
+    public beginMachineVaultStepUp(
+        requestBody?: BeginMachineVaultStepUpRequest,
+    ): CancelablePromise<BeginMachineVaultStepUpResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/machine_vault/step-up',
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 401: `Authentication required`,
                 403: `Manager role required`,
@@ -250,7 +257,7 @@ export class AgentVaultService {
     }
     /**
      * Complete an Agent Vault step-up
-     * Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.
+     * Verifies the stored state, exchanges the authorization code for the same user, and records elevation for 5 minutes.
      * @param requestBody
      * @returns MachineVaultStepUpCompleteResponse Elevation recorded
      * @throws ApiError

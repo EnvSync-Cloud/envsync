@@ -15,8 +15,15 @@ type OpenApiOperation = {
 
 type OpenApiPathItem = Record<string, OpenApiOperation | unknown>;
 
+export type OpenApiTagObject = {
+	name: string;
+	description?: string;
+	[key: string]: unknown;
+};
+
 export type OpenApiDocument = {
 	paths?: Record<string, OpenApiPathItem>;
+	tags?: Array<OpenApiTagObject | string>;
 	[key: string]: unknown;
 };
 
@@ -89,7 +96,13 @@ export function disambiguateOpenApiOperationIds<T extends OpenApiDocument>(doc: 
  * hono-openapi leaves JSON request bodies optional.
  * These routes reject a missing body, so the document marks them required.
  */
-const REQUIRED_REQUEST_BODIES = new Set(["setOwnPassword", "confirmMfa", "disableMfa"]);
+const REQUIRED_REQUEST_BODIES = new Set([
+	"setOwnPassword",
+	"confirmMfa",
+	"disableMfa",
+	"finishPasskeyRegister",
+	"renamePasskey",
+]);
 
 export function requireDocumentedRequestBodies<T extends OpenApiDocument>(doc: T): T {
 	const paths = doc.paths;
@@ -112,6 +125,54 @@ export function requireDocumentedRequestBodies<T extends OpenApiDocument>(doc: T
 	}
 
 	return doc;
+}
+
+/**
+ * Scalar and the docs site drop a section when its name is missing from the
+ * document `tags` array. Route `describeRoute` tags are not copied there, so
+ * keep every description already declared and append any tag an operation uses.
+ */
+export function includeUsedOpenApiTags<T extends OpenApiDocument>(doc: T): T {
+	const declared: OpenApiTagObject[] = [];
+	const byName = new Map<string, OpenApiTagObject>();
+	for (const raw of doc.tags ?? []) {
+		const tag = tagObject(raw);
+		if (!tag || byName.has(tag.name)) continue;
+		byName.set(tag.name, tag);
+		declared.push(tag);
+	}
+
+	const paths = doc.paths;
+	if (paths) {
+		for (const item of Object.values(paths)) {
+			if (!item || typeof item !== "object") continue;
+			for (const [method, raw] of Object.entries(item as OpenApiPathItem)) {
+				if (!HTTP_METHODS.has(method.toLowerCase())) continue;
+				if (!raw || typeof raw !== "object") continue;
+				const tags = (raw as OpenApiOperation).tags;
+				if (!Array.isArray(tags)) continue;
+				for (const name of tags) {
+					if (typeof name !== "string" || name.length === 0 || byName.has(name)) continue;
+					const tag = { name };
+					byName.set(name, tag);
+					declared.push(tag);
+				}
+			}
+		}
+	}
+
+	doc.tags = declared;
+	return doc;
+}
+
+function tagObject(raw: OpenApiTagObject | string): OpenApiTagObject | undefined {
+	if (typeof raw === "string") {
+		return raw.length > 0 ? { name: raw } : undefined;
+	}
+	if (!raw || typeof raw !== "object" || typeof raw.name !== "string" || raw.name.length === 0) {
+		return undefined;
+	}
+	return raw;
 }
 
 /** Collect operationIds; returns duplicates map id → paths. */

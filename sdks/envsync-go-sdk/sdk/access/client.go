@@ -215,9 +215,10 @@ func (c *Client) ExchangeWebLogin(
 	return response, nil
 }
 
-// Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint.
+// Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint. Optional JSON body may include device_label.
 func (c *Client) RefreshWebSession(
 	ctx context.Context,
+	request *sdk.RefreshWebSessionRequest,
 	opts ...option.RequestOption,
 ) (*sdk.WebSessionResponse, error) {
 	options := core.NewRequestOptions(opts...)
@@ -231,6 +232,7 @@ func (c *Client) RefreshWebSession(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	headers.Set("Content-Type", "application/json")
 	errorCodes := internal.ErrorCodes{
 		401: func(apiError *core.APIError) error {
 			return &sdk.UnauthorizedError{
@@ -250,6 +252,7 @@ func (c *Client) RefreshWebSession(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Request:         request,
 			Response:        &response,
 			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
@@ -259,7 +262,7 @@ func (c *Client) RefreshWebSession(
 	return response, nil
 }
 
-// Clear API-managed web session cookies and return the Atrium logout URL
+// Clear API-managed web session cookies and return the identity logout URL
 func (c *Client) LogoutWebLogin(
 	ctx context.Context,
 	opts ...option.RequestOption,
@@ -347,7 +350,7 @@ func (c *Client) CreateApiLogin(
 	return response, nil
 }
 
-// Handle API login callback from Atrium
+// Handle the API login callback
 func (c *Client) CallbackApiLogin(
 	ctx context.Context,
 	request *sdk.CallbackApiLoginRequest,

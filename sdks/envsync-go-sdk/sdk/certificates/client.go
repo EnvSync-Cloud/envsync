@@ -207,7 +207,7 @@ func (c *Client) CreateOrgCaCsr(
 	ctx context.Context,
 	request *sdk.CreateOrgCaCsrRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.CreateOrgCaCsrResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -221,6 +221,7 @@ func (c *Client) CreateOrgCaCsr(
 	)
 	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.CreateOrgCaCsrResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -232,18 +233,19 @@ func (c *Client) CreateOrgCaCsr(
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
 			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 func (c *Client) InstallOrgCa(
 	ctx context.Context,
 	request *sdk.InstallOrgCaRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.OrgCaResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -257,6 +259,7 @@ func (c *Client) InstallOrgCa(
 	)
 	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.OrgCaResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -268,11 +271,12 @@ func (c *Client) InstallOrgCa(
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
 			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Enterprise-only. Store a PEM chain (external root/intermediates) next to the org CA.

@@ -57,7 +57,7 @@ func LogoutCommand(handler *handlers.AuthHandler) *cli.Command {
 		Name:   "logout",
 		Usage:  "Revoke the directory session and clear local credentials",
 		Action: handler.Logout,
-		Description: `Revoke the Atrium refresh token and session device, then clear the local DPoP key and config.
+		Description: `Revoke the refresh token and session device, then clear the local DPoP key and config.
 
 Local cleanup always runs. A missing OAuth session (API key only, or HTTP 400/401) still exits 0. Other server revoke failures are reported. Tokens are never printed.
 

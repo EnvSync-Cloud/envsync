@@ -78,6 +78,9 @@ type UserAuditActions =
 	| "user_deleted"
 	| "user_role_updated"
 	| "password_update_requested"
+	| "passkey_registered"
+	| "passkey_renamed"
+	| "passkey_deleted"
 	| "session_device_revoked"
 	| "session_device_approved";
 

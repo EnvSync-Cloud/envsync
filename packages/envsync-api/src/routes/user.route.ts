@@ -17,6 +17,11 @@ import {
 	confirmMfaRequestSchema,
 	disableMfaRequestSchema,
 	mfaSetupResponseSchema,
+	passkeysResponseSchema,
+	passkeyBeginResponseSchema,
+	passkeyViewSchema,
+	finishPasskeyRequestSchema,
+	renamePasskeyRequestSchema,
 } from "@/validators/user.validator";
 import { errorResponseSchema } from "@/validators/common";
 import { cliMiddleware } from "@/middlewares/cli.middleware";
@@ -128,6 +133,93 @@ app.post(
 	interactiveSession,
 	zValidator("json", disableMfaRequestSchema),
 	UserController.disableMfa,
+);
+
+app.get(
+	"/me/passkeys",
+	describeRoute({
+		operationId: "listPasskeys",
+		summary: "List passkeys for the current account",
+		tags: ["Users"],
+		responses: {
+			200: {
+				description: "Enrolled passkeys",
+				content: { "application/json": { schema: resolver(passkeysResponseSchema) } },
+			},
+		},
+	}),
+	interactiveSession,
+	UserController.listPasskeys,
+);
+
+app.post(
+	"/me/passkeys/register/begin",
+	describeRoute({
+		operationId: "beginPasskeyRegister",
+		summary: "Start passkey enrollment",
+		tags: ["Users"],
+		responses: {
+			200: {
+				description: "WebAuthn creation options",
+				content: { "application/json": { schema: resolver(passkeyBeginResponseSchema) } },
+			},
+		},
+	}),
+	interactiveSession,
+	UserController.beginPasskey,
+);
+
+app.post(
+	"/me/passkeys/register/finish",
+	describeRoute({
+		operationId: "finishPasskeyRegister",
+		summary: "Finish passkey enrollment",
+		tags: ["Users"],
+		responses: {
+			201: {
+				description: "Passkey enrolled",
+				content: { "application/json": { schema: resolver(passkeyViewSchema) } },
+			},
+		},
+	}),
+	interactiveSession,
+	zValidator("json", finishPasskeyRequestSchema),
+	UserController.finishPasskey,
+);
+
+app.patch(
+	"/me/passkeys/:id",
+	describeRoute({
+		operationId: "renamePasskey",
+		summary: "Rename a passkey",
+		tags: ["Users"],
+		responses: {
+			200: {
+				description: "Passkey renamed",
+				content: { "application/json": { schema: resolver(accountMessageResponseSchema) } },
+			},
+		},
+	}),
+	interactiveSession,
+	zValidator("json", renamePasskeyRequestSchema),
+	UserController.renamePasskey,
+);
+
+app.delete(
+	"/me/passkeys/:id",
+	describeRoute({
+		operationId: "deletePasskey",
+		summary: "Remove a passkey",
+		tags: ["Users"],
+		responses: {
+			200: {
+				description: "Passkey removed",
+				content: { "application/json": { schema: resolver(accountMessageResponseSchema) } },
+			},
+		},
+	}),
+	interactiveSession,
+	UserController.deletePasskey,
 );
 
 app.get(

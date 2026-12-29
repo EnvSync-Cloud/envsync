@@ -33,7 +33,8 @@ service SessionService {
   // service principal. The token is bound to app_id (and env_id when set)
   // and does not require a user DPoP proof on user-data RPCs. Only a
   // KindService caller may issue it. Identity is taken from the session,
-  // not from the request.
+  // not from the request. Scopes are vault:read, plus vault:write when
+  // env_id is empty. Delete and PKI scopes are rejected.
   rpc IssueMachineSession(IssueMachineSessionRequest) returns (CreateSessionResponse);
 }
 

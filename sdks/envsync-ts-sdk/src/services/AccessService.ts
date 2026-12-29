@@ -6,6 +6,7 @@ import type { CallbackResponse } from '../models/CallbackResponse';
 import type { CliSessionResponse } from '../models/CliSessionResponse';
 import type { LoginUrlResponse } from '../models/LoginUrlResponse';
 import type { LogoutUrlResponse } from '../models/LogoutUrlResponse';
+import type { RefreshWebSessionRequest } from '../models/RefreshWebSessionRequest';
 import type { WebSessionResponse } from '../models/WebSessionResponse';
 import type { CancelablePromise } from '../core/CancelablePromise';
 import type { BaseHttpRequest } from '../core/BaseHttpRequest';
@@ -83,14 +84,19 @@ export class AccessService {
     }
     /**
      * Refresh Web Session
-     * Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint.
+     * Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint. Optional JSON body may include device_label.
+     * @param requestBody
      * @returns WebSessionResponse Access token refreshed
      * @throws ApiError
      */
-    public refreshWebSession(): CancelablePromise<WebSessionResponse> {
+    public refreshWebSession(
+        requestBody?: RefreshWebSessionRequest,
+    ): CancelablePromise<WebSessionResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/access/web/refresh',
+            body: requestBody,
+            mediaType: 'application/json',
             errors: {
                 401: `Session expired`,
             },
@@ -98,7 +104,7 @@ export class AccessService {
     }
     /**
      * Logout Web Session
-     * Clear API-managed web session cookies and return the Atrium logout URL
+     * Clear API-managed web session cookies and return the identity logout URL
      * @returns LogoutUrlResponse Web logout prepared successfully
      * @throws ApiError
      */
@@ -128,7 +134,7 @@ export class AccessService {
     }
     /**
      * API Login Callback
-     * Handle API login callback from Atrium
+     * Handle the API login callback
      * @param code
      * @returns CallbackResponse API login callback successful
      * @throws ApiError

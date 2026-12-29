@@ -223,6 +223,15 @@ a.ghost.forgot {
   text-decoration: none;
 }
 .social-btn:hover { background: #fff; text-decoration: none; }
+button.passkey-btn {
+  border: 1px solid #3c3c46;
+  background: transparent;
+  color: var(--text);
+  box-shadow: none;
+  border-radius: 12px;
+}
+button.passkey-btn:hover { background: rgba(255, 255, 255, 0.035); }
+.passkey-status { margin-top: 8px; color: var(--muted); font-size: 14px; text-align: center; }
 .social-btn .mark {
   width: 20px;
   height: 20px;

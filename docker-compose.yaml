@@ -68,7 +68,7 @@ services:
     networks: [envsync_network]
 
   atrium:
-    image: ${ATRIUM_IMAGE:-registry.envsync.cloud/envsync-cloud/atrium:0.2.0-rc.28}
+    image: ${ATRIUM_IMAGE:-registry.envsync.cloud/envsync-cloud/atrium:0.2.0-rc.29}
     restart: unless-stopped
     ports:
       - "${ATRIUM_PORT:-8080}:8080"
@@ -173,7 +173,7 @@ services:
     restart: "no"
 
   minikms:
-    image: registry.envsync.cloud/envsync-cloud/minikms:0.2.0-rc.20
+    image: registry.envsync.cloud/envsync-cloud/minikms:0.2.0-rc.22
     ports:
       - "${MINIKMS_GRPC_PORT:-50051}:50051"
     restart: unless-stopped

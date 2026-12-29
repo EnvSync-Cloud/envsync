@@ -581,7 +581,7 @@ describe("agent DCR register and token", () => {
 						atriumClientId: dirtyId,
 						clientName: null,
 					});
-					expect(dirtyName.client_name).toBe("Atrium client");
+					expect(dirtyName.client_name).toBe("OAuth client");
 					expect(dirtyName.client_name).not.toMatch(/[\u0000-\u001f\u007f]/);
 				} finally {
 					resetAtriumRegisteredNameForTests();

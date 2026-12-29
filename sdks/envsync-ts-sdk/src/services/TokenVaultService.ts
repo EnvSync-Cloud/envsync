@@ -3,6 +3,8 @@
 /* tslint:disable */
 /* eslint-disable */
 import type { AccessGroupIntegration } from '../models/AccessGroupIntegration';
+import type { AccessGroupOAuthCallbackResponse } from '../models/AccessGroupOAuthCallbackResponse';
+import type { AccessGroupOAuthStartResponse } from '../models/AccessGroupOAuthStartResponse';
 import type { AddAccessGroupIntegrationRequest } from '../models/AddAccessGroupIntegrationRequest';
 import type { ConnectorCatalog } from '../models/ConnectorCatalog';
 import type { CreateAccessGroupRequest } from '../models/CreateAccessGroupRequest';
@@ -13,6 +15,7 @@ import type { InjectTokenVaultAccessRequest } from '../models/InjectTokenVaultAc
 import type { InjectTokenVaultAccessResponse } from '../models/InjectTokenVaultAccessResponse';
 import type { ListTokenVaultAccessQuery } from '../models/ListTokenVaultAccessQuery';
 import type { ListTokenVaultAccessResponse } from '../models/ListTokenVaultAccessResponse';
+import type { ListTokenVaultRequestsResponse } from '../models/ListTokenVaultRequestsResponse';
 import type { OAuthCallbackRequest } from '../models/OAuthCallbackRequest';
 import type { OAuthStartQuery } from '../models/OAuthStartQuery';
 import type { ResolveTokenVaultAccessEnvResponse } from '../models/ResolveTokenVaultAccessEnvResponse';
@@ -58,10 +61,10 @@ export class TokenVaultService {
     }
     /**
      * List Token Vault requests
-     * @returns any Request metadata
+     * @returns ListTokenVaultRequestsResponse Request metadata
      * @throws ApiError
      */
-    public listTokenVaultRequests(): CancelablePromise<any> {
+    public listTokenVaultRequests(): CancelablePromise<ListTokenVaultRequestsResponse> {
         return this.httpRequest.request({
             method: 'GET',
             url: '/api/token_vault/requests',
@@ -69,19 +72,24 @@ export class TokenVaultService {
     }
     /**
      * Authorize a Token Vault request
+     * Optional JSON object. Sending value, secret, plaintext, or resolved is rejected with TOKEN_VAULT_VALUE_REJECTED.
      * @param reference
-     * @returns any Reference metadata
+     * @param requestBody
+     * @returns TokenVaultPublicItem Reference metadata
      * @throws ApiError
      */
     public authorizeTokenVaultRequest(
         reference: string,
-    ): CancelablePromise<any> {
+        requestBody?: Record<string, any>,
+    ): CancelablePromise<TokenVaultPublicItem> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/token_vault/requests/{reference}/authorize',
             path: {
                 'reference': reference,
             },
+            body: requestBody,
+            mediaType: 'application/json',
         });
     }
     /**
@@ -381,14 +389,14 @@ export class TokenVaultService {
      * @param name
      * @param integration
      * @param componentsSchemasOAuthStartQuery
-     * @returns any Authorize URL
+     * @returns AccessGroupOAuthStartResponse Authorize URL
      * @throws ApiError
      */
     public startTokenVaultAccessOAuth(
         name: string,
         integration: string,
         componentsSchemasOAuthStartQuery?: OAuthStartQuery,
-    ): CancelablePromise<any> {
+    ): CancelablePromise<AccessGroupOAuthStartResponse> {
         return this.httpRequest.request({
             method: 'GET',
             url: '/api/token_vault/access/{name}/oauth/{integration}/start',
@@ -407,14 +415,14 @@ export class TokenVaultService {
      * @param name
      * @param integration
      * @param requestBody
-     * @returns any Grant stored
+     * @returns AccessGroupOAuthCallbackResponse Grant stored
      * @throws ApiError
      */
     public completeTokenVaultAccessOAuth(
         name: string,
         integration: string,
         requestBody?: OAuthCallbackRequest,
-    ): CancelablePromise<any> {
+    ): CancelablePromise<AccessGroupOAuthCallbackResponse> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/token_vault/access/{name}/oauth/{integration}/callback',
@@ -428,13 +436,19 @@ export class TokenVaultService {
     }
     /**
      * Token Vault MCP endpoint
+     * JSON-RPC 2.0 tools/call for Token Vault. method is required. Notifications (jsonrpc 2.0 without id) return 202.
+     * @param requestBody
      * @returns any MCP result
      * @throws ApiError
      */
-    public callTokenVaultMcp(): CancelablePromise<any> {
+    public callTokenVaultMcp(
+        requestBody: Record<string, any>,
+    ): CancelablePromise<any> {
         return this.httpRequest.request({
             method: 'POST',
             url: '/api/token_vault/mcp',
+            body: requestBody,
+            mediaType: 'application/json',
         });
     }
 }

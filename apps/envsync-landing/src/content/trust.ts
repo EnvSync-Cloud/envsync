@@ -24,7 +24,7 @@ export const CONTROLS: { title: string; items: Control[] }[] = [
     title: "Access",
     items: [
       { label: "Product roles checked on every route" },
-      { label: "Human login through Atrium" },
+      { label: "Human login through EnvSync identity" },
       { label: "Hosted human sessions bound with DPoP" },
       { label: "Workforce MFA on admin accounts", pending: true },
       { label: "Quarterly access reviews", pending: true },

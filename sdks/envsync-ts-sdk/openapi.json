@@ -3,7 +3,7 @@
   "info": {
     "title": "EnvSync API",
     "description": "EnvSync API documentation.\n\nEnterprise manage routes are mounted at `/api/v1/manage/{module}/...` on this same process (one OpenAPI document, one API process). Tags marked *Only available in Enterprise deployment* require an Enterprise edition.\n\nBearer-token clients can optionally send the `X-EnvSync-Org-Id` header to select an active organization for that request. Cookie sessions continue to use `envsync_active_membership`, and API-key requests ignore this header.",
-    "version": "0.27.0"
+    "version": "0.28.0-rc.3"
   },
   "tags": [
     {
@@ -45,6 +45,114 @@
     {
       "name": "Enterprise CMK",
       "description": "**Only available in Enterprise deployment.** Served at `/api/v1/manage/{module}/...` on this API process (not a separate service)."
+    },
+    {
+      "name": "Access"
+    },
+    {
+      "name": "Applications"
+    },
+    {
+      "name": "API Keys"
+    },
+    {
+      "name": "Audit Logs"
+    },
+    {
+      "name": "Authentication"
+    },
+    {
+      "name": "Environment Types"
+    },
+    {
+      "name": "Environment Variables"
+    },
+    {
+      "name": "Environment Variables - Point in Time"
+    },
+    {
+      "name": "Environment Variables - Rollback"
+    },
+    {
+      "name": "Feature Flags"
+    },
+    {
+      "name": "Roles"
+    },
+    {
+      "name": "Organizations"
+    },
+    {
+      "name": "Onboarding"
+    },
+    {
+      "name": "Onboard"
+    },
+    {
+      "name": "Secrets"
+    },
+    {
+      "name": "Secrets - Point in Time"
+    },
+    {
+      "name": "Secrets - Rollback"
+    },
+    {
+      "name": "File Upload"
+    },
+    {
+      "name": "Users"
+    },
+    {
+      "name": "Teams"
+    },
+    {
+      "name": "Permissions"
+    },
+    {
+      "name": "Webhooks"
+    },
+    {
+      "name": "GPG Keys"
+    },
+    {
+      "name": "Certificates"
+    },
+    {
+      "name": "Change Requests"
+    },
+    {
+      "name": "Service Tokens"
+    },
+    {
+      "name": "Agent Vault"
+    },
+    {
+      "name": "Agent Access"
+    },
+    {
+      "name": "Token Vault"
+    },
+    {
+      "name": "AI Gateway"
+    },
+    {
+      "name": "BYOK Agent"
+    },
+    {
+      "name": "System"
+    },
+    {
+      "name": "Setup"
+    },
+    {
+      "name": "Platform"
+    },
+    {
+      "name": "MCP"
+    },
+    {
+      "name": "ACME"
     }
   ],
   "components": {
@@ -141,6 +249,16 @@
         "required": [
           "access_token"
         ]
+      },
+      "RefreshWebSessionRequest": {
+        "type": "object",
+        "properties": {
+          "device_label": {
+            "type": "string",
+            "example": "Browser",
+            "description": "Optional device label stored on the session device row."
+          }
+        }
       },
       "LogoutUrlResponse": {
         "type": "object",
@@ -4455,6 +4573,39 @@
             "type": "boolean",
             "example": false
           },
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "example": "pk_123"
+                },
+                "name": {
+                  "type": "string",
+                  "example": "Laptop"
+                },
+                "created_at": {
+                  "type": "string",
+                  "example": "2026-01-01T00:00:00Z"
+                },
+                "last_used_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "example": "2026-01-02T00:00:00Z"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "created_at"
+              ]
+            },
+            "example": []
+          },
           "sign_in_methods": {
             "type": "array",
             "items": {
@@ -4494,6 +4645,7 @@
           "email",
           "has_password",
           "mfa_enabled",
+          "passkeys",
           "sign_in_methods"
         ]
       },
@@ -4570,6 +4722,103 @@
         },
         "required": [
           "password"
+        ]
+      },
+      "PasskeysResponse": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/PasskeyView"
+        }
+      },
+      "PasskeyView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "pk_123"
+          },
+          "name": {
+            "type": "string",
+            "example": "Laptop"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-01-01T00:00:00Z"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transports": {
+            "type": "string"
+          },
+          "aaguid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ]
+      },
+      "PasskeyBeginResponse": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "example": "chal_123"
+          },
+          "publicKey": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "mediation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "publicKey"
+        ]
+      },
+      "FinishPasskeyRequest": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "chal_123"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "example": "Laptop"
+          },
+          "credential": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "challenge_id",
+          "credential"
+        ]
+      },
+      "RenamePasskeyRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "example": "Work laptop"
+          }
+        },
+        "required": [
+          "name"
         ]
       },
       "UsersResponse": {
@@ -6185,6 +6434,18 @@
           "org_ca_pem",
           "root_ca_pem",
           "imported_count"
+        ]
+      },
+      "CreateOrgCaCsrResponse": {
+        "type": "object",
+        "properties": {
+          "csr_pem": {
+            "type": "string",
+            "example": "-----BEGIN CERTIFICATE REQUEST-----"
+          }
+        },
+        "required": [
+          "csr_pem"
         ]
       },
       "CreateOrgCaCsrRequest": {
@@ -8126,6 +8387,30 @@
           }
         }
       },
+      "AccessGroupOAuthStartResponse": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "const": "pending_auth"
+          },
+          "authorize_url": {
+            "type": "string"
+          },
+          "state": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "integration_id",
+          "status",
+          "authorize_url",
+          "state"
+        ]
+      },
       "OAuthStartQuery": {
         "type": "object",
         "properties": {
@@ -8136,6 +8421,22 @@
             "description": "CLI loopback or dashboard OAuth callback. Required for DCR providers."
           }
         }
+      },
+      "AccessGroupOAuthCallbackResponse": {
+        "type": "object",
+        "properties": {
+          "integration_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "const": "active"
+          }
+        },
+        "required": [
+          "integration_id",
+          "status"
+        ]
       },
       "OAuthCallbackRequest": {
         "type": "object",
@@ -8161,6 +8462,38 @@
           "code",
           "state"
         ]
+      },
+      "BeginMachineVaultStepUpResponse": {
+        "type": "object",
+        "properties": {
+          "authorize_url": {
+            "type": "string",
+            "example": "https://auth.example.com/realms/envsync/protocol/openid-connect/auth"
+          },
+          "state": {
+            "type": "string",
+            "example": "su_state"
+          },
+          "return_path": {
+            "type": "string",
+            "example": "/org/agent-vault"
+          }
+        },
+        "required": [
+          "authorize_url",
+          "state",
+          "return_path"
+        ]
+      },
+      "BeginMachineVaultStepUpRequest": {
+        "type": "object",
+        "properties": {
+          "return_path": {
+            "type": "string",
+            "example": "/org/agent-vault",
+            "description": "Same-origin path to return to after step-up. Missing or unsafe values fall back to Agent Access."
+          }
+        }
       },
       "MachineVaultStepUpCompleteResponse": {
         "type": "object",
@@ -8268,6 +8601,133 @@
           }
         }
       },
+      "ListTokenVaultRequestsResponse": {
+        "type": "object",
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/TokenVaultRequestView"
+            }
+          }
+        },
+        "required": [
+          "items"
+        ]
+      },
+      "TokenVaultRequestView": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "secret_name": {
+            "type": "string"
+          },
+          "agent_label": {
+            "type": "string"
+          },
+          "app_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "app_name": {
+            "type": "string"
+          },
+          "env_type_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "environment_type": {
+            "type": "string"
+          },
+          "protected": {
+            "type": [
+              "boolean",
+              "null"
+            ]
+          },
+          "session_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending_collection"
+            ]
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "standing",
+              "session",
+              "llm_request"
+            ]
+          },
+          "stub": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "name",
+          "secret_name",
+          "agent_label",
+          "app_id",
+          "app_name",
+          "env_type_id",
+          "environment_type",
+          "protected",
+          "session_id",
+          "status",
+          "kind",
+          "stub"
+        ]
+      },
+      "TokenVaultPublicItem": {
+        "type": "object",
+        "properties": {
+          "reference": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "standing",
+              "session",
+              "llm_request"
+            ]
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "active",
+              "pending_collection"
+            ]
+          },
+          "stub": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "reference",
+          "name",
+          "kind",
+          "status",
+          "stub"
+        ]
+      },
       "TokenVaultAttachment": {
         "type": "object",
         "properties": {
@@ -8320,42 +8780,6 @@
         },
         "required": [
           "app_id"
-        ]
-      },
-      "TokenVaultPublicItem": {
-        "type": "object",
-        "properties": {
-          "reference": {
-            "type": "string"
-          },
-          "name": {
-            "type": "string"
-          },
-          "kind": {
-            "type": "string",
-            "enum": [
-              "standing",
-              "session",
-              "llm_request"
-            ]
-          },
-          "status": {
-            "type": "string",
-            "enum": [
-              "active",
-              "pending_collection"
-            ]
-          },
-          "stub": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "reference",
-          "name",
-          "kind",
-          "status",
-          "stub"
         ]
       },
       "StoreTokenVaultCollectionRequest": {
@@ -10415,6 +10839,90 @@
         "required": [
           "mode",
           "organization_name"
+        ]
+      },
+      "McpOauthRegisterResponse": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "client_id": {
+            "type": "string"
+          },
+          "client_secret": {
+            "type": "string"
+          },
+          "client_name": {
+            "type": "string"
+          },
+          "approval_status": {
+            "type": "string"
+          },
+          "consent_required": {
+            "type": "boolean",
+            "const": true
+          }
+        },
+        "required": [
+          "id",
+          "client_id",
+          "client_secret",
+          "client_name",
+          "approval_status",
+          "consent_required"
+        ]
+      },
+      "McpOauthTokenResponse": {
+        "type": "object",
+        "properties": {
+          "access_token": {
+            "type": "string"
+          },
+          "token_type": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "access_token",
+          "token_type"
+        ]
+      },
+      "McpOauthExecuteResponse": {
+        "type": "object",
+        "properties": {
+          "allowed": {
+            "type": "boolean",
+            "const": true
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "allowed",
+          "grants"
+        ]
+      },
+      "McpOauthClientResponse": {
+        "type": "object",
+        "properties": {
+          "client_id": {
+            "type": "string"
+          },
+          "grants": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        },
+        "required": [
+          "client_id",
+          "grants"
         ]
       },
       "ListMcpAgentAccessResponse": {
@@ -14907,6 +15415,122 @@
             "description": "Optional SAML provider ID. Must belong to the organization and be enabled."
           }
         }
+      },
+      "PublicAcmeDirectory": {
+        "type": "object",
+        "properties": {
+          "newNonce": {
+            "type": "string"
+          },
+          "newAccount": {
+            "type": "string"
+          },
+          "newOrder": {
+            "type": "string"
+          },
+          "revokeCert": {
+            "type": "string"
+          },
+          "meta": {
+            "type": "object",
+            "properties": {
+              "website": {
+                "type": "string"
+              },
+              "caaIdentities": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "externalAccountRequired": {
+                "type": "boolean"
+              },
+              "envsyncInternalNamesSkipChallenges": {
+                "type": "boolean"
+              },
+              "envsyncInternalNamesSkipChallengesNote": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "website",
+              "caaIdentities",
+              "externalAccountRequired"
+            ]
+          }
+        },
+        "required": [
+          "newNonce",
+          "newAccount",
+          "newOrder",
+          "revokeCert",
+          "meta"
+        ]
+      },
+      "PublicAcmeAccount": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "status"
+        ]
+      },
+      "PublicAcmeOrder": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "identifiers": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "type": {
+                  "type": "string",
+                  "example": "dns"
+                },
+                "value": {
+                  "type": "string",
+                  "example": "app.internal"
+                }
+              },
+              "required": [
+                "type",
+                "value"
+              ]
+            }
+          },
+          "finalize": {
+            "type": "boolean"
+          },
+          "certificate": {
+            "type": "string"
+          },
+          "cert_id": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "status",
+          "identifiers"
+        ]
       }
     }
   },
@@ -15122,7 +15746,16 @@
         ],
         "parameters": [],
         "summary": "Refresh Web Session",
-        "description": "Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint."
+        "description": "Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint. Optional JSON body may include device_label.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RefreshWebSessionRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/access/web/logout": {
@@ -15155,7 +15788,7 @@
         ],
         "parameters": [],
         "summary": "Logout Web Session",
-        "description": "Clear API-managed web session cookies and return the Atrium logout URL"
+        "description": "Clear API-managed web session cookies and return the identity logout URL"
       }
     },
     "/api/access/api": {
@@ -15230,7 +15863,7 @@
           }
         ],
         "summary": "API Login Callback",
-        "description": "Handle API login callback from Atrium"
+        "description": "Handle the API login callback"
       }
     },
     "/api/app": {
@@ -19677,6 +20310,152 @@
         }
       }
     },
+    "/api/user/me/passkeys": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Enrolled passkeys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeysResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listPasskeys",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "List passkeys for the current account"
+      }
+    },
+    "/api/user/me/passkeys/register/begin": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "WebAuthn creation options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyBeginResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "beginPasskeyRegister",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Start passkey enrollment"
+      }
+    },
+    "/api/user/me/passkeys/register/finish": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Passkey enrolled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyView"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "finishPasskeyRegister",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Finish passkey enrollment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishPasskeyRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/user/me/passkeys/{id}": {
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Passkey renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "renamePasskey",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Rename a passkey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenamePasskeyRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      },
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Passkey removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "deletePasskey",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Remove a passkey"
+      }
+    },
     "/api/user": {
       "get": {
         "responses": {
@@ -21702,7 +22481,14 @@
       "post": {
         "responses": {
           "201": {
-            "description": "CSR PEM"
+            "description": "CSR PEM",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CreateOrgCaCsrResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "createOrgCaCsr",
@@ -21727,7 +22513,14 @@
       "post": {
         "responses": {
           "201": {
-            "description": "CA installed"
+            "description": "CA installed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/OrgCAResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "installOrgCa",
@@ -22810,7 +23603,7 @@
             "description": "Identity created; token returned exactly once"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url, or role denied"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url, or role denied"
           }
         },
         "operationId": "createMachineIdentity",
@@ -22819,7 +23612,7 @@
         ],
         "parameters": [],
         "summary": "Create a machine identity",
-        "description": "Create a short-lived, device-bound machine identity for an agent or CI job. Requires Atrium step-up. The token is returned once and never again.",
+        "description": "Create a short-lived, device-bound machine identity for an agent or CI job. Requires step-up verification. The token is returned once and never again.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -22877,7 +23670,7 @@
             "description": "New token issued"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url"
           }
         },
         "operationId": "rotateMachineIdentityToken",
@@ -22895,7 +23688,7 @@
           }
         ],
         "summary": "Rotate a machine identity token",
-        "description": "Requires Atrium step-up. The new token is returned once."
+        "description": "Requires step-up verification. The new token is returned once."
       }
     },
     "/api/machine_vault/identities/{id}/revoke": {
@@ -22905,7 +23698,7 @@
             "description": "Identity revoked"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url"
           }
         },
         "operationId": "revokeMachineIdentity",
@@ -22923,7 +23716,7 @@
           }
         ],
         "summary": "Revoke a machine identity",
-        "description": "Requires Atrium step-up. The token fails on its next use."
+        "description": "Requires step-up verification. The token fails on its next use."
       }
     },
     "/api/machine_vault/identities/{id}/policies": {
@@ -22955,7 +23748,7 @@
             "description": "Policy stored"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url"
           }
         },
         "operationId": "upsertMachineIdentityPolicy",
@@ -22973,7 +23766,7 @@
           }
         ],
         "summary": "Create or update an access policy",
-        "description": "Deny by default: only listed project/environment/path/action tuples are allowed. Requires Atrium step-up.",
+        "description": "Deny by default: only listed project/environment/path/action tuples are allowed. Requires step-up verification.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -22992,7 +23785,7 @@
             "description": "Policy removed"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url"
           }
         },
         "operationId": "deleteMachineIdentityPolicy",
@@ -23018,7 +23811,7 @@
           }
         ],
         "summary": "Remove an access policy",
-        "description": "Requires Atrium step-up."
+        "description": "Requires step-up verification."
       }
     },
     "/api/machine_vault/audit": {
@@ -23327,7 +24120,14 @@
       "get": {
         "responses": {
           "200": {
-            "description": "Authorize URL"
+            "description": "Authorize URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupOAuthStartResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "startAccessGroupOAuth",
@@ -23367,7 +24167,14 @@
       "post": {
         "responses": {
           "200": {
-            "description": "Grant stored"
+            "description": "Grant stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupOAuthCallbackResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "completeAccessGroupOAuth",
@@ -23409,7 +24216,14 @@
       "post": {
         "responses": {
           "200": {
-            "description": "Authorize URL, state, and return path"
+            "description": "Authorize URL, state, and return path",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/BeginMachineVaultStepUpResponse"
+                }
+              }
+            }
           },
           "401": {
             "description": "Authentication required"
@@ -23424,7 +24238,16 @@
         ],
         "parameters": [],
         "summary": "Start an Agent Vault step-up",
-        "description": "Stores a single-use state for the current user and returns an Atrium authorize URL. The browser returns to the web callback, then exchanges the code."
+        "description": "Stores a single-use state for the current user and returns a step-up authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/BeginMachineVaultStepUpRequest"
+              }
+            }
+          }
+        }
       }
     },
     "/api/machine_vault/step-up/cli": {
@@ -23497,7 +24320,7 @@
         ],
         "parameters": [],
         "summary": "Complete an Agent Vault step-up",
-        "description": "Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.",
+        "description": "Verifies the stored state, exchanges the authorization code for the same user, and records elevation for 5 minutes.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -23564,7 +24387,14 @@
       "get": {
         "responses": {
           "200": {
-            "description": "Request metadata"
+            "description": "Request metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ListTokenVaultRequestsResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "listTokenVaultRequests",
@@ -23579,7 +24409,14 @@
       "post": {
         "responses": {
           "200": {
-            "description": "Reference metadata"
+            "description": "Reference metadata",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TokenVaultPublicItem"
+                }
+              }
+            }
           }
         },
         "operationId": "authorizeTokenVaultRequest",
@@ -23596,7 +24433,20 @@
             "required": true
           }
         ],
-        "summary": "Authorize a Token Vault request"
+        "summary": "Authorize a Token Vault request",
+        "description": "Optional JSON object. Sending value, secret, plaintext, or resolved is rejected with TOKEN_VAULT_VALUE_REJECTED.",
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "description": "Optional. Keys value, secret, plaintext, and resolved are rejected; other fields are ignored."
+              }
+            }
+          }
+        }
       }
     },
     "/api/token_vault/attachments": {
@@ -24115,7 +24965,14 @@
       "get": {
         "responses": {
           "200": {
-            "description": "Authorize URL"
+            "description": "Authorize URL",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupOAuthStartResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "startTokenVaultAccessOAuth",
@@ -24155,7 +25012,14 @@
       "post": {
         "responses": {
           "200": {
-            "description": "Grant stored"
+            "description": "Grant stored",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccessGroupOAuthCallbackResponse"
+                }
+              }
+            }
           }
         },
         "operationId": "completeTokenVaultAccessOAuth",
@@ -24198,6 +25062,9 @@
         "responses": {
           "200": {
             "description": "MCP result"
+          },
+          "202": {
+            "description": "JSON-RPC notification accepted"
           }
         },
         "operationId": "callTokenVaultMcp",
@@ -24205,7 +25072,39 @@
           "Token Vault"
         ],
         "parameters": [],
-        "summary": "Token Vault MCP endpoint"
+        "summary": "Token Vault MCP endpoint",
+        "description": "JSON-RPC 2.0 tools/call for Token Vault. method is required. Notifications (jsonrpc 2.0 without id) return 202.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": [
+                  "method"
+                ],
+                "properties": {
+                  "method": {
+                    "type": "string",
+                    "description": "JSON-RPC method name"
+                  },
+                  "jsonrpc": {
+                    "type": "string",
+                    "example": "2.0"
+                  },
+                  "id": {
+                    "description": "JSON-RPC request id. Omit for a notification."
+                  },
+                  "params": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/ai/gateways": {
@@ -24334,7 +25233,7 @@
         ],
         "parameters": [],
         "summary": "List allowlisted gateway hosts",
-        "description": "Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs."
+        "description": "Hosts an admin allowlisted with step-up verification for self-hosted base URLs."
       },
       "post": {
         "responses": {
@@ -24365,7 +25264,7 @@
         ],
         "parameters": [],
         "summary": "Allowlist a gateway host",
-        "description": "Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.",
+        "description": "Allowlist a private or self-hosted base-URL host. Requires step-up verification; there is no local step-up grant.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24680,6 +25579,194 @@
         }
       }
     },
+    "/api/ai/anthropic/v1/messages": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Message or SSE stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied by policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gateway not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Gateway required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "aiAnthropicMessages",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Anthropic messages through an AI gateway",
+        "description": "Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway."
+      }
+    },
+    "/api/ai/anthropic/v1/messages/count_tokens": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Token count",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied by policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "aiAnthropicCountTokens",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [],
+        "summary": "Anthropic count_tokens through an AI gateway",
+        "description": "Anthropic Messages proxy. EnvSync attaches the sealed provider key as x-api-key and never returns it. Preserves anthropic-version, anthropic-beta, content-type, status, and SSE. JSON denials (policy, spend cap, allowlist, auth) stay JSON even when stream is requested. x-envsync-gateway or body.gateway selects a gateway."
+      }
+    },
+    "/api/ai/model/{path}": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Upstream response or SSE stream",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              },
+              "text/event-stream": {
+                "schema": {
+                  "$ref": "#/components/schemas/AiChatCompletionsResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Denied by policy",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Gateway not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Gateway required",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "aiModelProxy",
+        "tags": [
+          "AI Gateway"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "path",
+            "required": true
+          }
+        ],
+        "summary": "Generic model provider proxy",
+        "description": "Generic model-provider proxy. Forwards the path after /api/ai/model to the gateway base URL with stored credentials (Bearer or provider-specific). Preserves query string, method, content-type, status, and SSE. x-envsync-gateway or body.gateway selects a gateway."
+      }
+    },
     "/api/ai/policies": {
       "get": {
         "responses": {
@@ -24826,7 +25913,11 @@
         }
       },
       "delete": {
-        "responses": {},
+        "responses": {
+          "204": {
+            "description": "Policy deleted"
+          }
+        },
         "operationId": "deleteAiPolicy",
         "tags": [
           "AI Gateway"
@@ -25471,12 +26562,287 @@
           }
         ],
         "summary": "Provision a Hosted organization (SuperAdmin)",
-        "description": "Hosted platform API. existing_identity attaches a new org to a membership. fresh_tenant creates an Atrium user and org. Source is hosted_ops; per-user org caps are skipped.",
+        "description": "Hosted platform API. existing_identity attaches a new org to a membership. fresh_tenant creates an identity user and organization. Source is hosted_ops; per-user org caps are skipped.",
         "requestBody": {
           "content": {
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/PlatformProvisionRequest"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/oauth/register": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Client registered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpOauthRegisterResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Registrar authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "registerMcpOauthClient",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "Register an MCP OAuth client",
+        "description": "RFC 7591 dynamic client registration for MCP agents. Registrar Basic auth. JSON body may include org_id, client_name, and RFC 7591 metadata. Invalid bodies keep MCP DCR error codes.",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "org_id": {
+                    "type": "string"
+                  },
+                  "client_name": {
+                    "type": "string"
+                  },
+                  "redirect_uris": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "grant_types": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "response_types": {
+                    "type": "array",
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "token_endpoint_auth_method": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/oauth/token": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Access token issued",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpOauthTokenResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MCP client authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "issueMcpOauthToken",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "Issue an MCP client-credentials token",
+        "description": "JSON grant_type must be client_credentials with client_id and client_secret. Failures stay AGENT_AUTH_REJECTED.",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "grant_type": {
+                    "type": "string",
+                    "example": "client_credentials"
+                  },
+                  "client_id": {
+                    "type": "string"
+                  },
+                  "client_secret": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/oauth/execute": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Grant allowed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpOauthExecuteResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "OAuth client is not granted this operation",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "executeMcpOauthGrant",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "Execute an MCP DCR grant",
+        "description": "Registrar Basic auth. JSON operation must be a granted DCR operation.",
+        "security": [],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "properties": {
+                  "operation": {
+                    "type": "string",
+                    "example": "dcr:client.create"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/mcp/oauth/client": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Registrar client view",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/McpOauthClientResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getMcpOauthClient",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "Read the MCP DCR registrar client",
+        "security": []
+      }
+    },
+    "/api/mcp": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "JSON-RPC result"
+          },
+          "202": {
+            "description": "JSON-RPC notification accepted"
+          },
+          "400": {
+            "description": "MCP request is invalid",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "MCP client authentication failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "callMcpJsonRpc",
+        "tags": [
+          "MCP"
+        ],
+        "parameters": [],
+        "summary": "MCP JSON-RPC",
+        "description": "Streamable HTTP JSON-RPC 2.0. jsonrpc must be \"2.0\" and method is required. Invalid bodies return MCP_INVALID. Notifications return 202.",
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": true,
+                "required": [
+                  "jsonrpc",
+                  "method"
+                ],
+                "properties": {
+                  "jsonrpc": {
+                    "type": "string",
+                    "example": "2.0"
+                  },
+                  "method": {
+                    "type": "string"
+                  },
+                  "id": {
+                    "description": "JSON-RPC request id. Omit for a notification."
+                  },
+                  "params": {
+                    "type": "object",
+                    "additionalProperties": true
+                  }
+                }
               }
             }
           }
@@ -25800,7 +27166,15 @@
           "required": false,
           "content": {
             "application/json": {
-              "schema": {}
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "value": {
+                    "type": "string",
+                    "description": "Proposed secret value. Required when the change has no stored proposal."
+                  }
+                }
+              }
             }
           }
         }
@@ -29105,7 +30479,7 @@
             }
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url, or the host is blocked",
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url, or the host is blocked",
             "content": {
               "application/json": {
                 "schema": {
@@ -29141,7 +30515,7 @@
         ],
         "parameters": [],
         "summary": "Add Egress Allowlist Host",
-        "description": "Allowlist a host for dynamic and rotation dials. Requires Atrium step-up; metadata and loopback hosts are refused.",
+        "description": "Allowlist a host for dynamic and rotation dials. Requires step-up verification; metadata and loopback hosts are refused.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -30888,8 +32262,32 @@
           }
         ],
         "summary": "SAML Assertion Consumer Service",
-        "description": "Receive and validate a SAML Response from the identity provider",
-        "security": []
+        "description": "Receive and validate a SAML Response from the identity provider. Form fields SAMLResponse and RelayState. Missing or invalid fields return SAML_ACS_FAILED.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/x-www-form-urlencoded": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "SAMLResponse",
+                  "RelayState"
+                ],
+                "properties": {
+                  "SAMLResponse": {
+                    "type": "string",
+                    "description": "Base64-encoded SAML Response from the IdP"
+                  },
+                  "RelayState": {
+                    "type": "string",
+                    "description": "Signed RelayState binding the ACS response to the stored AuthnRequest"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     },
     "/api/saml/sso/{orgSlug}": {
@@ -30966,6 +32364,355 @@
         "summary": "Bookmark SAML SSO start",
         "description": "Success redirects to the IdP. Any error redirects to the dashboard login page.",
         "security": []
+      }
+    },
+    "/api/acme/{orgSlug}/directory": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "ACME directory",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAcmeDirectory"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getPublicAcmeDirectory",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orgSlug",
+            "required": true
+          }
+        ],
+        "summary": "ACME directory",
+        "description": "RFC 8555 directory for the organization's Internal ACME server.",
+        "security": []
+      }
+    },
+    "/api/acme/{orgSlug}/new-nonce": {
+      "get": {
+        "responses": {
+          "204": {
+            "description": "Nonce issued in Replay-Nonce"
+          }
+        },
+        "operationId": "getPublicAcmeNonce",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orgSlug",
+            "required": true
+          }
+        ],
+        "summary": "ACME new nonce",
+        "description": "Issues a Replay-Nonce. HEAD is also accepted.",
+        "security": []
+      }
+    },
+    "/api/acme/{orgSlug}/new-account": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Account created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAcmeAccount"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createPublicAcmeAccount",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orgSlug",
+            "required": true
+          }
+        ],
+        "summary": "ACME new account",
+        "description": "Flattened JWS (application/jose+json). External Account Binding is required.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/jose+json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "protected",
+                  "payload",
+                  "signature"
+                ],
+                "properties": {
+                  "protected": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS protected header"
+                  },
+                  "payload": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS payload"
+                  },
+                  "signature": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS signature"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acme/{orgSlug}/new-order": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Order created",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAcmeOrder"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "createPublicAcmeOrder",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orgSlug",
+            "required": true
+          }
+        ],
+        "summary": "ACME new order",
+        "description": "Flattened JWS (application/jose+json) whose payload includes identifiers.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/jose+json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "protected",
+                  "payload",
+                  "signature"
+                ],
+                "properties": {
+                  "protected": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS protected header"
+                  },
+                  "payload": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS payload"
+                  },
+                  "signature": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS signature"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acme/{orgSlug}/order/{orderId}/finalize": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Order finalized",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PublicAcmeOrder"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "finalizePublicAcmeOrder",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orgSlug",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orderId",
+            "required": true
+          }
+        ],
+        "summary": "ACME finalize order",
+        "description": "Flattened JWS (application/jose+json) whose payload includes the CSR.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/jose+json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "protected",
+                  "payload",
+                  "signature"
+                ],
+                "properties": {
+                  "protected": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS protected header"
+                  },
+                  "payload": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS payload"
+                  },
+                  "signature": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS signature"
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/acme/{orgSlug}/order/{orderId}/cert": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "PEM certificate chain",
+            "content": {
+              "application/pem-certificate-chain": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "getPublicAcmeCertificate",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orgSlug",
+            "required": true
+          },
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orderId",
+            "required": true
+          }
+        ],
+        "summary": "ACME certificate",
+        "description": "PEM certificate chain for a valid order.",
+        "security": []
+      }
+    },
+    "/api/acme/{orgSlug}/revoke-cert": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Certificate revoked"
+          }
+        },
+        "operationId": "revokePublicAcmeCertificate",
+        "tags": [
+          "ACME"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "orgSlug",
+            "required": true
+          }
+        ],
+        "summary": "ACME revoke certificate",
+        "description": "Flattened JWS (application/jose+json) whose payload includes the certificate.",
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/jose+json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "protected",
+                  "payload",
+                  "signature"
+                ],
+                "properties": {
+                  "protected": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS protected header"
+                  },
+                  "payload": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS payload"
+                  },
+                  "signature": {
+                    "type": "string",
+                    "description": "Base64url-encoded JWS signature"
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     }
   }

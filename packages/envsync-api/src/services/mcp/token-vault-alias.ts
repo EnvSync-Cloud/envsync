@@ -2,6 +2,7 @@ import type { Context, MiddlewareHandler } from "hono";
 
 import { DB } from "@/libs/db";
 import { ForbiddenError } from "@/libs/errors";
+import { applyTraceAttribution } from "@/libs/telemetry";
 import {
 	resolveAtriumMcpMembership,
 	resolveLinkedEnvSyncOrgId,
@@ -75,10 +76,10 @@ async function respondAtriumTokenVaultAlias(c: Context, atrium: VerifiedAtrium):
 		return jsonError(c, 403, "This organization is not linked to a tenant", "MCP_ORG_UNLINKED");
 	}
 	const membership = await resolveAtriumMcpMembership(linkedOrgId, atrium.sub);
-	if (membership === "inactive") {
+	if (membership.status === "inactive") {
 		return jsonError(c, 403, "Your access to this organization is turned off", "MCP_MEMBER_INACTIVE");
 	}
-	if (membership !== "active") {
+	if (membership.status !== "active") {
 		return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
 	}
 
@@ -147,6 +148,14 @@ async function respondAtriumTokenVaultAlias(c: Context, atrium: VerifiedAtrium):
 	if (!caller) {
 		return jsonError(c, 403, "You are not a member of this organization", "MCP_NOT_A_MEMBER");
 	}
+
+	applyTraceAttribution({
+		actorType: "agent",
+		agentId: bound.id,
+		orgId: linkedOrgId,
+		userId: caller.userId,
+		enduserId: atrium.sub,
+	});
 
 	await TokenVaultService.assertPrincipal(caller);
 	try {

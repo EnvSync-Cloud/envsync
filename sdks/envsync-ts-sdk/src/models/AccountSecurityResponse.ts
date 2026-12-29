@@ -8,6 +8,12 @@ export type AccountSecurityResponse = {
     email: string;
     has_password: boolean;
     mfa_enabled: boolean;
+    passkeys: Array<{
+        id: string;
+        name: string;
+        created_at: string;
+        last_used_at?: string | null;
+    }>;
     sign_in_methods: Array<{
         id: string;
         name: string;

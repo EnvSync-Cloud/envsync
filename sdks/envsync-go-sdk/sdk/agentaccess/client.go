@@ -423,7 +423,7 @@ func (c *Client) StartAccessGroupOAuth(
 	integration string,
 	request *sdk.StartAccessGroupOAuthRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AccessGroupOAuthStartResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -437,7 +437,7 @@ func (c *Client) StartAccessGroupOAuth(
 	)
 	queryParams, err := internal.QueryValues(request)
 	if err != nil {
-		return err
+		return nil, err
 	}
 	if len(queryParams) > 0 {
 		endpointURL += "?" + queryParams.Encode()
@@ -447,6 +447,7 @@ func (c *Client) StartAccessGroupOAuth(
 		options.ToHeader(),
 	)
 
+	var response *sdk.AccessGroupOAuthStartResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -457,11 +458,12 @@ func (c *Client) StartAccessGroupOAuth(
 			BodyProperties:  options.BodyProperties,
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }
 
 // Exchanges the authorization code and stores the grant. The response never includes tokens.
@@ -471,7 +473,7 @@ func (c *Client) CompleteAccessGroupOAuth(
 	integration string,
 	request *sdk.OAuthCallbackRequest,
 	opts ...option.RequestOption,
-) error {
+) (*sdk.AccessGroupOAuthCallbackResponse, error) {
 	options := core.NewRequestOptions(opts...)
 	baseURL := internal.ResolveBaseURL(
 		options.BaseURL,
@@ -489,6 +491,7 @@ func (c *Client) CompleteAccessGroupOAuth(
 	)
 	headers.Set("Content-Type", "application/json")
 
+	var response *sdk.AccessGroupOAuthCallbackResponse
 	if err := c.caller.Call(
 		ctx,
 		&internal.CallParams{
@@ -500,9 +503,10 @@ func (c *Client) CompleteAccessGroupOAuth(
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
 			Request:         request,
+			Response:        &response,
 		},
 	); err != nil {
-		return err
+		return nil, err
 	}
-	return nil
+	return response, nil
 }

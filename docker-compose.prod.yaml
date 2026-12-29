@@ -242,7 +242,7 @@ services:
     networks: [envsync_network]
 
   atrium:
-    image: ${ATRIUM_IMAGE:-ghcr.io/envsync-cloud/atrium:0.2.0-rc.28}
+    image: ${ATRIUM_IMAGE:-ghcr.io/envsync-cloud/atrium:0.2.0-rc.29}
     logging:
       driver: json-file
       options:
@@ -395,7 +395,7 @@ services:
     restart: "no"
 
   minikms:
-    image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.20
+    image: ghcr.io/envsync-cloud/minikms:0.2.0-rc.22
     logging:
       driver: json-file
       options:

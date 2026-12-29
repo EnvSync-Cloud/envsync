@@ -41,6 +41,17 @@ export function loginRedirectHref(pathname: string, options: {
   return "/login";
 }
 
+export function withPasskeyLogin(loginUrl: string): string {
+  try {
+    const url = new URL(loginUrl);
+    url.searchParams.set("passkey", "1");
+    return url.toString();
+  } catch {
+    if (/(?:^|[?&])passkey=/.test(loginUrl)) return loginUrl;
+    return `${loginUrl}${loginUrl.includes("?") ? "&" : "?"}passkey=1`;
+  }
+}
+
 export function isSafeHttpRedirectUrl(value: string) {
   try {
     const parsed = new URL(value);

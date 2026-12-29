@@ -10,6 +10,11 @@ import {
 	beginDirectoryMfa,
 	confirmDirectoryMfa,
 	disableDirectoryMfa,
+	listDirectoryPasskeys,
+	beginDirectoryPasskey,
+	finishDirectoryPasskey,
+	renameDirectoryPasskey,
+	deleteDirectoryPasskey,
 	getDirectoryUserById,
 	passwordGrantLogin,
 } from "@/helpers/identity";
@@ -259,11 +264,13 @@ export class UserController {
 		const names = splitProfileName(user.full_name);
 		let hasPassword = false;
 		let mfaEnabled = false;
+		let passkeys: Awaited<ReturnType<typeof listDirectoryPasskeys>> = [];
 		if (user.auth_service_id) {
 			try {
-				[hasPassword, mfaEnabled] = await Promise.all([
+				[hasPassword, mfaEnabled, passkeys] = await Promise.all([
 					directoryUserHasPassword(user.auth_service_id),
 					getDirectoryMfaEnabled(user.auth_service_id),
+					listDirectoryPasskeys(user.auth_service_id),
 				]);
 			} catch (error) {
 				console.error(
@@ -273,15 +280,18 @@ export class UserController {
 				return c.json({ error: "Sign-in settings could not be loaded." }, 502);
 			}
 		}
+		const sign_in_methods = [
+			...(hasPassword ? [{ id: "password", name: "Password", linked: true }] : []),
+			...(passkeys.length > 0 ? [{ id: "passkey", name: "Passkey", linked: true }] : []),
+		];
 		return c.json({
 			first_name: names.firstName,
 			last_name: names.lastName,
 			email: user.email,
 			has_password: hasPassword,
 			mfa_enabled: mfaEnabled,
-			sign_in_methods: hasPassword
-				? [{ id: "password", name: "Password", linked: true }]
-				: [],
+			passkeys,
+			sign_in_methods,
 		});
 	};
 
@@ -404,5 +414,108 @@ export class UserController {
 			details: { user_id: user.id },
 		});
 		return c.json({ message: "Authenticator is off." });
+	};
+
+	public static readonly listPasskeys = async (c: Context) => {
+		const user = await ownUser(c);
+		if (!user?.auth_service_id) {
+			return c.json({ error: "This account has no sign-in directory.", code: "NO_DIRECTORY" }, 409);
+		}
+		try {
+			const passkeys = await listDirectoryPasskeys(user.auth_service_id);
+			return c.json(passkeys);
+		} catch (error) {
+			console.error("Passkey list failed:", error instanceof Error ? error.message : "unknown");
+			return c.json({ error: "Passkeys could not be loaded." }, 502);
+		}
+	};
+
+	public static readonly beginPasskey = async (c: Context) => {
+		const user = await ownUser(c);
+		if (!user?.auth_service_id) {
+			return c.json({ error: "This account has no sign-in directory.", code: "NO_DIRECTORY" }, 409);
+		}
+		try {
+			return c.json(await beginDirectoryPasskey(user.auth_service_id));
+		} catch (error) {
+			console.error("Passkey setup failed:", error instanceof Error ? error.message : "unknown");
+			return c.json({ error: "Passkey setup could not start." }, 502);
+		}
+	};
+
+	public static readonly finishPasskey = async (c: Context) => {
+		const user = await ownUser(c);
+		if (!user?.auth_service_id) {
+			return c.json({ error: "This account has no sign-in directory.", code: "NO_DIRECTORY" }, 409);
+		}
+		const { challenge_id, credential, name } = c.req.valid("json" as never) as {
+			challenge_id: string;
+			credential: Record<string, unknown>;
+			name?: string;
+		};
+		try {
+			const passkey = await finishDirectoryPasskey(
+				user.auth_service_id,
+				challenge_id,
+				credential,
+				name,
+			);
+			await AuditLogService.notifyAuditSystem({
+				action: "passkey_registered",
+				org_id: c.get("org_id"),
+				user_id: user.id,
+				message: "added a passkey",
+				details: { user_id: user.id, passkey_id: passkey.id },
+			});
+			return c.json(passkey, 201);
+		} catch (error) {
+			console.error("Passkey finish failed:", error instanceof Error ? error.message : "unknown");
+			return c.json({ error: "That passkey could not be saved." }, 400);
+		}
+	};
+
+	public static readonly renamePasskey = async (c: Context) => {
+		const user = await ownUser(c);
+		if (!user?.auth_service_id) {
+			return c.json({ error: "This account has no sign-in directory.", code: "NO_DIRECTORY" }, 409);
+		}
+		const id = c.req.param("id");
+		const { name } = c.req.valid("json" as never) as { name: string };
+		try {
+			await renameDirectoryPasskey(user.auth_service_id, id, name);
+			await AuditLogService.notifyAuditSystem({
+				action: "passkey_renamed",
+				org_id: c.get("org_id"),
+				user_id: user.id,
+				message: "renamed a passkey",
+				details: { user_id: user.id, passkey_id: id },
+			});
+			return c.json({ message: "Passkey renamed." });
+		} catch (error) {
+			console.error("Passkey rename failed:", error instanceof Error ? error.message : "unknown");
+			return c.json({ error: "That passkey could not be renamed." }, 502);
+		}
+	};
+
+	public static readonly deletePasskey = async (c: Context) => {
+		const user = await ownUser(c);
+		if (!user?.auth_service_id) {
+			return c.json({ error: "This account has no sign-in directory.", code: "NO_DIRECTORY" }, 409);
+		}
+		const id = c.req.param("id");
+		try {
+			await deleteDirectoryPasskey(user.auth_service_id, id);
+			await AuditLogService.notifyAuditSystem({
+				action: "passkey_deleted",
+				org_id: c.get("org_id"),
+				user_id: user.id,
+				message: "removed a passkey",
+				details: { user_id: user.id, passkey_id: id },
+			});
+			return c.json({ message: "Passkey removed." });
+		} catch (error) {
+			console.error("Passkey delete failed:", error instanceof Error ? error.message : "unknown");
+			return c.json({ error: "That passkey could not be removed." }, 502);
+		}
 	};
 }

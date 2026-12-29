@@ -46,7 +46,7 @@ export function StepUpNotice({
     >
       <p className="font-medium">Step-up authentication required</p>
       <p className="mt-1 text-amber-800">
-        This operation needs an Atrium re-login. Elevation lasts 5 minutes.
+        This operation needs you to confirm your session. Elevation lasts 5 minutes.
       </p>
       <button
         type="button"
@@ -57,7 +57,7 @@ export function StepUpNotice({
         }}
         disabled={pending || beginStepUp.isPending}
       >
-        Re-login at Atrium
+        Re-authenticate
       </button>
     </div>
   );
