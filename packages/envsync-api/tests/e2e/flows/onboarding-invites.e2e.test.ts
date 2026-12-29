@@ -51,26 +51,31 @@ describe("Onboarding Invites E2E", () => {
 	});
 
 	test("get org invite by code", async () => {
-		// If we got an invite code from the creation response, use it
-		// Otherwise skip — the org invite code may be returned only in the response body
+		// Create returns a message only. The token is stored on invite_org.
 		if (!orgInviteCode) {
-			// The creation endpoint may not return the code directly.
-			// In that case, we test the route with a known dummy code and expect 404/200.
-			const res = await testRequest("/api/onboarding/org/nonexistent-code", {
-				surface: "management",
-			});
-			// Route should exist and return 404 or similar for unknown code
-			expect([200, 404, 500]).toContain(res.status);
-			return;
+			const { DB } = await import("@/libs/db");
+			const db = await DB.getInstance();
+			const row = await db
+				.selectFrom("invite_org")
+				.select("invite_token")
+				.where("email", "=", orgInviteEmail)
+				.executeTakeFirst();
+			orgInviteCode = row?.invite_token ?? "";
 		}
+		expect(orgInviteCode).not.toBe("");
 
 		const res = await testRequest(`/api/onboarding/org/${orgInviteCode}`, {
 			surface: "management",
 		});
 		expect(res.status).toBe(200);
 
-		const body = await res.json<{ email?: string }>();
-		expect(body).toBeDefined();
+		const body = await res.json<{ invite?: { email?: string } }>();
+		expect(body.invite?.email).toBe(orgInviteEmail);
+
+		const missing = await testRequest("/api/onboarding/org/nonexistent-code", {
+			surface: "management",
+		});
+		expect(missing.status).toBe(404);
 	});
 
 	test("create user invite", async () => {
