@@ -6,6 +6,7 @@
  */
 import { beforeAll, beforeEach, describe, expect, test } from "bun:test";
 
+import { resetStartupReadinessForTests } from "@/libs/readiness";
 import { TRACE_ATTR } from "@/libs/telemetry";
 
 import {
@@ -32,8 +33,9 @@ beforeEach(() => {
 
 describe("OTel trace attribution E2E", () => {
 	test("unauthenticated /health has no actor or tenant attributes", async () => {
+		resetStartupReadinessForTests();
 		const res = await testRequest("/health");
-		expect([200, 503]).toContain(res.status);
+		expect(res.status).toBe(200);
 
 		const span = serverSpanForPath("/health");
 		expect(span).toBeDefined();

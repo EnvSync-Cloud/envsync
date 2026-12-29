@@ -6,6 +6,7 @@ import type { ReadableSpan } from "@opentelemetry/sdk-trace-base";
 
 import { createMcpApp } from "@/app/mcp";
 import { DB } from "@/libs/db";
+import { resetStartupReadinessForTests } from "@/libs/readiness";
 import { apiResponseLogger } from "@/libs/logger";
 import {
 	TRACE_ATTR,
@@ -696,8 +697,9 @@ describe.serial("unauthenticated routes do not leak attribution", () => {
 	});
 
 	test("/health does not crash and does not set user or org attributes", async () => {
+		resetStartupReadinessForTests();
 		const res = await testRequest("/health");
-		expect([200, 503]).toContain(res.status);
+		expect(res.status).toBe(200);
 
 		const span = serverSpanForPath("/health");
 		expect(span).toBeDefined();
@@ -721,9 +723,10 @@ describe.serial("unauthenticated routes do not leak attribution", () => {
 	});
 
 	test("MCP /health does not set actor attributes", async () => {
+		resetStartupReadinessForTests();
 		const app = await createMcpApp();
 		const response = await app.request(`${MCP_ORIGIN}/health`);
-		expect([200, 503]).toContain(response.status);
+		expect(response.status).toBe(200);
 
 		const span = serverSpanForPath("/health");
 		expect(span).toBeDefined();
@@ -744,10 +747,11 @@ describe.serial("unauthenticated routes do not leak attribution", () => {
 			resetTestLogs();
 			logs.entries.length = 0;
 
+			resetStartupReadinessForTests();
 			const health = await testRequest("/health", {
 				query: { access_token: QUERY_ACCESS_TOKEN, api_key: QUERY_API_KEY },
 			});
-			expect([200, 503]).toContain(health.status);
+			expect(health.status).toBe(200);
 			assertTelemetryOmitsQueryCredentials(serverSpanForPath("/health"), logs.entries);
 			expect(hasAttribution(serverSpanForPath("/health"))).toBe(false);
 
