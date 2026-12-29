@@ -2,7 +2,7 @@
 
 Go CLI in this monorepo at `packages/envsync-cli`. It talks to one API origin through `sdks/envsync-go-sdk`. Product routes are `/api/...`. Enterprise manage routes are `/api/v1/manage/...` on that same origin.
 
-Sign-in is Atrium, through `envsync auth login`.
+Sign in with `envsync auth login`.
 
 ## Install
 

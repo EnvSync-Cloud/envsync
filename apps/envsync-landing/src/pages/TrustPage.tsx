@@ -28,7 +28,7 @@ const controlGroups: { title: string; items: { label: string; status: ItemStatus
     title: "Access",
     items: [
       { label: "Product roles checked on every route", status: "in-place" },
-      { label: "Human login through Atrium", status: "in-place" },
+      { label: "Human login through EnvSync identity", status: "in-place" },
       { label: "Hosted human sessions bound with DPoP", status: "in-place" },
       { label: "Workforce MFA on admin accounts", status: "pending" },
       { label: "Quarterly access reviews", status: "pending" },

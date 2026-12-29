@@ -15788,7 +15788,7 @@
         ],
         "parameters": [],
         "summary": "Logout Web Session",
-        "description": "Clear API-managed web session cookies and return the Atrium logout URL"
+        "description": "Clear API-managed web session cookies and return the identity logout URL"
       }
     },
     "/api/access/api": {
@@ -15863,7 +15863,7 @@
           }
         ],
         "summary": "API Login Callback",
-        "description": "Handle API login callback from Atrium"
+        "description": "Handle the API login callback"
       }
     },
     "/api/app": {
@@ -23603,7 +23603,7 @@
             "description": "Identity created; token returned exactly once"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url, or role denied"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url, or role denied"
           }
         },
         "operationId": "createMachineIdentity",
@@ -23612,7 +23612,7 @@
         ],
         "parameters": [],
         "summary": "Create a machine identity",
-        "description": "Create a short-lived, device-bound machine identity for an agent or CI job. Requires Atrium step-up. The token is returned once and never again.",
+        "description": "Create a short-lived, device-bound machine identity for an agent or CI job. Requires step-up verification. The token is returned once and never again.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -23670,7 +23670,7 @@
             "description": "New token issued"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url"
           }
         },
         "operationId": "rotateMachineIdentityToken",
@@ -23688,7 +23688,7 @@
           }
         ],
         "summary": "Rotate a machine identity token",
-        "description": "Requires Atrium step-up. The new token is returned once."
+        "description": "Requires step-up verification. The new token is returned once."
       }
     },
     "/api/machine_vault/identities/{id}/revoke": {
@@ -23698,7 +23698,7 @@
             "description": "Identity revoked"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url"
           }
         },
         "operationId": "revokeMachineIdentity",
@@ -23716,7 +23716,7 @@
           }
         ],
         "summary": "Revoke a machine identity",
-        "description": "Requires Atrium step-up. The token fails on its next use."
+        "description": "Requires step-up verification. The token fails on its next use."
       }
     },
     "/api/machine_vault/identities/{id}/policies": {
@@ -23748,7 +23748,7 @@
             "description": "Policy stored"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url"
           }
         },
         "operationId": "upsertMachineIdentityPolicy",
@@ -23766,7 +23766,7 @@
           }
         ],
         "summary": "Create or update an access policy",
-        "description": "Deny by default: only listed project/environment/path/action tuples are allowed. Requires Atrium step-up.",
+        "description": "Deny by default: only listed project/environment/path/action tuples are allowed. Requires step-up verification.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -23785,7 +23785,7 @@
             "description": "Policy removed"
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url"
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url"
           }
         },
         "operationId": "deleteMachineIdentityPolicy",
@@ -23811,7 +23811,7 @@
           }
         ],
         "summary": "Remove an access policy",
-        "description": "Requires Atrium step-up."
+        "description": "Requires step-up verification."
       }
     },
     "/api/machine_vault/audit": {
@@ -24238,7 +24238,7 @@
         ],
         "parameters": [],
         "summary": "Start an Agent Vault step-up",
-        "description": "Stores a single-use state for the current user and returns an Atrium authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.",
+        "description": "Stores a single-use state for the current user and returns a step-up authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -24320,7 +24320,7 @@
         ],
         "parameters": [],
         "summary": "Complete an Agent Vault step-up",
-        "description": "Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.",
+        "description": "Verifies the stored state, exchanges the authorization code for the same user, and records elevation for 5 minutes.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -25233,7 +25233,7 @@
         ],
         "parameters": [],
         "summary": "List allowlisted gateway hosts",
-        "description": "Hosts an admin allowlisted with Atrium step-up for self-hosted base URLs."
+        "description": "Hosts an admin allowlisted with step-up verification for self-hosted base URLs."
       },
       "post": {
         "responses": {
@@ -25264,7 +25264,7 @@
         ],
         "parameters": [],
         "summary": "Allowlist a gateway host",
-        "description": "Allowlist a private or self-hosted base-URL host. Requires Atrium step-up; there is no local step-up grant.",
+        "description": "Allowlist a private or self-hosted base-URL host. Requires step-up verification; there is no local step-up grant.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -26562,7 +26562,7 @@
           }
         ],
         "summary": "Provision a Hosted organization (SuperAdmin)",
-        "description": "Hosted platform API. existing_identity attaches a new org to a membership. fresh_tenant creates an Atrium user and org. Source is hosted_ops; per-user org caps are skipped.",
+        "description": "Hosted platform API. existing_identity attaches a new org to a membership. fresh_tenant creates an identity user and organization. Source is hosted_ops; per-user org caps are skipped.",
         "requestBody": {
           "content": {
             "application/json": {
@@ -26719,7 +26719,7 @@
             }
           },
           "403": {
-            "description": "Atrium client is not granted this operation",
+            "description": "OAuth client is not granted this operation",
             "content": {
               "application/json": {
                 "schema": {
@@ -26734,8 +26734,8 @@
           "MCP"
         ],
         "parameters": [],
-        "summary": "Execute an Atrium MCP DCR grant",
-        "description": "Registrar Basic auth. JSON operation must be a granted Atrium DCR operation.",
+        "summary": "Execute an MCP DCR grant",
+        "description": "Registrar Basic auth. JSON operation must be a granted DCR operation.",
         "security": [],
         "requestBody": {
           "required": false,
@@ -26775,7 +26775,7 @@
           "MCP"
         ],
         "parameters": [],
-        "summary": "Read the Atrium MCP DCR registrar client",
+        "summary": "Read the MCP DCR registrar client",
         "security": []
       }
     },
@@ -30479,7 +30479,7 @@
             }
           },
           "403": {
-            "description": "STEP_UP_REQUIRED with the Atrium authorize_url, or the host is blocked",
+            "description": "STEP_UP_REQUIRED with the step-up authorize_url, or the host is blocked",
             "content": {
               "application/json": {
                 "schema": {
@@ -30515,7 +30515,7 @@
         ],
         "parameters": [],
         "summary": "Add Egress Allowlist Host",
-        "description": "Allowlist a host for dynamic and rotation dials. Requires Atrium step-up; metadata and loopback hosts are refused.",
+        "description": "Allowlist a host for dynamic and rotation dials. Requires step-up verification; metadata and loopback hosts are refused.",
         "requestBody": {
           "content": {
             "application/json": {

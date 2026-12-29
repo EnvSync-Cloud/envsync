@@ -108,8 +108,8 @@ app.post(
 	"/oauth/execute",
 	describeRoute({
 		operationId: "executeMcpOauthGrant",
-		summary: "Execute an Atrium MCP DCR grant",
-		description: "Registrar Basic auth. JSON operation must be a granted Atrium DCR operation.",
+		summary: "Execute an MCP DCR grant",
+		description: "Registrar Basic auth. JSON operation must be a granted DCR operation.",
 		tags: ["MCP"],
 		security: [],
 		requestBody: {
@@ -132,7 +132,7 @@ app.post(
 				content: { "application/json": { schema: resolver(mcpOauthExecuteResponseSchema) } },
 			},
 			403: {
-				description: "Atrium client is not granted this operation",
+				description: "OAuth client is not granted this operation",
 				content: { "application/json": { schema: resolver(errorResponseSchema) } },
 			},
 		},
@@ -143,7 +143,7 @@ app.get(
 	"/oauth/client",
 	describeRoute({
 		operationId: "getMcpOauthClient",
-		summary: "Read the Atrium MCP DCR registrar client",
+		summary: "Read the MCP DCR registrar client",
 		tags: ["MCP"],
 		security: [],
 		responses: {

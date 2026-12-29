@@ -29,7 +29,7 @@ function tokenRequestStatus(error: unknown): number | undefined {
 
 function approveFailed(): never {
 	throw new AppError(
-		"Could not approve the CLI device with Atrium. Try again.",
+		"Could not approve the CLI device. Try again.",
 		502,
 		"ATRIUM_DEVICE_APPROVE_FAILED",
 	);

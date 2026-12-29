@@ -4,11 +4,11 @@
 
 Base URL: https://envsync.cloud/
 
-Identity is Atrium. Three token planes stay separate and are never copied into each other:
+Sign-in uses EnvSync identity. Three token planes stay separate and are never copied into each other:
 
 - Dashboard DPoP: in-memory access token plus HttpOnly refresh cookie for `app.envsync.cloud`.
 - CLI DPoP device token: `{os.UserConfigDir}/envsync/config.json` and `dpop-key.pem`. This is what `envsync push` / `envsync pull` / `envsync export` use. `envsync onboard --json` mints it as soon as email OTP and organization creation finish.
-- MCP OAuth 2.1 + DCR Bearer `at+jwt`: register `https://mcp.envsync.cloud/mcp` by URL only. The first tool call runs OAuth in the browser and reuses the Atrium SSO session. Do not put CLI tokens in MCP config.
+- MCP OAuth 2.1 + DCR Bearer `at+jwt`: register `https://mcp.envsync.cloud/mcp` by URL only. The first tool call runs OAuth in the browser and reuses the EnvSync sign-in session. Do not put CLI tokens in MCP config.
 
 ## Start
 

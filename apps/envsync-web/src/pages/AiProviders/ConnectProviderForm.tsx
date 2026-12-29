@@ -214,7 +214,7 @@ export function ConnectProviderForm({
                 checked={model.form.step_up_required}
                 onChange={(event) => onForm?.("step_up_required", event.currentTarget.checked)}
               />
-              Require Atrium step-up
+              Require step-up verification
             </label>
           </div>
         </TabsContent>

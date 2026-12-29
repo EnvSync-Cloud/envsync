@@ -144,7 +144,7 @@ export class AgentClientService {
 
 	public static async register(input: { orgId: string; clientName: unknown }) {
 		if (!atriumAgentDcrAllows("dcr:client.create")) {
-			return { ok: false as const, status: 403, error: "Atrium client is not granted this operation", code: "ATRIUM_GRANT_DENIED" };
+			return { ok: false as const, status: 403, error: "OAuth client is not granted this operation", code: "ATRIUM_GRANT_DENIED" };
 		}
 		const clientName = cleanName(input.clientName);
 		if (!clientName || !input.orgId) {
@@ -274,7 +274,7 @@ export class AgentClientService {
 			const atriumClientId = row.atrium_client_id;
 			const safeName =
 				sanitizeDisplayName(row.client_name) ??
-				(atriumClientId ? (sanitizeDisplayName(atriumClientId) ?? "Atrium client") : row.client_name);
+				(atriumClientId ? (sanitizeDisplayName(atriumClientId) ?? "OAuth client") : row.client_name);
 			return {
 				id: row.id,
 				client_id: row.client_id,
@@ -617,5 +617,5 @@ function authorName(clientName: string | null, atriumClientId: string) {
 	if (named) return named;
 	const fromId = sanitizeDisplayName(atriumClientId);
 	if (fromId) return fromId;
-	return "Atrium client";
+	return "OAuth client";
 }

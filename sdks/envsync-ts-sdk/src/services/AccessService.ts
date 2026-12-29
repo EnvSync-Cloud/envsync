@@ -104,7 +104,7 @@ export class AccessService {
     }
     /**
      * Logout Web Session
-     * Clear API-managed web session cookies and return the Atrium logout URL
+     * Clear API-managed web session cookies and return the identity logout URL
      * @returns LogoutUrlResponse Web logout prepared successfully
      * @throws ApiError
      */
@@ -134,7 +134,7 @@ export class AccessService {
     }
     /**
      * API Login Callback
-     * Handle API login callback from Atrium
+     * Handle the API login callback
      * @param code
      * @returns CallbackResponse API login callback successful
      * @throws ApiError

@@ -125,7 +125,7 @@ func (c *Client) IssueMcpOauthToken(
 	return response, nil
 }
 
-// Registrar Basic auth. JSON operation must be a granted Atrium DCR operation.
+// Registrar Basic auth. JSON operation must be a granted DCR operation.
 func (c *Client) ExecuteMcpOauthGrant(
 	ctx context.Context,
 	request *sdk.ExecuteMcpOauthGrantRequest,

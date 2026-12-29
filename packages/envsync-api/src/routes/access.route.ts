@@ -195,7 +195,7 @@ app.post(
 	describeRoute({
 		operationId: "logoutWebLogin",
 		summary: "Logout Web Session",
-		description: "Clear API-managed web session cookies and return the Atrium logout URL",
+		description: "Clear API-managed web session cookies and return the identity logout URL",
 		tags: ["Access"],
 		responses: {
 			200: {
@@ -253,7 +253,7 @@ app.get(
 	describeRoute({
 		operationId: "callbackApiLogin",
 		summary: "API Login Callback",
-		description: "Handle API login callback from Atrium",
+		description: "Handle the API login callback",
 		tags: ["Access"],
 		parameters: [
 			{

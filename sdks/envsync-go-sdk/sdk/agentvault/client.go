@@ -115,7 +115,7 @@ func (c *Client) ListMachineIdentities(
 	return nil
 }
 
-// Create a short-lived, device-bound machine identity for an agent or CI job. Requires Atrium step-up. The token is returned once and never again.
+// Create a short-lived, device-bound machine identity for an agent or CI job. Requires step-up verification. The token is returned once and never again.
 func (c *Client) CreateMachineIdentity(
 	ctx context.Context,
 	request *sdk.CreateMachineIdentityRequest,
@@ -198,7 +198,7 @@ func (c *Client) GetMachineIdentity(
 	return nil
 }
 
-// Requires Atrium step-up. The new token is returned once.
+// Requires step-up verification. The new token is returned once.
 func (c *Client) RotateMachineIdentityToken(
 	ctx context.Context,
 	id string,
@@ -244,7 +244,7 @@ func (c *Client) RotateMachineIdentityToken(
 	return nil
 }
 
-// Requires Atrium step-up. The token fails on its next use.
+// Requires step-up verification. The token fails on its next use.
 func (c *Client) RevokeMachineIdentity(
 	ctx context.Context,
 	id string,
@@ -327,7 +327,7 @@ func (c *Client) ListMachineIdentityPolicies(
 	return nil
 }
 
-// Deny by default: only listed project/environment/path/action tuples are allowed. Requires Atrium step-up.
+// Deny by default: only listed project/environment/path/action tuples are allowed. Requires step-up verification.
 func (c *Client) UpsertMachineIdentityPolicy(
 	ctx context.Context,
 	id string,
@@ -376,7 +376,7 @@ func (c *Client) UpsertMachineIdentityPolicy(
 	return nil
 }
 
-// Requires Atrium step-up.
+// Requires step-up verification.
 func (c *Client) DeleteMachineIdentityPolicy(
 	ctx context.Context,
 	id string,
@@ -466,7 +466,7 @@ func (c *Client) ListMachineIdentityAudit(
 	return nil
 }
 
-// Stores a single-use state for the current user and returns an Atrium authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.
+// Stores a single-use state for the current user and returns a step-up authorize URL. Optional JSON body may include return_path. The browser returns to the web callback, then exchanges the code.
 func (c *Client) BeginMachineVaultStepUp(
 	ctx context.Context,
 	request *sdk.BeginMachineVaultStepUpRequest,
@@ -575,7 +575,7 @@ func (c *Client) CompleteCliMachineVaultStepUp(
 	return response, nil
 }
 
-// Verifies the stored state, exchanges the Atrium code for the same user, and records elevation for 5 minutes.
+// Verifies the stored state, exchanges the authorization code for the same user, and records elevation for 5 minutes.
 func (c *Client) ExchangeMachineVaultStepUp(
 	ctx context.Context,
 	request *sdk.ExchangeMachineVaultStepUpRequest,

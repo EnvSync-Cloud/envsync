@@ -57,8 +57,8 @@ export class McpService {
         });
     }
     /**
-     * Execute an Atrium MCP DCR grant
-     * Registrar Basic auth. JSON operation must be a granted Atrium DCR operation.
+     * Execute an MCP DCR grant
+     * Registrar Basic auth. JSON operation must be a granted DCR operation.
      * @param requestBody
      * @returns McpOauthExecuteResponse Grant allowed
      * @throws ApiError
@@ -72,12 +72,12 @@ export class McpService {
             body: requestBody,
             mediaType: 'application/json',
             errors: {
-                403: `Atrium client is not granted this operation`,
+                403: `OAuth client is not granted this operation`,
             },
         });
     }
     /**
-     * Read the Atrium MCP DCR registrar client
+     * Read the MCP DCR registrar client
      * @returns McpOauthClientResponse Registrar client view
      * @throws ApiError
      */
