@@ -1,5 +1,3 @@
-import { SpanKind, SpanStatusCode, context, propagation } from "@opentelemetry/api";
-import { logs, SeverityNumber } from "@opentelemetry/api-logs";
 import { Scalar } from "@scalar/hono-api-reference";
 import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
@@ -15,12 +13,10 @@ import {
 	type OpenApiDocument,
 } from "@/libs/openapi-disambiguate";
 
-import { apiResponseLogger } from "@/libs/logger";
-import { getTracer } from "@/libs/telemetry";
-import { httpRequestDuration } from "@/libs/telemetry/metrics";
 import { analyticsContextMiddleware } from "@/middlewares/analytics.middleware";
 import { csrfMiddleware } from "@/middlewares/csrf.middleware";
 import { enterpriseLicenseLockMiddleware } from "@/middlewares/license-lock.middleware";
+import { httpTracingMiddleware } from "@/middlewares/tracing.middleware";
 import type { ApiSurface } from "@/modules/types";
 import {
 	MANAGE_API_PREFIX,
@@ -127,109 +123,11 @@ export async function createApiApp(surface: ApiSurface) {
 		"Bearer-token clients can optionally send the `X-EnvSync-Org-Id` header to select an active organization for that request. Cookie sessions continue to use `envsync_active_membership`, and API-key requests ignore this header.",
 	].join("\n");
 
-	app.use(async (ctx, next) => {
-		const tracer = getTracer();
-		const method = ctx.req.method;
-		const url = new URL(ctx.req.url);
-		const path = url.pathname;
-
-		if (method === "OPTIONS") {
-			await next();
-			return;
-		}
-
-		const parentContext = propagation.extract(context.active(), ctx.req.raw.headers, {
-			get(carrier, key) {
-				return (carrier as Headers).get(key) ?? undefined;
-			},
-			keys(carrier) {
-				const headers = carrier as Headers;
-				const result: string[] = [];
-				headers.forEach((_v, k) => result.push(k));
-				return result;
-			},
-		});
-
-		await context.with(parentContext, async () => {
-			await tracer.startActiveSpan(
-				`${method} ${path}`,
-				{
-					kind: SpanKind.SERVER,
-					attributes: {
-						"http.method": method,
-						"http.url": ctx.req.url,
-						"url.path": path,
-						"http.target": url.pathname + url.search,
-					},
-				},
-				async span => {
-					const start = performance.now();
-					try {
-						await next();
-						const status = ctx.res.status;
-						span.setAttribute("http.status_code", status);
-						span.setAttribute("http.route", ctx.req.routePath ?? path);
-						span.setStatus({ code: status >= 400 ? SpanStatusCode.ERROR : SpanStatusCode.OK });
-					} catch (error) {
-						span.setStatus({
-							code: SpanStatusCode.ERROR,
-							message: error instanceof Error ? error.message : String(error),
-						});
-						if (error instanceof Error) {
-							span.recordException(error);
-						}
-						throw error;
-					} finally {
-						const duration = performance.now() - start;
-						const route = ctx.req.routePath ?? path;
-						const status = ctx.res.status;
-						httpRequestDuration.record(duration, {
-							"http.method": method,
-							"http.route": route,
-							"http.status_code": status,
-						});
-
-						const otelLogger = logs.getLogger("envsync-api");
-						otelLogger.emit({
-							severityNumber: status >= 500 ? SeverityNumber.ERROR : status >= 400 ? SeverityNumber.WARN : SeverityNumber.INFO,
-							severityText: status >= 500 ? "ERROR" : status >= 400 ? "WARN" : "INFO",
-							body: `${method} ${route} ${status} ${duration.toFixed(1)}ms`,
-							attributes: {
-								"http.method": method,
-								"http.route": route,
-								"http.status_code": status,
-								"http.duration_ms": Math.round(duration),
-								"http.url": ctx.req.url,
-								"log.type": "http_request",
-								"trace.id": span.spanContext().traceId,
-								"span.id": span.spanContext().spanId,
-								"envsync.user_id": (ctx.get as (k: string) => string | undefined)("user_id") ?? "",
-								"envsync.org_id": (ctx.get as (k: string) => string | undefined)("org_id") ?? "",
-								"envsync.org_name": (ctx.get as (k: string) => string | undefined)("org_name") ?? "",
-								"envsync.role_name": (ctx.get as (k: string) => string | undefined)("role_name") ?? "",
-							},
-						});
-
-						apiResponseLogger.info({
-							method,
-							route,
-							status,
-							duration_ms: Math.round(duration),
-							url: ctx.req.url,
-							user_id: (ctx.get as (k: string) => string | undefined)("user_id") ?? "",
-							org_id: (ctx.get as (k: string) => string | undefined)("org_id") ?? "",
-						});
-
-						span.end();
-					}
-				},
-			);
-		});
-	});
+	app.use(httpTracingMiddleware());
 
 	app.use(
 		cors({
-			origin: (origin) => {
+			origin: origin => {
 				if (!origin || allowedOrigins.includes(origin)) {
 					return origin || "";
 				}
@@ -292,7 +190,12 @@ export async function createApiApp(surface: ApiSurface) {
 	const publicAcmeAllow = manageMounted ? ["/api/acme"] : [];
 	app.use(
 		"/api/*",
-		enterpriseLicenseLockMiddleware([...coreAllow, ...manageAllow, ...publicSamlAllow, ...publicAcmeAllow]),
+		enterpriseLicenseLockMiddleware([
+			...coreAllow,
+			...manageAllow,
+			...publicSamlAllow,
+			...publicAcmeAllow,
+		]),
 	);
 
 	app.use(logger());

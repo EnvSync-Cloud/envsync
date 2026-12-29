@@ -6,6 +6,7 @@ import { mountModules } from "envsync-kernel";
 import { evaluateReadiness } from "@/libs/readiness";
 import { csrfMiddleware } from "@/middlewares/csrf.middleware";
 import { enterpriseLicenseLockMiddleware } from "@/middlewares/license-lock.middleware";
+import { httpTracingMiddleware } from "@/middlewares/tracing.middleware";
 import { mcpRootHostModules } from "@/modules/core-modules";
 import oauthDiscoveryRoutes from "@/routes/oauth-discovery.route";
 import { mcpOriginMiddleware } from "@/services/mcp/cors";
@@ -22,6 +23,7 @@ const csrf = csrfMiddleware();
 export async function createMcpApp() {
 	const app = new Hono();
 	registerApiErrorHandler(app);
+	app.use(httpTracingMiddleware());
 	app.use(mcpOriginMiddleware("host"));
 	app.use(logger());
 	app.use(async (ctx, next) => {

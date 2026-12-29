@@ -2,7 +2,7 @@ import { SpanKind, SpanStatusCode, context } from "@opentelemetry/api";
 import { type Logger } from "kysely";
 
 import infoLogs, { LogTypes } from "@/libs/logger";
-import { getTracer } from "@/libs/telemetry";
+import { getTracer, spanAttributesWithAttribution } from "@/libs/telemetry";
 import { dbQueryDuration } from "@/libs/telemetry/metrics";
 import { config } from "@/utils/env";
 
@@ -58,7 +58,7 @@ export const KyselyLogger: Logger = event => {
 			{
 				startTime,
 				kind: SpanKind.CLIENT,
-				attributes: {
+				attributes: spanAttributesWithAttribution({
 					"db.system": "postgresql",
 					"peer.service": "postgres",
 					"server.address": config.DATABASE_HOST,
@@ -71,7 +71,7 @@ export const KyselyLogger: Logger = event => {
 					"db.sql.keywords": keywords.join(", "),
 					"db.statement": sql,
 					"db.query.duration_ms": queryDurationMillis,
-				},
+				}),
 			},
 			context.active(),
 		);
@@ -91,7 +91,7 @@ export const KyselyLogger: Logger = event => {
 			{
 				startTime,
 				kind: SpanKind.CLIENT,
-				attributes: {
+				attributes: spanAttributesWithAttribution({
 					"db.system": "postgresql",
 					"peer.service": "postgres",
 					"server.address": config.DATABASE_HOST,
@@ -101,7 +101,7 @@ export const KyselyLogger: Logger = event => {
 					"db.operation.name": operationName,
 					"db.statement": sql,
 					"db.query.duration_ms": queryDurationMillis,
-				},
+				}),
 			},
 			context.active(),
 		);
