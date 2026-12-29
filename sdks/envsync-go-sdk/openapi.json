@@ -4455,6 +4455,39 @@
             "type": "boolean",
             "example": false
           },
+          "passkeys": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string",
+                  "example": "pk_123"
+                },
+                "name": {
+                  "type": "string",
+                  "example": "Laptop"
+                },
+                "created_at": {
+                  "type": "string",
+                  "example": "2026-01-01T00:00:00Z"
+                },
+                "last_used_at": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "example": "2026-01-02T00:00:00Z"
+                }
+              },
+              "required": [
+                "id",
+                "name",
+                "created_at"
+              ]
+            },
+            "example": []
+          },
           "sign_in_methods": {
             "type": "array",
             "items": {
@@ -4494,6 +4527,7 @@
           "email",
           "has_password",
           "mfa_enabled",
+          "passkeys",
           "sign_in_methods"
         ]
       },
@@ -4570,6 +4604,103 @@
         },
         "required": [
           "password"
+        ]
+      },
+      "PasskeysResponse": {
+        "type": "array",
+        "items": {
+          "$ref": "#/components/schemas/PasskeyView"
+        }
+      },
+      "PasskeyView": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string",
+            "example": "pk_123"
+          },
+          "name": {
+            "type": "string",
+            "example": "Laptop"
+          },
+          "created_at": {
+            "type": "string",
+            "example": "2026-01-01T00:00:00Z"
+          },
+          "last_used_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "transports": {
+            "type": "string"
+          },
+          "aaguid": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ]
+      },
+      "PasskeyBeginResponse": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "example": "chal_123"
+          },
+          "publicKey": {
+            "type": "object",
+            "additionalProperties": {}
+          },
+          "mediation": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "challenge_id",
+          "publicKey"
+        ]
+      },
+      "FinishPasskeyRequest": {
+        "type": "object",
+        "properties": {
+          "challenge_id": {
+            "type": "string",
+            "minLength": 1,
+            "example": "chal_123"
+          },
+          "name": {
+            "type": "string",
+            "maxLength": 64,
+            "example": "Laptop"
+          },
+          "credential": {
+            "type": "object",
+            "additionalProperties": {}
+          }
+        },
+        "required": [
+          "challenge_id",
+          "credential"
+        ]
+      },
+      "RenamePasskeyRequest": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 64,
+            "example": "Work laptop"
+          }
+        },
+        "required": [
+          "name"
         ]
       },
       "UsersResponse": {
@@ -19675,6 +19806,152 @@
           },
           "required": true
         }
+      }
+    },
+    "/api/user/me/passkeys": {
+      "get": {
+        "responses": {
+          "200": {
+            "description": "Enrolled passkeys",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeysResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "listPasskeys",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "List passkeys for the current account"
+      }
+    },
+    "/api/user/me/passkeys/register/begin": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "WebAuthn creation options",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyBeginResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "beginPasskeyRegister",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Start passkey enrollment"
+      }
+    },
+    "/api/user/me/passkeys/register/finish": {
+      "post": {
+        "responses": {
+          "201": {
+            "description": "Passkey enrolled",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PasskeyView"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "finishPasskeyRegister",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [],
+        "summary": "Finish passkey enrollment",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/FinishPasskeyRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      }
+    },
+    "/api/user/me/passkeys/{id}": {
+      "patch": {
+        "responses": {
+          "200": {
+            "description": "Passkey renamed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "renamePasskey",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Rename a passkey",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RenamePasskeyRequest"
+              }
+            }
+          },
+          "required": true
+        }
+      },
+      "delete": {
+        "responses": {
+          "200": {
+            "description": "Passkey removed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AccountMessageResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "deletePasskey",
+        "tags": [
+          "Users"
+        ],
+        "parameters": [
+          {
+            "schema": {
+              "type": "string"
+            },
+            "in": "path",
+            "name": "id",
+            "required": true
+          }
+        ],
+        "summary": "Remove a passkey"
       }
     },
     "/api/user": {

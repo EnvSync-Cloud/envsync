@@ -84,6 +84,9 @@ type UserAuditActions =
 	| "mfa_enrollment_started"
 	| "mfa_enabled"
 	| "mfa_disabled"
+	| "passkey_registered"
+	| "passkey_renamed"
+	| "passkey_deleted"
 	| "session_device_revoked"
 	| "session_device_approved";
 

@@ -19,6 +19,7 @@ test.describe("login chooser", () => {
 		await stubUnauthenticatedSession(page);
 		await page.goto("/login", { waitUntil: "domcontentloaded" });
 		await expect(page.getByTestId("login-continue")).toBeVisible();
+		await expect(page.getByTestId("login-passkey")).toBeVisible();
 		await expect(page).toHaveURL(/\/login\/?$/);
 	});
 

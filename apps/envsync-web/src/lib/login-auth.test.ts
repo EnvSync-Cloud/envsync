@@ -9,6 +9,7 @@ import {
   requestSsoRedirectUrl,
   SSO_START_ERROR,
   ssoErrorFromSearch,
+  withPasskeyLogin,
 } from "./login-auth";
 
 describe("isPublicAuthPath", () => {
@@ -68,6 +69,23 @@ describe("ssoErrorFromSearch", () => {
     expect(ssoErrorFromSearch("failed")).toBe(SSO_START_ERROR);
     expect(ssoErrorFromSearch(null)).toBeNull();
     expect(ssoErrorFromSearch("ok")).toBeNull();
+  });
+});
+
+describe("withPasskeyLogin", () => {
+  test("sets passkey=1 on an authorize URL", () => {
+    expect(
+      withPasskeyLogin("http://auth.lvh.me:8080/oauth/authorize?client_id=web&state=abc"),
+    ).toBe("http://auth.lvh.me:8080/oauth/authorize?client_id=web&state=abc&passkey=1");
+  });
+
+  test("replaces an existing passkey query and accepts relative URLs", () => {
+    expect(withPasskeyLogin("http://auth.lvh.me:8080/login?passkey=0")).toBe(
+      "http://auth.lvh.me:8080/login?passkey=1",
+    );
+    expect(withPasskeyLogin("/oauth/authorize?client_id=web")).toBe(
+      "/oauth/authorize?client_id=web&passkey=1",
+    );
   });
 });
 

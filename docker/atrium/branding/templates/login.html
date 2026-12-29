@@ -9,7 +9,7 @@
         <input type="hidden" name="login_step" value="identifier">
         <div class="field">
             <label for="username">{{.Brand.UsernameLabel}}</label>
-            <input class="input" id="username" name="username" type="email" value="{{.LoginHint}}" autocomplete="username" required autofocus>
+            <input class="input" id="username" name="username" type="email" value="{{.LoginHint}}" autocomplete="username webauthn" required autofocus>
         </div>
         {{template "bot_widget" .}}
         <button class="primary" type="submit">Continue</button>
@@ -30,17 +30,22 @@
         {{end}}
     </div>
     {{end}}
+    {{if .PasskeyEnabled}}
+    <div class="split">OR</div>
+    <button type="button" class="passkey-btn" id="passkey-login">Sign in with a passkey</button>
+    <p class="passkey-status" id="passkey-status" hidden></p>
+    {{end}}
     {{else}}
     <form method="POST" action="/login">
         {{template "oauth_fields" .}}
         {{if .IdentifierFirst}}<input type="hidden" name="login_step" value="password">{{end}}
         {{if .IdentifierFirst}}
-        <input type="hidden" name="username" value="{{.LoginHint}}">
+        <input type="hidden" id="username" name="username" value="{{.LoginHint}}">
         <div class="chip"><div>Email <strong>{{.LoginHint}}</strong></div><a href="/login?{{.OAuthQuery}}">Change</a></div>
         {{else}}
         <div class="field">
             <label for="username">{{.Brand.UsernameLabel}}</label>
-            <input class="input" id="username" name="username" type="email" value="{{.LoginHint}}" autocomplete="username" required autofocus>
+            <input class="input" id="username" name="username" type="email" value="{{.LoginHint}}" autocomplete="username webauthn" required autofocus>
         </div>
         {{end}}
         <div class="field">
@@ -59,8 +64,184 @@
         <button class="ghost" type="submit">Send OTP</button>
     </form>
     {{end}}
+    {{if .PasskeyEnabled}}
+    <div class="split">OR</div>
+    <button type="button" class="passkey-btn" id="passkey-login">Sign in with a passkey</button>
+    <p class="passkey-status" id="passkey-status" hidden></p>
+    {{end}}
     {{end}}
     {{if .Brand.SupportURL}}<p class="below">New to EnvSync? <a href="{{.Brand.SupportURL}}">Get Started</a></p>{{end}}
     {{if .Brand.ShowRegister}}<p class="below">Don't have an account? <a href="/register?client_id={{.ClientID}}&redirect_uri={{.RedirectURI}}&response_type={{.ResponseType}}&scope={{.Scope}}&state={{.State}}&nonce={{.Nonce}}&code_challenge={{.CodeChallenge}}&code_challenge_method={{.CodeChallengeMethod}}&next={{.Next}}">Create an account</a></p>{{end}}
+{{if .PasskeyEnabled}}
+<script>
+(function(){
+  function b64urlToBuf(v){
+    v=(v||"").replace(/-/g,"+").replace(/_/g,"/");
+    while(v.length%4) v+="=";
+    var bin=atob(v);
+    var out=new Uint8Array(bin.length);
+    for(var i=0;i<bin.length;i++) out[i]=bin.charCodeAt(i);
+    return out.buffer;
+  }
+  function bufToB64url(buf){
+    var bytes=new Uint8Array(buf);
+    var s="";
+    for(var i=0;i<bytes.length;i++) s+=String.fromCharCode(bytes[i]);
+    return btoa(s).replace(/\+/g,"-").replace(/\//g,"_").replace(/=+$/,"");
+  }
+  function decodeGetOptions(pk){
+    pk.challenge=b64urlToBuf(pk.challenge);
+    if(pk.allowCredentials){
+      pk.allowCredentials=pk.allowCredentials.map(function(c){
+        c.id=b64urlToBuf(c.id);
+        return c;
+      });
+    }
+    return pk;
+  }
+  function encodeAssertion(cred){
+    var res=cred.response;
+    return {
+      id: cred.id,
+      rawId: bufToB64url(cred.rawId),
+      type: cred.type,
+      authenticatorAttachment: cred.authenticatorAttachment||"",
+      response: {
+        clientDataJSON: bufToB64url(res.clientDataJSON),
+        authenticatorData: bufToB64url(res.authenticatorData),
+        signature: bufToB64url(res.signature),
+        userHandle: res.userHandle ? bufToB64url(res.userHandle) : null
+      },
+      clientExtensionResults: cred.getClientExtensionResults ? cred.getClientExtensionResults() : {}
+    };
+  }
+  function oauthPayload(){
+    var keys=["client_id","redirect_uri","response_type","scope","state","nonce","code_challenge","code_challenge_method","request_uri","prompt","login_hint","resource","response_mode","request","organization","requested_actor","next"];
+    var out={};
+    keys.forEach(function(k){
+      var el=document.querySelector('input[name="'+k+'"]');
+      if(el) out[k]=el.value;
+    });
+    return out;
+  }
+  function csrf(){
+    var el=document.querySelector('input[name="csrf_token"]');
+    return el ? el.value : "";
+  }
+  function status(msg){
+    var el=document.getElementById("passkey-status");
+    if(!el) return;
+    if(!msg){ el.hidden=true; el.textContent=""; return; }
+    el.hidden=false;
+    el.textContent=msg;
+  }
+  function username(){
+    var el=document.querySelector('input[name="username"]');
+    return el ? el.value : "";
+  }
+  async function begin(conditional, signal){
+    var res=await fetch("/login/passkey/begin",{
+      method:"POST",
+      credentials:"same-origin",
+      headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},
+      body: JSON.stringify({username: username(), conditional: !!conditional}),
+      signal: signal
+    });
+    if(!res.ok){
+      var err=await res.json().catch(function(){return {};});
+      throw new Error(err.error_description||"Passkey sign-in could not start");
+    }
+    return res.json();
+  }
+  async function finish(challengeId, credential){
+    var body=oauthPayload();
+    body.challenge_id=challengeId;
+    body.credential=credential;
+    var res=await fetch("/login/passkey/finish",{
+      method:"POST",
+      credentials:"same-origin",
+      headers:{"Content-Type":"application/json","X-CSRF-Token":csrf()},
+      body: JSON.stringify(body)
+    });
+    var data=await res.json().catch(function(){return {};});
+    if(!res.ok) throw new Error(data.error_description||"Passkey sign-in could not be completed");
+    if(data.redirect_to) window.location.href=data.redirect_to;
+  }
+  // One live WebAuthn request. An AbortController cannot be reused after
+  // abort, so the next ceremony replaces it only after the previous get
+  // rejects. A second get while the first is still pending throws
+  // InvalidStateError ("A request is already pending.").
+  var active=null;
+  var requestGen=0;
+  var modalFromClick=false;
+  var autoPasskey={{if .AutoPasskey}}true{{else}}false{{end}};
+  function focusUsername(){
+    var el=document.getElementById("username");
+    if(el && typeof el.focus==="function") el.focus();
+  }
+  function quiet(e, conditional, signal){
+    if(signal.aborted) return true;
+    if(!conditional || !e) return false;
+    return e.name==="AbortError" || e.name==="NotAllowedError";
+  }
+  async function signIn(conditional){
+    if(!window.PublicKeyCredential){
+      status("Passkeys are not available in this browser.");
+      return;
+    }
+    var resolveDone;
+    var done=new Promise(function(resolve){ resolveDone=resolve; });
+    var controller=new AbortController();
+    var session={controller:controller, done:done};
+    active=session;
+    try{
+      if(!conditional) status("Waiting for your passkey…");
+      var started=await begin(conditional, controller.signal);
+      if(controller.signal.aborted) return;
+      var options={publicKey: decodeGetOptions(started.publicKey), signal: controller.signal};
+      if(conditional) options.mediation="conditional";
+      var credPromise=navigator.credentials.get(options);
+      if(conditional && autoPasskey) focusUsername();
+      var cred=await credPromise;
+      if(controller.signal.aborted) return;
+      if(!cred) { if(!conditional) status(""); return; }
+      await finish(started.challenge_id, encodeAssertion(cred));
+    }catch(e){
+      if(quiet(e, conditional, controller.signal)) return;
+      status((e && e.message) || "Passkey sign-in could not be completed");
+    }finally{
+      resolveDone();
+      if(active===session) active=null;
+    }
+  }
+  async function abortActive(){
+    var current=active;
+    if(!current) return;
+    current.controller.abort();
+    await current.done;
+  }
+  async function onPasskeyClick(){
+    // Modal get consumes this click's transient activation, so it stays on
+    // this handler. Wait until the conditional request rejects first.
+    modalFromClick=true;
+    var gen=++requestGen;
+    await abortActive();
+    if(gen!==requestGen) return;
+    await signIn(false);
+  }
+  var btn=document.getElementById("passkey-login");
+  if(btn) btn.addEventListener("click", function(){ onPasskeyClick(); });
+  // passkey=1 was activated on the EnvSync origin. This document has no
+  // user activation, so a load-time modal get is rejected. Stay conditional
+  // and focus the username field for the autofill UI.
+  if(autoPasskey) focusUsername();
+  if(window.PublicKeyCredential && PublicKeyCredential.isConditionalMediationAvailable){
+    PublicKeyCredential.isConditionalMediationAvailable().then(function(ok){
+      if(ok && !modalFromClick) signIn(true);
+    }).catch(function(){});
+  }
+})();
+</script>
+{{end}}
 {{template "card_close" .}}
 {{template "brand_footer" .}}

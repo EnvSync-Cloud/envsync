@@ -41,6 +41,21 @@ export interface DirectoryUserRecord {
 	hasPassword?: boolean;
 }
 
+export interface DirectoryPasskey {
+	id: string;
+	name: string;
+	created_at: string;
+	last_used_at?: string | null;
+	transports?: string;
+	aaguid?: string;
+}
+
+export interface DirectoryPasskeyBegin {
+	challenge_id: string;
+	publicKey: Record<string, unknown>;
+	mediation?: string;
+}
+
 interface AtriumUser {
 	id: string;
 	username?: string;
@@ -225,6 +240,103 @@ export async function disableDirectoryMfa(userId: string) {
 	});
 	if (!res.ok) {
 		throw new Error(`Atrium MFA disable failed: ${res.status}`);
+	}
+}
+
+function asDirectoryPasskey(raw: unknown): DirectoryPasskey | null {
+	if (!raw || typeof raw !== "object") return null;
+	const row = raw as Record<string, unknown>;
+	if (typeof row.id !== "string" || row.id.length === 0) return null;
+	return {
+		id: row.id,
+		name: typeof row.name === "string" && row.name.trim().length > 0 ? row.name : "Passkey",
+		created_at: typeof row.created_at === "string" ? row.created_at : "",
+		last_used_at:
+			typeof row.last_used_at === "string"
+				? row.last_used_at
+				: row.last_used_at === null
+					? null
+					: undefined,
+		transports: typeof row.transports === "string" ? row.transports : undefined,
+		aaguid: typeof row.aaguid === "string" ? row.aaguid : undefined,
+	};
+}
+
+export async function listDirectoryPasskeys(userId: string): Promise<DirectoryPasskey[]> {
+	const res = await managementFetch(`/users/${encodeURIComponent(userId)}/passkeys`);
+	if (res.status === 404) return [];
+	if (!res.ok) {
+		throw new Error(`Atrium passkey list failed: ${res.status}`);
+	}
+	const data = (await res.json()) as unknown;
+	if (!Array.isArray(data)) return [];
+	return data.map(asDirectoryPasskey).filter((row): row is DirectoryPasskey => row !== null);
+}
+
+export async function beginDirectoryPasskey(userId: string): Promise<DirectoryPasskeyBegin> {
+	const res = await managementFetch(`/users/${encodeURIComponent(userId)}/passkeys/register/begin`, {
+		method: "POST",
+		body: "{}",
+	});
+	if (!res.ok) {
+		throw new Error(`Atrium passkey setup failed: ${res.status}`);
+	}
+	const data = (await res.json()) as Record<string, unknown>;
+	const challengeId = typeof data.challenge_id === "string" ? data.challenge_id : "";
+	const publicKey =
+		data.publicKey && typeof data.publicKey === "object"
+			? (data.publicKey as Record<string, unknown>)
+			: {};
+	if (!challengeId) {
+		throw new Error("Atrium passkey setup failed: missing challenge");
+	}
+	return {
+		challenge_id: challengeId,
+		publicKey,
+		mediation: typeof data.mediation === "string" ? data.mediation : undefined,
+	};
+}
+
+export async function finishDirectoryPasskey(
+	userId: string,
+	challengeId: string,
+	credential: unknown,
+	name?: string,
+): Promise<DirectoryPasskey> {
+	const res = await managementFetch(`/users/${encodeURIComponent(userId)}/passkeys/register/finish`, {
+		method: "POST",
+		body: JSON.stringify({ challenge_id: challengeId, credential, name }),
+	});
+	if (!res.ok) {
+		throw new Error(`Atrium passkey finish failed: ${res.status}`);
+	}
+	const passkey = asDirectoryPasskey(await res.json());
+	if (!passkey) {
+		throw new Error("Atrium passkey finish failed: invalid response");
+	}
+	return passkey;
+}
+
+export async function renameDirectoryPasskey(userId: string, passkeyId: string, name: string) {
+	const res = await managementFetch(
+		`/users/${encodeURIComponent(userId)}/passkeys/${encodeURIComponent(passkeyId)}`,
+		{
+			method: "PATCH",
+			body: JSON.stringify({ name }),
+		},
+	);
+	if (!res.ok) {
+		throw new Error(`Atrium passkey rename failed: ${res.status}`);
+	}
+}
+
+export async function deleteDirectoryPasskey(userId: string, passkeyId: string) {
+	const res = await managementFetch(
+		`/users/${encodeURIComponent(userId)}/passkeys/${encodeURIComponent(passkeyId)}`,
+		{ method: "DELETE" },
+	);
+	if (!res.ok) {
+		throw new Error(`Atrium passkey delete failed: ${res.status}`);
 	}
 }
 

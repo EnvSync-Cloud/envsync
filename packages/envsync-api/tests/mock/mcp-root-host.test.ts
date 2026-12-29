@@ -66,8 +66,9 @@ describe.serial("mcp root host", () => {
 		expect((await app.request("http://mcp.envsync.cloud/token_vault/settings")).status).toBe(404);
 		expect((await app.request("http://mcp.envsync.cloud/api/mcp", { method: "POST", body: "{}" })).status).toBe(404);
 
+		resetStartupReadinessForTests();
 		const health = await app.request("http://mcp.envsync.cloud/health");
-		expect([200, 503]).toContain(health.status);
+		expect(health.status).toBe(200);
 		expect((await health.json()).surface).toBe("mcp");
 		expect(health.status).not.toBe(401);
 	});
@@ -243,14 +244,16 @@ describe.serial("mcp root host", () => {
 		expect(mcpListenPort({ MCP_PORT: "4001" }, "4000")).toBe(4001);
 		expect(mcpListenPort({}, "4000")).toBe(4000);
 
+		resetStartupReadinessForTests();
 		const server = await serveMcp({
 			port: 0,
 			hostname: "127.0.0.1",
+			// Skip dependency boot. The startup gate stays closed, so /health is 503.
 			boot: async () => {},
 		});
 		try {
 			const health = await fetch(`http://127.0.0.1:${server.port}/health`);
-			expect([200, 503]).toContain(health.status);
+			expect(health.status).toBe(503);
 			expect((await health.json()).surface).toBe("mcp");
 			const rpc = await fetch(`http://127.0.0.1:${server.port}/`, {
 				method: "POST",

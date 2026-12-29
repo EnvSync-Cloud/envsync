@@ -225,6 +225,19 @@ if (!isE2E) {
 				}),
 				confirmDirectoryMfa: async () => {},
 				disableDirectoryMfa: async () => {},
+				listDirectoryPasskeys: async () => [],
+				beginDirectoryPasskey: async () => ({
+					challenge_id: "chal-test",
+					publicKey: { challenge: "abc" },
+				}),
+				finishDirectoryPasskey: async () => ({
+					id: "pk-test",
+					name: "Passkey",
+					created_at: "2026-01-01T00:00:00.000Z",
+					last_used_at: null,
+				}),
+				renameDirectoryPasskey: async () => {},
+				deleteDirectoryPasskey: async () => {},
 				exchangeAuthorizationCode: async (code: string) => ({
 					access_token: `mock-access-token-${code}`,
 					id_token: `mock-id-token-${code}`,

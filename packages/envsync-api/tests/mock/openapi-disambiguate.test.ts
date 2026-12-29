@@ -64,6 +64,18 @@ describe("OpenAPI operationId disambiguation", () => {
 						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
 					},
 				},
+				"/api/user/me/passkeys/register/finish": {
+					post: {
+						operationId: "finishPasskeyRegister",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
+				"/api/user/me/passkeys/{id}": {
+					patch: {
+						operationId: "renamePasskey",
+						requestBody: { content: { "application/json": { schema: { type: "object" } } } },
+					},
+				},
 				"/api/user/{id}": {
 					patch: {
 						operationId: "updateUser",
@@ -80,6 +92,12 @@ describe("OpenAPI operationId disambiguation", () => {
 			requestBody: { required: true },
 		});
 		expect(doc.paths!["/api/user/me/mfa/disable"]!.post).toMatchObject({
+			requestBody: { required: true },
+		});
+		expect(doc.paths!["/api/user/me/passkeys/register/finish"]!.post).toMatchObject({
+			requestBody: { required: true },
+		});
+		expect(doc.paths!["/api/user/me/passkeys/{id}"]!.patch).toMatchObject({
 			requestBody: { required: true },
 		});
 		expect(doc.paths!["/api/user/{id}"]!.patch).toMatchObject({
@@ -132,6 +150,7 @@ describe("OpenAPI operationId disambiguation", () => {
 			["/api/user/me/password", "setOwnPassword"],
 			["/api/user/me/mfa/confirm", "confirmMfa"],
 			["/api/user/me/mfa/disable", "disableMfa"],
+			["/api/user/me/passkeys/register/finish", "finishPasskeyRegister"],
 		] as const) {
 			const operation = spec.paths?.[path]?.post as {
 				operationId?: string;
@@ -140,6 +159,15 @@ describe("OpenAPI operationId disambiguation", () => {
 			expect(operation?.operationId).toBe(operationId);
 			expect(operation?.requestBody?.required).toBe(true);
 		}
+		const renamePasskey = spec.paths?.["/api/user/me/passkeys/{id}"]?.patch as {
+			operationId?: string;
+			requestBody?: { required?: boolean };
+		};
+		expect(renamePasskey?.operationId).toBe("renamePasskey");
+		expect(renamePasskey?.requestBody?.required).toBe(true);
+		expect(spec.paths?.["/api/user/me/passkeys"]?.get).toBeDefined();
+		expect(spec.paths?.["/api/user/me/passkeys/register/begin"]?.post).toBeDefined();
+		expect(spec.paths?.["/api/user/me/passkeys/{id}"]?.delete).toBeDefined();
 
 		const chat = spec.paths?.["/api/ai/v1/chat/completions"]?.post as {
 			requestBody?: unknown;
