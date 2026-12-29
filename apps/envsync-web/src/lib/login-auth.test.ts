@@ -3,40 +3,89 @@ import { describe, expect, test } from "bun:test";
 import {
   isPublicAuthPath,
   isSafeHttpRedirectUrl,
-  loginRedirectHref,
+  landingAuthUrl,
   readLoginMethod,
   rememberLoginMethod,
   requestSsoRedirectUrl,
+  shouldRedirectUnauthenticated,
   SSO_START_ERROR,
   ssoErrorFromSearch,
   withPasskeyLogin,
 } from "./login-auth";
 
 describe("isPublicAuthPath", () => {
-  test("treats login, callback, onboard complete, and invite accept as public", () => {
-    expect(isPublicAuthPath("/login")).toBe(true);
+  test("keeps the setup, callback, and onboard-complete routes public", () => {
     expect(isPublicAuthPath("/setup")).toBe(true);
     expect(isPublicAuthPath("/auth/callback")).toBe(true);
     expect(isPublicAuthPath("/onboard/complete")).toBe(true);
-    expect(isPublicAuthPath("/onboarding/accept-user-invite/abc")).toBe(true);
   });
 
-  test("does not treat product routes as public", () => {
+  test("the deleted /login and /onboarding/accept-user-invite paths are no longer public", () => {
+    expect(isPublicAuthPath("/login")).toBe(false);
+    expect(isPublicAuthPath("/onboarding/accept-user-invite/abc")).toBe(false);
+  });
+
+  test("product routes are never public", () => {
     expect(isPublicAuthPath("/")).toBe(false);
     expect(isPublicAuthPath("/dashboard")).toBe(false);
     expect(isPublicAuthPath("/organisation")).toBe(false);
   });
 });
 
-describe("loginRedirectHref", () => {
-  test("never bounces /onboard/complete or a hydrated session to /login", () => {
-    expect(loginRedirectHref("/onboard/complete", { accessToken: null, errorCode: "AUTH_MISSING" })).toBeNull();
-    expect(loginRedirectHref("/", { accessToken: "dpop-access", errorCode: "AUTH_MISSING" })).toBeNull();
+describe("shouldRedirectUnauthenticated", () => {
+  test("never bounces /onboard/complete or a hydrated session", () => {
+    expect(
+      shouldRedirectUnauthenticated("/onboard/complete", {
+        accessToken: null,
+        errorCode: "AUTH_MISSING",
+      }),
+    ).toBe(false);
+    expect(
+      shouldRedirectUnauthenticated("/", {
+        accessToken: "dpop-access",
+        errorCode: "AUTH_MISSING",
+      }),
+    ).toBe(false);
   });
 
-  test("sends a missing session on a product route to /login", () => {
-    expect(loginRedirectHref("/", { accessToken: null, errorCode: "AUTH_MISSING" })).toBe("/login");
-    expect(loginRedirectHref("/", { accessToken: "stale", errorCode: "DPOP_REVOKED" })).toBe("/login");
+  test("sends a missing session on a product route to sign-in", () => {
+    expect(
+      shouldRedirectUnauthenticated("/", { accessToken: null, errorCode: "AUTH_MISSING" }),
+    ).toBe(true);
+    expect(
+      shouldRedirectUnauthenticated("/", { accessToken: "stale", errorCode: "DPOP_REVOKED" }),
+    ).toBe(true);
+  });
+});
+
+describe("landingAuthUrl", () => {
+  test("strips app. from the dashboard subdomain to reach the landing site", () => {
+    expect(
+      landingAuthUrl({
+        protocol: "https:",
+        host: "app.envsync.cloud",
+        hostname: "app.envsync.cloud",
+      }),
+    ).toBe("https://envsync.cloud/auth");
+  });
+
+  test("uses the landing dev port on lvh.me / localhost without an app. prefix", () => {
+    expect(
+      landingAuthUrl({ protocol: "http:", host: "lvh.me:8001", hostname: "lvh.me" }),
+    ).toBe("http://lvh.me:8002/auth");
+    expect(
+      landingAuthUrl({ protocol: "http:", host: "localhost:8001", hostname: "localhost" }),
+    ).toBe("http://localhost:8002/auth");
+  });
+
+  test("falls back to same-origin /auth when no convention fits", () => {
+    expect(
+      landingAuthUrl({
+        protocol: "https:",
+        host: "dashboard.operator.example",
+        hostname: "dashboard.operator.example",
+      }),
+    ).toBe("https://dashboard.operator.example/auth");
   });
 });
 

@@ -15,36 +15,47 @@ afterEach(() => {
 });
 
 describe("invite-links", () => {
-	test("selfhosted user invites use dashboard URL", () => {
+	test("selfhosted user invites use dashboard URL with /auth query", () => {
 		EditionPolicyService.setTestOverrides({ deployment_mode: "selfhosted", edition: "oss" });
 		Object.assign(config, {
 			DASHBOARD_URL: "https://app.example.com",
 			LANDING_PAGE_URL: "https://example.com",
 		});
 		expect(userInviteAcceptLink("tok123")).toBe(
-			"https://app.example.com/onboarding/accept-user-invite/tok123",
+			"https://app.example.com/auth?invite_code=tok123",
 		);
 	});
 
-	test("hosted user invites prefer landing URL", () => {
+	test("hosted user invites prefer landing URL with /auth query", () => {
 		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted", edition: "enterprise" });
 		Object.assign(config, {
 			DASHBOARD_URL: "https://app.example.com",
 			LANDING_PAGE_URL: "https://example.com",
 		});
 		expect(userInviteAcceptLink("tok123")).toBe(
-			"https://example.com/onboarding/accept-user-invite/tok123",
+			"https://example.com/auth?invite_code=tok123",
 		);
 	});
 
-	test("hosted org invites use landing URL", () => {
+	test("hosted org invites use landing URL with /auth query", () => {
 		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted", edition: "enterprise" });
 		Object.assign(config, {
 			DASHBOARD_URL: "https://app.example.com",
 			LANDING_PAGE_URL: "https://example.com/",
 		});
 		expect(orgInviteAcceptLink("code456")).toBe(
-			"https://example.com/onboarding/accept-org-invite/code456",
+			"https://example.com/auth?invite_code=code456",
+		);
+	});
+
+	test("invite tokens are URL-encoded in the query", () => {
+		EditionPolicyService.setTestOverrides({ deployment_mode: "hosted", edition: "enterprise" });
+		Object.assign(config, {
+			DASHBOARD_URL: "https://app.example.com",
+			LANDING_PAGE_URL: "https://example.com",
+		});
+		expect(orgInviteAcceptLink("c o/de?x")).toBe(
+			"https://example.com/auth?invite_code=c%20o%2Fde%3Fx",
 		);
 	});
 });

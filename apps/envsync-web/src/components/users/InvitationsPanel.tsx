@@ -44,10 +44,20 @@ export const InvitationsPanel = () => {
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
 
   const handleCopyInviteUrl = useCallback(async (inviteToken: string, inviteId: string) => {
-    // Self-host: accept on dashboard (same origin as this app). Hosted may still use landing path.
-    // Prefer explicit appBaseUrl from runtime-config over strip-app. heuristics.
-    const base = (runtimeConfig.appBaseUrl || window.location.origin).replace(/\/$/, "");
-    const inviteUrl = `${base}/onboarding/accept-user-invite/${inviteToken}`;
+    // Hosted: send invitees to the landing unified auth card. Self-host: same origin as the
+    // dashboard. The landing path is strictly `/auth?invite_code=…`; no more /onboarding routes.
+    const hostname = window.location.hostname;
+    const dashboardBase = (runtimeConfig.appBaseUrl || window.location.origin).replace(/\/$/, "");
+    const landingBase = hostname.startsWith("app.")
+      ? `${window.location.protocol}//${window.location.host.slice(4)}`
+      : hostname === "localhost" ||
+        hostname === "127.0.0.1" ||
+        hostname.endsWith("lvh.me") ||
+        hostname.endsWith(".local")
+        ? `${window.location.protocol}//${hostname}:8002`
+        : dashboardBase;
+    const base = runtimeConfig.deploymentMode === "selfhosted" ? dashboardBase : landingBase;
+    const inviteUrl = `${base}/auth?invite_code=${encodeURIComponent(inviteToken)}`;
     try {
       await navigator.clipboard.writeText(inviteUrl);
       setCopiedInviteId(inviteId);

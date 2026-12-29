@@ -12,14 +12,11 @@ import { Route as rootRouteImport } from './routes/__root'
 import { Route as IndexRouteImport } from './routes/index'
 import { Route as SplatRouteImport } from './routes/$'
 import { Route as AboutRouteImport } from './routes/about'
-import { Route as OnboardRouteImport } from './routes/onboard'
-import { Route as OnboardingRouteImport } from './routes/onboarding'
+import { Route as AuthRouteImport } from './routes/auth'
 import { Route as PricingRouteImport } from './routes/pricing'
 import { Route as TrustRouteImport } from './routes/trust'
 import { Route as ProductsIdRouteImport } from './routes/products/$id'
 import { Route as UseCasesIdRouteImport } from './routes/use-cases/$id'
-import { Route as OnboardingAcceptOrgInviteInvite_codeRouteImport } from './routes/onboarding_.accept-org-invite.$invite_code'
-import { Route as OnboardingAcceptUserInviteInvite_codeRouteImport } from './routes/onboarding_.accept-user-invite.$invite_code'
 
 const IndexRoute = IndexRouteImport.update({
   id: '/',
@@ -36,14 +33,9 @@ const AboutRoute = AboutRouteImport.update({
   path: '/about',
   getParentRoute: () => rootRouteImport,
 } as any)
-const OnboardRoute = OnboardRouteImport.update({
-  id: '/onboard',
-  path: '/onboard',
-  getParentRoute: () => rootRouteImport,
-} as any)
-const OnboardingRoute = OnboardingRouteImport.update({
-  id: '/onboarding',
-  path: '/onboarding',
+const AuthRoute = AuthRouteImport.update({
+  id: '/auth',
+  path: '/auth',
   getParentRoute: () => rootRouteImport,
 } as any)
 const PricingRoute = PricingRouteImport.update({
@@ -66,58 +58,37 @@ const UseCasesIdRoute = UseCasesIdRouteImport.update({
   path: '/use-cases/$id',
   getParentRoute: () => rootRouteImport,
 } as any)
-const OnboardingAcceptOrgInviteInvite_codeRoute =
-  OnboardingAcceptOrgInviteInvite_codeRouteImport.update({
-    id: '/onboarding_/accept-org-invite/$invite_code',
-    path: '/onboarding/accept-org-invite/$invite_code',
-    getParentRoute: () => rootRouteImport,
-  } as any)
-const OnboardingAcceptUserInviteInvite_codeRoute =
-  OnboardingAcceptUserInviteInvite_codeRouteImport.update({
-    id: '/onboarding_/accept-user-invite/$invite_code',
-    path: '/onboarding/accept-user-invite/$invite_code',
-    getParentRoute: () => rootRouteImport,
-  } as any)
 
 export interface FileRoutesByFullPath {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
   '/about': typeof AboutRoute
-  '/onboard': typeof OnboardRoute
-  '/onboarding': typeof OnboardingRoute
+  '/auth': typeof AuthRoute
   '/pricing': typeof PricingRoute
   '/trust': typeof TrustRoute
   '/products/$id': typeof ProductsIdRoute
   '/use-cases/$id': typeof UseCasesIdRoute
-  '/onboarding/accept-org-invite/$invite_code': typeof OnboardingAcceptOrgInviteInvite_codeRoute
-  '/onboarding/accept-user-invite/$invite_code': typeof OnboardingAcceptUserInviteInvite_codeRoute
 }
 export interface FileRoutesByTo {
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
   '/about': typeof AboutRoute
-  '/onboard': typeof OnboardRoute
-  '/onboarding': typeof OnboardingRoute
+  '/auth': typeof AuthRoute
   '/pricing': typeof PricingRoute
   '/trust': typeof TrustRoute
   '/products/$id': typeof ProductsIdRoute
   '/use-cases/$id': typeof UseCasesIdRoute
-  '/onboarding/accept-org-invite/$invite_code': typeof OnboardingAcceptOrgInviteInvite_codeRoute
-  '/onboarding/accept-user-invite/$invite_code': typeof OnboardingAcceptUserInviteInvite_codeRoute
 }
 export interface FileRoutesById {
   __root__: typeof rootRouteImport
   '/': typeof IndexRoute
   '/$': typeof SplatRoute
   '/about': typeof AboutRoute
-  '/onboard': typeof OnboardRoute
-  '/onboarding': typeof OnboardingRoute
+  '/auth': typeof AuthRoute
   '/pricing': typeof PricingRoute
   '/trust': typeof TrustRoute
   '/products/$id': typeof ProductsIdRoute
   '/use-cases/$id': typeof UseCasesIdRoute
-  '/onboarding_/accept-org-invite/$invite_code': typeof OnboardingAcceptOrgInviteInvite_codeRoute
-  '/onboarding_/accept-user-invite/$invite_code': typeof OnboardingAcceptUserInviteInvite_codeRoute
 }
 export interface FileRouteTypes {
   fileRoutesByFullPath: FileRoutesByFullPath
@@ -125,54 +96,42 @@ export interface FileRouteTypes {
     | '/'
     | '/$'
     | '/about'
-    | '/onboard'
-    | '/onboarding'
+    | '/auth'
     | '/pricing'
     | '/trust'
     | '/products/$id'
     | '/use-cases/$id'
-    | '/onboarding/accept-org-invite/$invite_code'
-    | '/onboarding/accept-user-invite/$invite_code'
   fileRoutesByTo: FileRoutesByTo
   to:
     | '/'
     | '/$'
     | '/about'
-    | '/onboard'
-    | '/onboarding'
+    | '/auth'
     | '/pricing'
     | '/trust'
     | '/products/$id'
     | '/use-cases/$id'
-    | '/onboarding/accept-org-invite/$invite_code'
-    | '/onboarding/accept-user-invite/$invite_code'
   id:
     | '__root__'
     | '/'
     | '/$'
     | '/about'
-    | '/onboard'
-    | '/onboarding'
+    | '/auth'
     | '/pricing'
     | '/trust'
     | '/products/$id'
     | '/use-cases/$id'
-    | '/onboarding_/accept-org-invite/$invite_code'
-    | '/onboarding_/accept-user-invite/$invite_code'
   fileRoutesById: FileRoutesById
 }
 export interface RootRouteChildren {
   IndexRoute: typeof IndexRoute
   SplatRoute: typeof SplatRoute
   AboutRoute: typeof AboutRoute
-  OnboardRoute: typeof OnboardRoute
-  OnboardingRoute: typeof OnboardingRoute
+  AuthRoute: typeof AuthRoute
   PricingRoute: typeof PricingRoute
   TrustRoute: typeof TrustRoute
   ProductsIdRoute: typeof ProductsIdRoute
   UseCasesIdRoute: typeof UseCasesIdRoute
-  OnboardingAcceptOrgInviteInvite_codeRoute: typeof OnboardingAcceptOrgInviteInvite_codeRoute
-  OnboardingAcceptUserInviteInvite_codeRoute: typeof OnboardingAcceptUserInviteInvite_codeRoute
 }
 
 declare module '@tanstack/react-router' {
@@ -198,18 +157,11 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof AboutRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/onboard': {
-      id: '/onboard'
-      path: '/onboard'
-      fullPath: '/onboard'
-      preLoaderRoute: typeof OnboardRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/onboarding': {
-      id: '/onboarding'
-      path: '/onboarding'
-      fullPath: '/onboarding'
-      preLoaderRoute: typeof OnboardingRouteImport
+    '/auth': {
+      id: '/auth'
+      path: '/auth'
+      fullPath: '/auth'
+      preLoaderRoute: typeof AuthRouteImport
       parentRoute: typeof rootRouteImport
     }
     '/pricing': {
@@ -240,20 +192,6 @@ declare module '@tanstack/react-router' {
       preLoaderRoute: typeof UseCasesIdRouteImport
       parentRoute: typeof rootRouteImport
     }
-    '/onboarding_/accept-org-invite/$invite_code': {
-      id: '/onboarding_/accept-org-invite/$invite_code'
-      path: '/onboarding/accept-org-invite/$invite_code'
-      fullPath: '/onboarding/accept-org-invite/$invite_code'
-      preLoaderRoute: typeof OnboardingAcceptOrgInviteInvite_codeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
-    '/onboarding_/accept-user-invite/$invite_code': {
-      id: '/onboarding_/accept-user-invite/$invite_code'
-      path: '/onboarding/accept-user-invite/$invite_code'
-      fullPath: '/onboarding/accept-user-invite/$invite_code'
-      preLoaderRoute: typeof OnboardingAcceptUserInviteInvite_codeRouteImport
-      parentRoute: typeof rootRouteImport
-    }
   }
 }
 
@@ -261,16 +199,11 @@ const rootRouteChildren: RootRouteChildren = {
   IndexRoute: IndexRoute,
   SplatRoute: SplatRoute,
   AboutRoute: AboutRoute,
-  OnboardRoute: OnboardRoute,
-  OnboardingRoute: OnboardingRoute,
+  AuthRoute: AuthRoute,
   PricingRoute: PricingRoute,
   TrustRoute: TrustRoute,
   ProductsIdRoute: ProductsIdRoute,
   UseCasesIdRoute: UseCasesIdRoute,
-  OnboardingAcceptOrgInviteInvite_codeRoute:
-    OnboardingAcceptOrgInviteInvite_codeRoute,
-  OnboardingAcceptUserInviteInvite_codeRoute:
-    OnboardingAcceptUserInviteInvite_codeRoute,
 }
 export const routeTree = rootRouteImport
   ._addFileChildren(rootRouteChildren)

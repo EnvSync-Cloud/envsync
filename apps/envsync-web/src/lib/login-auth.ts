@@ -1,3 +1,5 @@
+import { runtimeConfig } from "@/utils/runtime-config";
+
 export const SSO_START_ERROR = "We couldn't start SSO for that organization.";
 export const SSO_SLUG_KEY = "envsync_sso_slug";
 export const LOGIN_METHOD_KEY = "envsync_login_method";
@@ -21,24 +23,26 @@ export function readLoginMethod(): LoginMethod | "unknown" {
   }
 }
 
+/**
+ * Paths the dashboard serves to unauthenticated visitors. Never loop them through a login
+ * redirect — the `/login` page is gone and sign-in happens on the landing card or the operator IdP.
+ */
 export function isPublicAuthPath(pathname: string) {
   return (
-    pathname === "/login" ||
     pathname === "/setup" ||
     pathname === "/auth/callback" ||
-    pathname === "/onboard/complete" ||
-    pathname.startsWith("/onboarding/accept-user-invite")
+    pathname === "/onboard/complete"
   );
 }
 
-export function loginRedirectHref(pathname: string, options: {
-  accessToken: string | null;
-  errorCode?: string;
-}) {
-  if (isPublicAuthPath(pathname)) return null;
-  if (options.errorCode === "DPOP_REVOKED") return "/login";
-  if (options.accessToken) return null;
-  return "/login";
+export function shouldRedirectUnauthenticated(
+  pathname: string,
+  options: { accessToken: string | null; errorCode?: string },
+) {
+  if (isPublicAuthPath(pathname)) return false;
+  if (options.errorCode === "DPOP_REVOKED") return true;
+  if (options.accessToken) return false;
+  return true;
 }
 
 export function withPasskeyLogin(loginUrl: string): string {
@@ -84,4 +88,38 @@ export async function requestSsoRedirectUrl(
     return null;
   }
   return body.redirect_url;
+}
+
+/**
+ * Unauthenticated redirect target. Hosted sends the visitor to the marketing site's auth card.
+ * Self-hosted keeps the browser inside the dashboard — the operator's OIDC redirect is driven
+ * by `redirectToLogin()` in `api/base.ts`, which calls `/api/access/web` directly.
+ */
+export function landingAuthUrl(location: {
+  protocol: string;
+  host: string;
+  hostname: string;
+} = typeof window === "undefined"
+  ? { protocol: "https:", host: "envsync.cloud", hostname: "envsync.cloud" }
+  : window.location): string {
+  // Explicit dashboard subdomain → strip `app.` to reach the landing site.
+  if (location.hostname.startsWith("app.")) {
+    return `${location.protocol}//${location.host.slice(4)}/auth`;
+  }
+  // Local dev: `app.lvh.me:8001` would hit the branch above. Bare `lvh.me` / `localhost`
+  // on port 8001 hits here; landing runs on port 8002.
+  if (
+    location.hostname === "localhost" ||
+    location.hostname === "127.0.0.1" ||
+    location.hostname.endsWith("lvh.me") ||
+    location.hostname.endsWith(".local")
+  ) {
+    return `${location.protocol}//${location.hostname}:8002/auth`;
+  }
+  // Fallback: same origin — the operator is probably hosting landing + dashboard together.
+  return `${location.protocol}//${location.host}/auth`;
+}
+
+export function isSelfhostedDeployment(): boolean {
+  return runtimeConfig.deploymentMode === "selfhosted";
 }

@@ -1156,10 +1156,15 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 }
 
 export function renderNginxConf(kind: "web" | "landing", rootDomain?: string) {
-	const orgInviteRedirect = kind === "web" && rootDomain
+	// Dashboard-origin hits to the legacy invite paths redirect to the landing unified auth card.
+	// The invite code is the last URI segment; map it into the `invite_code` query param.
+	const legacyInviteRedirects = kind === "web" && rootDomain
 		? [
-			"  location /onboarding/accept-org-invite/ {",
-			`    return 301 https://${rootDomain}$request_uri;`,
+			"  location ~ ^/onboarding/accept-(?:org|user)-invite/(?<_invite>.+)$ {",
+			`    return 301 https://${rootDomain}/auth?invite_code=$_invite;`,
+			"  }",
+			"  location = /login {",
+			`    return 301 https://${rootDomain}/auth;`,
 			"  }",
 		]
 		: [];
@@ -1181,7 +1186,7 @@ export function renderNginxConf(kind: "web" | "landing", rootDomain?: string) {
 		"    add_header Expires \"0\" always;",
 		"    try_files /index.html =404;",
 		"  }",
-		...orgInviteRedirect,
+		...legacyInviteRedirects,
 		"  location / {",
 		"    try_files $uri $uri/ /index.html;",
 		"  }",

@@ -7,20 +7,20 @@ function trimSlash(url: string) {
 
 /**
  * User invite accept URL.
- * Self-host: dashboard (no landing). Hosted: landing preferred, dashboard fallback.
+ * Self-host: dashboard (no landing). Hosted: landing unified auth card.
  */
 export function userInviteAcceptLink(inviteToken: string) {
 	const base = EditionPolicyService.isSelfhosted()
 		? config.DASHBOARD_URL
 		: (config.LANDING_PAGE_URL?.trim() || config.DASHBOARD_URL);
-	return `${trimSlash(base)}/onboarding/accept-user-invite/${inviteToken}`;
+	return `${trimSlash(base)}/auth?invite_code=${encodeURIComponent(inviteToken)}`;
 }
 
 /**
  * Org invite accept URL (public signup — Hosted only).
- * Prefer landing marketing host.
+ * Points at the landing unified auth card.
  */
 export function orgInviteAcceptLink(inviteCode: string) {
 	const base = config.LANDING_PAGE_URL?.trim() || config.DASHBOARD_URL;
-	return `${trimSlash(base)}/onboarding/accept-org-invite/${inviteCode}`;
+	return `${trimSlash(base)}/auth?invite_code=${encodeURIComponent(inviteCode)}`;
 }

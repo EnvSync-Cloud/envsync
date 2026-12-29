@@ -16,6 +16,8 @@ export const LEGACY_PATHS: Record<string, string> = {
   "/companies/startups": "/pricing",
   "/companies/msme": "/pricing",
   "/companies/enterprise": "/pricing",
+  "/onboarding": "/auth",
+  "/onboard": "/auth",
 };
 
 /** Files from the previous site that other places may still link to. */
@@ -25,10 +27,7 @@ const LEGACY_FILES: Record<string, string> = {
 };
 
 /** Pages whose address holds a code, so no file can be built for them ahead of time. */
-export const SHELL_PATHS = [
-  "/onboarding/accept-org-invite/*",
-  "/onboarding/accept-user-invite/*",
-] as const;
+export const SHELL_PATHS = [] as const;
 
 export function legacyTarget(pathname: string): string | undefined {
   return LEGACY_PATHS[pathname.replace(/\/+$/, "") || "/"];

@@ -280,7 +280,7 @@ export class OnboardService {
 			})
 			.execute();
 
-		const browserUrl = new URL(`${landingOrigin()}/onboard`);
+		const browserUrl = new URL(`${landingOrigin()}/auth`);
 		browserUrl.searchParams.set("sid", sessionId);
 		if (emailHint) browserUrl.searchParams.set("email", emailHint);
 

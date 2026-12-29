@@ -146,7 +146,7 @@ describe("onboard session + poll", () => {
 		expect(session.poll_secret).toBeTruthy();
 		expect(session.cli_login.device_code).toBeTruthy();
 		expect(session.status_url).toContain(`/api/onboard/sessions/${session.session_id}/status`);
-		expect(session.browser_url).toContain(`/onboard?sid=${session.session_id}`);
+		expect(session.browser_url).toContain(`/auth?sid=${session.session_id}`);
 		expect(session.browser_url).toContain("email=ada");
 
 		const poll = await testRequest(`/api/onboard/sessions/${session.session_id}`, {

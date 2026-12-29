@@ -62,12 +62,6 @@ export const coreWebModules: WebModule[] = [
     name: "core",
     routes: [
       {
-        id: "login",
-        layout: "standalone",
-        path: "/login",
-        loadComponent: () => import("@/pages/Login"),
-      },
-      {
         id: "first-visit",
         layout: "standalone",
         path: "/setup",
@@ -80,17 +74,13 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/Callback"),
       },
       {
+        // Dashboard-origin handoff for the landing OTP signup. Mints the DPoP session on this
+        // origin because the DPoP key store (`envsync-dpop` IndexedDB) is origin-scoped. Will
+        // move to `/auth/handoff` once the backend handoff endpoint lands.
         id: "onboard-complete",
         layout: "standalone",
         path: "/onboard/complete",
         loadComponent: () => import("@/pages/OnboardComplete"),
-      },
-      {
-        // Public user-invite accept (self-host emails point here; Hosted landing may share path)
-        id: "accept-user-invite",
-        layout: "standalone",
-        path: "/onboarding/accept-user-invite/:invite_code",
-        loadComponent: () => import("@/pages/AcceptUserInvite"),
       },
       {
         id: "dashboard-index",

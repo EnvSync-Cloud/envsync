@@ -15,7 +15,10 @@ test("a trailing slash still finds the new page", () => {
   expect(legacyTarget("/pricing")).toBeUndefined();
 });
 
-test("invite links are served by the shell, after the redirects", () => {
+test("the redirects file is a flat list of 301s now that there are no shell paths", () => {
+  expect(SHELL_PATHS).toEqual([]);
   const lines = redirectsFile("/shell").trim().split("\n");
-  expect(lines.slice(-SHELL_PATHS.length)).toEqual(SHELL_PATHS.map((path) => `${path} /shell 200`));
+  for (const line of lines) {
+    expect(line.endsWith(" 301")).toBe(true);
+  }
 });

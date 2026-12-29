@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
-import { sdk } from "@/api";
+import { redirectToLogin, sdk } from "@/api";
 import { useAuthContext } from "@/contexts/auth";
 import { UpdateUserRequest } from "@envsync-cloud/envsync-ts-sdk";
 import { toast } from "sonner";
@@ -223,7 +223,7 @@ export const useUserSettings = () => {
       return await sdk.users.deleteUser(userData.id);
     },
     onSuccess: () => {
-      window.location.href = "/login";
+      void redirectToLogin();
     },
     onError: (error) => {
       console.error("Failed to delete user account:", error);
