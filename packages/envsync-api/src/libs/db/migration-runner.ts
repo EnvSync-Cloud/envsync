@@ -25,6 +25,31 @@ import {
  */
 const MIGRATION_ADVISORY_LOCK_ID = BigInt("3853314791062309107");
 
+/**
+ * `20261230120000_audit_outbox` sorts before `20261230120000_hot_path_indexes`.
+ * Kysely requires every new name to sort after the latest executed migration.
+ * A database that already applied the hot-path migration (the lower stack PR)
+ * cannot take the outbox file until that row exists and sorts with the hot-path
+ * row. Copying the hot-path timestamp makes the equal-timestamp name order
+ * `audit_outbox`, then `hot_path_indexes`, which matches the file order.
+ * Databases that already recorded the outbox name are left untouched.
+ */
+export const AUDIT_OUTBOX_MIGRATION = "20261230120000_audit_outbox";
+export const HOT_PATH_INDEXES_MIGRATION = "20261230120000_hot_path_indexes";
+
+export function needsLegacyAuditOutboxBackfill(
+	fileNames: readonly string[],
+	executedNames: readonly string[],
+): boolean {
+	if (!fileNames.includes(AUDIT_OUTBOX_MIGRATION) || !fileNames.includes(HOT_PATH_INDEXES_MIGRATION)) {
+		return false;
+	}
+	if (!executedNames.includes(HOT_PATH_INDEXES_MIGRATION) || executedNames.includes(AUDIT_OUTBOX_MIGRATION)) {
+		return false;
+	}
+	return AUDIT_OUTBOX_MIGRATION.localeCompare(HOT_PATH_INDEXES_MIGRATION) < 0;
+}
+
 type MigrationInfoLike = {
 	name: string;
 	executedAt?: Date;
@@ -121,6 +146,17 @@ export function migrationHistoryError(fileNames: readonly string[], executedName
 	return null;
 }
 
+function withAuditOutboxBackfill(backfilled: boolean, result: MigrationResultSet): MigrationResultSet {
+	if (!backfilled) return result;
+	return {
+		...result,
+		results: [
+			{ migrationName: AUDIT_OUTBOX_MIGRATION, direction: "Up", status: "Success" },
+			...(result.results ?? []),
+		],
+	};
+}
+
 export class TransactionAwareMigrator {
 	readonly #db: Kysely<any>;
 	readonly #provider: MigrationProvider;
@@ -138,9 +174,10 @@ export class TransactionAwareMigrator {
 
 	async migrateToLatest(): Promise<MigrationResultSet> {
 		try {
+			const backfilled = await this.#reconcileLegacyAuditOutbox();
 			const history = await this.#historyError();
 			if (history) return { error: new Error(history) };
-			return await this.#applyUp(null, null);
+			return withAuditOutboxBackfill(backfilled, await this.#applyUp(null, null));
 		} catch (error) {
 			return { error };
 		}
@@ -148,9 +185,10 @@ export class TransactionAwareMigrator {
 
 	async migrateUp(): Promise<MigrationResultSet> {
 		try {
+			const backfilled = await this.#reconcileLegacyAuditOutbox();
 			const history = await this.#historyError();
 			if (history) return { error: new Error(history) };
-			return await this.#applyUp(null, 1);
+			return withAuditOutboxBackfill(backfilled, await this.#applyUp(null, 1));
 		} catch (error) {
 			return { error };
 		}
@@ -158,9 +196,10 @@ export class TransactionAwareMigrator {
 
 	async migrateDown(): Promise<MigrationResultSet> {
 		try {
+			const backfilled = await this.#reconcileLegacyAuditOutbox();
 			const history = await this.#historyError();
 			if (history) return { error: new Error(history) };
-			return await this.#applyDown(1);
+			return withAuditOutboxBackfill(backfilled, await this.#applyDown(1));
 		} catch (error) {
 			return { error };
 		}
@@ -168,9 +207,12 @@ export class TransactionAwareMigrator {
 
 	async migrateTo(target: string | NoMigrations): Promise<MigrationResultSet> {
 		try {
+			const backfilled = await this.#reconcileLegacyAuditOutbox();
 			const history = await this.#historyError();
 			if (history) return { error: new Error(history) };
-			if (isNoMigrations(target)) return await this.#applyDown(Number.POSITIVE_INFINITY);
+			if (isNoMigrations(target)) {
+				return withAuditOutboxBackfill(backfilled, await this.#applyDown(Number.POSITIVE_INFINITY));
+			}
 			const infos = await this.#stock.getMigrations();
 			if (!infos.some(info => info.name === target)) {
 				return { error: new Error(`migration "${target}" doesn't exist`) };
@@ -178,9 +220,9 @@ export class TransactionAwareMigrator {
 			const executed = infos.filter(info => info.executedAt);
 			const executedIndex = executed.findIndex(info => info.name === target);
 			if (executedIndex !== -1) {
-				return await this.#applyDown(executed.length - executedIndex - 1);
+				return withAuditOutboxBackfill(backfilled, await this.#applyDown(executed.length - executedIndex - 1));
 			}
-			return await this.#applyUp(target, null);
+			return withAuditOutboxBackfill(backfilled, await this.#applyUp(target, null));
 		} catch (error) {
 			return { error };
 		}
@@ -279,22 +321,59 @@ export class TransactionAwareMigrator {
 		});
 	}
 
-	async #historyError(): Promise<string | null> {
+	async #reconcileLegacyAuditOutbox(): Promise<boolean> {
+		const files = Object.keys(await this.#provider.getMigrations());
+		const executed = await this.#executedNames();
+		if (!needsLegacyAuditOutboxBackfill(files, executed)) return false;
+
+		const migrations = await this.#provider.getMigrations();
+		const audit = migrations[AUDIT_OUTBOX_MIGRATION];
+		if (!audit) return false;
+
+		return this.#db.transaction().execute(async connection => {
+			await sql`select pg_advisory_xact_lock(${sql.lit(MIGRATION_ADVISORY_LOCK_ID)})`.execute(connection);
+			await this.#ensureMigrationTable(connection);
+			if (await this.#isRecorded(connection, AUDIT_OUTBOX_MIGRATION)) return false;
+			if (!(await this.#isRecorded(connection, HOT_PATH_INDEXES_MIGRATION))) return false;
+
+			const hot = await sql<{ timestamp: string }>`
+				select timestamp from ${sql.table(DEFAULT_MIGRATION_TABLE)}
+				where name = ${HOT_PATH_INDEXES_MIGRATION}
+			`.execute(connection);
+			const timestamp = hot.rows[0]?.timestamp;
+			if (!timestamp) return false;
+
+			// Same timestamp as the hot-path row. Kysely breaks timestamp ties by name,
+			// and `audit_outbox` sorts first, so the recorded order matches the files.
+			await audit.up(connection);
+			await sql`
+				insert into ${sql.table(DEFAULT_MIGRATION_TABLE)} (name, timestamp)
+				values (${AUDIT_OUTBOX_MIGRATION}, ${timestamp})
+			`.execute(connection);
+			return true;
+		});
+	}
+
+	async #executedNames(): Promise<string[]> {
 		const present = await sql<{ reg: string | null }>`
 			select to_regclass(${DEFAULT_MIGRATION_TABLE}) as reg
 		`.execute(this.#db);
-		if (!present.rows[0]?.reg) return null;
+		if (!present.rows[0]?.reg) return [];
 
 		const recorded = await sql<{ name: string; timestamp: string }>`
 			select name, timestamp from ${sql.table(DEFAULT_MIGRATION_TABLE)}
 		`.execute(this.#db);
-		const executed = recorded.rows
+		return recorded.rows
 			.slice()
 			.sort((left, right) => {
 				if (left.timestamp === right.timestamp) return left.name.localeCompare(right.name);
 				return new Date(left.timestamp).getTime() - new Date(right.timestamp).getTime();
 			})
 			.map(row => row.name);
+	}
+
+	async #historyError(): Promise<string | null> {
+		const executed = await this.#executedNames();
 		const files = Object.keys(await this.#provider.getMigrations());
 		return migrationHistoryError(files, executed);
 	}

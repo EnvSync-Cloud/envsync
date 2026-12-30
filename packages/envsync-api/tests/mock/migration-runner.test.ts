@@ -4,7 +4,12 @@ import path from "node:path";
 import { describe, expect, test } from "bun:test";
 
 import { dropInvalidIndexIfPresent } from "@/libs/db/concurrent-index";
-import { migrationHistoryError, pendingUpNames, runUpNames } from "@/libs/db/migration-runner";
+import {
+	migrationHistoryError,
+	needsLegacyAuditOutboxBackfill,
+	pendingUpNames,
+	runUpNames,
+} from "@/libs/db/migration-runner";
 
 const runnerPath = path.resolve(import.meta.dir, "../../src/libs/db/migration-runner.ts");
 const dbPath = path.resolve(import.meta.dir, "../../src/libs/db/index.ts");
@@ -126,6 +131,67 @@ describe("transaction-aware migration runner", () => {
 	test("refuses to interpolate an unsafe index name", async () => {
 		await expect(dropInvalidIndexIfPresent({} as never, "audit_log;drop")).rejects.toThrow(
 			"Refusing to interpolate index name",
+		);
+	});
+
+	test("keeps the audit outbox inside the transactional batch and the hot-path indexes outside it", async () => {
+		const transactional: string[] = [];
+		const outside: string[] = [];
+		const result = await runUpNames(
+			[
+				"20261229000000_acme_cert_revocation",
+				"20261230120000_audit_outbox",
+				"20261230120000_hot_path_indexes",
+			],
+			name => name === "20261230120000_hot_path_indexes",
+			async name => {
+				transactional.push(name);
+				return {
+					results: [{
+						migrationName: name,
+						direction: "Up" as const,
+						status: "Success" as const,
+					}],
+				};
+			},
+			async name => {
+				outside.push(name);
+			},
+		);
+
+		expect(transactional).toEqual(["20261230120000_audit_outbox"]);
+		expect(outside).toEqual(["20261230120000_hot_path_indexes"]);
+		expect(result.error).toBeUndefined();
+		expect(result.results?.map(item => item.migrationName)).toEqual([
+			"20261230120000_audit_outbox",
+			"20261230120000_hot_path_indexes",
+		]);
+	});
+
+	test("backfills the outbox only when hot-path indexes were recorded first", () => {
+		const files = [
+			"001_schema",
+			"20261230120000_audit_outbox",
+			"20261230120000_hot_path_indexes",
+		];
+		expect(needsLegacyAuditOutboxBackfill(files, ["001_schema", "20261230120000_hot_path_indexes"])).toBe(true);
+		expect(needsLegacyAuditOutboxBackfill(files, [
+			"001_schema",
+			"20261230120000_audit_outbox",
+			"20261230120000_hot_path_indexes",
+		])).toBe(false);
+		expect(needsLegacyAuditOutboxBackfill(files, ["001_schema", "20261230120000_audit_outbox"])).toBe(false);
+		expect(needsLegacyAuditOutboxBackfill(
+			["001_schema", "20261230120000_hot_path_indexes"],
+			["001_schema", "20261230120000_hot_path_indexes"],
+		)).toBe(false);
+		expect(migrationHistoryError(files, [
+			"001_schema",
+			"20261230120000_audit_outbox",
+			"20261230120000_hot_path_indexes",
+		])).toBeNull();
+		expect(migrationHistoryError(files, ["001_schema", "20261230120000_hot_path_indexes"])).toContain(
+			"20261230120000_audit_outbox",
 		);
 	});
 });
