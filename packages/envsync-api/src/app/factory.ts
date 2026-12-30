@@ -15,6 +15,7 @@ import {
 } from "@/libs/openapi-disambiguate";
 
 import { analyticsContextMiddleware } from "@/middlewares/analytics.middleware";
+import { compressJsonResponses } from "@/middlewares/compress.middleware";
 import { csrfMiddleware } from "@/middlewares/csrf.middleware";
 import { enterpriseLicenseLockMiddleware } from "@/middlewares/license-lock.middleware";
 import { httpTracingMiddleware } from "@/middlewares/tracing.middleware";
@@ -199,6 +200,7 @@ export async function createApiApp(surface: ApiSurface) {
 		]),
 	);
 
+	app.use(compressJsonResponses());
 	app.use(logger());
 	app.use(prettyJSON());
 	app.use(poweredBy());

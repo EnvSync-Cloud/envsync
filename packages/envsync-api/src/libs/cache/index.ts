@@ -2,7 +2,14 @@ import NodeCache from "node-cache";
 import { SpanKind } from "@opentelemetry/api";
 import * as redis from "redis";
 
-import infoLogs, { LogTypes } from "@/libs/logger";
+import {
+	invalidateSharedL1Key,
+	invalidateSharedL1Pattern,
+	l1TtlSeconds,
+	recordCacheTierHit,
+	sharedL1,
+} from "@/libs/cache/l1";
+import infoLogs, { debugLogs, LogTypes } from "@/libs/logger";
 import { withSpan } from "@/libs/telemetry";
 import { cacheOperations } from "@/libs/telemetry/metrics";
 import { config } from "@/utils/env";
@@ -247,7 +254,26 @@ export class CacheClient {
 			} else {
 				this._nodeClient.set(key, value, ttl ?? 0);
 			}
+			sharedL1().set(key, value, ttl ?? 0);
 		}, isRedis ? SpanKind.CLIENT : SpanKind.INTERNAL);
+	}
+
+	/** Seconds the L2 entry still has to live. A missing key returns 0 so L1 is not filled. */
+	private static async remainingTtlSeconds(key: string): Promise<number> {
+		try {
+			if (this._clientMode === "production") {
+				const ttl = await (await this.requireRedis()).ttl(key);
+				if (ttl === -2) return 0;
+				if (ttl < 0) return l1TtlSeconds(key, 0);
+				return ttl;
+			}
+			const expiresAt = this._nodeClient.getTtl(key);
+			if (typeof expiresAt !== "number" || expiresAt <= 0) return l1TtlSeconds(key, 0);
+			const remaining = Math.ceil((expiresAt - Date.now()) / 1000);
+			return remaining > 0 ? remaining : 0;
+		} catch {
+			return l1TtlSeconds(key, 0);
+		}
 	}
 
 	/**
@@ -257,6 +283,13 @@ export class CacheClient {
 	 */
 	static async get(key: string): Promise<string | null> {
 		this.ensureInitialized();
+		const local = sharedL1().get(key);
+		if (local !== undefined) {
+			recordCacheTierHit("l1");
+			cacheOperations.add(1, { "db.operation.name": "GET", "cache.tier": "l1" });
+			debugLogs(`Cache GET tier=l1 key=${key} cache_hit=true`, "CACHE:GET");
+			return local;
+		}
 		const redisUrl = config.REDIS_URL ? new URL(config.REDIS_URL) : undefined;
 		const isRedis = this._clientMode === "production";
 		return withSpan("cache GET", {
@@ -274,11 +307,15 @@ export class CacheClient {
 			const value = this._clientMode === "production"
 				? await (await this.requireRedis()).get(key)
 				: (this._nodeClient.get(key) as string) || null;
-			infoLogs(
-				`Cache GET key=${key} cache_hit=${value !== null}`,
-				LogTypes.LOGS,
+			debugLogs(
+				`Cache GET tier=l2 key=${key} cache_hit=${value !== null}`,
 				"CACHE:GET",
 			);
+			if (value !== null) {
+				recordCacheTierHit("l2");
+				const remaining = await this.remainingTtlSeconds(key);
+				if (remaining > 0) sharedL1().set(key, value, remaining);
+			}
 			return value;
 		}, isRedis ? SpanKind.CLIENT : SpanKind.INTERNAL);
 	}
@@ -302,6 +339,7 @@ export class CacheClient {
 			} : {}),
 		}, async () => {
 			cacheOperations.add(1, { "db.operation.name": "GETDEL" });
+			invalidateSharedL1Key(key);
 			if (this._clientMode === "production") {
 				const client = await this.requireRedis();
 				return await client.getDel(key);
@@ -334,6 +372,7 @@ export class CacheClient {
 			} : {}),
 		}, async () => {
 			cacheOperations.add(1, { "db.operation.name": "DEL" });
+			invalidateSharedL1Key(key);
 			if (this._clientMode === "production") {
 				const client = await this.requireRedis();
 				await client.del(key);
@@ -363,6 +402,7 @@ export class CacheClient {
 			} : {}),
 		}, async () => {
 			cacheOperations.add(1, { "db.operation.name": "DEL_PATTERN" });
+			invalidateSharedL1Pattern(pattern);
 			if (this._clientMode === "production") {
 				const client = await this.requireRedis();
 				let cursor = "0";

@@ -1,9 +1,8 @@
 import { randomUUID } from "node:crypto";
 
+import { scheduleUsageWrite, usageWriteDue } from "@/helpers/usage-touch";
 import { DB } from "@/libs/db";
 import { AppError } from "@/libs/errors";
-
-const touchIntervalMs = 60_000;
 
 export type SessionDeviceRecord = {
 	id: string;
@@ -45,6 +44,40 @@ function pendingDevice() {
 
 function approvalStatus(value: string | null | undefined): "active" | "pending" {
 	return value === "pending" ? "pending" : "active";
+}
+
+function deviceUsageId(directoryUserId: string, jkt: string): string {
+	return `${directoryUserId}:${jkt}`;
+}
+
+export type SessionTouchPlan =
+	| { kind: "refresh"; id: string; status: "active" | "pending"; writeUsage: boolean }
+	| { kind: "revoked" }
+	| { kind: "absent" }
+	| { kind: "insert" };
+
+/**
+ * Decide a session-device touch from the rows just read.
+ * `usageDue` only controls the last_used_at write. A revoked or missing device
+ * never becomes a refresh because a usage timestamp was claimed.
+ */
+export function planSessionDeviceTouch(input: {
+	active: { id: string; approval_status: string | null | undefined } | null;
+	revoked: boolean;
+	createIfMissing: boolean;
+	usageDue: boolean;
+}): SessionTouchPlan {
+	if (input.active) {
+		return {
+			kind: "refresh",
+			id: input.active.id,
+			status: approvalStatus(input.active.approval_status),
+			writeUsage: input.usageDue,
+		};
+	}
+	if (input.revoked) return { kind: "revoked" };
+	if (!input.createIfMissing) return { kind: "absent" };
+	return { kind: "insert" };
 }
 
 export class SessionDeviceService {
@@ -121,39 +154,52 @@ export class SessionDeviceService {
 		const now = new Date();
 		const active = await db
 			.selectFrom("session_devices")
-			.select(["id", "last_used_at", "approval_status"])
+			.select(["id", "approval_status"])
 			.where("directory_user_id", "=", input.directoryUserId)
 			.where("jkt", "=", input.jkt)
 			.where("revoked_at", "is", null)
 			.executeTakeFirst();
 
-		if (active) {
-			if (now.getTime() - new Date(active.last_used_at).getTime() < touchIntervalMs) {
-				return approvalStatus(active.approval_status);
+		const revoked = active
+			? false
+			: Boolean(
+					await db
+						.selectFrom("session_devices")
+						.select("id")
+						.where("directory_user_id", "=", input.directoryUserId)
+						.where("jkt", "=", input.jkt)
+						.where("revoked_at", "is not", null)
+						.executeTakeFirst(),
+				);
+		const usageId = deviceUsageId(input.directoryUserId, input.jkt);
+		const plan = planSessionDeviceTouch({
+			active: active ?? null,
+			revoked,
+			createIfMissing,
+			usageDue: active ? usageWriteDue("session_device", usageId) : false,
+		});
+
+		if (plan.kind === "refresh") {
+			if (plan.writeUsage) {
+				const userId = input.userId;
+				const deviceId = plan.id;
+				scheduleUsageWrite("session_device", usageId, async () => {
+					const writer = await DB.getInstance();
+					await writer
+						.updateTable("session_devices")
+						.set({
+							last_used_at: new Date(),
+							...(userId ? { user_id: userId } : {}),
+						})
+						.where("id", "=", deviceId)
+						.where("revoked_at", "is", null)
+						.execute();
+				});
 			}
-			await db
-				.updateTable("session_devices")
-				.set({
-					last_used_at: now,
-					...(input.userId ? { user_id: input.userId } : {}),
-				})
-				.where("id", "=", active.id)
-				.execute();
-			return approvalStatus(active.approval_status);
+			return plan.status;
 		}
-
-		const revoked = await db
-			.selectFrom("session_devices")
-			.select("id")
-			.where("directory_user_id", "=", input.directoryUserId)
-			.where("jkt", "=", input.jkt)
-			.where("revoked_at", "is not", null)
-			.executeTakeFirst();
-		if (revoked) {
-			throw revokedDevice();
-		}
-
-		if (!createIfMissing) return "active";
+		if (plan.kind === "revoked") throw revokedDevice();
+		if (plan.kind === "absent") return "active";
 
 		try {
 			await db

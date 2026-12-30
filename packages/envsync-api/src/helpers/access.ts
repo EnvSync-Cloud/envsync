@@ -12,6 +12,21 @@ export type AuthTokenType = "JWT" | "API_KEY" | "OIDC" | "SAML" | "SERVICE_TOKEN
 
 const SAML_SESSION_TTL_SECONDS = 8 * 3600;
 
+/**
+ * Active-status gate for an API key. Independent of the last_used_at debounce:
+ * a recent usage claim must not let a missing or deactivated key through.
+ */
+export function assertApiKeyActive<T extends { is_active: boolean }>(
+	apiKey: T | null | undefined,
+): asserts apiKey is T & { is_active: true } {
+	if (!apiKey) {
+		throw new Error("Invalid API key");
+	}
+	if (!apiKey.is_active) {
+		throw new Error("API key is deactivated");
+	}
+}
+
 export function samlSessionSecret(): string {
 	const explicit = config.SAML_SESSION_SECRET || process.env.SAML_SESSION_SECRET;
 	if (explicit) return explicit;
@@ -111,13 +126,7 @@ export const validateAccess = async ({
 		} else if (type === "API_KEY") {
 			const apiKey = await ApiKeyService.getKeyByCreds(token);
 
-			if (!apiKey) {
-				throw new Error("Invalid API key");
-			}
-
-			if (!apiKey.is_active) {
-				throw new Error("API key is deactivated");
-			}
+			assertApiKeyActive(apiKey);
 
 			await ApiKeyService.registerKeyUsage(apiKey.id);
 
