@@ -87,7 +87,7 @@ func TestOnboardNoWaitJSON(t *testing.T) {
 				Success:    true,
 				SessionID:  "ob_1",
 				PollSecret: "secret",
-				BrowserURL: "http://localhost:8002/onboard?sid=ob_1",
+				BrowserURL: "http://localhost:8002/auth?sid=ob_1",
 				UserCode:   "WDJB-MJHT",
 			}, nil
 		},

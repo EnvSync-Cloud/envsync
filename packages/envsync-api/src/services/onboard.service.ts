@@ -14,6 +14,7 @@ import {
 import { consumeRateLimit } from "@/helpers/onboard-rate-limit";
 import {
 	approveDeviceGrant,
+	directoryUserHasPassword,
 	passwordGrantLogin,
 	publicTokenEndpoint,
 	setDirectoryUserPassword,
@@ -280,7 +281,7 @@ export class OnboardService {
 			})
 			.execute();
 
-		const browserUrl = new URL(`${landingOrigin()}/onboard`);
+		const browserUrl = new URL(`${landingOrigin()}/auth`);
 		browserUrl.searchParams.set("sid", sessionId);
 		if (emailHint) browserUrl.searchParams.set("email", emailHint);
 
@@ -425,6 +426,36 @@ export class OnboardService {
 		const existing = await InviteService.findUsersByEmail(row.email_normalized);
 		const user = existing[0];
 		if (user) {
+			// Existing directory user — do NOT overwrite their password. The historical
+			// behaviour here set a random bootstrap secret to make `passwordGrantLogin`
+			// succeed, which silently replaced the real password a user had chosen in
+			// a different flow. That broke every subsequent sign-in they attempted.
+			// Only mint a bootstrap secret for users whose identity record has no
+			// password set (migration users, or future headless-social subjects).
+			const hasPassword = await directoryUserHasPassword(user.auth_service_id).catch(
+				() => true, // Fail safe: treat lookup failure as "has password", refuse to overwrite.
+			);
+			if (hasPassword) {
+				const db = await DB.getInstance();
+				const org = await db
+					.selectFrom("orgs")
+					.select("name")
+					.where("id", "=", user.org_id)
+					.executeTakeFirst();
+				await touch(row.id, {
+					status: "failed",
+					user_id: user.id,
+					org_id: user.org_id,
+					atrium_user_id: user.auth_service_id,
+					org_name: org?.name ?? null,
+				});
+				throw new AppError(
+					"This email is already registered. Sign in with your existing password.",
+					409,
+					"ONBOARD_EXISTING_PASSWORD",
+				);
+			}
+
 			await this.storeBootstrapPassword(row.id, user.auth_service_id);
 			const db = await DB.getInstance();
 			const org = await db

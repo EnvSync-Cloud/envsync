@@ -17,6 +17,7 @@ import {
 	scrubSecrets,
 	TOKEN_VAULT_SCOPE_ID,
 	TOKEN_VAULT_STUB,
+	tokenVaultExecEnabled,
 	tokenVaultProcessEnabled,
 } from "./token-vault.contract";
 import { runReferenceChild } from "./token-vault.exec";
@@ -999,6 +1000,9 @@ export class TokenVaultService {
 	) {
 		await this.assertPrincipal(caller);
 		await this.assertEnabled(caller.orgId);
+		if (!tokenVaultExecEnabled()) {
+			throw new ForbiddenError("Token vault execution is disabled.", "TOKEN_VAULT_EXEC_DISABLED");
+		}
 		const row = await this.requireOwnReference(caller, input.reference);
 		if (!Array.isArray(input.command) || input.command.length === 0 || input.command.some(part => !part)) {
 			throw new ValidationError("A command is required.", "VALIDATION_ERROR");

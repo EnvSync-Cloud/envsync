@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
-import { useNavigate } from "react-router-dom";
 
+import { goToLogin } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -69,7 +69,6 @@ function apiBase() {
 }
 
 export default function FirstVisitPage() {
-  const navigate = useNavigate();
   const [token, setToken] = useState("");
   const [needsToken, setNeedsToken] = useState(false);
   const [tokenError, setTokenError] = useState("");
@@ -113,7 +112,7 @@ export default function FirstVisitPage() {
       return "complete" as const;
     }
     if (result.gate === "login") {
-      navigate("/login", { replace: true });
+      void goToLogin();
       return "login" as const;
     }
     if (result.status === 401) {
@@ -130,8 +129,8 @@ export default function FirstVisitPage() {
 
   useEffect(() => {
     if (runtimeConfig.deploymentMode !== "selfhosted") {
-      navigate("/login", { replace: true });
-      return;
+      void goToLogin();
+      return undefined;
     }
     let cancelled = false;
     readStatus("")
@@ -189,7 +188,7 @@ export default function FirstVisitPage() {
         return;
       }
       if (gate === "login") {
-        navigate("/login", { replace: true });
+        void goToLogin();
         return;
       }
       if (!response.ok) {
@@ -228,7 +227,7 @@ export default function FirstVisitPage() {
               <Button
                 type="button"
                 className="w-full"
-                onClick={() => navigate("/login")}
+                onClick={() => void goToLogin()}
                 data-testid="first-visit-sign-in"
               >
                 Sign in
@@ -243,7 +242,7 @@ export default function FirstVisitPage() {
               <Button
                 type="button"
                 className="w-full"
-                onClick={() => navigate("/login")}
+                onClick={() => void goToLogin()}
                 data-testid="first-visit-continue"
               >
                 Continue to sign in

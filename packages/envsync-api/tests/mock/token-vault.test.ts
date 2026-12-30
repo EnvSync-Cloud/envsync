@@ -1,5 +1,6 @@
 import { createHash, randomUUID } from "node:crypto";
-import { readFileSync } from "node:fs";
+import { existsSync, readFileSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
 import { join } from "node:path";
 
 import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, mock, test } from "bun:test";
@@ -19,6 +20,7 @@ import {
 	TOKEN_VAULT_RESOURCE_URI,
 	TOKEN_VAULT_STUB,
 	scrubSecrets,
+	tokenVaultExecEnabled,
 	tokenVaultProcessEnabled,
 } from "@/services/token-vault.contract";
 import { setTokenVaultLogSink } from "@/services/token-vault.log";
@@ -59,8 +61,11 @@ process.stdin.on("end", () => {
 });
 `;
 
+const MARKER_SCRIPT = `require("node:fs").writeFileSync(process.argv[1], "ran");`;
+
 const logs: string[] = [];
 let previousGate: string | undefined;
+let previousExec: string | undefined;
 let seed: SeedOrgResult;
 let managerToken: string;
 let developerToken: string;
@@ -133,6 +138,18 @@ async function withGate(value: string | undefined, run: () => Promise<void>) {
 	} finally {
 		if (current === undefined) delete process.env.TOKEN_VAULT;
 		else process.env.TOKEN_VAULT = current;
+	}
+}
+
+async function withExec(value: string | undefined, run: () => Promise<void>) {
+	const current = process.env.TOKEN_VAULT_EXEC;
+	if (value === undefined) delete process.env.TOKEN_VAULT_EXEC;
+	else process.env.TOKEN_VAULT_EXEC = value;
+	try {
+		await run();
+	} finally {
+		if (current === undefined) delete process.env.TOKEN_VAULT_EXEC;
+		else process.env.TOKEN_VAULT_EXEC = current;
 	}
 }
 
@@ -255,7 +272,9 @@ async function listedReference(token: string, name: string, sessionId?: string) 
 describe.serial("token vault", () => {
 	beforeAll(async () => {
 		previousGate = process.env.TOKEN_VAULT;
+		previousExec = process.env.TOKEN_VAULT_EXEC;
 		process.env.TOKEN_VAULT = "on";
+		process.env.TOKEN_VAULT_EXEC = "on";
 		seed = await seedOrg();
 		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
 			is_master: true,
@@ -290,6 +309,8 @@ describe.serial("token vault", () => {
 	afterAll(() => {
 		if (previousGate === undefined) delete process.env.TOKEN_VAULT;
 		else process.env.TOKEN_VAULT = previousGate;
+		if (previousExec === undefined) delete process.env.TOKEN_VAULT_EXEC;
+		else process.env.TOKEN_VAULT_EXEC = previousExec;
 		setTokenVaultLogSink(null);
 	});
 
@@ -312,9 +333,25 @@ describe.serial("token vault", () => {
 		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "on" })).toBe(true);
 		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: " TRUE " })).toBe(true);
 		expect(tokenVaultProcessEnabled({ TOKEN_VAULT: "1" })).toBe(true);
+		expect(tokenVaultExecEnabled({})).toBe(false);
+		expect(tokenVaultExecEnabled({ TOKEN_VAULT: "on" })).toBe(false);
+		expect(tokenVaultExecEnabled({ TOKEN_VAULT_EXEC: "on" })).toBe(true);
+		expect(tokenVaultExecEnabled({ TOKEN_VAULT_EXEC: " TRUE " })).toBe(true);
+		expect(tokenVaultExecEnabled({ TOKEN_VAULT_EXEC: "1" })).toBe(true);
 		expect(BaseEnvSchema.shape.TOKEN_VAULT).toBeDefined();
+		expect(BaseEnvSchema.shape.TOKEN_VAULT_EXEC).toBeDefined();
 		expect(BaseEnvSchema.shape.TOKEN_VAULT_REQUIRE_SCOPE).toBeDefined();
 		expect(scrubSecrets("alpha-secret-tail", ["alpha-secret-tail"])).toBe(TOKEN_VAULT_STUB);
+
+		const service = readFileSync(join(import.meta.dir, "../../src/services/token-vault.service.ts"), "utf8");
+		const exec = readFileSync(join(import.meta.dir, "../../src/services/token-vault.exec.ts"), "utf8");
+		const execStart = service.indexOf("public static async execReference");
+		const gateAt = service.indexOf("tokenVaultExecEnabled(", execStart);
+		const resolveAt = service.indexOf("resolveValue(", execStart);
+		expect(execStart).toBeGreaterThan(-1);
+		expect(gateAt).toBeGreaterThan(execStart);
+		expect(resolveAt).toBeGreaterThan(gateAt);
+		expect(exec.indexOf("spawn(")).toBeGreaterThan(exec.indexOf("tokenVaultExecEnabled("));
 	});
 
 	test("vault calls use the existing vault session helper", () => {
@@ -535,6 +572,59 @@ describe.serial("token vault", () => {
 		});
 		const standingBody = await expectError(standingWrite, 422, "TOKEN_VAULT_STANDING_WRITE_DENIED");
 		assertAbsent([standingBody, logs], fixture);
+	});
+
+	test("exec stays off unless TOKEN_VAULT_EXEC is on", async () => {
+		const fixture = `fixture-${randomUUID()}`;
+		const key = `TV_${randomUUID().slice(0, 8).toUpperCase()}`;
+		await enableFor(seed.masterUser.token);
+		await attach(seed.masterUser.token, "/");
+		await createEnv(key, fixture);
+		const { item } = await listedReference(seed.masterUser.token, key);
+		if (!item?.reference) throw new Error("standing reference was not listed");
+
+		const marker = join(tmpdir(), `envsync-no-exec-${randomUUID()}`);
+		try {
+			await withGate("on", async () => {
+				await withExec(undefined, async () => {
+					expect(tokenVaultProcessEnabled()).toBe(true);
+					expect(tokenVaultExecEnabled()).toBe(false);
+					const names = await toolNames(seed.masterUser.token);
+					expect(names).toContain("token_vault_list");
+					expect(names).toContain("token_vault_read");
+					expect(names).toContain("token_vault_request_secret");
+					expect(names).not.toContain("token_vault_exec");
+
+					const listed = await toolCall(seed.masterUser.token, "token_vault_list", {});
+					if (listed.status !== 200) throw new Error(`list failed status=${listed.status}`);
+
+					const blocked = await toolCall(seed.masterUser.token, "token_vault_exec", {
+						reference: item.reference,
+						command: [process.execPath, "-e", MARKER_SCRIPT, marker],
+						env_name: "TV_INJECT",
+					});
+					const blockedBody = await expectError(blocked, 403, "TOKEN_VAULT_EXEC_DISABLED");
+					expect(existsSync(marker)).toBe(false);
+					assertAbsent([blockedBody, logs], fixture);
+				});
+			});
+
+			await withGate("on", async () => {
+				await withExec("on", async () => {
+					expect(tokenVaultExecEnabled()).toBe(true);
+					const refused = await toolCall(seed.masterUser.token, "token_vault_exec", {
+						reference: item.reference,
+						command: [process.execPath, "-e", MARKER_SCRIPT, marker, fixture],
+						env_name: "TV_INJECT",
+					});
+					const refusedBody = await expectError(refused, 422, "TOKEN_VAULT_EXEC_REFUSED");
+					expect(existsSync(marker)).toBe(false);
+					assertAbsent([refusedBody, logs], fixture);
+				});
+			});
+		} finally {
+			rmSync(marker, { force: true });
+		}
 	});
 
 	test("api keys and service tokens cannot call token vault", async () => {

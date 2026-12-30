@@ -78,13 +78,6 @@ export const SEARCH_PAGES: Record<string, SearchPage> = {
     crumb: "Trust center",
     headline: "The controls we run, and the ones still open.",
   },
-  "/onboarding": {
-    title: "Start free | EnvSync",
-    description:
-      "Create your organization on EnvSync. Enter your email and we send a link. Free for up to three people.",
-    crumb: "Start free",
-    headline: "Start free, with just your email.",
-  },
 };
 
 /** `/use-cases/leaked-key` is drawn to `/share/use-cases-leaked-key.png`. */

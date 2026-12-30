@@ -4,7 +4,7 @@ export const mailto = (subject: string) =>
   `mailto:${TEAM_EMAIL}?subject=${encodeURIComponent(subject)}`;
 
 export const LINKS = {
-  start: "/onboarding",
+  start: "/auth",
   pricing: "/pricing",
   about: "/about",
   trust: "/trust",

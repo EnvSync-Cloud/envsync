@@ -183,4 +183,146 @@ export class OrganizationProvisioningService {
 			user_id: sagaCtx.user_id,
 		};
 	}
+
+	/**
+	 * First-org provisioning for a verified social sign-in whose directory
+	 * subject already exists on Atrium but has no EnvSync membership yet.
+	 *
+	 * Unlike `createOrganizationForExistingIdentity`, there is no current
+	 * membership to copy plan/email/full_name from — the social ticket is the
+	 * only source of truth. The saga therefore skips the current-user lookup
+	 * and the plan-inherit step, and always assigns the hosted developer plan
+	 * (the owner refused opening a second provisioning path for non-signup
+	 * social). `UserService.createUser` is NOT called: that would mint a second
+	 * directory subject on top of the one Atrium's social callback just created.
+	 */
+	public static async createOrganizationForNewSocialIdentity(input: {
+		organizationName: string;
+		authServiceId: string;
+		email: string;
+		fullName: string;
+	}) {
+		const source = "hosted_signup";
+		await OrgProvisioningService.assertProvisioningAllowed(source);
+
+		const slug = await generateUniqueOrganizationSlug(input.organizationName);
+		const sagaCtx = { org_id: "", admin_role_id: "", user_id: "" };
+
+		await runSaga("createOrganizationForNewSocialIdentity", sagaCtx, [
+			{
+				name: "create-org",
+				execute: async (ctx) => {
+					ctx.org_id = await OrgService.createOrg({
+						name: input.organizationName,
+						slug,
+						metadata: SystemStateService.buildProvisioningMetadata(source),
+					});
+				},
+				compensate: async (ctx) => {
+					const db = await DB.getInstance();
+					await db.deleteFrom("orgs").where("id", "=", ctx.org_id).execute();
+				},
+			},
+			{
+				name: "create-default-roles",
+				execute: async (ctx) => {
+					const roles = await RoleService.createDefaultRoles(ctx.org_id);
+					ctx.admin_role_id = roles.find(role => role.name === "Org Admin")?.id || "";
+					if (!ctx.admin_role_id) {
+						throw new Error("Default Org Admin role was not created");
+					}
+				},
+				compensate: async (ctx) => {
+					const db = await DB.getInstance();
+					await db.deleteFrom("org_role").where("org_id", "=", ctx.org_id).execute();
+				},
+			},
+			{
+				name: "create-membership",
+				execute: async (ctx) => {
+					const membership = await UserService.createMembershipForExistingIdentity({
+						email: input.email,
+						full_name: input.fullName || input.email,
+						auth_service_id: input.authServiceId,
+						org_id: ctx.org_id,
+						role_id: ctx.admin_role_id,
+					});
+					ctx.user_id = membership.id;
+				},
+				compensate: async (ctx) => {
+					await UserService.deleteUser(ctx.user_id);
+				},
+			},
+			{
+				name: "init-system-ca",
+				execute: async (ctx) => {
+					await CertificateService.initOrgCA(
+						ctx.org_id,
+						input.organizationName,
+						ctx.user_id,
+						"System-generated organization CA",
+						{ issued_source: source },
+						{ is_system_generated: true },
+					);
+				},
+			},
+			{
+				name: "issue-system-member-cert",
+				execute: async (ctx) => {
+					const role = await RoleService.getRole(ctx.admin_role_id);
+					await CertificateService.issueMemberCert({
+						org_id: ctx.org_id,
+						target_user_id: ctx.user_id,
+						target_email: input.email,
+						issued_by_user_id: ctx.user_id,
+						envsync_pki_role: CertificateRoleMapper.toPkiRole(role),
+						is_system_generated: true,
+						persist_private_key: true,
+						description: "System-generated admin certificate",
+						metadata: {
+							role_id: role.id,
+							role_name: role.name,
+							issued_source: source,
+						},
+					});
+				},
+			},
+			{
+				name: "assign-plan",
+				execute: async (ctx) => {
+					if (!OrgProvisioningService.shouldAssignHostedDeveloperPlan(source)) return;
+					const { OrgFeatureGrantService } = await import("@/services/org-feature-grant.service");
+					await OrgFeatureGrantService.replaceGrant({
+						orgId: ctx.org_id,
+						plan: "developer",
+						features: [],
+						source,
+						updatedBy: ctx.user_id,
+					});
+				},
+			},
+			{
+				name: "audit-log",
+				execute: async (ctx) => {
+					await AuditLogService.notifyAuditSystem({
+						action: "org_created",
+						org_id: ctx.org_id,
+						user_id: ctx.user_id,
+						message: "Organization created.",
+						details: {
+							name: input.organizationName,
+							slug,
+							source,
+						},
+					});
+				},
+			},
+		]);
+
+		return {
+			org_id: sagaCtx.org_id,
+			admin_role_id: sagaCtx.admin_role_id,
+			user_id: sagaCtx.user_id,
+		};
+	}
 }

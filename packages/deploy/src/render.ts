@@ -65,6 +65,8 @@ export interface DeployConfig {
 		github_client_secret?: string;
 		gitlab_client_id?: string;
 		gitlab_client_secret?: string;
+		google_client_id?: string;
+		google_client_secret?: string;
 	};
 	observability: {
 		retention_days: number;
@@ -666,8 +668,12 @@ export function buildRuntimeEnv(
 		ATRIUM_WEB_CALLBACK_URL: publicHttpsUrl(config, hosts.app, "/auth/callback"),
 		ATRIUM_API_REDIRECT_URI: publicHttpsUrl(config, hosts.api, "/api/access/api/callback"),
 		ATRIUM_IMAGE: config.images.atrium,
-		// Self-host: no landing; invite emails use dashboard accept routes (Phase 2).
-		LANDING_PAGE_URL: publicHttpsUrl(config, hosts.app),
+		// Hosted: the landing site serves `/auth`, so invite emails and bootstrap
+		// URLs must point at the marketing origin. Self-host has no landing, but
+		// `invite-links.ts` detects that and routes to `/accept-invite/:code` on
+		// the dashboard instead — so this value is harmless on self-host and is
+		// correct on hosted. See grok review (30 Dec 2026) finding #3.
+		LANDING_PAGE_URL: publicHttpsUrl(config, hosts.landing),
 		DASHBOARD_URL: publicHttpsUrl(config, hosts.app),
 		OPENFGA_API_URL: "http://openfga:8090",
 		OPENFGA_STORE_ID: generated.openfga.store_id,
@@ -899,10 +905,21 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 }
 
 function renderAtriumSocial(config: DeployConfig): string[] {
-	const lines = ["social:", "  providers:"];
+	const lines = ["social:"];
+	// Allowlist the landing /auth URL so Atrium will issue a headless ticket
+	// there instead of rendering its own HTML. The unified landing auth card
+	// is the only legitimate consumer today; expand this list deliberately
+	// per environment.
+	const hosts = domainMap(config.domain.root_domain);
+	const landingAuth = publicHttpsUrl(config, hosts.landing, "/auth");
+	lines.push("  return_allowlist:");
+	lines.push(`    - ${yamlQuote(landingAuth)}`);
+	lines.push("  providers:");
 	const github = socialProvider("github", "github", "GitHub", config.auth.github_client_id, config.auth.github_client_secret);
-	const gitlab = socialProvider("gitlab", "gitlab", "GitLab", config.auth.gitlab_client_id, config.auth.gitlab_client_secret);
-	lines.push(...github, ...gitlab);
+	// Microsoft is intentionally absent — product owner refused it. GitHub +
+	// Google are the only social providers the unified auth card offers.
+	const google = socialProvider("google", "google", "Google", config.auth.google_client_id, config.auth.google_client_secret);
+	lines.push(...github, ...google);
 	return lines;
 }
 
@@ -1156,10 +1173,20 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 }
 
 export function renderNginxConf(kind: "web" | "landing", rootDomain?: string) {
-	const orgInviteRedirect = kind === "web" && rootDomain
+	// Dashboard-origin hits to the legacy invite paths and the removed `/login` page need an
+	// in-nginx answer so they do not render NotFound. Self-host (the only consumer of this
+	// renderer today — the Traefik dynamic config omits the landing router on self-host, see
+	// `renderTraefikDynamicConfig` above) serves no landing site at the bare root domain, so
+	// we cannot redirect there. Instead we rewrite into dashboard routes that do exist:
+	// user-invite links land on the SPA `/accept-invite/:code` page and `/login` bounces to
+	// the SPA root, whose bootstrap drives the operator OIDC flow.
+	const legacyInviteRedirects = kind === "web" && rootDomain
 		? [
-			"  location /onboarding/accept-org-invite/ {",
-			`    return 301 https://${rootDomain}$request_uri;`,
+			"  location ~ ^/onboarding/accept-(?:org|user)-invite/(?<_invite>.+)$ {",
+			"    return 301 /accept-invite/$_invite;",
+			"  }",
+			"  location = /login {",
+			"    return 301 /;",
 			"  }",
 		]
 		: [];
@@ -1181,7 +1208,7 @@ export function renderNginxConf(kind: "web" | "landing", rootDomain?: string) {
 		"    add_header Expires \"0\" always;",
 		"    try_files /index.html =404;",
 		"  }",
-		...orgInviteRedirect,
+		...legacyInviteRedirects,
 		"  location / {",
 		"    try_files $uri $uri/ /index.html;",
 		"  }",

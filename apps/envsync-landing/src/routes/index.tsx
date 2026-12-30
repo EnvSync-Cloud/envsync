@@ -19,6 +19,7 @@ import {
 } from "@/components/nearby-parts";
 import { Main, Section, SectionHead } from "@/components/page";
 import { SiteLink } from "@/components/ui/site-link";
+import { INTEGRATION_DETAIL, INTEGRATION_HEADING } from "@/content/integrations";
 import { LINKS } from "@/content/links";
 import { type ProductId, PRODUCTS } from "@/content/products";
 import { preloadAll } from "@/lib/nearby";
@@ -168,8 +169,11 @@ function Home() {
         <Section panel id="integrations" className="p-10 max-md:px-3 max-md:pt-8 max-md:pb-4">
           <IntegrationWall>
             <h2 className="tracking-[-0.028em] text-[clamp(24px,2.1vw,28px)] leading-[1.1]">
-              30+ integrations
+              {INTEGRATION_HEADING}
             </h2>
+            <p className="mt-3 text-[15px] leading-[1.45] text-pretty text-muted">
+              {INTEGRATION_DETAIL}
+            </p>
           </IntegrationWall>
         </Section>
 

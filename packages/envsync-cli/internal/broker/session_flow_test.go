@@ -13,6 +13,94 @@ import (
 	"time"
 )
 
+func TestChildEnvOmitsSecretsInProxyMode(t *testing.T) {
+	secrets := map[string]string{
+		"API_TOKEN":    "dev157-child-secret",
+		"DATABASE_URL": "postgres://shop:mango",
+	}
+	base := []string{
+		"PATH=/usr/bin",
+		"API_TOKEN=from-parent",
+		"UNRELATED=keep-me",
+		"ENVSYNC_ACCESS_TOKEN=session-token",
+		"ENVSYNC_MCP_CONFIG=/tmp/old.json",
+		"HTTP_PROXY=http://old-proxy",
+	}
+
+	proxied := strings.Join(ChildEnv(
+		envWithoutNames(base, secrets),
+		map[string]string{},
+		"http://127.0.0.1:4317",
+		"/tmp/broker-ca.pem",
+		"/tmp/session-mcp.json",
+	), "\n")
+	for _, banned := range []string{
+		"API_TOKEN",
+		"DATABASE_URL",
+		"dev157-child-secret",
+		"postgres://shop:mango",
+		"from-parent",
+		"session-token",
+		"http://old-proxy",
+		"/tmp/old.json",
+	} {
+		if strings.Contains(proxied, banned) {
+			t.Fatalf("proxy ChildEnv contains %q:\n%s", banned, proxied)
+		}
+	}
+	for _, need := range []string{
+		"PATH=/usr/bin",
+		"UNRELATED=keep-me",
+		"HTTP_PROXY=http://127.0.0.1:4317",
+		"HTTPS_PROXY=http://127.0.0.1:4317",
+		"ALL_PROXY=http://127.0.0.1:4317",
+		"NO_PROXY=127.0.0.1,localhost,::1",
+		"http_proxy=http://127.0.0.1:4317",
+		"https_proxy=http://127.0.0.1:4317",
+		"all_proxy=http://127.0.0.1:4317",
+		"no_proxy=127.0.0.1,localhost,::1",
+		"SSL_CERT_FILE=/tmp/broker-ca.pem",
+		"NODE_EXTRA_CA_CERTS=/tmp/broker-ca.pem",
+		"REQUESTS_CA_BUNDLE=/tmp/broker-ca.pem",
+		"ENVSYNC_MCP_CONFIG=/tmp/session-mcp.json",
+	} {
+		if !strings.Contains(proxied, need) {
+			t.Fatalf("proxy ChildEnv missing %q:\n%s", need, proxied)
+		}
+	}
+
+	// A caller that still hands ChildEnv the secret map must not leak it
+	// once the proxy URL is set.
+	forced := strings.Join(ChildEnv(base, secrets, "http://127.0.0.1:4317", "/tmp/broker-ca.pem", "/tmp/session-mcp.json"), "\n")
+	for _, banned := range []string{"dev157-child-secret", "postgres://shop:mango", "from-parent", "API_TOKEN=", "DATABASE_URL="} {
+		if strings.Contains(forced, banned) {
+			t.Fatalf("proxy ChildEnv kept %q:\n%s", banned, forced)
+		}
+	}
+	if !strings.Contains(forced, "ENVSYNC_MCP_CONFIG=/tmp/session-mcp.json") || !strings.Contains(forced, "SSL_CERT_FILE=/tmp/broker-ca.pem") {
+		t.Fatalf("proxy ChildEnv dropped MCP config or the CA bundle:\n%s", forced)
+	}
+
+	direct := strings.Join(ChildEnv(base, secrets, "", "", "/tmp/session-mcp.json"), "\n")
+	for _, need := range []string{
+		"API_TOKEN=dev157-child-secret",
+		"DATABASE_URL=postgres://shop:mango",
+		"UNRELATED=keep-me",
+		"PATH=/usr/bin",
+		"ENVSYNC_MCP_CONFIG=/tmp/session-mcp.json",
+		"HTTP_PROXY=http://old-proxy",
+	} {
+		if !strings.Contains(direct, need) {
+			t.Fatalf("non-proxy ChildEnv missing %q:\n%s", need, direct)
+		}
+	}
+	for _, banned := range []string{"from-parent", "session-token", "/tmp/old.json", "SSL_CERT_FILE=", "HTTPS_PROXY="} {
+		if strings.Contains(direct, banned) {
+			t.Fatalf("non-proxy ChildEnv changed %q:\n%s", banned, direct)
+		}
+	}
+}
+
 func TestExpiredBrokerSessionRefreshesOnce(t *testing.T) {
 	injects := 0
 	opens := 0

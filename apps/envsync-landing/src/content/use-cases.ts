@@ -296,7 +296,7 @@ export const USE_CASES: Record<UseCaseId, UseCase> = {
       },
       {
         title: "What isn’t kept",
-        text: "Prompts and answers aren’t stored. Only the count and the cost are.",
+        text: "Prompts and answers stay off unless an organization policy turns capture on. Then a redacted copy is kept for prompt_capture_retention_days.",
       },
     ],
     screen: {
@@ -307,7 +307,7 @@ export const USE_CASES: Record<UseCaseId, UseCase> = {
     know: [
       {
         title: "For your product’s backend",
-        text: "Answers arrive whole, not word by word, so it doesn’t suit a coding agent yet.",
+        text: "The gateway streams when a call sets stream: true. For a coding agent on your machine, run envsync model up.",
       },
       {
         title: "The last call can go over",
@@ -367,7 +367,7 @@ export const USE_CASES: Record<UseCaseId, UseCase> = {
       },
       {
         title: "When to double-check",
-        text: "Before something is deleted, a person has to confirm it’s them.",
+        text: "Before an agent or MCP delete, and before a vault change, a person has to confirm it’s them.",
       },
     ],
     screen: {
