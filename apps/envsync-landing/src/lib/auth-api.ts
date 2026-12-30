@@ -1,4 +1,4 @@
-import { api } from "@/lib/api";
+import { webLoginApi } from "@/lib/api";
 import { runtimeConfig } from "@/lib/runtime-config";
 
 const SSO_START_ERROR = "We couldn't start SSO for that organization.";
@@ -32,9 +32,12 @@ export async function requestSsoRedirectUrl(orgSlug: string): Promise<string> {
 
 export { SSO_START_ERROR };
 
-/** Returning-user "Continue with EnvSync" — the API returns a loginUrl the browser follows. */
+/**
+ * Returning-user handoff. The credentialed client lets the browser store
+ * `envsync_login_state` before it follows `loginUrl` to the dashboard callback.
+ */
 export async function createWebLogin(): Promise<string> {
-  const response = await api.access.createWebLogin();
+  const response = await webLoginApi.access.createWebLogin();
   const loginUrl = (response as { loginUrl?: string }).loginUrl;
   if (!loginUrl || !isSafeHttpRedirectUrl(loginUrl)) {
     throw new Error("We couldn't start sign-in. Please try again.");
