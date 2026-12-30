@@ -294,7 +294,6 @@ export const RoleEditForm = ({
                         <Checkbox
                           checked={isChecked || isInherited}
                           onCheckedChange={() => togglePermission(perm.key)}
-                          className="border-border"
                         />
                         <Icon size={14} className="text-muted-foreground shrink-0" />
                         <span className="text-sm text-foreground truncate">

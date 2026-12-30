@@ -20,6 +20,7 @@ import type { GpgKey } from "@/api/gpg-keys.api";
 import { GenerateGpgKeyRequest, SignDataRequest } from "@envsync-cloud/envsync-ts-sdk";
 
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/components/ui/confirm";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,
@@ -108,6 +109,24 @@ const GpgKeys = () => {
     onSuccess: () => toast.success("GPG key revoked"),
     onError: ({ error }) => toast.error(error.message || "Failed to revoke key"),
   });
+
+  const askDelete = async (key: { id: string; name: string }) => {
+    const confirmed = await confirmAction({
+      title: `Delete key ${key.name}?`,
+      description: "You can't sign with it any more, and this can't be undone. Keep a copy of the public key if you still need to verify old signatures.",
+      action: "Delete key",
+    });
+    if (confirmed) deleteKey.mutate(key.id);
+  };
+
+  const askRevoke = async (key: { id: string; name: string }) => {
+    const confirmed = await confirmAction({
+      title: `Revoke key ${key.name}?`,
+      description: "It is marked as revoked and can't sign any more. This can't be undone.",
+      action: "Revoke key",
+    });
+    if (confirmed) revokeKey.mutate({ id: key.id, reason: "No longer needed" });
+  };
 
   const signMutation = api.gpgKeys.signData({
     onSuccess: ({ data }) => setSignResult(data.signature),
@@ -219,9 +238,9 @@ const GpgKeys = () => {
               </DialogHeader>
               <div className="space-y-4">
                 <div>
-                  <Label className="text-muted-foreground">Key *</Label>
+                  <Label htmlFor="gpg-keys-key" className="text-muted-foreground">Key *</Label>
                   <Select value={signKeyId} onValueChange={setSignKeyId}>
-                    <SelectTrigger className="border-border text-foreground">
+                    <SelectTrigger id="gpg-keys-key" className="text-foreground">
                       <SelectValue placeholder="Select a key" />
                     </SelectTrigger>
                     <SelectContent className="border-border">
@@ -232,19 +251,20 @@ const GpgKeys = () => {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Data *</Label>
+                  <Label htmlFor="gpg-keys-data" className="text-muted-foreground">Data *</Label>
                   <Textarea
+                    id="gpg-keys-data"
                     value={signData}
                     onChange={(e) => setSignData(e.target.value)}
-                    className="border-border text-foreground min-h-[100px]"
+                    className="text-foreground min-h-[100px]"
                     placeholder="Enter data to sign..."
                   />
                 </div>
                 <div className="flex gap-4">
                   <div className="flex-1">
-                    <Label className="text-muted-foreground">Mode</Label>
+                    <Label htmlFor="gpg-keys-mode" className="text-muted-foreground">Mode</Label>
                     <Select value={signMode} onValueChange={(v) => setSignMode(v as SignDataRequest.mode)}>
-                      <SelectTrigger className="border-border text-foreground">
+                      <SelectTrigger id="gpg-keys-mode" className="text-foreground">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent className="border-border">
@@ -257,11 +277,12 @@ const GpgKeys = () => {
                 </div>
                 {signResult && (
                   <div>
-                    <Label className="text-muted-foreground">Signature</Label>
+                    <Label htmlFor="gpg-keys-signature" className="text-muted-foreground">Signature</Label>
                     <Textarea
+                      id="gpg-keys-signature"
                       value={signResult}
                       readOnly
-                      className="min-h-[100px] border-border bg-card font-mono text-xs text-foreground"
+                      className="min-h-[100px] bg-card font-mono text-xs text-foreground"
                     />
                     <Button
                       variant="ghost"
@@ -300,27 +321,29 @@ const GpgKeys = () => {
               </DialogHeader>
               <div className="space-y-4">
                 <div>
-                  <Label className="text-muted-foreground">Data *</Label>
+                  <Label htmlFor="gpg-keys-data-2" className="text-muted-foreground">Data *</Label>
                   <Textarea
+                    id="gpg-keys-data-2"
                     value={verifyData}
                     onChange={(e) => setVerifyData(e.target.value)}
-                    className="border-border text-foreground min-h-[80px]"
+                    className="text-foreground min-h-[80px]"
                     placeholder="Original data..."
                   />
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Signature *</Label>
+                  <Label htmlFor="gpg-keys-signature-2" className="text-muted-foreground">Signature *</Label>
                   <Textarea
+                    id="gpg-keys-signature-2"
                     value={verifySignature}
                     onChange={(e) => setVerifySignature(e.target.value)}
-                    className="border-border text-foreground min-h-[80px] font-mono text-xs"
+                    className="text-foreground min-h-[80px] font-mono text-xs"
                     placeholder="-----BEGIN PGP SIGNATURE-----..."
                   />
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Key (optional)</Label>
+                  <Label htmlFor="gpg-keys-key-2" className="text-muted-foreground">Key (optional)</Label>
                   <Select value={verifyKeyId} onValueChange={setVerifyKeyId}>
-                    <SelectTrigger className="border-border text-foreground">
+                    <SelectTrigger id="gpg-keys-key-2" className="text-foreground">
                       <SelectValue placeholder="Auto-detect" />
                     </SelectTrigger>
                     <SelectContent className="border-border">
@@ -371,21 +394,21 @@ const GpgKeys = () => {
               </DialogHeader>
               <div className="space-y-4">
                 <div>
-                  <Label className="text-muted-foreground">Name *</Label>
-                  <Input value={importName} onChange={(e) => setImportName(e.target.value)} className="border-border text-foreground" placeholder="Key name" />
+                  <Label htmlFor="gpg-keys-name" className="text-muted-foreground">Name *</Label>
+                  <Input id="gpg-keys-name" value={importName} onChange={(e) => setImportName(e.target.value)} className="text-foreground" placeholder="Key name" />
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Public Key (armored) *</Label>
-                  <Textarea value={importPublicKey} onChange={(e) => setImportPublicKey(e.target.value)} className="border-border text-foreground min-h-[100px] font-mono text-xs" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----..." />
+                  <Label htmlFor="gpg-keys-public-key" className="text-muted-foreground">Public Key (armored) *</Label>
+                  <Textarea id="gpg-keys-public-key" value={importPublicKey} onChange={(e) => setImportPublicKey(e.target.value)} className="text-foreground min-h-[100px] font-mono text-xs" placeholder="-----BEGIN PGP PUBLIC KEY BLOCK-----..." />
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Private Key (optional, armored)</Label>
-                  <Textarea value={importPrivateKey} onChange={(e) => setImportPrivateKey(e.target.value)} className="border-border text-foreground min-h-[80px] font-mono text-xs" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----..." />
+                  <Label htmlFor="gpg-keys-private-key" className="text-muted-foreground">Private Key (optional, armored)</Label>
+                  <Textarea id="gpg-keys-private-key" value={importPrivateKey} onChange={(e) => setImportPrivateKey(e.target.value)} className="text-foreground min-h-[80px] font-mono text-xs" placeholder="-----BEGIN PGP PRIVATE KEY BLOCK-----..." />
                 </div>
                 {importPrivateKey && (
                   <div>
-                    <Label className="text-muted-foreground">Passphrase (if key is encrypted)</Label>
-                    <Input type="password" value={importPassphrase} onChange={(e) => setImportPassphrase(e.target.value)} className="border-border text-foreground" />
+                    <Label htmlFor="gpg-keys-passphrase" className="text-muted-foreground">Passphrase (if key is encrypted)</Label>
+                    <Input id="gpg-keys-passphrase" type="password" value={importPassphrase} onChange={(e) => setImportPassphrase(e.target.value)} className="text-foreground" />
                   </div>
                 )}
               </div>
@@ -415,17 +438,17 @@ const GpgKeys = () => {
               </DialogHeader>
               <div className="space-y-4">
                 <div>
-                  <Label className="text-muted-foreground">Name *</Label>
-                  <Input value={genForm.name} onChange={(e) => setGenForm((f) => ({ ...f, name: e.target.value }))} className="border-border text-foreground" placeholder="My Signing Key" />
+                  <Label htmlFor="gpg-keys-name-2" className="text-muted-foreground">Name *</Label>
+                  <Input id="gpg-keys-name-2" value={genForm.name} onChange={(e) => setGenForm((f) => ({ ...f, name: e.target.value }))} className="text-foreground" placeholder="My Signing Key" />
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Email *</Label>
-                  <Input value={genForm.email} onChange={(e) => setGenForm((f) => ({ ...f, email: e.target.value }))} className="border-border text-foreground" placeholder="dev@example.com" />
+                  <Label htmlFor="gpg-keys-email" className="text-muted-foreground">Email *</Label>
+                  <Input id="gpg-keys-email" value={genForm.email} onChange={(e) => setGenForm((f) => ({ ...f, email: e.target.value }))} className="text-foreground" placeholder="dev@example.com" />
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Algorithm *</Label>
+                  <Label htmlFor="gpg-keys-algorithm" className="text-muted-foreground">Algorithm *</Label>
                   <Select value={genForm.algorithm} onValueChange={(v) => setGenForm((f) => ({ ...f, algorithm: v as GenerateGpgKeyRequest.algorithm }))}>
-                    <SelectTrigger className="border-border text-foreground">
+                    <SelectTrigger id="gpg-keys-algorithm" className="text-foreground">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="border-border">
@@ -437,8 +460,8 @@ const GpgKeys = () => {
                   </Select>
                 </div>
                 <div>
-                  <Label className="text-muted-foreground">Expires in (days)</Label>
-                  <Input type="number" value={genForm.expires_in_days || ""} onChange={(e) => setGenForm((f) => ({ ...f, expires_in_days: parseInt(e.target.value) || undefined }))} className="border-border text-foreground" placeholder="365" />
+                  <Label htmlFor="gpg-keys-expires-in" className="text-muted-foreground">Expires in (days)</Label>
+                  <Input id="gpg-keys-expires-in" type="number" value={genForm.expires_in_days || ""} onChange={(e) => setGenForm((f) => ({ ...f, expires_in_days: parseInt(e.target.value) || undefined }))} className="text-foreground" placeholder="365" />
                 </div>
               </div>
               <DialogFooter>
@@ -522,6 +545,7 @@ const GpgKeys = () => {
                               toast.success("Fingerprint copied!");
                             }}
                             title="Copy fingerprint"
+                            aria-label={`Copy fingerprint of ${key.name}`}
                           >
                             <Copy className="w-4 h-4" />
                           </Button>
@@ -537,6 +561,7 @@ const GpgKeys = () => {
                                 })
                               }
                               title="Rotate key"
+                            aria-label={`Rotate key ${key.name}`}
                             >
                               <RefreshCcw className="w-4 h-4" />
                             </Button>
@@ -548,6 +573,7 @@ const GpgKeys = () => {
                               className="text-cyan-400 hover:text-cyan-300"
                               onClick={() => extendExpiry.mutate({ id: key.id, expires_in_days: 90 })}
                               title="Extend expiry"
+                            aria-label={`Extend expiry of ${key.name}`}
                             >
                               <Clock3 className="w-4 h-4" />
                             </Button>
@@ -557,8 +583,9 @@ const GpgKeys = () => {
                               variant="ghost"
                               size="sm"
                               className="text-yellow-400 hover:text-yellow-300"
-                              onClick={() => revokeKey.mutate({ id: key.id, reason: "No longer needed" })}
+                              onClick={() => void askRevoke(key)}
                               title="Revoke"
+                            aria-label={`Revoke key ${key.name}`}
                             >
                               <Ban className="w-4 h-4" />
                             </Button>
@@ -567,8 +594,9 @@ const GpgKeys = () => {
                             variant="ghost"
                             size="sm"
                             className="text-red-400 hover:text-red-300"
-                            onClick={() => deleteKey.mutate(key.id)}
+                            onClick={() => void askDelete(key)}
                             title="Delete"
+                            aria-label={`Delete key ${key.name}`}
                           >
                             <Trash2 className="w-4 h-4" />
                           </Button>

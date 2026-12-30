@@ -55,7 +55,7 @@ export const TwoFactorCard = ({
                 onChange={(event) => onDisablePassword(event.target.value)}
               />
             </div>
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            {error ? <p className="text-sm text-destructive-text">{error}</p> : null}
             <Button variant="outline" onClick={onDisable} disabled={isWorking || disablePassword.length === 0}>
               {isWorking ? "Turning off..." : "Turn off authenticator"}
             </Button>
@@ -82,7 +82,7 @@ export const TwoFactorCard = ({
                 onChange={(event) => onCode(event.target.value.replace(/\D/g, "").slice(0, 8))}
               />
             </div>
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            {error ? <p className="text-sm text-destructive-text">{error}</p> : null}
             <div className="flex gap-2">
               <Button onClick={onConfirm} disabled={isWorking || code.length < 6}>
                 {isWorking ? "Checking..." : "Confirm"}
@@ -94,7 +94,7 @@ export const TwoFactorCard = ({
           </div>
         ) : (
           <>
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            {error ? <p className="text-sm text-destructive-text">{error}</p> : null}
             <Button variant="outline" onClick={onSetup} disabled={isWorking}>
               {isWorking ? "Starting..." : "Set up two-factor authentication"}
             </Button>

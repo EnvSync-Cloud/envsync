@@ -296,7 +296,7 @@ export const VariableHistoryDrawer = ({
 															onChange={(e) => setConfirmPitId(e.target.value)}
 															placeholder={entry.pit_id}
 															autoComplete="off"
-															className="border-border bg-card text-foreground"
+															className="bg-card text-foreground"
 														/>
 													</div>
 													<div className="space-y-1">
@@ -308,7 +308,7 @@ export const VariableHistoryDrawer = ({
 															value={rollbackMessage}
 															onChange={(e) => setRollbackMessage(e.target.value)}
 															placeholder={`Rollback ${variable.key} to snapshot ${entry.pit_id}`}
-															className="min-h-20 border-border bg-card text-foreground"
+															className="min-h-20 bg-card text-foreground"
 														/>
 													</div>
 													<div className="flex items-center gap-2">

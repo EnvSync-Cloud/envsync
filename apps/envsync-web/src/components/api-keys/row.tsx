@@ -94,7 +94,7 @@ export const ApiKeyRow = ({
             title="Regenerate API Key"
           >
             {isLoading ? (
-              <div className="size-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              <div className="size-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
             ) : (
               <RefreshCw className="size-3" />
             )}
@@ -109,7 +109,7 @@ export const ApiKeyRow = ({
             title={apiKey.is_active ? "Disable API Key" : "Enable API Key"}
           >
             {isLoading ? (
-              <div className="size-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              <div className="size-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
             ) : apiKey.is_active ? (
               <ShieldBan className="size-3" />
             ) : (

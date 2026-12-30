@@ -165,7 +165,7 @@ export const DeleteEnvVarModal = ({
               id="delete-confirm"
               value={confirmText}
               onChange={(e) => setConfirmText(e.target.value)}
-              className={`bg-card border-border text-foreground font-mono ${
+              className={`bg-card text-foreground font-mono ${
                 confirmText && !isConfirmValid ? "border-red-500" : ""
               }`}
               placeholder="Enter the Key"
@@ -194,7 +194,7 @@ export const DeleteEnvVarModal = ({
           >
             {isDeleting ? (
               <>
-                <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                 Deleting...
               </>
             ) : (

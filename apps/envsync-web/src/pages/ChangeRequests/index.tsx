@@ -234,14 +234,15 @@ const ChangeRequests = () => {
             <div className="space-y-4">
                 <div className={isProjectScoped ? "space-y-2" : "grid gap-4 md:grid-cols-2"}>
                   <div className="space-y-2">
-                    <Label className="text-foreground">Request type</Label>
+                    <Label htmlFor="change-requests-request-type" className="text-foreground">Request type</Label>
                     <Select
                       value={mode}
                       onValueChange={(value) => setMode(value as RequestMode)}
                     >
                       <SelectTrigger
+                        id="change-requests-request-type"
                         data-testid="change-request-mode-select"
-                        className="border-border bg-card text-foreground"
+                        className="bg-card text-foreground"
                       >
                         <SelectValue />
                       </SelectTrigger>
@@ -257,11 +258,12 @@ const ChangeRequests = () => {
                   </div>
                   {!isProjectScoped && (
                   <div className="space-y-2">
-                    <Label className="text-foreground">Project</Label>
+                    <Label htmlFor="change-requests-project" className="text-foreground">Project</Label>
                     <Select value={selectedAppId} onValueChange={setSelectedAppId}>
                       <SelectTrigger
+                        id="change-requests-project"
                         data-testid="change-request-project-select"
-                        className="border-border bg-card text-foreground"
+                        className="bg-card text-foreground"
                       >
                         <SelectValue placeholder="Select project" />
                       </SelectTrigger>
@@ -278,37 +280,40 @@ const ChangeRequests = () => {
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-foreground">Title</Label>
+                  <Label htmlFor="change-requests-title" className="text-foreground">Title</Label>
                   <Input
+                    id="change-requests-title"
                     data-testid="change-request-title-input"
                     value={title}
                     onChange={(event) => setTitle(event.target.value)}
-                    className="border-border bg-card text-foreground"
+                    className="bg-card text-foreground"
                   />
                 </div>
 
                 <div className="space-y-2">
-                  <Label className="text-foreground">Message</Label>
+                  <Label htmlFor="change-requests-message" className="text-foreground">Message</Label>
                   <Textarea
+                    id="change-requests-message"
                     data-testid="change-request-message-input"
                     value={message}
                     onChange={(event) => setMessage(event.target.value)}
                     rows={3}
-                    className="min-h-0 border-border bg-card text-foreground"
+                    className="min-h-0 bg-card text-foreground"
                   />
                 </div>
 
                 <div className={mode === "promotion" ? "grid gap-4 md:grid-cols-2" : "space-y-2"}>
                   {mode === "promotion" && (
                     <div className="space-y-2">
-                      <Label className="text-foreground">Source environment</Label>
+                      <Label htmlFor="change-requests-source-environment" className="text-foreground">Source environment</Label>
                       <Select
                         value={sourceEnvTypeId}
                         onValueChange={setSourceEnvTypeId}
                       >
                         <SelectTrigger
+                          id="change-requests-source-environment"
                           data-testid="change-request-source-env-select"
-                          className="border-border bg-card text-foreground"
+                          className="bg-card text-foreground"
                         >
                           <SelectValue placeholder="Select source" />
                         </SelectTrigger>
@@ -328,14 +333,15 @@ const ChangeRequests = () => {
                   )}
 
                   <div className="space-y-2">
-                    <Label className="text-foreground">Target environment</Label>
+                    <Label htmlFor="change-requests-target-environment" className="text-foreground">Target environment</Label>
                     <Select
                       value={targetEnvTypeId}
                       onValueChange={setTargetEnvTypeId}
                     >
                       <SelectTrigger
+                        id="change-requests-target-environment"
                         data-testid="change-request-target-env-select"
-                        className="border-border bg-card text-foreground"
+                        className="bg-card text-foreground"
                       >
                         <SelectValue placeholder="Select target" />
                       </SelectTrigger>
@@ -362,6 +368,7 @@ const ChangeRequests = () => {
                       {envEntries.map((entry, index) => (
                         <div key={`env-entry-${index}`} className="space-y-2">
                           <Input
+                            aria-label={`Variable ${index + 1} key`}
                             data-testid={index === 0 ? "change-request-env-key-input" : undefined}
                             value={entry.key}
                             onChange={(event) =>
@@ -372,9 +379,10 @@ const ChangeRequests = () => {
                               )
                             }
                             placeholder="DATABASE_URL"
-                            className="border-border bg-card text-foreground"
+                            className="bg-card text-foreground"
                           />
                           <Textarea
+                            aria-label={`Variable ${index + 1} value`}
                             data-testid={index === 0 ? "change-request-env-value-input" : undefined}
                             value={entry.value}
                             onChange={(event) =>
@@ -386,7 +394,7 @@ const ChangeRequests = () => {
                             }
                             placeholder="postgres://..."
                             rows={2}
-                            className="min-h-0 border-border bg-card text-foreground"
+                            className="min-h-0 bg-card text-foreground"
                           />
                           {envEntries.length > 1 && (
                             <Button
@@ -416,6 +424,7 @@ const ChangeRequests = () => {
                       {secretEntries.map((entry, index) => (
                         <div key={`secret-entry-${index}`} className="space-y-2">
                           <Input
+                            aria-label={`Secret ${index + 1} key`}
                             data-testid={index === 0 ? "change-request-secret-key-input" : undefined}
                             value={entry.key}
                             onChange={(event) =>
@@ -426,9 +435,10 @@ const ChangeRequests = () => {
                               )
                             }
                             placeholder="API_TOKEN"
-                            className="border-border bg-card text-foreground"
+                            className="bg-card text-foreground"
                           />
                           <Textarea
+                            aria-label={`Secret ${index + 1} value`}
                             data-testid={index === 0 ? "change-request-secret-value-input" : undefined}
                             value={entry.value}
                             onChange={(event) =>
@@ -440,7 +450,7 @@ const ChangeRequests = () => {
                             }
                             placeholder="secret value"
                             rows={2}
-                            className="min-h-0 border-border bg-card text-foreground"
+                            className="min-h-0 bg-card text-foreground"
                           />
                           {secretEntries.length > 1 && (
                             <Button
@@ -705,12 +715,13 @@ const ChangeRequests = () => {
                       <ShieldAlert className="size-4" />
                       Review decision
                     </div>
-                    <Label className="mb-2 block text-foreground">Rejection reason *</Label>
+                    <Label htmlFor="change-requests-rejection-reason" className="mb-2 block text-foreground">Rejection reason *</Label>
                     <Textarea
+                      id="change-requests-rejection-reason"
                       value={rejectReason}
                       onChange={(event) => setRejectReason(event.target.value)}
                       placeholder="Explain why this request is being rejected"
-                      className="border-border bg-card text-foreground"
+                      className="bg-card text-foreground"
                     />
                     <div className="mt-3 flex gap-2">
                       <Button

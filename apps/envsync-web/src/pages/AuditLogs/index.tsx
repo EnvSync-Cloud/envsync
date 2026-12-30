@@ -42,6 +42,7 @@ export const AuditLogs = () => {
       actions={
         <div className="flex items-center space-x-2">
           <Button
+            aria-label="Refresh"
             onClick={() => refetch()}
             variant="outline"
             size="sm"

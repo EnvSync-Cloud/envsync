@@ -333,7 +333,7 @@ export const ServiceTokens = () => {
                             size="sm"
                             onClick={() => handleRevoke(token)}
                             disabled={busy}
-                            className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                            className="text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                             title="Revoke service token"
                             data-testid={`revoke-service-token-${token.id}`}
                           >

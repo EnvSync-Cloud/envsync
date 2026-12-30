@@ -2,6 +2,7 @@ import type { ReactNode, FC } from "react";
 import { useLocation } from "react-router-dom";
 
 import { Skeleton } from "@/components/ui/skeleton";
+import { usePageTitle } from "@/hooks/usePageTitle";
 import { docsUrlForPathname } from "@/lib/docs-links";
 import { cn } from "@/lib/utils";
 
@@ -57,8 +58,8 @@ export function PageDescription({ children }: { children?: ReactNode }) {
 const toneClasses: Record<PageShellStatTone, string> = {
   default: "border-border bg-muted/50 text-foreground",
   success: "border-border bg-card text-accent-ink",
-  warning: "border-amber-500/20 bg-amber-500/[0.08] text-amber-100",
-  danger: "border-rose-500/20 bg-rose-500/[0.08] text-rose-100",
+  warning: "border-status-warning/30 bg-status-warning/10 text-foreground",
+  danger: "border-destructive/30 bg-destructive/10 text-foreground",
 };
 
 export function PageShell({
@@ -74,6 +75,8 @@ export function PageShell({
   children,
   isLoading,
 }: PageShellProps) {
+  usePageTitle(title);
+
   if (isLoading) {
     return (
       <div className="animate-page-enter space-y-6">

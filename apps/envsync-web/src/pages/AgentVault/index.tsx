@@ -21,6 +21,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/components/ui/confirm";
 import { Label } from "@/components/ui/label";
 import { PageError } from "@/components/ui/page-error";
 import { Switch } from "@/components/ui/switch";
@@ -457,7 +458,7 @@ export const AgentVault = () => {
                     setStampEnvId(NO_ENV);
                   }}
                 >
-                  <SelectTrigger data-testid="stamp-project">
+                  <SelectTrigger aria-label="Project" data-testid="stamp-project">
                     <SelectValue placeholder="No project" />
                   </SelectTrigger>
                   <SelectContent>
@@ -474,7 +475,7 @@ export const AgentVault = () => {
                   onValueChange={setStampEnvId}
                   disabled={stampProjectId === NO_PROJECT}
                 >
-                  <SelectTrigger data-testid="stamp-environment">
+                  <SelectTrigger aria-label="Environment" data-testid="stamp-environment">
                     <SelectValue placeholder="No environment" />
                   </SelectTrigger>
                   <SelectContent>
@@ -702,7 +703,14 @@ export const AgentVault = () => {
                                 variant="outline"
                                 data-testid="revoke-machine-identity"
                                 disabled={revokeIdentity.isPending}
-                                onClick={() => revokeIdentity.mutate(identity.id)}
+                                onClick={async () => {
+                                  const confirmed = await confirmAction({
+                                    title: `Revoke ${identity.name}?`,
+                                    description: "Its token stops working right away, and this can't be undone.",
+                                    action: "Revoke identity",
+                                  });
+                                  if (confirmed) revokeIdentity.mutate(identity.id);
+                                }}
                               >
                                 Revoke
                               </Button>
@@ -728,7 +736,7 @@ export const AgentVault = () => {
             </CardTitle>
             <div className="flex flex-wrap gap-2">
               <Select value={auditIdentity} onValueChange={setAuditIdentity}>
-                <SelectTrigger className="w-44" data-testid="audit-identity-filter">
+                <SelectTrigger aria-label="Identity" className="w-44" data-testid="audit-identity-filter">
                   <SelectValue placeholder="Identity" />
                 </SelectTrigger>
                 <SelectContent>
@@ -741,7 +749,7 @@ export const AgentVault = () => {
                 </SelectContent>
               </Select>
               <Select value={auditAction} onValueChange={setAuditAction}>
-                <SelectTrigger className="w-44" data-testid="audit-action-filter">
+                <SelectTrigger aria-label="Action" className="w-44" data-testid="audit-action-filter">
                   <SelectValue placeholder="Action" />
                 </SelectTrigger>
                 <SelectContent>
@@ -755,7 +763,7 @@ export const AgentVault = () => {
                 </SelectContent>
               </Select>
               <Select value={auditDecision} onValueChange={setAuditDecision}>
-                <SelectTrigger className="w-36" data-testid="audit-decision-filter">
+                <SelectTrigger aria-label="Decision" className="w-36" data-testid="audit-decision-filter">
                   <SelectValue placeholder="Decision" />
                 </SelectTrigger>
                 <SelectContent>

@@ -161,6 +161,7 @@ export const RoleRow = ({ role }: RoleRowProps) => {
             <Button
               variant="outline"
               size="sm"
+              aria-label={`Edit role ${role.name || "Untitled"}`}
               className="text-foreground border-border hover:bg-muted"
             >
               <Pencil className="size-3" />
@@ -180,6 +181,7 @@ export const RoleRow = ({ role }: RoleRowProps) => {
                 disabled={role.isMaster}
                 variant="outline"
                 size="sm"
+                aria-label={`Delete role ${role.name || "Untitled"}`}
                 className="text-red-400 border-red-600 hover:bg-red-900/20 hover:text-red-300"
               >
                 <X className="size-3" />

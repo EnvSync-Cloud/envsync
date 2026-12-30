@@ -19,6 +19,7 @@ import { EnterpriseDeleteDialog } from "../components/EnterpriseDeleteDialog";
 import { EnterprisePageFrame } from "../components/EnterprisePageFrame";
 import { Badge } from "@shell/components/ui/badge";
 import { Button } from "@shell/components/ui/button";
+import { confirmAction } from "@shell/components/ui/confirm";
 import { Input } from "@shell/components/ui/input";
 import { Label } from "@shell/components/ui/label";
 import { Switch } from "@shell/components/ui/switch";
@@ -154,6 +155,7 @@ export default function OrgDynamicSecrets() {
                 </div>
                 <div className="flex items-center gap-2">
                   <Switch
+                    aria-label={`Enable engine ${engine.name}`}
                     checked={engine.enabled}
                     onCheckedChange={(next) =>
                       updateEngine.mutate(
@@ -178,7 +180,7 @@ export default function OrgDynamicSecrets() {
                   >
                     Issue lease
                   </Button>
-                  <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(engine)}>
+                  <Button variant="ghost" size="sm" aria-label={`Delete engine ${engine.name}`} onClick={() => setDeleteTarget(engine)}>
                     <Trash2 className="size-4" />
                   </Button>
                 </div>
@@ -213,11 +215,11 @@ export default function OrgDynamicSecrets() {
                 <option value="mysql">MySQL</option>
               </select>
             </div>
-            <Input placeholder="Host" value={host} onChange={(event) => setHost(event.target.value)} />
-            <Input placeholder="Port" value={port} onChange={(event) => setPort(event.target.value)} />
-            <Input placeholder="Database" value={database} onChange={(event) => setDatabase(event.target.value)} />
-            <Input placeholder="Superuser" value={username} onChange={(event) => setUsername(event.target.value)} />
-            <Input type="password" placeholder="Superuser password" value={password} onChange={(event) => setPassword(event.target.value)} />
+            <Input aria-label="Host" placeholder="Host" value={host} onChange={(event) => setHost(event.target.value)} />
+            <Input aria-label="Port" placeholder="Port" value={port} onChange={(event) => setPort(event.target.value)} />
+            <Input aria-label="Database" placeholder="Database" value={database} onChange={(event) => setDatabase(event.target.value)} />
+            <Input aria-label="Superuser" placeholder="Superuser" value={username} onChange={(event) => setUsername(event.target.value)} />
+            <Input aria-label="Superuser password" type="password" placeholder="Superuser password" value={password} onChange={(event) => setPassword(event.target.value)} />
           </div>
           <SheetFooter>
             <Button onClick={() => void onCreate()} disabled={createEngine.isPending}>
@@ -302,15 +304,21 @@ export default function OrgDynamicSecrets() {
                     <Button
                       variant="ghost"
                       size="sm"
-                      onClick={() =>
+                      onClick={async () => {
+                        const confirmed = await confirmAction({
+                          title: `Revoke the lease for ${lease.variable_key}?`,
+                          description: "Anything that uses this username and password loses access right away.",
+                          action: "Revoke lease",
+                        });
+                        if (!confirmed) return;
                         revokeLease.mutate(
                           { engineId: leaseEngine!.id, leaseId: lease.id },
                           {
                             onSuccess: () => toast.success("Lease revoked."),
                             onError: (err) => toast.error(err instanceof Error ? err.message : "Revoke failed."),
                           },
-                        )
-                      }
+                        );
+                      }}
                     >
                       Revoke
                     </Button>

@@ -255,12 +255,13 @@ const Certificates = () => {
                 {!issuedCert ? (
                   <div className="space-y-4">
                     <div>
-                      <Label className="text-muted-foreground">Member Email *</Label>
+                      <Label htmlFor="certificates-member-email" className="text-muted-foreground">Member Email *</Label>
                       <Input
+                        id="certificates-member-email"
                         list="certificate-user-emails"
                         value={issueEmail}
                         onChange={(e) => setIssueEmail(e.target.value)}
-                        className="bg-muted border-border text-foreground"
+                        className="bg-muted text-foreground"
                         placeholder="user@example.com"
                       />
                       <datalist id="certificate-user-emails">
@@ -277,8 +278,8 @@ const Certificates = () => {
                       </p>
                     </div>
                     <div>
-                      <Label className="text-muted-foreground">Description</Label>
-                      <Input value={issueDescription} onChange={(e) => setIssueDescription(e.target.value)} className="bg-muted border-border text-foreground" />
+                      <Label htmlFor="certificates-description" className="text-muted-foreground">Description</Label>
+                      <Input id="certificates-description" value={issueDescription} onChange={(e) => setIssueDescription(e.target.value)} className="bg-muted text-foreground" />
                     </div>
                     <div>
                       <Label className="text-muted-foreground">Metadata (optional)</Label>
@@ -286,28 +287,31 @@ const Certificates = () => {
                         {issueMetadata.map((entry, idx) => (
                           <div key={idx} className="flex gap-2">
                             <Input
+                              aria-label={`Metadata key ${idx + 1}`}
                               value={entry.key}
                               onChange={(e) => {
                                 const updated = [...issueMetadata];
                                 updated[idx].key = e.target.value;
                                 setIssueMetadata(updated);
                               }}
-                              className="bg-muted border-border text-foreground flex-1"
+                              className="bg-muted text-foreground flex-1"
                               placeholder="Key"
                             />
                             <Input
+                              aria-label={`Metadata value ${idx + 1}`}
                               value={entry.value}
                               onChange={(e) => {
                                 const updated = [...issueMetadata];
                                 updated[idx].value = e.target.value;
                                 setIssueMetadata(updated);
                               }}
-                              className="bg-muted border-border text-foreground flex-1"
+                              className="bg-muted text-foreground flex-1"
                               placeholder="Value"
                             />
                             <Button
                               variant="ghost"
                               size="sm"
+                              aria-label={`Remove metadata ${entry.key || idx + 1}`}
                               className="text-red-400 hover:text-red-300 px-2"
                               onClick={() => setIssueMetadata(issueMetadata.filter((_, i) => i !== idx))}
                             >
@@ -333,15 +337,15 @@ const Certificates = () => {
                       <span className="font-medium">Certificate issued successfully</span>
                     </div>
                     <div>
-                      <Label className="text-muted-foreground">Certificate PEM</Label>
-                      <Textarea value={issuedCert.cert_pem} readOnly className="min-h-[80px] border-border bg-card font-mono text-xs text-foreground" />
+                      <Label htmlFor="certificates-certificate-pem" className="text-muted-foreground">Certificate PEM</Label>
+                      <Textarea id="certificates-certificate-pem" value={issuedCert.cert_pem} readOnly className="min-h-[80px] bg-card font-mono text-xs text-foreground" />
                       <Button variant="ghost" size="sm" className="mt-1 text-muted-foreground" onClick={() => { navigator.clipboard.writeText(issuedCert.cert_pem); toast.success("Copied!"); }}>
                         <Copy className="w-3 h-3 mr-1" /> Copy Certificate
                       </Button>
                     </div>
                     <div>
-                      <Label className="text-muted-foreground">Private Key PEM</Label>
-                      <Textarea value={issuedCert.key_pem} readOnly className="bg-card border-border text-yellow-400 min-h-[80px] font-mono text-xs" />
+                      <Label htmlFor="certificates-private-key-pem" className="text-muted-foreground">Private Key PEM</Label>
+                      <Textarea id="certificates-private-key-pem" value={issuedCert.key_pem} readOnly className="bg-card text-yellow-400 min-h-[80px] font-mono text-xs" />
                       <Button variant="ghost" size="sm" className="mt-1 text-muted-foreground" onClick={() => { navigator.clipboard.writeText(issuedCert.key_pem); toast.success("Copied!"); }}>
                         <Copy className="w-3 h-3 mr-1" /> Copy Key
                       </Button>
@@ -394,8 +398,9 @@ const Certificates = () => {
                     </Button>
                   </div>
                   <div>
-                    <Label>Project</Label>
+                    <Label htmlFor="certificates-project">Project</Label>
                     <select
+                      id="certificates-project"
                       className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
                       value={leafAppId}
                       onChange={(event) => setLeafAppId(event.target.value)}
@@ -409,18 +414,18 @@ const Certificates = () => {
                   {leafMode === "managed" ? (
                     <>
                       <div>
-                        <Label>Common name</Label>
-                        <Input value={leafCn} onChange={(event) => setLeafCn(event.target.value)} placeholder="api.internal" />
+                        <Label htmlFor="certificates-common-name">Common name</Label>
+                        <Input id="certificates-common-name" value={leafCn} onChange={(event) => setLeafCn(event.target.value)} placeholder="api.internal" />
                       </div>
                       <div>
-                        <Label>SANs (comma-separated)</Label>
-                        <Input value={leafSans} onChange={(event) => setLeafSans(event.target.value)} placeholder="api.internal, 10.0.0.4" />
+                        <Label htmlFor="certificates-sans">SANs (comma-separated)</Label>
+                        <Input id="certificates-sans" value={leafSans} onChange={(event) => setLeafSans(event.target.value)} placeholder="api.internal, 10.0.0.4" />
                       </div>
                     </>
                   ) : (
                     <div>
-                      <Label>CSR PEM</Label>
-                      <Textarea value={leafCsr} onChange={(event) => setLeafCsr(event.target.value)} className="min-h-32 font-mono text-xs" />
+                      <Label htmlFor="certificates-csr-pem">CSR PEM</Label>
+                      <Textarea id="certificates-csr-pem" value={leafCsr} onChange={(event) => setLeafCsr(event.target.value)} className="min-h-32 font-mono text-xs" />
                     </div>
                   )}
                 </div>
@@ -500,12 +505,12 @@ const Certificates = () => {
                   </DialogHeader>
                   <div className="space-y-4">
                     <div>
-                      <Label className="text-muted-foreground">Organization Name *</Label>
-                      <Input value={caOrgName} onChange={(e) => setCAOrgName(e.target.value)} className="bg-muted border-border text-foreground" placeholder="My Organization" />
+                      <Label htmlFor="certificates-organization-name" className="text-muted-foreground">Organization Name *</Label>
+                      <Input id="certificates-organization-name" value={caOrgName} onChange={(e) => setCAOrgName(e.target.value)} className="bg-muted text-foreground" placeholder="My Organization" />
                     </div>
                     <div>
-                      <Label className="text-muted-foreground">Description</Label>
-                      <Input value={caDescription} onChange={(e) => setCADescription(e.target.value)} className="bg-muted border-border text-foreground" />
+                      <Label htmlFor="certificates-description-2" className="text-muted-foreground">Description</Label>
+                      <Input id="certificates-description-2" value={caDescription} onChange={(e) => setCADescription(e.target.value)} className="bg-muted text-foreground" />
                     </div>
                   </div>
                   <DialogFooter>
@@ -588,7 +593,7 @@ const Certificates = () => {
                           const days = daysUntil(cert.not_after);
                           if (days == null) return <span className="text-muted-foreground">—</span>;
                           const label = new Date(cert.not_after as string).toLocaleDateString();
-                          if (days < 0) return <span className="text-destructive">{label}</span>;
+                          if (days < 0) return <span className="text-destructive-text">{label}</span>;
                           if (days <= 30) return <span className="text-amber-400">{label} ({days}d)</span>;
                           return <span className="text-muted-foreground">{label}</span>;
                         })()}
@@ -675,14 +680,15 @@ const Certificates = () => {
           </DialogHeader>
           <div className="space-y-4">
             <div>
-              <Label className="text-muted-foreground">Reason Code (RFC 5280) *</Label>
+              <Label htmlFor="certificates-reason-code" className="text-muted-foreground">Reason Code (RFC 5280) *</Label>
               <Input
+                id="certificates-reason-code"
                 type="number"
                 min={0}
                 max={10}
                 value={revokeReason}
                 onChange={(e) => setRevokeReason(parseInt(e.target.value) || 0)}
-                className="bg-muted border-border text-foreground"
+                className="bg-muted text-foreground"
               />
               <p className="text-xs text-tertiary mt-1">0=unspecified, 1=keyCompromise, 3=affiliationChanged, 4=superseded, 5=cessationOfOperation</p>
             </div>

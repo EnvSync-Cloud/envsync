@@ -103,7 +103,7 @@ function AgentLogo({ itemId, name, logoUri }: { itemId: string; name: string; lo
   if (!src || failed) {
     return (
       <div
-        className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-[11px] font-medium text-muted-foreground"
+        className="flex size-8 shrink-0 items-center justify-center rounded-md bg-muted text-xs font-medium text-muted-foreground"
         data-testid={`agent-logo-fallback-${itemId}`}
         aria-hidden="true"
       >
@@ -378,7 +378,7 @@ export function AgentAccessQueue({
                                 type="button"
                                 size="sm"
                                 variant="outline"
-                                className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                                className="text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                                 data-testid={`deny-agent-${item.id}`}
                                 disabled={actionsLocked}
                                 onClick={() => onDeny?.(item.id)}
@@ -392,7 +392,7 @@ export function AgentAccessQueue({
                               type="button"
                               size="sm"
                               variant="outline"
-                              className="text-destructive hover:bg-destructive/10 hover:text-destructive"
+                              className="text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                               data-testid={`revoke-agent-${item.id}`}
                               disabled={actionsLocked}
                               onClick={() => onRevoke?.(item.id)}

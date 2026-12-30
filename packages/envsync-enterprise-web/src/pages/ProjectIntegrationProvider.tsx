@@ -712,9 +712,17 @@ export default function ProjectIntegrationProvider() {
                     <div className="flex items-center justify-between">
                       <div className="flex items-center gap-3 min-w-0">
                         <div className="min-w-0">
-                          <p className="text-sm font-medium text-foreground truncate">
-                            {run.id.slice(0, 8)}...
-                          </p>
+                          <button
+                            type="button"
+                            aria-pressed={selectedSyncRunId === run.id}
+                            className="block truncate text-left text-sm font-medium text-foreground underline-offset-2 hover:underline"
+                            onClick={(event) => {
+                              event.stopPropagation();
+                              setSelectedSyncRunId(run.id);
+                            }}
+                          >
+                            Run {run.id.slice(0, 8)}
+                          </button>
                           <p className="text-xs text-tertiary">
                             {new Date(run.started_at).toLocaleString()}
                             {run.completed_at ? ` · ${new Date(run.completed_at).toLocaleString()}` : ""}

@@ -329,10 +329,12 @@ export const CreateProject = () => {
                   </span>
                 </div>
                 <Input
+                  aria-invalid={Boolean(formErrors.name)}
+                  aria-describedby={formErrors.name ? "project-name-error" : undefined}
                   id="project-name"
                   value={formData.name}
                   onChange={(e) => handleInputChange("name", e.target.value)}
-                  className={`border-border bg-muted text-foreground ${
+                  className={`bg-muted text-foreground ${
                     formErrors.name ? "border-red-500" : ""
                   }`}
                   placeholder="Billing API"
@@ -340,7 +342,7 @@ export const CreateProject = () => {
                   maxLength={MAX_NAME_LENGTH}
                 />
                 {formErrors.name && (
-                  <p className="text-sm text-red-400">{formErrors.name}</p>
+                  <p id="project-name-error" role="alert" className="text-sm text-red-400">{formErrors.name}</p>
                 )}
               </div>
 
@@ -354,13 +356,15 @@ export const CreateProject = () => {
                   </span>
                 </div>
                 <Textarea
+                  aria-invalid={Boolean(formErrors.description)}
+                  aria-describedby={formErrors.description ? "project-description-error" : undefined}
                   id="project-description"
                   value={formData.description}
                   onChange={(e) =>
                     handleInputChange("description", e.target.value)
                   }
                   rows={2}
-                  className={`min-h-0 border-border bg-muted text-foreground ${
+                  className={`min-h-0 bg-muted text-foreground ${
                     formErrors.description ? "border-red-500" : ""
                   }`}
                   placeholder="What this project stores"
@@ -368,7 +372,7 @@ export const CreateProject = () => {
                   maxLength={MAX_DESCRIPTION_LENGTH}
                 />
                 {formErrors.description && (
-                  <p className="text-sm text-red-400">
+                  <p id="project-description-error" role="alert" className="text-sm text-red-400">
                     {formErrors.description}
                   </p>
                 )}
@@ -402,13 +406,15 @@ export const CreateProject = () => {
                     </span>
                   </div>
                   <Textarea
+                    aria-invalid={Boolean(formErrors.publicKey)}
+                    aria-describedby={formErrors.publicKey ? "public-key-error" : undefined}
                     id="public-key"
                     value={formData.publicKey}
                     onChange={(e) =>
                       handleInputChange("publicKey", e.target.value)
                     }
                     rows={3}
-                    className={`min-h-0 border-border bg-muted font-mono text-sm text-foreground ${
+                    className={`min-h-0 bg-muted font-mono text-sm text-foreground ${
                       formErrors.publicKey ? "border-red-500" : ""
                     }`}
                     placeholder="Paste a PEM public key to hold it yourself"
@@ -416,7 +422,7 @@ export const CreateProject = () => {
                     maxLength={MAX_PUBLIC_KEY_LENGTH}
                   />
                   {formErrors.publicKey && (
-                    <p className="text-sm text-red-400">
+                    <p id="public-key-error" role="alert" className="text-sm text-red-400">
                       {formErrors.publicKey}
                     </p>
                   )}
@@ -527,6 +533,7 @@ export const CreateProject = () => {
                           setEnvTypeInput((prev) => ({ ...prev, color }))
                         }
                         aria-label={`Color ${color}`}
+                        aria-pressed={envTypeInput.color === color}
                         className={`size-5 rounded-full border-2 ${
                           envTypeInput.color === color
                             ? "border-white"

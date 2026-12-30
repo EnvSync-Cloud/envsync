@@ -92,18 +92,20 @@ export const InviteUserModal = ({
               Email Address *
             </Label>
             <Input
+              aria-invalid={Boolean(formErrors.email)}
+              aria-describedby={formErrors.email ? "invite-email-error" : undefined}
               id="invite-email"
               type="email"
               value={emailAddress}
               onChange={(e) => setEmailAddress(e.target.value)}
-              className={`bg-card border-border text-foreground ${
+              className={`bg-card text-foreground ${
                 formErrors.email ? "border-red-500" : ""
               }`}
               placeholder="Enter email address"
               disabled={isLoading}
             />
             {formErrors.email && (
-              <p className="text-red-400 text-sm">{formErrors.email}</p>
+              <p id="invite-email-error" role="alert" className="text-red-400 text-sm">{formErrors.email}</p>
             )}
           </div>
           <div className="space-y-2">
@@ -116,7 +118,10 @@ export const InviteUserModal = ({
               disabled={isLoading}
             >
               <SelectTrigger
-                className={`bg-card border-border text-foreground ${
+                id="invite-role"
+                aria-invalid={Boolean(formErrors.role)}
+                aria-describedby={formErrors.role ? "invite-role-error" : undefined}
+                className={`bg-card text-foreground ${
                   formErrors.role ? "border-red-500" : ""
                 }`}
               >
@@ -138,7 +143,7 @@ export const InviteUserModal = ({
               </SelectContent>
             </Select>
             {formErrors.role && (
-              <p className="text-red-400 text-sm">{formErrors.role}</p>
+              <p id="invite-role-error" role="alert" className="text-red-400 text-sm">{formErrors.role}</p>
             )}
           </div>
         </div>
@@ -156,7 +161,7 @@ export const InviteUserModal = ({
             disabled={isLoading || !emailAddress || !selectedRoleId}
           >
             {isLoading ? (
-              <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+              <div className="w-4 h-4 border-2 border-current border-t-transparent rounded-full animate-spin" />
             ) : (
               "Send Invitation"
             )}

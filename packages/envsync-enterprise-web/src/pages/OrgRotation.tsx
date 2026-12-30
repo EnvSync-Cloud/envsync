@@ -183,6 +183,7 @@ export default function OrgRotation() {
               </div>
               <div className="flex items-center gap-2">
                 <Switch
+                  aria-label={`Enable rotation policy ${policy.engine_type}, ${appName[policy.app_id] ?? policy.app_id}`}
                   checked={policy.enabled}
                   onCheckedChange={(next) =>
                     updatePolicy.mutate(
@@ -207,7 +208,7 @@ export default function OrgRotation() {
                   <RotateCw className="size-4" />
                   Rotate
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(policy)}>
+                <Button variant="ghost" size="sm" aria-label={`Delete rotation policy ${policy.engine_type}, ${appName[policy.app_id] ?? policy.app_id}`} onClick={() => setDeleteTarget(policy)}>
                   <Trash2 className="size-4" />
                 </Button>
               </div>
@@ -289,20 +290,21 @@ export default function OrgRotation() {
             </div>
             {engineType === "aws-iam" ? (
               <>
-                <Input placeholder="IAM user" value={iamUser} onChange={(event) => setIamUser(event.target.value)} />
-                <Input placeholder="Region" value={region} onChange={(event) => setRegion(event.target.value)} />
-                <Input placeholder="Access key ID" value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} />
-                <Input type="password" placeholder="Secret access key" value={secretAccessKey} onChange={(event) => setSecretAccessKey(event.target.value)} />
+                <Input aria-label="IAM user" placeholder="IAM user" value={iamUser} onChange={(event) => setIamUser(event.target.value)} />
+                <Input aria-label="Region" placeholder="Region" value={region} onChange={(event) => setRegion(event.target.value)} />
+                <Input aria-label="Access key ID" placeholder="Access key ID" value={accessKeyId} onChange={(event) => setAccessKeyId(event.target.value)} />
+                <Input aria-label="Secret access key" type="password" placeholder="Secret access key" value={secretAccessKey} onChange={(event) => setSecretAccessKey(event.target.value)} />
               </>
             ) : (
               <>
-                <Input placeholder="Host" value={host} onChange={(event) => setHost(event.target.value)} />
-                <Input placeholder="Port" value={port} onChange={(event) => setPort(event.target.value)} />
-                <Input placeholder="Database" value={database} onChange={(event) => setDatabase(event.target.value)} />
-                <Input placeholder="Admin user" value={adminUser} onChange={(event) => setAdminUser(event.target.value)} />
-                <Input type="password" placeholder="Admin password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} />
+                <Input aria-label="Host" placeholder="Host" value={host} onChange={(event) => setHost(event.target.value)} />
+                <Input aria-label="Port" placeholder="Port" value={port} onChange={(event) => setPort(event.target.value)} />
+                <Input aria-label="Database" placeholder="Database" value={database} onChange={(event) => setDatabase(event.target.value)} />
+                <Input aria-label="Admin user" placeholder="Admin user" value={adminUser} onChange={(event) => setAdminUser(event.target.value)} />
+                <Input aria-label="Admin password" type="password" placeholder="Admin password" value={adminPassword} onChange={(event) => setAdminPassword(event.target.value)} />
                 {engineType === "mongodb" ? (
                   <Input
+                    aria-label="Auth database"
                     placeholder="Auth database"
                     value={authDatabase}
                     onChange={(event) => setAuthDatabase(event.target.value)}

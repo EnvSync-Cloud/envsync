@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/components/ui/confirm";
 import { ArrowLeft, Settings } from "lucide-react";
 import { EnvironmentVariablesTable } from "@/components/env-vars/EnvironmentVariablesTable";
 import { VariableHistoryDrawer } from "@/components/env-vars/VariableHistoryDrawer";
@@ -136,7 +137,7 @@ export const ProjectEnvironments = () => {
     [bulkImportSecrets]
   );
 
-  const handleExport = useCallback(() => {
+  const handleExport = useCallback(async () => {
     const filtered = secrets.filter(
       (v) => v.env_type_id === selectedEnvironment
     );
@@ -146,9 +147,12 @@ export const ProjectEnvironments = () => {
     }
     const envTypeName =
       environmentTypes.find((e) => e.id === selectedEnvironment)?.name ?? selectedEnvironment;
-    const confirmed = window.confirm(
-      `Export real secret values for ${filtered.length} ${filtered.length === 1 ? "secret" : "secrets"} in ${envTypeName}? Anyone with the file can read them.`
-    );
+    const confirmed = await confirmAction({
+      title: `Export ${filtered.length} ${filtered.length === 1 ? "secret" : "secrets"} from ${envTypeName}?`,
+      description: "The file holds the real values. Anyone with the file can read them.",
+      action: "Export values",
+      tone: "default",
+    });
     if (!confirmed) return;
 
     const rows = revealedSecretRows(filtered);
@@ -171,9 +175,11 @@ export const ProjectEnvironments = () => {
   const handleBulkDelete = useCallback(
     async (varsToDelete: EnvironmentVariable[]) => {
       const count = varsToDelete.length;
-      const confirmed = window.confirm(
-        `Are you sure you want to delete ${count} ${count === 1 ? "secret" : "secrets"}? This action cannot be undone.`
-      );
+      const confirmed = await confirmAction({
+        title: count === 1 ? `Delete ${varsToDelete[0].key}?` : `Delete ${count} secrets?`,
+        description: count === 1 ? "This can't be undone." : `${varsToDelete.slice(0, 5).map((entry) => entry.key).join(", ")}${count > 5 ? ` and ${count - 5} more` : ""}. This can't be undone.`,
+        action: `Delete ${count === 1 ? "secret" : `${count} secrets`}`,
+      });
       if (!confirmed) return;
 
       let successCount = 0;
@@ -204,14 +210,17 @@ export const ProjectEnvironments = () => {
   );
 
   const handleBulkExport = useCallback(
-    (varsToExport: EnvironmentVariable[]) => {
+    async (varsToExport: EnvironmentVariable[]) => {
       if (varsToExport.length === 0) {
         toast.error("No secrets selected for export");
         return;
       }
-      const confirmed = window.confirm(
-        `Export real secret values for ${varsToExport.length} selected ${varsToExport.length === 1 ? "secret" : "secrets"}? Anyone with the file can read them.`
-      );
+      const confirmed = await confirmAction({
+        title: `Export ${varsToExport.length} selected ${varsToExport.length === 1 ? "secret" : "secrets"}?`,
+        description: "The file holds the real values. Anyone with the file can read them.",
+        action: "Export values",
+        tone: "default",
+      });
       if (!confirmed) return;
 
       const rows = revealedSecretRows(varsToExport);

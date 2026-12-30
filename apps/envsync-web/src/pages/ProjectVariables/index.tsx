@@ -1,5 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/components/ui/confirm";
 import { ArrowLeft, Settings } from "lucide-react";
 import { EnvironmentVariablesTable } from "@/components/env-vars/EnvironmentVariablesTable";
 import { VariableHistoryDrawer } from "@/components/env-vars/VariableHistoryDrawer";
@@ -152,9 +153,11 @@ export const ProjectEnvironments = () => {
   const handleBulkDelete = useCallback(
     async (varsToDelete: EnvironmentVariable[]) => {
       const count = varsToDelete.length;
-      const confirmed = window.confirm(
-        `Are you sure you want to delete ${count} ${count === 1 ? "variable" : "variables"}? This action cannot be undone.`
-      );
+      const confirmed = await confirmAction({
+        title: count === 1 ? `Delete ${varsToDelete[0].key}?` : `Delete ${count} variables?`,
+        description: count === 1 ? "This can't be undone." : `${varsToDelete.slice(0, 5).map((entry) => entry.key).join(", ")}${count > 5 ? ` and ${count - 5} more` : ""}. This can't be undone.`,
+        action: `Delete ${count === 1 ? "variable" : `${count} variables`}`,
+      });
       if (!confirmed) return;
 
       let successCount = 0;

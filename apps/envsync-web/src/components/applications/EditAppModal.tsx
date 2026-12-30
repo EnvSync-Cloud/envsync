@@ -8,6 +8,7 @@ import {
   DialogTitle,
 } from "@/components/ui/dialog";
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/components/ui/confirm";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { Textarea } from "@/components/ui/textarea";
@@ -127,11 +128,14 @@ export const EditAppModal = ({
   }, [app, formData, validateForm, isSaving, onSave]);
 
   // Handle modal close
-  const handleClose = useCallback(() => {
+  const handleClose = useCallback(async () => {
     if (hasUnsavedChanges && !isSaving) {
-      const confirmClose = window.confirm(
-        "You have unsaved changes. Are you sure you want to close?"
-      );
+      const confirmClose = await confirmAction({
+        title: "Discard your changes?",
+        description: "What you changed in this project isn't saved yet.",
+        action: "Discard changes",
+        cancel: "Keep editing",
+      });
       if (!confirmClose) return;
     }
 
@@ -162,17 +166,19 @@ export const EditAppModal = ({
               Project Name *
             </Label>
             <Input
+              aria-invalid={Boolean(formErrors.name)}
+              aria-describedby={formErrors.name ? "edit-name-error" : undefined}
               id="edit-name"
               value={formData.name}
               onChange={(e) => handleInputChange("name", e.target.value)}
-              className={`bg-card border-border text-foreground ${
+              className={`bg-card text-foreground ${
                 formErrors.name ? "border-red-500" : ""
               }`}
               placeholder="Enter project name"
               disabled={isSaving}
             />
             {formErrors.name && (
-              <p className="text-red-400 text-sm">{formErrors.name}</p>
+              <p id="edit-name-error" role="alert" className="text-red-400 text-sm">{formErrors.name}</p>
             )}
           </div>
 
@@ -182,10 +188,12 @@ export const EditAppModal = ({
               Description
             </Label>
             <Textarea
+              aria-invalid={Boolean(formErrors.description)}
+              aria-describedby={formErrors.description ? "edit-description-error" : undefined}
               id="edit-description"
               value={formData.description}
               onChange={(e) => handleInputChange("description", e.target.value)}
-              className={`bg-card border-border text-foreground ${
+              className={`bg-card text-foreground ${
                 formErrors.description ? "border-red-500" : ""
               }`}
               placeholder="Enter project description"
@@ -193,7 +201,7 @@ export const EditAppModal = ({
               disabled={isSaving}
             />
             {formErrors.description && (
-              <p className="text-red-400 text-sm">{formErrors.description}</p>
+              <p id="edit-description-error" role="alert" className="text-red-400 text-sm">{formErrors.description}</p>
             )}
             <p className="text-xs text-muted-foreground">
               {formData.description.length}/500 characters
@@ -210,7 +218,7 @@ export const EditAppModal = ({
               onValueChange={(value) => handleInputChange("status", value)}
               disabled={isSaving}
             >
-              <SelectTrigger className="bg-card border-border text-foreground">
+              <SelectTrigger id="edit-status" className="bg-card text-foreground">
                 <SelectValue placeholder="Select status" />
               </SelectTrigger>
               <SelectContent className="bg-card border-border">
@@ -253,7 +261,7 @@ export const EditAppModal = ({
           >
             {isSaving ? (
               <>
-                <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                 Saving...
               </>
             ) : (

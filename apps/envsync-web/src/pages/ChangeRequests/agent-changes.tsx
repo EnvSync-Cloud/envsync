@@ -97,7 +97,7 @@ export function AgentChangeRequests({
                           onChange={(event) =>
                             setValues((current) => ({ ...current, [item.id]: event.target.value }))
                           }
-                          className="h-9 w-44 border-border bg-card font-mono text-xs"
+                          className="h-9 w-44 bg-card font-mono text-xs"
                         />
                         <Button
                           size="sm"

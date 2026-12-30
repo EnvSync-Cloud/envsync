@@ -111,7 +111,7 @@ export function CreateAccessGroupDialog({
             />
           </div>
           <div className="space-y-2">
-            <Label>Project (optional)</Label>
+            <Label htmlFor="create-access-group-dialog-project">Project (optional)</Label>
             <Select
               value={appId}
               onValueChange={(value) => {
@@ -120,7 +120,7 @@ export function CreateAccessGroupDialog({
                 onProjectChange(value === NO_PROJECT ? null : value);
               }}
             >
-              <SelectTrigger data-testid="access-group-project">
+              <SelectTrigger id="create-access-group-dialog-project" data-testid="access-group-project">
                 <SelectValue placeholder="No project" />
               </SelectTrigger>
               <SelectContent>
@@ -134,9 +134,9 @@ export function CreateAccessGroupDialog({
             </Select>
           </div>
           <div className="space-y-2">
-            <Label>Environment (optional)</Label>
+            <Label htmlFor="create-access-group-dialog-environment">Environment (optional)</Label>
             <Select value={envId} onValueChange={setEnvId} disabled={appId === NO_PROJECT}>
-              <SelectTrigger data-testid="access-group-environment">
+              <SelectTrigger id="create-access-group-dialog-environment" data-testid="access-group-environment">
                 <SelectValue placeholder="No environment" />
               </SelectTrigger>
               <SelectContent>

@@ -239,7 +239,7 @@ OAUTH_CLIENT_SECRET=oauth_secret_value`
               onValueChange={setSelectedEnvType}
               disabled={isImporting}
             >
-              <SelectTrigger className="bg-card border-border text-foreground">
+              <SelectTrigger id="bulk-env-type" className="bg-card text-foreground">
                 <SelectValue placeholder="Select environment type" />
               </SelectTrigger>
               <SelectContent className="bg-card border-border">
@@ -305,7 +305,7 @@ OAUTH_CLIENT_SECRET=oauth_secret_value`
                   id="import-text"
                   value={importText}
                   onChange={(e) => setImportText(e.target.value)}
-                  className="bg-card border-border text-foreground font-mono min-h-[300px]"
+                  className="bg-card text-foreground font-mono min-h-[300px]"
                   placeholder={
                     isSecretsPage
                       ? `# Enter your secret variables in KEY=value format
@@ -383,13 +383,13 @@ PORT=3000`
                               {variable.valid ? (
                                 <CheckCircle className="size-4 text-accent-ink" />
                               ) : (
-                                <XCircle className="size-4 text-destructive" />
+                                <XCircle className="size-4 text-destructive-text" />
                               )}
                             </td>
                             <td className="py-2 px-3">
                               <code
                                 className={`font-mono text-sm ${
-                                  variable.valid ? "text-foreground" : "text-destructive"
+                                  variable.valid ? "text-foreground" : "text-destructive-text"
                                 }`}
                               >
                                 {variable.key || "Invalid"}
@@ -425,7 +425,7 @@ PORT=3000`
 
                   {/* Invalid Variables Warning */}
                   {invalidVariables.length > 0 && (
-                    <p className="text-sm text-destructive">
+                    <p className="text-sm text-destructive-text">
                       {invalidVariables.length}{" "}
                       {invalidVariables.length === 1 ? "line" : "lines"} will be skipped
                       {invalidVariables[0]?.error ? `: ${invalidVariables[0].error}` : ""}

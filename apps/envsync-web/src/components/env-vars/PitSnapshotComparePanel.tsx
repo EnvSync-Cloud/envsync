@@ -76,13 +76,13 @@ export const PitSnapshotComparePanel = ({
 			<CardContent>
 				<div className="grid items-end gap-3 md:grid-cols-[1fr_1fr_auto]">
 					<div className="min-w-0 space-y-2">
-						<Label className="text-muted-foreground">Compare from</Label>
+						<Label htmlFor="pit-snapshot-compare-panel-compare-from" className="text-muted-foreground">Compare from</Label>
 						<Select
 							value={compareFromPitId ?? undefined}
 							onValueChange={onCompareFromChange}
 							disabled={history.length < 2}
 						>
-							<SelectTrigger className="overflow-hidden border-border bg-card text-foreground">
+							<SelectTrigger id="pit-snapshot-compare-panel-compare-from" className="overflow-hidden bg-card text-foreground">
 								{renderSelectedSnapshot(compareFromPit, "Choose an earlier snapshot")}
 							</SelectTrigger>
 							<SelectContent className="border-border bg-card text-foreground">
@@ -93,7 +93,7 @@ export const PitSnapshotComparePanel = ({
 											<span className="text-xs text-muted-foreground">
 												{getUserLabel(pit.user_id)} · {truncateMessage(pit.change_request_message, 40)}
 											</span>
-											<span className="font-mono text-[11px] text-tertiary">
+											<span className="font-mono text-xs text-tertiary">
 												{truncatePitId(pit.id)}
 											</span>
 										</div>
@@ -104,13 +104,13 @@ export const PitSnapshotComparePanel = ({
 					</div>
 
 					<div className="min-w-0 space-y-2">
-						<Label className="text-muted-foreground">Compare to</Label>
+						<Label htmlFor="pit-snapshot-compare-panel-compare-to" className="text-muted-foreground">Compare to</Label>
 						<Select
 							value={compareToPitId ?? undefined}
 							onValueChange={onCompareToChange}
 							disabled={history.length < 2}
 						>
-							<SelectTrigger className="overflow-hidden border-border bg-card text-foreground">
+							<SelectTrigger id="pit-snapshot-compare-panel-compare-to" className="overflow-hidden bg-card text-foreground">
 								{renderSelectedSnapshot(compareToPit, "Choose a target snapshot")}
 							</SelectTrigger>
 							<SelectContent className="border-border bg-card text-foreground">
@@ -121,7 +121,7 @@ export const PitSnapshotComparePanel = ({
 											<span className="text-xs text-muted-foreground">
 												{getUserLabel(pit.user_id)} · {truncateMessage(pit.change_request_message, 40)}
 											</span>
-											<span className="font-mono text-[11px] text-tertiary">
+											<span className="font-mono text-xs text-tertiary">
 												{truncatePitId(pit.id)}
 											</span>
 										</div>

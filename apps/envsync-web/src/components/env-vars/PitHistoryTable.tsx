@@ -134,9 +134,18 @@ export const PitHistoryTable = ({
 								>
 									<TableCell>
 										<div className="flex flex-col gap-1">
-											<span className="font-mono text-sm text-foreground">
+											<button
+												type="button"
+												aria-label={`Select snapshot ${truncatePitId(pit.id)}`}
+												aria-pressed={isSelected}
+												onClick={(event) => {
+													event.stopPropagation();
+													onSelectRow(pit.id);
+												}}
+												className="w-fit text-left font-mono text-sm text-foreground underline-offset-2 hover:underline"
+											>
 												{truncatePitId(pit.id)}
-											</span>
+											</button>
 											{isSelected && (
 												<Badge variant="outline" className="w-fit border-border font-normal text-accent-ink">
 													Selected

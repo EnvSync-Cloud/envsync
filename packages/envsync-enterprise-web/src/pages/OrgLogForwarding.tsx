@@ -187,6 +187,7 @@ export default function OrgLogForwarding() {
               </div>
               <div className="flex items-center gap-2">
                 <Switch
+                  aria-label={`Enable destination ${item.name}`}
                   checked={item.enabled}
                   data-testid={`log-forwarding-enabled-${item.id}`}
                   onCheckedChange={(next) =>
@@ -217,7 +218,7 @@ export default function OrgLogForwarding() {
                   <Send className="size-4" />
                   Send test
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(item)}>
+                <Button variant="ghost" size="sm" aria-label={`Delete destination ${item.name}`} onClick={() => setDeleteTarget(item)}>
                   <Trash2 className="size-4" />
                 </Button>
               </div>

@@ -7,6 +7,7 @@ import { useAuthContext } from "@/contexts/auth";
 import { PageShell } from "@/components/PageShell";
 import { PageError } from "@/components/ui/page-error";
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/components/ui/confirm";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -130,6 +131,27 @@ const Teams = () => {
     setEditorOpen(false);
   };
 
+  const askDeleteTeam = async () => {
+    if (!selectedTeam) return;
+    const count = selectedTeam.members.length;
+    const confirmed = await confirmAction({
+      title: `Delete team ${selectedTeam.name}?`,
+      description: `${count === 1 ? "1 member loses" : `${count} members lose`} the access they have through this team. This can't be undone.`,
+      action: "Delete team",
+    });
+    if (confirmed) deleteTeam.mutate(selectedTeam.id);
+  };
+
+  const askRemoveMember = async (member: { user_id: string; full_name?: string | null; email: string }) => {
+    if (!selectedTeam) return;
+    const confirmed = await confirmAction({
+      title: `Remove ${member.full_name || member.email} from ${selectedTeam.name}?`,
+      description: "They lose the access they have through this team. You can add them again later.",
+      action: "Remove member",
+    });
+    if (confirmed) removeMember.mutate({ teamId: selectedTeam.id, userId: member.user_id });
+  };
+
   if (teamsError) {
     return (
       <PageError
@@ -161,10 +183,11 @@ const Teams = () => {
           <CardHeader>
             <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
               <Input
+                aria-label="Search teams"
                 value={searchQuery}
                 onChange={(event) => setSearchQuery(event.target.value)}
                 placeholder="Search teams…"
-                className="max-w-sm border-border bg-card text-foreground"
+                className="max-w-sm bg-card text-foreground"
               />
             </div>
           </CardHeader>
@@ -208,7 +231,16 @@ const Teams = () => {
                     <TableCell className="font-medium text-foreground">
                       <div className="flex items-center gap-2">
                         <span className="size-3 rounded-full" style={{ backgroundColor: team.color }} />
-                        {team.name}
+                        <button
+                          type="button"
+                          className="text-left font-medium underline-offset-2 hover:underline"
+                          onClick={(event) => {
+                            event.stopPropagation();
+                            setSelectedTeamId(team.id);
+                          }}
+                        >
+                          {team.name}
+                        </button>
                       </div>
                     </TableCell>
                     <TableCell className="text-muted-foreground">{team.description || "No description"}</TableCell>
@@ -253,7 +285,7 @@ const Teams = () => {
               <Button
                 variant="outline"
                 className="border-red-700 text-red-300 hover:bg-red-950"
-                onClick={() => deleteTeam.mutate(selectedTeam.id)}
+                onClick={() => void askDeleteTeam()}
               >
                 <Trash2 className="mr-2 size-4" />
                 Delete
@@ -280,7 +312,7 @@ const Teams = () => {
                     {canManage && (
                       <div className="flex gap-2">
                         <Select value={teamRoleId} onValueChange={setTeamRoleId}>
-                          <SelectTrigger className="border-border bg-card text-foreground">
+                          <SelectTrigger aria-label="Choose role" className="bg-card text-foreground">
                             <SelectValue placeholder="Choose role" />
                           </SelectTrigger>
                           <SelectContent className="border-border bg-card">
@@ -323,7 +355,7 @@ const Teams = () => {
                     {canManage ? (
                       <div className="flex gap-2">
                         <Select value={memberUserId} onValueChange={setMemberUserId}>
-                          <SelectTrigger className="border-border bg-card text-foreground">
+                          <SelectTrigger aria-label="Select user" className="bg-card text-foreground">
                             <SelectValue placeholder="Select user" />
                           </SelectTrigger>
                           <SelectContent className="border-border bg-card">
@@ -373,7 +405,7 @@ const Teams = () => {
                               <Button
                                 variant="ghost"
                                 className="text-red-300 hover:bg-red-950 hover:text-red-200"
-                                onClick={() => removeMember.mutate({ teamId: selectedTeam.id, userId: member.user_id })}
+                                onClick={() => void askRemoveMember(member)}
                               >
                                 <UserMinus className="mr-2 size-4" />
                                 Remove
@@ -400,12 +432,12 @@ const Teams = () => {
           </SheetHeader>
           <div className="mt-6 space-y-4">
             <div className="space-y-2">
-              <Label className="text-foreground">Name *</Label>
-              <Input value={name} onChange={(event) => setName(event.target.value)} className="border-border bg-card text-foreground" />
+              <Label htmlFor="teams-name" className="text-foreground">Name *</Label>
+              <Input id="teams-name" value={name} onChange={(event) => setName(event.target.value)} className="bg-card text-foreground" />
             </div>
             <div className="space-y-2">
-              <Label className="text-foreground">Description</Label>
-              <Textarea value={description} onChange={(event) => setDescription(event.target.value)} className="border-border bg-card text-foreground" />
+              <Label htmlFor="teams-description" className="text-foreground">Description</Label>
+              <Textarea id="teams-description" value={description} onChange={(event) => setDescription(event.target.value)} className="bg-card text-foreground" />
             </div>
             <div className="space-y-2">
               <Label className="text-foreground">Color</Label>
@@ -416,6 +448,8 @@ const Teams = () => {
                     key={value}
                     className={`size-8 rounded-full border-2 ${color === value ? "border-white" : "border-transparent"}`}
                     style={{ backgroundColor: value }}
+                    aria-label={`Use ${value} as team color`}
+                    aria-pressed={color === value}
                     onClick={() => setColor(value)}
                   />
                 ))}

@@ -258,9 +258,9 @@ export const InvitationsPanel = () => {
               <span className="hdx-mask font-medium text-foreground">{selectedInviteEmail}</span>
             </div>
             <div className="space-y-2">
-              <Label className="text-foreground">Role</Label>
+              <Label htmlFor="invitations-panel-role" className="text-foreground">Role</Label>
               <Select value={selectedRoleId} onValueChange={setSelectedRoleId}>
-                <SelectTrigger className="border-border bg-card text-foreground">
+                <SelectTrigger id="invitations-panel-role" aria-invalid={Boolean(formErrors.role)} aria-describedby={formErrors.role ? "invitations-panel-role-error" : undefined} className="bg-card text-foreground">
                   <SelectValue placeholder="Choose role" />
                 </SelectTrigger>
                 <SelectContent className="border-border bg-card">
@@ -272,7 +272,7 @@ export const InvitationsPanel = () => {
                 </SelectContent>
               </Select>
               {formErrors.role && (
-                <p className="text-sm text-red-400">{formErrors.role}</p>
+                <p id="invitations-panel-role-error" role="alert" className="text-sm text-red-400">{formErrors.role}</p>
               )}
             </div>
           </div>

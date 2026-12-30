@@ -199,7 +199,7 @@ export default function OrgAcmeEab() {
                     <Button
                       variant="outline"
                       size="sm"
-                      className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                      className="border-destructive/40 text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                       disabled={revokeCert.isPending}
                       onClick={() => setRevokeTarget(cert)}
                       data-testid={`acme-cert-revoke-${cert.id}`}

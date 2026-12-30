@@ -284,7 +284,7 @@ export function CreateWebhookDialog({
                         name: e.target.value,
                       })
                     }
-                    className="bg-card border-border text-foreground"
+                    className="bg-card text-foreground"
                     disabled={isCreating}
                   />
                 </div>
@@ -303,7 +303,7 @@ export function CreateWebhookDialog({
                         url: e.target.value,
                       })
                     }
-                    className="bg-card border-border text-foreground"
+                    className="bg-card text-foreground"
                     disabled={isCreating}
                   />
                 </div>
@@ -434,7 +434,7 @@ export function CreateWebhookDialog({
                       }
                       disabled={isCreating || applicationsLoading}
                     >
-                      <SelectTrigger className="bg-card border-border text-foreground">
+                      <SelectTrigger id="webhook-app" className="bg-card text-foreground">
                         <SelectValue placeholder="Select an application" />
                       </SelectTrigger>
                       <SelectContent className="bg-card border-border max-h-60 overflow-y-auto">
@@ -521,10 +521,11 @@ export function CreateWebhookDialog({
                 <div className="relative">
                   <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-4 text-tertiary" />
                   <Input
+                    aria-label="Search events"
                     placeholder="Search events..."
                     value={eventSearch}
                     onChange={(e) => setEventSearch(e.target.value)}
-                    className="bg-card border-border text-foreground pl-9"
+                    className="bg-card text-foreground pl-9"
                     disabled={isCreating}
                   />
                 </div>
@@ -551,15 +552,17 @@ export function CreateWebhookDialog({
                         )}
                       >
                         {/* Category Header */}
-                        <div
-                          className="flex items-center justify-between p-3 cursor-pointer"
-                          onClick={() =>
-                            setExpandedCategory(
-                              isExpanded ? "" : category.name
-                            )
-                          }
-                        >
-                          <div className="flex items-center gap-2.5">
+                        <div className="flex items-center justify-between">
+                          <button
+                            type="button"
+                            aria-expanded={isExpanded}
+                            className="flex flex-1 items-center gap-2.5 rounded-lg p-3 text-left"
+                            onClick={() =>
+                              setExpandedCategory(
+                                isExpanded ? "" : category.name
+                              )
+                            }
+                          >
                             <CategoryIcon className="size-4 text-muted-foreground" />
                             <span className="text-sm font-medium text-foreground">
                               {category.label}
@@ -567,7 +570,7 @@ export function CreateWebhookDialog({
                             <Badge
                               variant="secondary"
                               className={cn(
-                                "text-[10px] px-1.5 py-0",
+                                "text-xs px-1.5 py-0",
                                 selected > 0
                                   ? "bg-teal-500/20 text-teal-300 border-teal-500/30"
                                    : "bg-muted text-muted-foreground"
@@ -575,17 +578,14 @@ export function CreateWebhookDialog({
                             >
                               {selected}/{total}
                             </Badge>
-                          </div>
-                          <div className="flex items-center gap-2">
+                          </button>
+                          <div className="flex items-center gap-2 pr-3">
                             <button
                               type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                onCategoryToggle(category.name);
-                              }}
+                              onClick={() => onCategoryToggle(category.name)}
                               disabled={isCreating}
                               className={cn(
-                                "text-[10px] px-2 py-0.5 rounded border transition-colors",
+                                "text-xs px-2 py-0.5 rounded border transition-colors",
                                 allSelected
                                   ? "bg-teal-500/20 border-teal-500/50 text-teal-300"
                                    : "bg-muted border-border text-muted-foreground hover:text-foreground hover:border-muted-foreground"
@@ -614,6 +614,7 @@ export function CreateWebhookDialog({
                                   <div className="flex items-center justify-between">
                                     <div className="flex items-center gap-2">
                                       <Checkbox
+                                        aria-label={`All ${subcategory.label} events`}
                                         checked={subAllSelected}
                                         onCheckedChange={() =>
                                           onSubcategoryToggle(
@@ -622,7 +623,7 @@ export function CreateWebhookDialog({
                                           )
                                         }
                                         disabled={isCreating}
-                                         className="border-border data-[state=checked]:bg-teal-500 data-[state=checked]:border-teal-500"
+                                         className="data-[state=checked]:bg-teal-500 data-[state=checked]:border-teal-500"
                                        />
                                        <span className="text-xs font-medium text-muted-foreground">
                                         {subcategory.label}
@@ -643,7 +644,7 @@ export function CreateWebhookDialog({
                                             onEventToggle(event.value)
                                           }
                                           disabled={isCreating}
-                                           className="border-border data-[state=checked]:bg-teal-500 data-[state=checked]:border-teal-500"
+                                           className="data-[state=checked]:bg-teal-500 data-[state=checked]:border-teal-500"
                                         />
                                         <span className="text-xs text-muted-foreground">
                                           {event.label}
@@ -705,7 +706,7 @@ export function CreateWebhookDialog({
                 {/* Summary Grid */}
                 <div className="grid grid-cols-2 gap-3 rounded-lg bg-card/60 border border-border p-4">
                   <div className="space-y-1">
-                    <span className="text-[10px] text-tertiary">
+                    <span className="text-xs text-tertiary">
                       Name
                     </span>
                     <p className="text-sm text-foreground font-medium">
@@ -715,7 +716,7 @@ export function CreateWebhookDialog({
                     </p>
                   </div>
                   <div className="space-y-1">
-                    <span className="text-[10px] text-tertiary">
+                    <span className="text-xs text-tertiary">
                       Payload URL
                     </span>
                     <p className="text-sm text-foreground font-mono truncate">
@@ -727,7 +728,7 @@ export function CreateWebhookDialog({
                     </p>
                   </div>
                   <div className="space-y-1">
-                    <span className="text-[10px] text-tertiary">
+                    <span className="text-xs text-tertiary">
                       Type
                     </span>
                     <div>
@@ -745,7 +746,7 @@ export function CreateWebhookDialog({
                     </div>
                   </div>
                   <div className="space-y-1">
-                    <span className="text-[10px] text-tertiary">
+                    <span className="text-xs text-tertiary">
                       Scope
                     </span>
                     <p className="text-sm text-foreground">
@@ -756,7 +757,7 @@ export function CreateWebhookDialog({
                     </p>
                   </div>
                   <div className="col-span-2 space-y-1">
-                    <span className="text-[10px] text-tertiary">
+                    <span className="text-xs text-tertiary">
                       Events ({webhookData.event_types.length})
                     </span>
                     <div className="flex flex-wrap gap-1.5 max-h-24 overflow-y-auto">
@@ -769,7 +770,7 @@ export function CreateWebhookDialog({
                             <Badge
                               key={eventValue}
                               variant="secondary"
-                               className="text-[10px] bg-muted text-muted-foreground"
+                               className="text-xs bg-muted text-muted-foreground"
                             >
                               {eventLabel || eventValue}
                             </Badge>
@@ -799,7 +800,7 @@ export function CreateWebhookDialog({
                   >
                     {isCreating ? (
                       <>
-                        <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                        <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                         Creating...
                       </>
                     ) : (

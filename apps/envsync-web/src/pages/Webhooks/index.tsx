@@ -540,7 +540,7 @@ export const WebHooks = () => {
                                 }
                               >
                                 {actionLoadingStates[webhook.id] ? (
-                                  <div className="size-3 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                                  <div className="size-3 border-2 border-current border-t-transparent rounded-full animate-spin" />
                                 ) : webhook.is_active ? (
                                   <ShieldBan className="size-3" />
                                 ) : (

@@ -103,7 +103,7 @@ export const PitRollbackDialog = ({
 							onChange={(event) => onTypedPitIdChange(event.target.value)}
 							placeholder={pit.id}
 							autoComplete="off"
-							className="border-border bg-card text-foreground"
+							className="bg-card text-foreground"
 						/>
 					</div>
 
@@ -116,7 +116,7 @@ export const PitRollbackDialog = ({
 							value={rollbackMessage}
 							onChange={(event) => onRollbackMessageChange(event.target.value)}
 							placeholder={`Rollback ${itemLabel}s to snapshot ${pit.id}`}
-							className="min-h-24 border-border bg-card text-foreground"
+							className="min-h-24 bg-card text-foreground"
 						/>
 					</div>
 				</div>

@@ -55,8 +55,9 @@ export function EnterpriseCaPanel() {
             Keep the private key in EnvSync. Sign this CSR with your offline root, then install the certificate.
           </p>
           <div className="space-y-2">
-            <Label>Organization name</Label>
+            <Label htmlFor="enterprise-ca-panel-organization-name">Organization name</Label>
             <Input
+              id="enterprise-ca-panel-organization-name"
               value={orgName}
               onChange={(event) => setOrgName(event.target.value)}
               placeholder="My Organization"
@@ -77,8 +78,8 @@ export function EnterpriseCaPanel() {
           </Button>
           {csrPem ? (
             <div className="space-y-2">
-              <Label>CSR PEM</Label>
-              <Textarea value={csrPem} readOnly className="min-h-32 font-mono text-xs" />
+              <Label htmlFor="enterprise-ca-panel-csr-pem">CSR PEM</Label>
+              <Textarea id="enterprise-ca-panel-csr-pem" value={csrPem} readOnly className="min-h-32 font-mono text-xs" />
               <Button
                 type="button"
                 variant="outline"
@@ -99,8 +100,9 @@ export function EnterpriseCaPanel() {
         <section className="space-y-3">
           <h3 className="text-sm font-medium text-foreground">Install signed CA</h3>
           <div className="space-y-2">
-            <Label>Signed certificate PEM</Label>
+            <Label htmlFor="enterprise-ca-panel-signed-certificate-pem">Signed certificate PEM</Label>
             <Textarea
+              id="enterprise-ca-panel-signed-certificate-pem"
               value={certPem}
               onChange={(event) => setCertPem(event.target.value)}
               className="min-h-32 font-mono text-xs"
@@ -109,8 +111,9 @@ export function EnterpriseCaPanel() {
             />
           </div>
           <div className="space-y-2">
-            <Label>Chain PEM (optional)</Label>
+            <Label htmlFor="enterprise-ca-panel-chain-pem">Chain PEM (optional)</Label>
             <Textarea
+              id="enterprise-ca-panel-chain-pem"
               value={chainPem}
               onChange={(event) => setChainPem(event.target.value)}
               className="min-h-24 font-mono text-xs"
@@ -136,8 +139,9 @@ export function EnterpriseCaPanel() {
         <section className="space-y-3">
           <h3 className="text-sm font-medium text-foreground">Import chain</h3>
           <div className="space-y-2">
-            <Label>Chain PEM</Label>
+            <Label htmlFor="enterprise-ca-panel-chain-pem-2">Chain PEM</Label>
             <Textarea
+              id="enterprise-ca-panel-chain-pem-2"
               value={importChainPem}
               onChange={(event) => setImportChainPem(event.target.value)}
               className="min-h-24 font-mono text-xs"
@@ -164,8 +168,9 @@ export function EnterpriseCaPanel() {
             Record an environment-scoped CA label. Leaves stay signed by the organization intermediate.
           </p>
           <div className="space-y-2">
-            <Label>Environment</Label>
+            <Label htmlFor="enterprise-ca-panel-environment">Environment</Label>
             <select
+              id="enterprise-ca-panel-environment"
               className="mt-1 h-10 w-full rounded-md border border-input bg-background px-3 text-sm"
               value={envTypeId}
               onChange={(event) => setEnvTypeId(event.target.value)}
@@ -180,8 +185,8 @@ export function EnterpriseCaPanel() {
             </select>
           </div>
           <div className="space-y-2">
-            <Label>Label (optional)</Label>
-            <Input value={envCaName} onChange={(event) => setEnvCaName(event.target.value)} />
+            <Label htmlFor="enterprise-ca-panel-label">Label (optional)</Label>
+            <Input id="enterprise-ca-panel-label" value={envCaName} onChange={(event) => setEnvCaName(event.target.value)} />
           </div>
           <Button
             type="button"

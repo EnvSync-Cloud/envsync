@@ -217,7 +217,7 @@ export function AuditTable({
                     value={pagination.pageSize.toString()}
                     onValueChange={onPageSizeChange}
                   >
-                    <SelectTrigger className="w-16 bg-muted border-border text-muted-foreground h-7 text-xs">
+                    <SelectTrigger aria-label="Rows per page" className="w-16 bg-muted text-muted-foreground h-7 text-xs">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="bg-card border-border">
@@ -237,6 +237,7 @@ export function AuditTable({
 
                 <div className="flex items-center space-x-1">
                   <Button
+                    aria-label="First page"
                     onClick={() => onPageChange(1)}
                     disabled={!paginationInfo.hasPrevPage}
                     variant="outline"
@@ -246,6 +247,7 @@ export function AuditTable({
                     <ChevronsLeft className="w-3.5 h-3.5" />
                   </Button>
                   <Button
+                    aria-label="Previous page"
                     onClick={() => onPageChange(pagination.page - 1)}
                     disabled={!paginationInfo.hasPrevPage}
                     variant="outline"
@@ -279,6 +281,7 @@ export function AuditTable({
                   ))}
 
                   <Button
+                    aria-label="Next page"
                     onClick={() => onPageChange(pagination.page + 1)}
                     disabled={!paginationInfo.hasNextPage}
                     variant="outline"
@@ -288,6 +291,7 @@ export function AuditTable({
                     <ChevronRight className="w-3.5 h-3.5" />
                   </Button>
                   <Button
+                    aria-label="Last page"
                     onClick={() => onPageChange(pagination.totalPages)}
                     disabled={!paginationInfo.hasNextPage}
                     variant="outline"

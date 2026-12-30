@@ -71,8 +71,9 @@ export const PitTimeRangePanel = ({
 
 				<div className="grid gap-4 lg:grid-cols-2">
 					<div className="space-y-2">
-						<Label className="text-muted-foreground">Range start</Label>
+						<Label htmlFor="pit-time-range-panel-range-start" className="text-muted-foreground">Range start</Label>
 						<Input
+							id="pit-time-range-panel-range-start"
 							type="datetime-local"
 							value={toLocalDateTimeInputValue(range.start)}
 							onChange={(event) =>
@@ -81,12 +82,13 @@ export const PitTimeRangePanel = ({
 									end: range.end,
 								})
 							}
-							className="border-border bg-card text-foreground"
+							className="bg-card text-foreground"
 						/>
 					</div>
 					<div className="space-y-2">
-						<Label className="text-muted-foreground">Range end</Label>
+						<Label htmlFor="pit-time-range-panel-range-end" className="text-muted-foreground">Range end</Label>
 						<Input
+							id="pit-time-range-panel-range-end"
 							type="datetime-local"
 							value={toLocalDateTimeInputValue(range.end)}
 							onChange={(event) =>
@@ -95,7 +97,7 @@ export const PitTimeRangePanel = ({
 									end: toIsoFromLocalDateTime(event.target.value),
 								})
 							}
-							className="border-border bg-card text-foreground"
+							className="bg-card text-foreground"
 						/>
 					</div>
 				</div>

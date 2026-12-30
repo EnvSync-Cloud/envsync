@@ -51,14 +51,17 @@ export function AuditFilters({
             <div className="relative">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 text-tertiary w-4 h-4" />
               <Input
+                aria-label="Search audit logs"
                 placeholder="Search audit logs..."
                 value={searchQuery}
                 onChange={(e) => onSearchChange(e.target.value)}
-                className="pl-10 bg-muted border-border text-foreground placeholder:text-tertiary h-9"
+                className="pl-10 bg-muted text-foreground placeholder:text-tertiary h-9"
               />
               {searchQuery && (
                 <button
-                  onClick={onClearSearch}
+                  type="button"
+                aria-label="Clear search"
+                onClick={onClearSearch}
                   className="absolute right-3 top-1/2 -translate-y-1/2 text-tertiary hover:text-muted-foreground"
                 >
                   <X className="w-4 h-4" />
@@ -72,7 +75,7 @@ export function AuditFilters({
             value={filterOptions.timeRange}
             onValueChange={(value) => onFilterChange("timeRange", value)}
           >
-            <SelectTrigger className="bg-muted border-border text-muted-foreground h-9">
+            <SelectTrigger aria-label="Time range" className="bg-muted text-muted-foreground h-9">
               <Clock className="w-3.5 h-3.5 mr-2 text-tertiary" />
               <SelectValue />
             </SelectTrigger>
@@ -94,7 +97,7 @@ export function AuditFilters({
             value={filterOptions.resourceType}
             onValueChange={(value) => onFilterChange("resourceType", value)}
           >
-            <SelectTrigger className="bg-muted border-border text-muted-foreground h-9">
+            <SelectTrigger aria-label="Resource type" className="bg-muted text-muted-foreground h-9">
               <Filter className="w-3.5 h-3.5 mr-2 text-tertiary" />
               <SelectValue />
             </SelectTrigger>
@@ -116,7 +119,7 @@ export function AuditFilters({
             value={filterOptions.user}
             onValueChange={(value) => onFilterChange("user", value)}
           >
-            <SelectTrigger className="bg-muted border-border text-muted-foreground h-9">
+            <SelectTrigger aria-label="User" className="bg-muted text-muted-foreground h-9">
               <User className="w-3.5 h-3.5 mr-2 text-tertiary" />
               <SelectValue placeholder="All Users" />
             </SelectTrigger>

@@ -46,6 +46,7 @@ const envsyncUiPreset: Partial<Config> = {
 					DEFAULT: "hsl(var(--accent))",
 					foreground: "hsl(var(--accent-foreground))",
 				},
+				"destructive-text": "hsl(var(--destructive-text) / <alpha-value>)",
 				"accent-ink": "hsl(var(--accent-ink))",
 				tertiary: "hsl(var(--text-tertiary))",
 				"accent-tint": "hsl(var(--accent-tint) / <alpha-value>)",

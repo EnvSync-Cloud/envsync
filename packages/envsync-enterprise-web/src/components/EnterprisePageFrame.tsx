@@ -50,7 +50,7 @@ export function EnterprisePageFrame({
         {actions}
       </div>
       {isError ? (
-        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive">
+        <div className="rounded-xl border border-destructive/40 bg-destructive/10 px-4 py-3 text-sm text-destructive-text">
           {error instanceof Error ? error.message : "Failed to load"}
         </div>
       ) : null}

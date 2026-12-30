@@ -4,12 +4,13 @@ import { Header } from "@/components/Header";
 import { KeyboardShortcutsDialog } from "@/components/KeyboardShortcutsDialog";
 import { NotificationCenter } from "@/components/NotificationCenter";
 import { Sidebar } from "@/components/Sidebar";
+import { Sheet, SheetContent, SheetDescription, SheetTitle } from "@/components/ui/sheet";
 import { useProductTour } from "@/components/product-tour/use-product-tour";
 import { useAuthContext } from "@/contexts/auth";
 import { useSidebar } from "@/hooks/useSidebar";
 import { redirectToLogin } from "@/api";
 import { Outlet, useLocation } from "react-router-dom";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 export const RootLayout = () => {
   const { user, isAuthenticated, isLoading, authError } = useAuthContext();
@@ -17,6 +18,16 @@ export const RootLayout = () => {
   const { pathname } = useLocation();
   const isDashboard = pathname === "/" || pathname.startsWith("/dashboard");
   useProductTour({ autoStart: isAuthenticated && isDashboard, enabled: isAuthenticated });
+
+  const [menuOpen, setMenuOpen] = useState(false);
+  const mainRef = useRef<HTMLElement>(null);
+
+  // A new page closes the small-screen menu. If the control that had the focus is gone,
+  // the focus goes to the page instead of the top of the document.
+  useEffect(() => {
+    setMenuOpen(false);
+    if (document.activeElement === document.body) mainRef.current?.focus({ preventScroll: true });
+  }, [pathname]);
 
   // Save sidebar state to localStorage whenever it changes
   useEffect(() => {
@@ -99,17 +110,19 @@ export const RootLayout = () => {
                 Sign In
               </button>
             </div>
-            <div className="pt-4">
+            <p className="text-sm text-muted-foreground">
+              Still can't get in?{" "}
               <button
+                type="button"
                 onClick={() => {
                   localStorage.clear();
                   window.location.reload();
                 }}
-                className="px-6 py-2.5 bg-red-500 hover:bg-red-600 text-white font-medium rounded-lg transition-colors"
+                className="text-foreground underline decoration-border underline-offset-4 hover:decoration-foreground"
               >
-                Clear Local Storage
+                Reset EnvSync in this browser
               </button>
-            </div>
+            </p>
           </div>
         </div>
         <CookieConsentFooter />
@@ -120,23 +133,40 @@ export const RootLayout = () => {
   return (
     <>
       <div data-testid="app-shell" className="flex h-screen overflow-hidden bg-background text-foreground">
+        <a
+          href="#main-content"
+          className="sr-only focus:not-sr-only focus:fixed focus:left-3 focus:top-3 focus:z-50 focus:rounded-lg focus:bg-foreground focus:px-4 focus:py-2 focus:text-sm focus:font-medium focus:text-background"
+          onClick={(event) => {
+            event.preventDefault();
+            mainRef.current?.focus();
+          }}
+        >
+          Skip to the page
+        </a>
+        <Sheet open={menuOpen} onOpenChange={setMenuOpen}>
+          <SheetContent side="left" hideCloseButton className="w-64 border-r-0 p-0 md:hidden">
+            <SheetTitle className="sr-only">Menu</SheetTitle>
+            <SheetDescription className="sr-only">Pages in this product</SheetDescription>
+            <Sidebar expanded closeLabel="Close menu" onToggle={() => setMenuOpen(false)} />
+          </SheetContent>
+        </Sheet>
         <div
-          className={`fixed left-0 top-0 z-30 h-full transition-all duration-300 ease-in-out ${
+          className={`fixed left-0 top-0 z-30 hidden h-full md:block transition-all duration-300 ease-in-out ${
             sidebarExpanded ? "w-64" : "w-16"
           }`}
         >
           <Sidebar expanded={sidebarExpanded} onToggle={toggleSidebar} />
         </div>
         <div
-          className={`flex h-screen flex-1 flex-col overflow-hidden transition-all duration-300 ease-in-out ${
-            sidebarExpanded ? "ml-64" : "ml-16"
+          className={`flex h-screen min-w-0 flex-1 flex-col overflow-hidden transition-all duration-300 ease-in-out ${
+            sidebarExpanded ? "md:ml-64" : "md:ml-16"
           }`}
         >
           <div className="flex-shrink-0">
-            <Header />
+            <Header onOpenMenu={() => setMenuOpen(true)} />
           </div>
-          <main className="flex-1 overflow-y-auto">
-            <div className="mx-auto w-full max-w-[1600px] px-5 py-6 md:px-6">
+          <main id="main-content" ref={mainRef} tabIndex={-1} className="flex-1 overflow-y-auto focus:outline-none">
+            <div className="mx-auto w-full max-w-[1600px] px-4 py-6 md:px-6">
               <Outlet />
             </div>
           </main>

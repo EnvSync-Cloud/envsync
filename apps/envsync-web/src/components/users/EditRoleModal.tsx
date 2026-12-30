@@ -94,7 +94,10 @@ export const EditRoleModal = ({
               disabled={isLoading}
             >
               <SelectTrigger
-                className={`bg-card border-border text-foreground ${
+                id="edit-role"
+                aria-invalid={Boolean(formErrors.role)}
+                aria-describedby={formErrors.role ? "edit-role-error" : undefined}
+                className={`bg-card text-foreground ${
                   formErrors.role ? "border-red-500" : ""
                 }`}
               >
@@ -116,7 +119,7 @@ export const EditRoleModal = ({
               </SelectContent>
             </Select>
             {formErrors.role && (
-              <p className="text-red-400 text-sm">{formErrors.role}</p>
+              <p id="edit-role-error" role="alert" className="text-red-400 text-sm">{formErrors.role}</p>
             )}
           </div>
         </div>
@@ -135,7 +138,7 @@ export const EditRoleModal = ({
           >
             {isLoading ? (
               <>
-                <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                 Updating...
               </>
             ) : (

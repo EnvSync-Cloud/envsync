@@ -104,7 +104,7 @@ export const AccountSettingsCard = ({
               onChange={onConfirm}
               autoComplete="new-password"
             />
-            {error ? <p className="text-sm text-destructive">{error}</p> : null}
+            {error ? <p className="text-sm text-destructive-text">{error}</p> : null}
             <Button onClick={onSetPassword} disabled={isSetting || password.length < 8 || password !== confirm}>
               {isSetting ? "Saving..." : "Set password"}
             </Button>

@@ -3,6 +3,7 @@ import { useState } from "react";
 import type { Passkey } from "@/api/account.api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
+import { confirmAction } from "@/components/ui/confirm";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { decodeCreateOptions, encodeAttestation } from "@/lib/webauthn";
@@ -84,7 +85,11 @@ export const PasskeysCard = ({
   };
 
   const removePasskey = async (passkey: Passkey) => {
-    const ok = window.confirm(`Remove ${passkey.name}? You will not be able to use it to sign in.`);
+    const ok = await confirmAction({
+      title: `Remove ${passkey.name}?`,
+      description: "You won't be able to use it to sign in.",
+      action: "Remove passkey",
+    });
     if (!ok) return;
     await onDelete(passkey.id);
   };
@@ -186,7 +191,7 @@ export const PasskeysCard = ({
             placeholder="Laptop"
           />
         </div>
-        {shownError ? <p className="text-sm text-destructive">{shownError}</p> : null}
+        {shownError ? <p className="text-sm text-destructive-text">{shownError}</p> : null}
         <Button variant="outline" onClick={() => void addPasskey()} disabled={isWorking}>
           {isWorking ? "Waiting…" : "Add passkey"}
         </Button>

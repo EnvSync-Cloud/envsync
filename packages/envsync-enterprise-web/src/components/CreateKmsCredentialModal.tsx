@@ -77,7 +77,7 @@ export function CreateKmsCredentialModal({
               onChange={event => setForm(prev => ({ ...prev, key: event.target.value }))}
               placeholder="aws-kms-prod"
               autoComplete="off"
-              className="border-border bg-card text-foreground"
+              className="bg-card text-foreground"
             />
           </label>
 
@@ -86,7 +86,7 @@ export function CreateKmsCredentialModal({
             <Textarea
               value={form.value}
               onChange={event => setForm(prev => ({ ...prev, value: event.target.value }))}
-              className="min-h-[120px] border-border bg-card text-foreground font-mono text-xs"
+              className="min-h-[120px] bg-card text-foreground font-mono text-xs"
               autoComplete="off"
               spellCheck={false}
             />
@@ -101,7 +101,7 @@ export function CreateKmsCredentialModal({
               value={form.description}
               onChange={event => setForm(prev => ({ ...prev, description: event.target.value }))}
               placeholder="Credential for organization wrapping"
-              className="border-border bg-card text-foreground"
+              className="bg-card text-foreground"
             />
           </label>
 

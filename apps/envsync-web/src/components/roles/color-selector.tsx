@@ -20,6 +20,7 @@ export const ColorSelector = ({
       >
         <Input
           id="color-picker"
+          aria-label="Role color"
           type="color"
           value={color}
           onChange={(e) => setColor(e.target.value)}
@@ -27,6 +28,7 @@ export const ColorSelector = ({
         />
       </Label>
       <input
+        aria-label="Role color, hex code"
         type="text"
         value={color.toUpperCase()}
         onChange={(e) => setColor(e.target.value.toUpperCase())}
@@ -35,6 +37,8 @@ export const ColorSelector = ({
         placeholder="#6366f1"
       />
       <button
+        type="button"
+        aria-label="Pick a random color"
         onClick={() => {
           const color = getRandomHexCode();
           setColor(color);

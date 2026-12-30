@@ -25,6 +25,8 @@
   --accent-surface: 155 58% 94%;
   --accent-outline: 153 74% 44%;
   --destructive: 357 63% 44%;
+  /* Red for words. --destructive is for fills, where white text sits on it. */
+  --destructive-text: 357 63% 40%;
   --destructive-foreground: 0 0% 100%;
   --border: 30 5% 88%;
   --input: 30 5% 85%;
@@ -65,9 +67,11 @@
   --accent-surface: 0 0% 10%;
   --accent-outline: 153 74% 44%;
   --destructive: 0 62% 50%;
+  --destructive-text: 0 72% 66%;
   --destructive-foreground: 0 0% 98%;
   --border: 0 0% 16%;
-  --input: 0 0% 16%;
+  /* Field edges need 3:1 against the card, so they are lighter than --border. */
+  --input: 0 0% 42%;
   --ring: 0 0% 72%;
   --hero-text: 0 0% 100%;
   --status-warning: 38 92% 50%;

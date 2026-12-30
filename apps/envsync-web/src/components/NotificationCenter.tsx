@@ -100,7 +100,7 @@ export function NotificationCenter() {
                 />
                 <div className="flex-1 min-w-0">
                   <p className="text-sm text-foreground/80">{notification.message}</p>
-                  <p className="text-[11px] text-tertiary mt-0.5">
+                  <p className="text-xs text-tertiary mt-0.5">
                     {formatLastUsed(notification.timestamp.toISOString())}
                   </p>
                 </div>

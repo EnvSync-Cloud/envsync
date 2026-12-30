@@ -72,7 +72,7 @@ export const DeleteOrgModal = ({
               id="delete-confirm"
               value={confirmText}
               onChange={(e) => onConfirmTextChange(e.target.value)}
-              className="bg-card border-border text-foreground"
+              className="bg-card text-foreground"
               placeholder="Enter organization name"
               disabled={isDeleting}
             />
@@ -96,7 +96,7 @@ export const DeleteOrgModal = ({
           >
             {isDeleting ? (
               <>
-                <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                 Deleting...
               </>
             ) : (

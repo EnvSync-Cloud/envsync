@@ -88,7 +88,7 @@ export const CreateOrganizationDialog = ({
               autoFocus
               maxLength={120}
               disabled={isCreatingOrganization}
-              className="border-border bg-card text-foreground placeholder:text-tertiary"
+              className="bg-card text-foreground placeholder:text-tertiary"
             />
           </div>
 
