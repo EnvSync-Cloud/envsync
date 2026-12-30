@@ -12,7 +12,7 @@ export function useFeatureSwitches() {
       act(() => switchFeature({ data: { id, on } }), { done: `${name} turned ${on ? "on" : "off"}` });
     if (on) return void save();
     ask({
-      title: `Turn off ${name === "Token Vault" ? name : name.toLowerCase()}?`,
+      title: `Turn off ${name === "Agent Access" ? name : name.toLowerCase()}?`,
       body: "It stops for everyone, on the dashboard, in the command line and for agents. Nothing is deleted.",
       action: "Turn off",
       run: async () => (await save()) !== false,

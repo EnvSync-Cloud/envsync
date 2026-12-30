@@ -13,5 +13,5 @@ export const COMMAND_LINE_APPROVAL: FeatureSwitch = {
 export const FEATURE_SWITCHES: FeatureSwitch[] = [
   { id: "agents", name: "Agent apps", about: "Apps like Claude Code can ask to connect", icon: "Agent" },
   COMMAND_LINE_APPROVAL,
-  { id: "vault", name: "Token Vault", about: "Agents use a reference and never see the value", icon: "Secret" },
+  { id: "vault", name: "Agent Access", about: "Agents use a reference and never see the value", icon: "Secret" },
 ];

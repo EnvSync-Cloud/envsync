@@ -90,6 +90,7 @@ type SegmentsProps<V extends string> = {
   options: readonly { value: V; label: string; icon?: IconName; count?: number }[];
   onPick: (value: V) => void;
   className?: string;
+  disabled?: boolean;
 };
 
 export function Segments<V extends string>({
@@ -98,6 +99,7 @@ export function Segments<V extends string>({
   options,
   onPick,
   className,
+  disabled,
 }: SegmentsProps<V>) {
   const root = useRef<HTMLDivElement>(null);
   const [spot, setSpot] = useState<CSSProperties>();
@@ -121,6 +123,7 @@ export function Segments<V extends string>({
       aria-label={label}
       value={value}
       onValueChange={(next) => onPick(next as V)}
+      disabled={disabled}
     >
       {spot && <span className="segments-on" style={spot} />}
       {options.map((option) => (

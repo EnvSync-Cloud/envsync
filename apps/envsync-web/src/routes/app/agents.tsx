@@ -65,6 +65,13 @@ const NOTES: Record<Tab, string> = {
   activity: "Every key an agent asked for, and the answer it got.",
 };
 
+const TAB_NAMES: { value: Tab; label: string }[] = [
+  { value: "groups", label: "Groups" },
+  { value: "requests", label: "Requests" },
+  { value: "agents", label: "Agents" },
+  { value: "activity", label: "Agent activity" },
+];
+
 function AgentAccess() {
   const data = Route.useLoaderData();
   const can = useAccess();
@@ -86,7 +93,7 @@ function Loaded({ page, references, people }: Data) {
   const navigate = useNavigate();
   const act = useAct();
   const [ask, question] = useAsk();
-  const makes = (tab === "groups" && vault.on) || tab === "agents";
+  const makes = vault.on && (tab === "groups" || tab === "agents");
   const [creating, setCreating] = useCreateDialog(makes);
   const [allowing, setAllowing] = useState<Allowing | null>(null);
   const [token, setToken] = useState<string | null>(null);
@@ -97,6 +104,18 @@ function Loaded({ page, references, people }: Data) {
   const openRow = (id?: string) => show({ tab, open: id });
   const close = () => openRow();
   useHotkey("c", () => setCreating(true), { when: () => makes && !groupName });
+
+  if (!vault.on) {
+    return (
+      <Page
+        title="Agent Access"
+        note={NOTES[tab]}
+        tools={<Segments label="Show" value={tab} onPick={() => {}} options={TAB_NAMES} disabled />}
+      >
+        <VaultOff switchable={vault.switchable} />
+      </Page>
+    );
+  }
 
   const group = groups.find((one) => one.name === groupName);
   if (group) {
@@ -139,7 +158,6 @@ function Loaded({ page, references, people }: Data) {
   const agent = tab === "agents" && agents.find((one) => one.id === open);
   const use = tab === "activity" && uses.find((one) => one.id === open);
   const waiting = running.filter((one) => one.waiting).length + asks.filter((one) => !one.given).length;
-  const filled = tab === "requests" || { groups, agents, activity: uses }[tab].length > 0;
 
   let side = null;
   if (agent) {
@@ -169,7 +187,7 @@ function Loaded({ page, references, people }: Data) {
   return (
     <Page
       title="Agent Access"
-      note={filled && NOTES[tab]}
+      note={NOTES[tab]}
       side={side}
       actions={
         makes && (
@@ -209,8 +227,7 @@ function Loaded({ page, references, people }: Data) {
         </>
       }
     >
-      {tab === "groups" && !vault.on && <VaultOff />}
-      {tab === "groups" && vault.on && (
+      {tab === "groups" && (
         <GroupList
           groups={groups}
           running={running}
@@ -275,16 +292,8 @@ function Waiting(): ReactNode {
   const tab = Route.useSearch().tab ?? "groups";
   return (
     <>
-      {NOTES[tab] && <p className="page-note">{NOTES[tab]}</p>}
-      <WaitingTabs
-        value={tab}
-        options={[
-          { value: "groups", label: "Groups" },
-          { value: "requests", label: "Requests" },
-          { value: "agents", label: "Agents" },
-          { value: "activity", label: "Agent activity" },
-        ]}
-      />
+      <p className="page-note">{NOTES[tab]}</p>
+      <WaitingTabs value={tab} options={TAB_NAMES} />
     </>
   );
 }

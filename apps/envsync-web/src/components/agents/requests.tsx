@@ -14,7 +14,6 @@ import { useAct, useShell } from "@/lib/use-shell";
 
 import { NewReference } from "./references";
 import { useRunning } from "./use-running";
-import { VaultOff } from "./vault-off";
 
 type Props = {
   page: AgentsPage;
@@ -117,28 +116,22 @@ export function Requests({ page, references, open, onOpen }: Props) {
             </article>
           ))}
         </Section>
-        {vault.on ? (
-          <>
-            <Section
-              title="Secrets agents can use"
-              note="Each one is a stand-in. An agent runs with it and never sees the value."
-              actions={
-                projects.length > 0 && (
-                  <Button icon="Plus" onClick={() => setAdding(true)}>
-                    New reference
-                  </Button>
-                )
-              }
-            >
-              <Suspense fallback={<Skeleton rows={3} />}>
-                <References references={references} open={open} onOpen={onOpen} />
-              </Suspense>
-            </Section>
-            <WhenToAsk always={vault.asksAlways} />
-          </>
-        ) : (
-          <VaultOff />
-        )}
+        <Section
+          title="Secrets agents can use"
+          note="Each one is a stand-in. An agent runs with it and never sees the value."
+          actions={
+            projects.length > 0 && (
+              <Button icon="Plus" onClick={() => setAdding(true)}>
+                New reference
+              </Button>
+            )
+          }
+        >
+          <Suspense fallback={<Skeleton rows={3} />}>
+            <References references={references} open={open} onOpen={onOpen} />
+          </Suspense>
+        </Section>
+        <WhenToAsk always={vault.asksAlways} />
       </Column>
       <TypeValue ask={typing} onClose={() => setTyping(null)} />
       <NewReference open={adding} onClose={() => setAdding(false)} />

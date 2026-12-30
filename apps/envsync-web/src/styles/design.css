@@ -571,6 +571,9 @@ svg.icon,
   color: var(--text);
   font-weight: 500;
 }
+.segments[data-disabled] {
+  opacity: 0.45;
+}
 .segments svg {
   width: 15px;
   height: 15px;

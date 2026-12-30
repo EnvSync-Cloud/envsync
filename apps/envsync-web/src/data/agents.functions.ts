@@ -229,7 +229,11 @@ async function readAsks(): Promise<SecretAsk[]> {
 }
 
 export const loadAgents = createServerFn().handler(async () => {
-  const vault = await apiJson<{ enabled: boolean; auto_approve_non_protected: boolean }>(`${VAULT}/settings`);
+  const vault = await apiJson<{
+    enabled: boolean;
+    process_enabled: boolean;
+    auto_approve_non_protected: boolean;
+  }>(`${VAULT}/settings`);
   const [{ identities }, { entries }, people, asks, groups] = await Promise.all([
     apiJson<{ identities: RawIdentity[] }>(`${MACHINES}/identities`),
     apiJson<{ entries: RawUse[] }>(`${MACHINES}/audit`),
@@ -253,7 +257,7 @@ export const loadAgents = createServerFn().handler(async () => {
   const rulesOf = (id: string) => rules.get(id) ?? [];
 
   return {
-    vault: { on: vault.enabled, asksAlways: !vault.auto_approve_non_protected },
+    vault: { on: vault.enabled, switchable: vault.process_enabled, asksAlways: !vault.auto_approve_non_protected },
     groups,
     asks,
     uses: entries.flatMap(toUses),
