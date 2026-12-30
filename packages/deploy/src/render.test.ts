@@ -72,7 +72,7 @@ const config: DeployConfig = {
 	},
 	images: {
 		api: "ghcr.io/envsync-cloud/envsync-api:0.8.7",
-		atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.29",
+		atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.30",
 		web: "ghcr.io/envsync-cloud/envsync-web-static:0.8.7",
 		landing: "ghcr.io/envsync-cloud/envsync-landing-static:0.8.7",
 		clickstack: "ghcr.io/envsync-cloud/clickstack:0.8.7",
@@ -420,7 +420,7 @@ describe("renderStack", () => {
 		expect(atriumYaml).toContain("dcr_redirect_allowlist: []");
 		expect(atriumYaml).toContain("dcr_rate_limit_max: 10");
 		expect(atriumYaml).toContain("dcr_rate_limit_window_ms: 60000");
-		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.22");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.23");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");
 		expect(stackFull).toContain("MINIKMS_ROOT_CA_CERT_FILE=/run/secrets/minikms-root-ca-cert");
@@ -451,7 +451,7 @@ describe("renderStack", () => {
 		expect(stackFull).not.toContain("/opt/envsync/releases/landing/current:/srv/landing:ro");
 		expect(stackFull).toContain("/opt/envsync/deploy/atrium-config.yaml");
 		expect(stackFull).toContain("name: envsync_atrium_config_0_8_7");
-		expect(stackFull).toContain("ghcr.io/envsync-cloud/atrium:0.2.0-rc.29");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/atrium:0.2.0-rc.30");
 		expect(stackFull).not.toContain("keycloak");
 		expect(stackFull).not.toContain("--override true");
 		expect(stackFull).toContain("https://s3.enterprise.example.com/envsync-bucket");
@@ -1030,7 +1030,7 @@ function fullStack() {
 describe("fixture:minikms-ha-ac1", () => {
 	test("full stack gives miniKMS two replicas, start-first rollback, and a TCP healthcheck", () => {
 		const minikms = fullStack().services.minikms;
-		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.22");
+		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.23");
 		expect(minikms.deploy.replicas).toBe(MINIKMS_REPLICAS);
 		expect(minikms.deploy.replicas).toBe(2);
 		expect(minikms.deploy.endpoint_mode).toBeUndefined();
