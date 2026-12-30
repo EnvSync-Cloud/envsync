@@ -2,7 +2,9 @@ import { beforeEach, describe, expect, test } from "bun:test";
 
 import {
 	executeOpenFgaBatch,
+	OPENFGA_BATCH_UNSUPPORTED_TTL_MS,
 	resetOpenFgaBatchSupportForTests,
+	setOpenFgaBatchClockForTests,
 	type OpenFgaCheckClient,
 } from "@/libs/openfga/batch-check";
 import {
@@ -134,31 +136,129 @@ describe("OpenFGA batchCheck, singleflight, and permission cache", () => {
 		expect(checkCalls).toBe(3);
 	});
 
-	test("does not fall back when a batch item fails closed", async () => {
-		let checkCalls = 0;
+	test("retries only the batch item that failed and keeps the other results", async () => {
+		let checked: string[] = [];
 		const client: OpenFgaCheckClient = {
 			batchCheck: async () => ({
 				result: [
 					{
-						allowed: false,
+						allowed: true,
 						correlationId: "c0",
+						request: { relation: "can_view", object: "org:org-1" },
+					},
+					{
+						allowed: false,
+						correlationId: "c1",
+						request: { relation: "can_edit", object: "org:org-1" },
 						error: new Error("tuple evaluation failed"),
 					},
 				],
 			}),
+			check: async ({ relation }) => {
+				checked.push(relation);
+				return { allowed: relation === "can_edit" };
+			},
+		};
+
+		const results = await executeOpenFgaBatch(
+			[
+				{ user: "user:user-1", relation: "can_view", object: "org:org-1", orgId: "org-1" },
+				{ user: "user:user-1", relation: "can_edit", object: "org:org-1", orgId: "org-1" },
+			],
+			client,
+		);
+		expect(checked).toEqual(["can_edit"]);
+		expect(results.get("can_view:org:org-1")).toBe(true);
+		expect(results.get("can_edit:org:org-1")).toBe(true);
+	});
+
+	test("denies only the item whose single-check retry also fails", async () => {
+		const client: OpenFgaCheckClient = {
+			batchCheck: async () => ({
+				result: [
+					{
+						allowed: true,
+						correlationId: "c0",
+						request: { relation: "can_view", object: "org:org-1" },
+					},
+					{
+						correlationId: "c1",
+						request: { relation: "can_edit", object: "org:org-1" },
+						error: new Error("tuple evaluation failed"),
+					},
+				],
+			}),
+			check: async () => {
+				throw new Error("check transport failed");
+			},
+		};
+
+		const results = await executeOpenFgaBatch(
+			[
+				{ user: "user:user-1", relation: "can_view", object: "org:org-1", orgId: "org-1" },
+				{ user: "user:user-1", relation: "can_edit", object: "org:org-1", orgId: "org-1" },
+			],
+			client,
+		);
+		expect(results.get("can_view:org:org-1")).toBe(true);
+		expect(results.get("can_edit:org:org-1")).toBe(false);
+	});
+
+	test("a transient batch failure is not latched as unsupported", async () => {
+		let batchCalls = 0;
+		let checkCalls = 0;
+		const checks = orgChecks("user-1", "org-1").slice(0, 2);
+		const client: OpenFgaCheckClient = {
+			batchCheck: async () => {
+				batchCalls += 1;
+				throw Object.assign(new Error("not implemented"), { statusCode: 503 });
+			},
 			check: async () => {
 				checkCalls += 1;
 				return { allowed: true };
 			},
 		};
 
-		await expect(
-			executeOpenFgaBatch(
-				[{ user: "user:user-1", relation: "can_view", object: "org:org-1", orgId: "org-1" }],
-				client,
-			),
-		).rejects.toThrow("tuple evaluation failed");
+		await expect(executeOpenFgaBatch(checks, client)).rejects.toThrow("not implemented");
+		await expect(executeOpenFgaBatch(checks, client)).rejects.toThrow("not implemented");
+		expect(batchCalls).toBe(2);
 		expect(checkCalls).toBe(0);
+	});
+
+	test("an unsupported batch route is retried after the fallback TTL", async () => {
+		let clock = 10_000;
+		setOpenFgaBatchClockForTests(() => clock);
+		let batchCalls = 0;
+		const checks = orgChecks("user-1", "org-1").slice(0, 1);
+		const client: OpenFgaCheckClient = {
+			batchCheck: async () => {
+				batchCalls += 1;
+				if (batchCalls === 1) {
+					throw Object.assign(new Error("batch route not found"), { statusCode: 404 });
+				}
+				return {
+					result: [{
+						allowed: true,
+						correlationId: "c0",
+						request: { relation: "can_view", object: "org:org-1" },
+					}],
+				};
+			},
+			check: async () => ({ allowed: false }),
+		};
+
+		const first = await executeOpenFgaBatch(checks, client);
+		expect(first.get("can_view:org:org-1")).toBe(false);
+		expect(batchCalls).toBe(1);
+
+		const second = await executeOpenFgaBatch(checks, client);
+		expect(second.get("can_view:org:org-1")).toBe(false);
+		expect(batchCalls).toBe(1);
+
+		clock += OPENFGA_BATCH_UNSUPPORTED_TTL_MS + 1;
+		const third = await executeOpenFgaBatch(checks, client);
+		expect(batchCalls).toBe(2);
+		expect(third.get("can_view:org:org-1")).toBe(true);
 	});
 
 	test("singleflight coalesces identical checks and keeps different orgs apart", async () => {

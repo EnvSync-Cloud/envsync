@@ -34,33 +34,26 @@ test.describe("onboarding journey from landing", () => {
 
 		try {
 			await submitLandingOrgInvite(page, state.founder.email);
-			let loginCredential = {
-				email: state.founder.email,
+			// The invite email must arrive and the accept flow must complete —
+			// falling back to the seeded master user previously masked a broken
+			// invite path by signing in as someone else entirely, so a regressed
+			// hosted invite link could pass this journey. Let a mail failure
+			// fail the test instead.
+			const orgInvite = await mailpit.waitForInviteLink(state.founder.email, "org");
+			const orgInviteMessage = orgInvite.messageId;
+			await acceptOrgInvite(page, orgInvite.url, {
+				orgName: state.org.name,
+				companySize: state.org.companySize,
+				website: state.org.website,
+				fullName: state.founder.fullName,
 				password: state.founder.password,
-			};
-			let orgInviteMessage: string | null = null;
-			try {
-				const orgInvite = await mailpit.waitForInviteLink(state.founder.email, "org");
-				orgInviteMessage = orgInvite.messageId;
-				await acceptOrgInvite(page, orgInvite.url, {
-					orgName: state.org.name,
-					companySize: state.org.companySize,
-					website: state.org.website,
-					fullName: state.founder.fullName,
-					password: state.founder.password,
-				});
-				await clickStartWorking(page);
-			} catch {
-				loginCredential = {
-					email: config.roleCredentials.master.email,
-					password: config.roleCredentials.master.password,
-				};
-			}
+			});
+			await clickStartWorking(page);
 
 			// Some environments can redirect back to onboarding if Atrium login is not ready.
 			await ensureAuthenticatedPageWithCredential(page, `${state.founder.storageKey}-foundation`, {
-				email: loginCredential.email,
-				password: loginCredential.password,
+				email: state.founder.email,
+				password: state.founder.password,
 			});
 
 			await page.goto("/dashboard", { waitUntil: "domcontentloaded" });

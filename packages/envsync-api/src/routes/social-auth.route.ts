@@ -7,11 +7,18 @@ import { AppError } from "@/libs/errors";
 import { UserService } from "@/services/user.service";
 import { OrganizationProvisioningService } from "@/services/organization-provisioning.service";
 import {
+	acquireSocialAuthLock,
+	consumeSocialContinueToken,
 	issueSocialContinueToken,
-	readSocialContinueToken,
 } from "@/helpers/social-continue";
 import { exchangeAtriumSocialTicket } from "@/helpers/atrium-social";
+import { setSocialSelectionCookie } from "@/helpers/web-auth";
 import { errorResponseSchema } from "@/validators/common";
+
+// Serializes concurrent /social/onboard calls for the same directory subject so
+// two tabs cannot both pass the zero-membership check and insert duplicate orgs.
+const SOCIAL_ONBOARD_LOCK_PREFIX = "social:onboard:lock:";
+const SOCIAL_ONBOARD_LOCK_TTL_SECONDS = 30;
 
 /**
  * Landing-card tail of the social sign-in.
@@ -29,12 +36,15 @@ import { errorResponseSchema } from "@/validators/common";
  *         `continue_token` this endpoint issued.
  *       - `login`: exactly one membership. Card calls `createWebLogin()`.
  *       - `choose`: multiple memberships. Card renders the list; on select,
- *         it `POST`s to `/api/auth/social/select` to pin that membership's
- *         `last_login` so `bindBrowserSession`'s sort picks it.
+ *         it `POST`s to `/api/auth/social/select`, which sets a short-lived
+ *         HttpOnly `envsync_social_selection` cookie. The next
+ *         `bindBrowserSession` reads that cookie and routes the authorize
+ *         callback into the chosen membership — without mutating any shared
+ *         sort key, so concurrent tabs cannot race each other.
  *
- * The `continue_token` is AES-GCM encrypted `{auth_service_id, email, exp}`
- * with a 10-minute TTL, keyed off `ATRIUM_WEB_CLIENT_SECRET`. No DB state —
- * verification is a decrypt + exp check.
+ * The `continue_token` is AES-GCM encrypted `{auth_service_id, email, exp, jti}`
+ * with a 10-minute TTL, keyed off `ATRIUM_WEB_CLIENT_SECRET`. Single-use is
+ * enforced by Redis SETNX on the `jti` inside `consumeSocialContinueToken`.
  */
 
 const continueRequestSchema = z.object({
@@ -218,31 +228,53 @@ app.post(
 			organization_name: string;
 			full_name: string;
 		}>();
-		const claims = readSocialContinueToken(body.continue_token);
+		const claims = await consumeSocialContinueToken(body.continue_token);
 		if (!claims) {
 			throw new AppError("Continue token is invalid or expired", 401, "SOCIAL_CONTINUE_INVALID");
 		}
 
-		// Safety: the continue token only vouches for a subject that had zero
-		// memberships at the time it was issued. If they already grew one in
-		// between (e.g. a team invite accept) we refuse to mint a second org
-		// for them from this path.
-		const existing = await UserService.listMembershipSummariesByIdpId(claims.auth_service_id, "");
-		if (existing.length > 0) {
+		// Serialize concurrent onboards for the same subject. Without this, two
+		// tabs can both pass the zero-membership check below and the provisioning
+		// saga will mint two organizations for one social identity.
+		const releaseLock = await acquireSocialAuthLock(
+			`${SOCIAL_ONBOARD_LOCK_PREFIX}${claims.auth_service_id}`,
+			SOCIAL_ONBOARD_LOCK_TTL_SECONDS,
+		);
+		if (!releaseLock) {
 			throw new AppError(
-				"This directory subject already has an organization",
+				"Another onboarding request is already in progress for this account.",
 				409,
-				"SOCIAL_ONBOARD_ALREADY_MEMBER",
+				"SOCIAL_ONBOARD_IN_PROGRESS",
 			);
 		}
 
-		const result = await OrganizationProvisioningService.createOrganizationForNewSocialIdentity({
-			organizationName: body.organization_name,
-			authServiceId: claims.auth_service_id,
-			email: claims.email,
-			fullName: body.full_name,
-		});
-		return c.json({ ready: true as const, org_id: result.org_id, user_id: result.user_id });
+		try {
+			// Safety: the continue token only vouches for a subject that had zero
+			// memberships at the time it was issued. If they already grew one in
+			// between (e.g. a team invite accept) we refuse to mint a second org
+			// for them from this path.
+			const existing = await UserService.listMembershipSummariesByIdpId(
+				claims.auth_service_id,
+				"",
+			);
+			if (existing.length > 0) {
+				throw new AppError(
+					"This directory subject already has an organization",
+					409,
+					"SOCIAL_ONBOARD_ALREADY_MEMBER",
+				);
+			}
+
+			const result = await OrganizationProvisioningService.createOrganizationForNewSocialIdentity({
+				organizationName: body.organization_name,
+				authServiceId: claims.auth_service_id,
+				email: claims.email,
+				fullName: body.full_name,
+			});
+			return c.json({ ready: true as const, org_id: result.org_id, user_id: result.user_id });
+		} finally {
+			await releaseLock();
+		}
 	},
 );
 
@@ -252,7 +284,7 @@ app.post(
 		operationId: "socialSelectTenant",
 		summary: "Pin a chosen membership before the authorize hop",
 		description:
-			"Called when the landing card's chooser has more than one membership. Touches `last_login` on the chosen row so the subsequent `bindBrowserSession` picks that membership instead of its default sort.",
+			"Called when the landing card's chooser has more than one membership. Sets a short-lived HttpOnly cookie that `bindBrowserSession` reads to select the chosen membership for *this* browser, without mutating any shared sort key.",
 		tags: ["Authentication"],
 		responses: {
 			200: {
@@ -272,7 +304,7 @@ app.post(
 	zValidator("json", selectRequestSchema),
 	async (c) => {
 		const body = await c.req.json<{ continue_token: string; user_id: string }>();
-		const claims = readSocialContinueToken(body.continue_token);
+		const claims = await consumeSocialContinueToken(body.continue_token);
 		if (!claims) {
 			throw new AppError("Continue token is invalid or expired", 401, "SOCIAL_CONTINUE_INVALID");
 		}
@@ -285,7 +317,10 @@ app.post(
 				"SOCIAL_SELECT_NOT_MEMBER",
 			);
 		}
-		await UserService.touchLastLogin(chosen.user_id);
+		// Bind the chosen membership to *this* browser rather than a shared
+		// `last_login` column — a second tab onchange cannot flip the first tab's
+		// landing org. bindBrowserSession reads and clears the cookie on use.
+		setSocialSelectionCookie(c, chosen.user_id);
 		return c.json({ ready: true as const });
 	},
 );
