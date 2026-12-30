@@ -2,7 +2,20 @@ import { EnvSyncAPISDK } from "@envsync-cloud/envsync-ts-sdk";
 
 import { runtimeConfig } from "@/lib/runtime-config";
 
+/** Invite JSON calls stay cookie-less so a leftover session cookie is not sent without a CSRF header. */
 export const api = new EnvSyncAPISDK({ BASE: runtimeConfig.apiBaseUrl });
+
+/**
+ * `GET /api/access/web` sets the httpOnly `envsync_login_state` cookie on the
+ * shared parent domain. A cross-origin fetch stores that `Set-Cookie` only when
+ * credentials are included. Continue with EnvSync, one-org social login, social
+ * onboarding, and invite acceptance all hand off through this client.
+ */
+export const webLoginApi = new EnvSyncAPISDK({
+  BASE: runtimeConfig.apiBaseUrl,
+  WITH_CREDENTIALS: true,
+  CREDENTIALS: "include",
+});
 
 /** API errors carry a readable reason in the body; anything else gets a plain retry line. */
 export function errorMessage(error: unknown): string {

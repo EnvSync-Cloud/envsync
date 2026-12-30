@@ -82,10 +82,12 @@ describe("public SAML routes", () => {
 		});
 	});
 
-	test("GET start failure redirects to dashboard login", async () => {
+	test("GET start failure redirects to the unified landing /auth error state (hosted)", async () => {
+		// On hosted the failure target is the landing site's auth card with `?sso=failed`,
+		// not the removed dashboard /login page. Self-host overrides to the dashboard root.
 		const res = await testRequest("/api/saml/sso/does-not-exist");
 		expect(res.status).toBe(302);
-		expect(res.headers.get("location")).toBe("http://app.lvh.me:8001/login?sso=failed");
+		expect(res.headers.get("location")).toBe("http://localhost:8002/auth?sso=failed");
 	});
 
 	test("POST start with one enabled provider returns redirect_url and stores pending authn", async () => {
@@ -262,7 +264,10 @@ describe("SAML session cookies", () => {
 		expect(await res.json()).toMatchObject({ code: "AUTH_SSO_ORG_PINNED" });
 	});
 
-	test("logout peeks SAML and returns dashboard /login", async () => {
+	test("logout peeks SAML and returns the unified landing /auth entry (hosted)", async () => {
+		// SAML sessions have no IdP logout to visit; the SP drops its cookie and hands
+		// the browser back to the sign-in surface. Hosted sends them to landing /auth;
+		// self-host sends them to the dashboard root (SPA bootstrap drives OIDC).
 		const seed = await seedOrg();
 		const token = await issueSamlSessionToken({
 			userId: seed.masterUser.id,
@@ -276,7 +281,7 @@ describe("SAML session cookies", () => {
 		});
 		expect(res.status).toBe(200);
 		expect(await res.json()).toMatchObject({
-			logoutUrl: "http://app.lvh.me:8001/login",
+			logoutUrl: "http://localhost:8002/auth",
 		});
 	});
 

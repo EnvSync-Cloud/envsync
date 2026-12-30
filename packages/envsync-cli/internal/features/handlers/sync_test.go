@@ -10,6 +10,7 @@ import (
 
 	"github.com/urfave/cli/v3"
 
+	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/domain"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/commands"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/handlers"
 	"github.com/EnvSync-Cloud/envsync/packages/envsync-cli/internal/features/usecases/sync"
@@ -187,6 +188,55 @@ func TestUnknownEnvExitsWithoutSecret(t *testing.T) {
 				t.Fatalf("error text does not name the unknown environment:\n%s", text)
 			}
 		})
+	}
+}
+
+// A conflict warning names the key and neither of the two values. Exit stays 0.
+func TestConflictWarningPrintsKeyOnly(t *testing.T) {
+	const localSecret = "local-conflict-value-7f3a"
+	const remoteSecret = "remote-conflict-value-91c2"
+
+	warnings := []struct {
+		name    string
+		warning []string
+	}{
+		{
+			name:    "legacy values",
+			warning: []string{"Conflict for key 'API_TOKEN': remote='" + remoteSecret + "' local='" + localSecret + "'"},
+		},
+		{
+			name:    "key only",
+			warning: []string{"Conflict for key 'API_TOKEN'"},
+		},
+	}
+
+	for _, c := range syncCommands {
+		for _, warning := range warnings {
+			t.Run(c.name+"/"+warning.name, func(t *testing.T) {
+				client := &fakeSyncClient{
+					response: sync.SyncResponse{
+						Updated:   []domain.EnvironmentVariable{{Key: "API_TOKEN", Value: localSecret}},
+						Conflicts: []domain.EnvironmentVariable{{Key: "API_TOKEN", Value: remoteSecret}},
+						Warnings:  warning.warning,
+					},
+				}
+
+				out, errOut, err := runSync(t, c, client)
+				if err != nil {
+					t.Fatalf("%s conflict exited non-zero", c.name)
+				}
+				text := out + "\n" + errOut
+				if strings.Contains(text, localSecret) || strings.Contains(text, remoteSecret) {
+					t.Fatal("printed conflict warning contains a variable value")
+				}
+				if !strings.Contains(text, "API_TOKEN") || !strings.Contains(text, "Conflict") {
+					t.Fatal("printed conflict warning does not name the key")
+				}
+				if strings.Contains(text, "local=") || strings.Contains(text, "remote=") {
+					t.Fatal("printed conflict warning still has a value field")
+				}
+			})
+		}
 	}
 }
 

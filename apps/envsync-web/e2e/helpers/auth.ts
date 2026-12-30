@@ -264,22 +264,35 @@ async function recoverSessionIntoApp(page: Page) {
 	return await isSessionReady(page);
 }
 
-async function startWebLoginFromChooser(page: Page) {
+function isLandingAuthPage(url: string, landingUrl: string) {
+	try {
+		const current = new URL(url);
+		const authPage = new URL("/auth", landingUrl);
+		return current.origin === authPage.origin && current.pathname.replace(/\/$/, "") === "/auth";
+	} catch {
+		return false;
+	}
+}
+
+async function startWebLoginFromLanding(page: Page) {
 	const config = getUiHarnessConfig();
-	if (!isOnLoginPage(page)) {
-		await page.goto(new URL("/login", config.baseUrl).toString(), { waitUntil: "domcontentloaded" });
+	let here = "";
+	try {
+		here = page.url();
+	} catch {
+		here = "";
+	}
+	if (!isLandingAuthPage(here, config.landingUrl)) {
+		await page.goto(new URL("/auth", config.landingUrl).toString(), { waitUntil: "domcontentloaded" });
 	}
 
-	const continueButton = page.getByTestId("login-continue");
+	const continueButton = page.getByTestId("auth-continue");
 	await continueButton.waitFor({ state: "visible", timeout: 10_000 });
 	await Promise.all([
-		page.waitForURL((url) => {
-			try {
-				return new URL(url).pathname !== "/login";
-			} catch {
-				return false;
-			}
-		}, { timeout: config.actionTimeoutMs, waitUntil: "commit" }),
+		page.waitForURL((url) => !isLandingAuthPage(url.toString(), config.landingUrl), {
+			timeout: config.actionTimeoutMs,
+			waitUntil: "commit",
+		}),
 		continueButton.click(),
 	]);
 }
@@ -301,13 +314,23 @@ async function startWebLoginFromApi(page: Page) {
 	await page.goto(payload.loginUrl, { waitUntil: "domcontentloaded" });
 }
 
+async function hasLoginStateCookie(page: Page) {
+	const cookies = await page.context().cookies();
+	return cookies.some(cookie => cookie.name === "envsync_login_state");
+}
+
 async function startWebLogin(page: Page) {
 	try {
-		await startWebLoginFromChooser(page);
-		return;
+		await startWebLoginFromLanding(page);
+		// A top-level GET to /api/access/web still stores the state cookie when the
+		// landing fetch cannot (cross-site harness). Don't leave the callback without it.
+		if (await hasLoginStateCookie(page)) {
+			return;
+		}
+		console.warn("[ui-login] landing auth left without envsync_login_state, falling back to API");
 	} catch (error) {
 		const message = error instanceof Error ? error.message : String(error);
-		console.warn(`[ui-login] login chooser bounce failed, falling back to API (${message})`);
+		console.warn(`[ui-login] landing auth bounce failed, falling back to API (${message})`);
 	}
 
 	await startWebLoginFromApi(page);

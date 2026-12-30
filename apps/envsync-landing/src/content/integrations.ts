@@ -8,6 +8,16 @@ export interface Integration {
   parts?: [path: string, dark: string, light: string][];
 }
 
+/**
+ * Registered secret-sync provider types. AWS (SSM and Secrets Manager) and
+ * Azure (Key Vault and App Service) each appear as one mark on the wall.
+ */
+export const SECRET_SYNC_PROVIDERS = 28;
+
+export const INTEGRATION_HEADING = `${SECRET_SYNC_PROVIDERS} secret sync providers`;
+
+export const INTEGRATION_DETAIL = "Plus Slack and Discord webhooks, and log forwarding.";
+
 export const INTEGRATIONS: Integration[] = [
   {
     name: "GitHub",

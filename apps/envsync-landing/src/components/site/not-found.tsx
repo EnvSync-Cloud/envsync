@@ -13,6 +13,16 @@ export function NotFound() {
 
   useEffect(() => {
     if (!moved) return;
+    // Targets that carry a query string (e.g. legacy invite splats rewriting
+    // to /auth?invite_code=…) must preserve that query. TanStack navigate's
+    // typed `to` does not accept a mixed path+search string, so hand the full
+    // URL to the browser for those; keep the typed navigate for simple moves.
+    if (moved.includes("?")) {
+      if (typeof window !== "undefined") {
+        window.location.replace(moved);
+      }
+      return;
+    }
     const [to, hash] = moved.split("#");
     void navigate({ to: to as "/", hash, replace: true });
   }, [moved, navigate]);

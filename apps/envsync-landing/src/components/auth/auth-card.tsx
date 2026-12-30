@@ -1,0 +1,1019 @@
+import { type FormEvent, useEffect, useRef, useState } from "react";
+
+import { button } from "@/components/ui/button";
+import { CardPage } from "@/components/onboarding/card";
+import { Field, FormError, Labelled, Submit } from "@/components/ui/fields";
+import { Select } from "@/components/ui/select";
+import {
+  continueSocialSignIn,
+  createWebLogin,
+  onboardSocialOrganization,
+  requestSsoRedirectUrl,
+  selectSocialTenant,
+  socialLoginUrl,
+  SSO_START_ERROR,
+  type SocialMembership,
+  type SocialProviderId,
+} from "@/lib/auth-api";
+import { api, errorMessage, failureReason } from "@/lib/api";
+import { downloadText } from "@/lib/download";
+import {
+  bindOnboardBrowser,
+  createOnboardOrg,
+  createOnboardSession,
+  submitOnboardEmail,
+  verifyOnboardOtp,
+} from "@/lib/onboard-api";
+import { canSubmitOtp, onboardCompleteUrl, otpDigits } from "@/lib/onboard-flow";
+import { trackOnboarding } from "@/lib/track";
+
+const SLUG_STORAGE_KEY = "envsync_sso_slug";
+
+const COMPANY_SIZES = [
+  "1-10 employees",
+  "11-50 employees",
+  "51-200 employees",
+  "201-500 employees",
+  "501-1000 employees",
+  "1000+ employees",
+] as const;
+
+type Step =
+  | "home"
+  | "email"
+  | "otp"
+  | "org"
+  | "redirect"
+  | "invite_loading"
+  | "invite_org"
+  | "invite_user"
+  | "invite_done"
+  | "invite_problem"
+  | "social_loading"
+  | "social_org"
+  | "social_choose";
+
+interface OrgInviteState {
+  kind: "org";
+  email: string;
+  signup_org_id?: string;
+}
+
+interface UserInviteState {
+  kind: "user";
+  email: string;
+  account_exists: boolean;
+  org_name?: string;
+}
+
+type InviteState = OrgInviteState | UserInviteState;
+
+interface CertificateBundle {
+  root_ca_pem: string;
+  member_cert_pem: string;
+}
+
+const SSO_UNAVAILABLE = "We couldn't start SSO for that organization.";
+
+function readStoredSlug() {
+  try {
+    return localStorage.getItem(SLUG_STORAGE_KEY) ?? "";
+  } catch {
+    return "";
+  }
+}
+
+function persistSlug(slug: string) {
+  try {
+    localStorage.setItem(SLUG_STORAGE_KEY, slug);
+  } catch {
+    // Ignore quota / private-mode failures.
+  }
+}
+
+/**
+ * Unified auth card shown on `/` and on `/auth`. States morph inside the same card:
+ *   home → email → otp → (org) → redirect (handoff to dashboard)
+ *   home → SSO (external IdP redirect) or returning sign-in (backend login URL)
+ *   `?invite_code=…` → invite_loading → invite_org | invite_user → invite_done → returning sign-in
+ *   `?sid=…` reuses an `envsync onboard` session created by the CLI.
+ */
+export function AuthCard({
+  initialSid,
+  initialEmail,
+  inviteCode,
+  initialTicket,
+}: {
+  initialSid: string;
+  initialEmail: string;
+  inviteCode: string;
+  initialTicket?: string;
+}) {
+  const hasInvite = Boolean(inviteCode);
+  const hasTicket = Boolean(initialTicket);
+  const [step, setStep] = useState<Step>(
+    hasInvite ? "invite_loading" : hasTicket ? "social_loading" : "home",
+  );
+  const [sessionId, setSessionId] = useState(initialSid);
+  const [bound, setBound] = useState({ nonce: "", userCode: "" });
+  const [email, setEmail] = useState(initialEmail);
+  const [otp, setOtp] = useState("");
+  const [orgName, setOrgName] = useState("");
+  const [orgSize, setOrgSize] = useState("");
+  const [orgWebsite, setOrgWebsite] = useState("");
+  const [fullName, setFullName] = useState("");
+  const [password, setPassword] = useState("");
+  const [passwordShown, setPasswordShown] = useState(false);
+  const [slug, setSlug] = useState(readStoredSlug);
+  const [ssoError, setSsoError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [bundle, setBundle] = useState<CertificateBundle | null>(null);
+  const [invite, setInvite] = useState<InviteState | null>(null);
+  const [inviteProblem, setInviteProblem] = useState<"not_found" | "consumed" | "unreachable" | null>(null);
+  const [socialContinueToken, setSocialContinueToken] = useState<string>("");
+  const [socialMemberships, setSocialMemberships] = useState<SocialMembership[]>([]);
+  // Bind returns the nonce once; a second effect run has to share it.
+  const binding = useRef<ReturnType<typeof bindOnboardBrowser>>(undefined);
+
+  // Headless social return. When Atrium redirects back with `?ticket=`, we
+  // post it to EnvSync which (a) server-side exchanges the ticket with Atrium
+  // and (b) resolves tenants for the verified directory subject. The server
+  // tells us which of four screens to render; we never gate the flow on
+  // whether createWebLogin() throws, because that endpoint does not probe
+  // membership — it just builds an /oauth/authorize URL.
+  useEffect(() => {
+    if (!hasTicket || !initialTicket) return;
+    let gone = false;
+    (async () => {
+      try {
+        const payload = await continueSocialSignIn(initialTicket);
+        // Strip the ticket from the address bar so refreshes don't retry it.
+        window.history.replaceState({}, "", "/auth");
+        if (gone) return;
+        if (payload.email) setEmail(payload.email);
+
+        if (payload.status === "error") {
+          if (
+            payload.error_code === "email_in_use" ||
+            payload.error_code === "social_registration_disabled"
+          ) {
+            // Owner rule: never silently merge a new social subject into an
+            // existing membership. Verify email ownership via OTP first.
+            if (payload.email) {
+              try {
+                const session = await createOnboardSession({ email: payload.email });
+                if (gone) return;
+                setSessionId(session.session_id);
+                setStep("email");
+                return;
+              } catch (reason) {
+                setError(errorMessage(reason));
+                setStep("home");
+                return;
+              }
+            }
+          }
+          if (payload.error_code === "email_missing") {
+            setError("Your provider didn't return a verified email. Try email + code instead.");
+          } else if (payload.error_code === "provider_not_found") {
+            setError("That sign-in method isn't enabled yet. Try email + code or another provider.");
+          } else {
+            setError("Social sign-in failed. Try again, or use email + code.");
+          }
+          setStep("home");
+          return;
+        }
+
+        if (payload.status === "login") {
+          // Atrium's headless callback set a session for us before redirecting.
+          // createWebLogin() returns the `/oauth/authorize` URL, which Atrium
+          // immediately completes using that session — the browser never sees
+          // the Atrium login page.
+          try {
+            const loginUrl = await createWebLogin();
+            if (gone) return;
+            window.location.assign(loginUrl);
+          } catch (reason) {
+            setError(errorMessage(reason));
+            setStep("home");
+          }
+          return;
+        }
+
+        if (payload.status === "onboard") {
+          if (!payload.continue_token) {
+            setError("Social sign-in didn't carry an onboarding token. Try again.");
+            setStep("home");
+            return;
+          }
+          setSocialContinueToken(payload.continue_token);
+          setFullName(
+            [payload.given_name, payload.family_name].filter(Boolean).join(" ").trim(),
+          );
+          setStep("social_org");
+          return;
+        }
+
+        if (payload.status === "choose") {
+          if (!payload.continue_token || !payload.memberships?.length) {
+            setError("Social sign-in couldn't load your organizations. Try again.");
+            setStep("home");
+            return;
+          }
+          setSocialContinueToken(payload.continue_token);
+          setSocialMemberships(payload.memberships);
+          setStep("social_choose");
+          return;
+        }
+      } catch (reason) {
+        if (gone) return;
+        setError(errorMessage(reason));
+        setStep("home");
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [hasTicket, initialTicket]);
+
+  // Load invite details when the card opens with an invite_code.
+  useEffect(() => {
+    if (!hasInvite) return;
+    let gone = false;
+    (async () => {
+      try {
+        const { invite: orgInvite } = (await api.onboarding.getOrgInviteByCode(inviteCode)) as {
+          invite: { email: string; is_accepted: boolean; signup_org_id?: string };
+        };
+        if (gone) return;
+        if (orgInvite.is_accepted) {
+          setInviteProblem("consumed");
+          setStep("invite_problem");
+          return;
+        }
+        setInvite({ kind: "org", email: orgInvite.email, signup_org_id: orgInvite.signup_org_id });
+        setStep("invite_org");
+      } catch {
+        try {
+          const { invite: userInvite } = (await api.onboarding.getUserInviteByCode(inviteCode)) as {
+            invite: { email: string; is_accepted: boolean; account_exists?: boolean; org_name?: string };
+          };
+          if (gone) return;
+          if (userInvite.is_accepted) {
+            setInviteProblem("consumed");
+            setStep("invite_problem");
+            return;
+          }
+          setInvite({
+            kind: "user",
+            email: userInvite.email,
+            account_exists: Boolean(userInvite.account_exists),
+            org_name: userInvite.org_name,
+          });
+          setStep("invite_user");
+        } catch (error) {
+          if (gone) return;
+          const status = (error as { status?: number }).status ?? 0;
+          setInviteProblem(status >= 400 && status < 500 ? "not_found" : "unreachable");
+          setStep("invite_problem");
+        }
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [hasInvite, inviteCode]);
+
+  // Bind the browser nonce for any onboard session the card is driving.
+  useEffect(() => {
+    if (!sessionId || hasInvite) return;
+    let gone = false;
+    binding.current ??= bindOnboardBrowser(sessionId);
+    binding.current.then(
+      ({ browser_nonce: nonce = "", user_code: userCode = "" }) => {
+        if (!gone) setBound({ nonce, userCode });
+      },
+      (reason: unknown) => {
+        if (gone) return;
+        setError(errorMessage(reason));
+      },
+    );
+    return () => {
+      gone = true;
+    };
+  }, [sessionId, hasInvite]);
+
+  const attempt = async (work: () => Promise<void>) => {
+    setBusy(true);
+    setError(null);
+    try {
+      await work();
+    } catch (reason) {
+      setError(errorMessage(reason));
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const openDashboard = (completeUrl: string, nonce: string) => {
+    window.location.assign(onboardCompleteUrl(completeUrl, nonce));
+    setStep("redirect");
+  };
+
+  // Returning user: "Continue with EnvSync"
+  const continueWithEnvSync = () =>
+    attempt(async () => {
+      trackOnboarding("login_started", true, { method: "envsync" });
+      const loginUrl = await createWebLogin();
+      window.location.assign(loginUrl);
+    });
+
+  // Returning user: SSO by org slug
+  const startSso = (event: FormEvent) => {
+    event.preventDefault();
+    const orgSlug = slug.trim();
+    if (!orgSlug || busy) return;
+    persistSlug(orgSlug);
+    setSsoError(null);
+    void attempt(async () => {
+      try {
+        trackOnboarding("login_started", true, { method: "sso" });
+        const redirectUrl = await requestSsoRedirectUrl(orgSlug);
+        window.location.assign(redirectUrl);
+      } catch {
+        trackOnboarding("login_failed", false, { method: "sso", reason: "sso_start_failed" });
+        setSsoError(SSO_START_ERROR);
+      }
+    });
+  };
+
+  // Register: Get started → ensure a session exists, then ask for email
+  const beginRegister = () =>
+    attempt(async () => {
+      trackOnboarding("register_started", true, {});
+      if (!sessionId) {
+        const session = await createOnboardSession({ email: email.trim() || undefined });
+        setSessionId(session.session_id);
+      }
+      setStep("email");
+    });
+
+  const requestCode = () =>
+    attempt(async () => {
+      await submitOnboardEmail(sessionId, bound.nonce, email.trim());
+      trackOnboarding("register_email_sent", true, {});
+      setStep("otp");
+    });
+
+  const checkCode = () =>
+    attempt(async () => {
+      const result = await verifyOnboardOtp(sessionId, bound.nonce, otpDigits(otp));
+      trackOnboarding("register_otp_verified", true, { account: result.account });
+      if (result.account === "existing" && result.complete_url) {
+        openDashboard(result.complete_url, bound.nonce);
+      } else {
+        setStep("org");
+      }
+    });
+
+  const createOrg = () =>
+    attempt(async () => {
+      const result = await createOnboardOrg(sessionId, bound.nonce, {
+        name: orgName.trim(),
+        full_name: fullName.trim(),
+      });
+      trackOnboarding("register_org_created", true, {});
+      const cert = result.generated_certificate_bundle?.member_cert_pem;
+      if (cert) downloadText("envsync-member-cert.pem", cert, "application/x-pem-file");
+      openDashboard(result.complete_url, bound.nonce);
+    });
+
+  // Social onboarding: 0-membership subject names an organization. The server
+  // provisions the org tied to the existing Atrium directory subject (no new
+  // directory user is minted), then the browser hands off to createWebLogin()
+  // which the just-established Atrium session completes without prompting.
+  const createSocialOrg = () =>
+    attempt(async () => {
+      await onboardSocialOrganization(socialContinueToken, orgName.trim(), fullName.trim());
+      trackOnboarding("register_org_created", true, { method: "social" });
+      const loginUrl = await createWebLogin();
+      window.location.assign(loginUrl);
+    });
+
+  // Social chooser: many-membership subject picks a tenant. The server pins
+  // last_login on the chosen row so `bindBrowserSession` (which sorts by
+  // last_login first) enters that membership instead of its default pick.
+  const chooseSocialMembership = (membershipUserId: string) =>
+    attempt(async () => {
+      await selectSocialTenant(socialContinueToken, membershipUserId);
+      trackOnboarding("login_started", true, { method: "social_tenant_chooser" });
+      const loginUrl = await createWebLogin();
+      window.location.assign(loginUrl);
+    });
+
+  // After an invite is accepted, the dashboard session is minted by the same
+  // returning-user flow as a normal sign-in. If that login URL resolves we
+  // hand the browser off directly rather than parking on "You're in" — the
+  // old sign-in-again dead-end was explicitly out in the auth plan.
+  const continueAfterInvite = async () => {
+    try {
+      const loginUrl = await createWebLogin();
+      window.location.assign(loginUrl);
+    } catch {
+      // Leave the card in invite_done so the user can retry manually.
+    }
+  };
+
+  // Invite: accept an organization invite, then hand off to the dashboard.
+  const acceptOrgInvite = () =>
+    attempt(async () => {
+      if (invite?.kind !== "org") return;
+      trackOnboarding("org_invite_accept_started", true, {});
+      try {
+        const website = orgWebsite.trim() || undefined;
+        const result = (await api.onboarding.acceptOrgInvite(inviteCode, {
+          org_data: { name: orgName.trim(), size: orgSize, website },
+          user_data: { full_name: fullName.trim(), password },
+        })) as { generated_certificate_bundle?: CertificateBundle | null };
+        trackOnboarding("org_invite_accept_completed", true, { org_name: orgName.trim() });
+        setBundle(result.generated_certificate_bundle ?? null);
+        setStep("invite_done");
+        void continueAfterInvite();
+      } catch (reason) {
+        trackOnboarding("org_invite_accept_failed", false, { reason: failureReason(reason) });
+        throw reason;
+      }
+    });
+
+  // Invite: accept a user invite, then hand off to the dashboard.
+  const acceptUserInvite = () =>
+    attempt(async () => {
+      if (invite?.kind !== "user") return;
+      trackOnboarding("user_invite_accept_started", true, {});
+      try {
+        const result = (await api.onboarding.acceptUserInvite(
+          inviteCode,
+          invite.account_exists ? {} : { full_name: fullName.trim(), password },
+        )) as { generated_certificate_bundle?: CertificateBundle | null };
+        trackOnboarding("user_invite_accept_completed", true, {});
+        setBundle(result.generated_certificate_bundle ?? null);
+        setStep("invite_done");
+        void continueAfterInvite();
+      } catch (reason) {
+        trackOnboarding("user_invite_accept_failed", false, { reason: failureReason(reason) });
+        throw reason;
+      }
+    });
+
+  const onFormSubmit = (send: () => Promise<void>) => (event: FormEvent) => {
+    event.preventDefault();
+    if (!busy) void send();
+  };
+
+  if (step === "invite_loading") return <CardPage title="Checking your invite…" />;
+  if (step === "invite_problem") {
+    const copy = {
+      not_found: {
+        title: "This invite doesn’t work",
+        lead: "The code is wrong or has expired. Ask whoever invited you to send a new one.",
+      },
+      consumed: {
+        title: "This invite was already used",
+        lead: "If that was you, sign in with the account you made.",
+      },
+      unreachable: {
+        title: "We couldn’t check your invite",
+        lead: "The connection failed. Try again in a moment.",
+      },
+    }[inviteProblem ?? "not_found"];
+    return (
+      <CardPage title={copy.title} lead={copy.lead}>
+        {inviteProblem === "consumed" && (
+          <button
+            type="button"
+            className={button("main", "lg", "w-full")}
+            onClick={() => {
+              setInviteProblem(null);
+              setStep("home");
+              window.history.replaceState({}, "", "/auth");
+            }}
+          >
+            Sign in
+          </button>
+        )}
+        {inviteProblem === "unreachable" && (
+          <button
+            type="button"
+            className={button("main", "lg", "w-full")}
+            onClick={() => window.location.reload()}
+          >
+            Try again
+          </button>
+        )}
+      </CardPage>
+    );
+  }
+
+  if (step === "invite_done") {
+    return (
+      <CardPage
+        title="You’re in"
+        lead="Your account is ready. Opening the dashboard now."
+      >
+        {bundle && (
+          <>
+            <p className="text-[15px] text-muted">
+              System-generated certificates. You can find them again in the dashboard, under Account
+              settings.
+            </p>
+            {([
+              ["Root CA", "envsync-root-ca.pem", bundle.root_ca_pem],
+              ["Your certificate", "envsync-member-cert.pem", bundle.member_cert_pem],
+            ] as const).map(([name, file, text]) => (
+              <div key={name}>
+                <div className="mb-2 flex flex-wrap items-center justify-between gap-2">
+                  <h2 className="font-sans text-[16px]">{name}</h2>
+                  <div className="flex gap-2">
+                    <button
+                      type="button"
+                      className={button("key", "sm")}
+                      onClick={() => void navigator.clipboard.writeText(text)}
+                    >
+                      Copy
+                    </button>
+                    <button
+                      type="button"
+                      className={button("key", "sm")}
+                      onClick={() => downloadText(file, text)}
+                    >
+                      Download
+                    </button>
+                  </div>
+                </div>
+                <textarea
+                  readOnly
+                  aria-label={name}
+                  value={text}
+                  rows={5}
+                  className="block w-full resize-none rounded-control bg-ground p-3 font-mono text-[13px] leading-[1.55] text-ink inset-ring inset-ring-line"
+                />
+              </div>
+            ))}
+          </>
+        )}
+        <FormError>{error ?? undefined}</FormError>
+        <button
+          type="button"
+          className={button("main", "lg", "w-full")}
+          disabled={busy}
+          onClick={() => void continueWithEnvSync()}
+        >
+          {busy ? "Opening dashboard…" : error ? "Try sign-in again" : "Sign in to get started"}
+        </button>
+      </CardPage>
+    );
+  }
+
+  if (step === "invite_org") {
+    return (
+      <CardPage
+        title="Complete organization setup"
+        lead={`Accepting as ${invite?.email ?? ""}. Name your organization and create your account.`}
+      >
+        <form onSubmit={onFormSubmit(acceptOrgInvite)} className="grid gap-5">
+          <Field
+            id="orgName"
+            label="Organization name"
+            autoComplete="organization"
+            autoFocus
+            value={orgName}
+            disabled={busy}
+            onChange={setOrgName}
+          />
+          <Labelled id="companySize" label="Company size">
+            <Select
+              id="companySize"
+              placeholder="Choose a size"
+              options={COMPANY_SIZES}
+              value={orgSize}
+              disabled={busy}
+              onChange={setOrgSize}
+            />
+          </Labelled>
+          <Field
+            id="website"
+            label="Website"
+            type="url"
+            required={false}
+            placeholder="https://example.com"
+            value={orgWebsite}
+            disabled={busy}
+            onChange={setOrgWebsite}
+          />
+          <Field
+            id="fullName"
+            label="Full name"
+            autoComplete="name"
+            value={fullName}
+            disabled={busy}
+            onChange={setFullName}
+          />
+          <PasswordRow
+            value={password}
+            disabled={busy}
+            shown={passwordShown}
+            onToggle={() => setPasswordShown(!passwordShown)}
+            onChange={setPassword}
+          />
+          <FormError>{error ?? undefined}</FormError>
+          <Submit
+            busy={busy}
+            busyWords="Setting up…"
+            disabled={!orgName.trim() || !orgSize || !fullName.trim() || !password}
+          >
+            Complete setup
+          </Submit>
+        </form>
+      </CardPage>
+    );
+  }
+
+  if (step === "invite_user") {
+    const existing = invite?.kind === "user" && invite.account_exists;
+    return (
+      <CardPage
+        title="Join the team"
+        lead={
+          existing
+            ? "You already have an EnvSync account. Join, then sign in the way you always do."
+            : `Create your account to join ${invite?.kind === "user" ? (invite.org_name ?? "the organization") : "the organization"} that invited you.`
+        }
+      >
+        <form onSubmit={onFormSubmit(acceptUserInvite)} className="grid gap-5">
+          {!existing && (
+            <>
+              <Field
+                id="fullName"
+                label="Full name"
+                autoComplete="name"
+                value={fullName}
+                disabled={busy}
+                onChange={setFullName}
+              />
+              <PasswordRow
+                value={password}
+                disabled={busy}
+                shown={passwordShown}
+                onToggle={() => setPasswordShown(!passwordShown)}
+                onChange={setPassword}
+              />
+            </>
+          )}
+          <FormError>{error ?? undefined}</FormError>
+          <Submit
+            busy={busy}
+            busyWords="Joining…"
+            disabled={!existing && (!fullName.trim() || !password)}
+          >
+            Join organization
+          </Submit>
+        </form>
+      </CardPage>
+    );
+  }
+
+  if (step === "redirect") {
+    return <CardPage title="Opening the dashboard…" />;
+  }
+
+  if (step === "social_loading") {
+    return <CardPage title="Finishing social sign-in…" />;
+  }
+
+  if (step === "social_org") {
+    return (
+      <CardPage
+        title="Name your organization"
+        lead={`Signed in as ${email}. Create the organization you'll administer.`}
+      >
+        <form onSubmit={onFormSubmit(createSocialOrg)} className="grid gap-5">
+          <Field
+            id="orgName"
+            label="Organization name"
+            autoComplete="organization"
+            autoFocus
+            value={orgName}
+            disabled={busy}
+            onChange={setOrgName}
+          />
+          <Field
+            id="fullName"
+            label="Full name"
+            autoComplete="name"
+            value={fullName}
+            disabled={busy}
+            onChange={setFullName}
+          />
+          <FormError>{error ?? undefined}</FormError>
+          <Submit
+            busy={busy}
+            busyWords="Creating…"
+            disabled={!orgName.trim() || !fullName.trim()}
+          >
+            Continue
+          </Submit>
+        </form>
+      </CardPage>
+    );
+  }
+
+  if (step === "social_choose") {
+    return (
+      <CardPage
+        title="Choose an organization"
+        lead={`Signed in as ${email}. You belong to more than one — pick where to go.`}
+      >
+        <div className="grid gap-3">
+          {socialMemberships.map((m) => (
+            <button
+              key={m.user_id}
+              type="button"
+              data-testid={`auth-social-choose-${m.org_slug}`}
+              disabled={busy}
+              className={button("key", "lg", "w-full")}
+              onClick={() => void chooseSocialMembership(m.user_id)}
+            >
+              <span className="flex flex-col items-start">
+                <span className="text-ink">{m.org_name}</span>
+                <span className="text-[13px] text-muted">{m.role_name}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <FormError>{error ?? undefined}</FormError>
+      </CardPage>
+    );
+  }
+
+  if (step === "email") {
+    return (
+      <CardPage title="Create your account" lead="We’ll email a 6-digit code.">
+        {bound.userCode && <PairingHint userCode={bound.userCode} />}
+        <form onSubmit={onFormSubmit(requestCode)} className="grid gap-5">
+          <Field
+            id="email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            autoFocus
+            value={email}
+            disabled={busy}
+            onChange={setEmail}
+          />
+          <FormError>{error ?? undefined}</FormError>
+          <Submit busy={busy} busyWords="Sending…" disabled={!email.trim() || !bound.nonce}>
+            Send code
+          </Submit>
+          <button
+            type="button"
+            disabled={busy}
+            className={button("key", "lg", "w-full")}
+            onClick={() => setStep("home")}
+          >
+            Back
+          </button>
+        </form>
+      </CardPage>
+    );
+  }
+
+  if (step === "otp") {
+    return (
+      <CardPage
+        title="Enter the code"
+        lead={
+          <>
+            Sent to <span className="text-ink">{email}</span>. The code expires in 10 minutes.
+          </>
+        }
+      >
+        {bound.userCode && <PairingHint userCode={bound.userCode} />}
+        <form onSubmit={onFormSubmit(checkCode)} className="grid gap-5">
+          <Field
+            id="otp"
+            label="6-digit code"
+            inputMode="numeric"
+            autoComplete="one-time-code"
+            autoFocus
+            className="font-mono tracking-[0.3em]"
+            value={otp}
+            disabled={busy}
+            onChange={(value) => setOtp(otpDigits(value))}
+          />
+          <FormError>{error ?? undefined}</FormError>
+          <Submit busy={busy} busyWords="Checking…" disabled={!canSubmitOtp(otp)}>
+            Continue
+          </Submit>
+          <button
+            type="button"
+            disabled={busy}
+            className={button("key", "lg", "w-full")}
+            onClick={() => void requestCode()}
+          >
+            Send again
+          </button>
+        </form>
+      </CardPage>
+    );
+  }
+
+  if (step === "org") {
+    return (
+      <CardPage title="Name your organization">
+        {bound.userCode && <PairingHint userCode={bound.userCode} />}
+        <form onSubmit={onFormSubmit(createOrg)} className="grid gap-5">
+          <Field
+            id="orgName"
+            label="Organization name"
+            autoComplete="organization"
+            autoFocus
+            value={orgName}
+            disabled={busy}
+            onChange={setOrgName}
+          />
+          <Field
+            id="fullName"
+            label="Full name"
+            autoComplete="name"
+            value={fullName}
+            disabled={busy}
+            onChange={setFullName}
+          />
+          <FormError>{error ?? undefined}</FormError>
+          <Submit
+            busy={busy}
+            busyWords="Creating…"
+            disabled={!orgName.trim() || !fullName.trim()}
+          >
+            Continue
+          </Submit>
+        </form>
+      </CardPage>
+    );
+  }
+
+  // Home (returning + register entry)
+  return (
+    <CardPage
+      title="Sign in to EnvSync"
+      lead="Continue with your account, or create a new organization."
+    >
+      <button
+        type="button"
+        data-testid="auth-continue"
+        className={button("main", "lg", "w-full")}
+        disabled={busy}
+        onClick={() => void continueWithEnvSync()}
+      >
+        Continue with EnvSync
+      </button>
+
+      <div className="grid gap-2">
+        <SocialButton provider="github" label="Continue with GitHub" />
+        <SocialButton provider="google" label="Continue with Google" />
+      </div>
+
+      <div className="flex items-center gap-3 text-[14px] text-muted">
+        <span className="h-px flex-1 bg-line" />
+        or
+        <span className="h-px flex-1 bg-line" />
+      </div>
+
+      <form onSubmit={startSso} className="grid gap-4">
+        <Field
+          id="org-slug"
+          label="Organization slug"
+          autoComplete="organization"
+          placeholder="acme-corp"
+          value={slug}
+          disabled={busy}
+          onChange={setSlug}
+        />
+        {ssoError && <FormError>{ssoError}</FormError>}
+        <button
+          type="submit"
+          disabled={busy || !slug.trim()}
+          data-testid="auth-sso-submit"
+          className={button("key", "lg", "w-full")}
+        >
+          Continue with SSO
+        </button>
+      </form>
+
+      <div className="flex items-center gap-3 text-[14px] text-muted">
+        <span className="h-px flex-1 bg-line" />
+        new to EnvSync?
+        <span className="h-px flex-1 bg-line" />
+      </div>
+
+      {error && <FormError>{error}</FormError>}
+      <button
+        type="button"
+        data-testid="auth-get-started"
+        className={button("main", "lg", "w-full")}
+        disabled={busy}
+        onClick={() => void beginRegister()}
+      >
+        Get started
+      </button>
+    </CardPage>
+  );
+}
+
+function PairingHint({ userCode }: { userCode: string }) {
+  return (
+    <p className="flex flex-wrap items-center gap-2 text-[15px] text-muted">
+      Matches your terminal
+      <span
+        data-testid="auth-pairing-code"
+        className="rounded-mark bg-ground px-2 py-0.5 font-mono text-ink inset-ring inset-ring-line"
+      >
+        {userCode}
+      </span>
+    </p>
+  );
+}
+
+function PasswordRow({
+  value,
+  shown,
+  disabled,
+  onToggle,
+  onChange,
+}: {
+  value: string;
+  shown: boolean;
+  disabled?: boolean;
+  onToggle: () => void;
+  onChange: (value: string) => void;
+}) {
+  return (
+    <div>
+      <label htmlFor="password" className="mb-2 block text-[15px] font-medium">
+        Password
+      </label>
+      <div className="relative">
+        <input
+          id="password"
+          type={shown ? "text" : "password"}
+          autoComplete="new-password"
+          required
+          value={value}
+          disabled={disabled}
+          className="min-h-12 w-full rounded-control bg-ground pr-18 pl-4 text-[16px] text-ink inset-ring inset-ring-line-strong placeholder:text-muted disabled:opacity-60"
+          onChange={(event) => onChange(event.target.value)}
+        />
+        <button
+          type="button"
+          aria-pressed={shown}
+          aria-label="Show what you typed"
+          className="absolute inset-y-0 right-0 min-w-16 cursor-pointer px-4 text-[15px] text-muted hover:text-ink"
+          onClick={onToggle}
+        >
+          {shown ? "Hide" : "Show"}
+        </button>
+      </div>
+    </div>
+  );
+}
+
+function SocialButton({
+  provider,
+  label,
+}: {
+  provider: SocialProviderId;
+  label: string;
+}) {
+  const start = () => {
+    // Round-trip back to the same landing /auth page. Atrium checks this URL
+    // against `social.return_allowlist` server-side; if the operator hasn't
+    // added it, Begin returns 400 and the browser stays here.
+    const returnTo = `${window.location.origin}/auth`;
+    trackOnboarding("login_started", true, { method: `social_${provider}` });
+    window.location.assign(socialLoginUrl(provider, returnTo));
+  };
+  return (
+    <button
+      type="button"
+      data-testid={`auth-social-${provider}`}
+      className={button("key", "lg", "w-full")}
+      onClick={start}
+    >
+      {label}
+    </button>
+  );
+}
+
+// `SSO_UNAVAILABLE` is kept as a public constant for tests reading the exact copy.
+export { SSO_UNAVAILABLE };

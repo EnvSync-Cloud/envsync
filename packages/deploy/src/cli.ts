@@ -139,6 +139,8 @@ interface DeployConfig {
 		github_client_secret?: string;
 		gitlab_client_id?: string;
 		gitlab_client_secret?: string;
+		google_client_id?: string;
+		google_client_secret?: string;
 	};
 	observability: {
 		retention_days: number;
@@ -1727,6 +1729,8 @@ function normalizeConfig(raw: Partial<DeployConfig>): DeployConfig {
 			github_client_secret: raw.auth?.github_client_secret,
 			gitlab_client_id: raw.auth?.gitlab_client_id,
 			gitlab_client_secret: raw.auth?.gitlab_client_secret,
+			google_client_id: raw.auth?.google_client_id,
+			google_client_secret: raw.auth?.google_client_secret,
 		},
 		observability: {
 			retention_days: requireDefined(raw.observability?.retention_days, "observability.retention_days"),

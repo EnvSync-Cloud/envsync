@@ -1,11 +1,17 @@
+import { randomUUID } from "node:crypto";
+
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 
+import { CacheKeys } from "@/helpers/cache-keys";
+import { CacheClient } from "@/libs/cache";
+import { DB } from "@/libs/db";
+import { classifyServiceTokenOp } from "@/middlewares/service-token-scope.middleware";
+import { AppService } from "@/services/app.service";
+import { parseServiceTokenScopes, ServiceTokenService } from "@/services/service_token.service";
 import { testRequest } from "../helpers/request";
 import { seedApp, seedEnvType, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
 import { MockFGAClient, setupUserOrgTuples } from "../helpers/fga";
 import { resetVaultStore } from "../helpers/kms";
-import { classifyServiceTokenOp } from "@/middlewares/service-token-scope.middleware";
-import { parseServiceTokenScopes, ServiceTokenService } from "@/services/service_token.service";
 
 let seed: SeedOrgResult;
 let viewerToken: string;
@@ -233,6 +239,65 @@ describe("POST /api/service_token/:id/rotate", () => {
 			body: { app_id: appId, env_type_id: envTypeId },
 		});
 		expect(expired.status).toBe(401);
+	});
+});
+
+describe("project delete and service token scope", () => {
+	test("deleting a project burns its service tokens and the hash cache", async () => {
+		const app = await seedApp(seed.org.id, { name: `Bound ${randomUUID().slice(0, 8)}` });
+		const created = await ServiceTokenService.createToken({
+			org_id: seed.org.id,
+			created_by_user_id: seed.masterUser.id,
+			name: "project-bound",
+			app_id: app.id,
+			scopes: [{ path: "/" }],
+		});
+		expect(created.token).toBeString();
+
+		const before = await ServiceTokenService.validateTokenByHash(created.token!);
+		expect(before?.id).toBe(created.id);
+		expect(before?.app_id).toBe(app.id);
+
+		const db = await DB.getInstance();
+		const stored = await db
+			.selectFrom("service_tokens")
+			.select("token_hash")
+			.where("id", "=", created.id)
+			.executeTakeFirstOrThrow();
+		const cacheKey = CacheKeys.serviceTokenByHash(stored.token_hash);
+		expect(await CacheClient.get(cacheKey)).not.toBeNull();
+
+		await AppService.deleteApp({ id: app.id });
+
+		expect(await CacheClient.get(cacheKey)).toBeNull();
+		expect(await ServiceTokenService.validateTokenByHash(created.token!)).toBeNull();
+		const remaining = await db
+			.selectFrom("service_tokens")
+			.select("id")
+			.where("id", "=", created.id)
+			.executeTakeFirst();
+		expect(remaining).toBeUndefined();
+	});
+
+	test("deleting another project leaves an organization-wide token valid", async () => {
+		const other = await seedApp(seed.org.id, { name: `Other ${randomUUID().slice(0, 8)}` });
+		const created = await ServiceTokenService.createToken({
+			org_id: seed.org.id,
+			created_by_user_id: seed.masterUser.id,
+			name: "org-wide",
+			scopes: [{ path: "/" }],
+		});
+		expect(created.app_id ?? null).toBeNull();
+		expect(ServiceTokenService.isScopedToApp({ app_id: null }, other.id)).toBe(true);
+
+		const before = await ServiceTokenService.validateTokenByHash(created.token!);
+		expect(before?.id).toBe(created.id);
+
+		await AppService.deleteApp({ id: other.id });
+
+		const after = await ServiceTokenService.validateTokenByHash(created.token!);
+		expect(after?.id).toBe(created.id);
+		expect(after?.app_id ?? null).toBeNull();
 	});
 });
 
