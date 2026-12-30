@@ -407,6 +407,35 @@ function isGrpcNotFound(error: unknown): boolean {
 	);
 }
 
+/**
+ * Map an unexpected per-key `Read` or whole-chunk `BatchRead` failure to one
+ * of the seven error codes rc.23 would attach to a BatchRead item. Lets the
+ * caller apply the same per-key fallback whether miniKMS or this client
+ * synthesised the failure. Must not leak sidecar `error_message` here.
+ */
+function classifyBatchReadErrorCode(error: unknown): string {
+	if (!(error instanceof Error) || !("code" in error)) {
+		return "internal";
+	}
+	const code = (error as { code?: number }).code;
+	switch (code) {
+		case grpc.status.NOT_FOUND:
+			return "not_found";
+		case grpc.status.INVALID_ARGUMENT:
+			return "invalid_argument";
+		case grpc.status.FAILED_PRECONDITION:
+			return "failed_precondition";
+		case grpc.status.PERMISSION_DENIED:
+			return "permission_denied";
+		case grpc.status.UNAUTHENTICATED:
+			return "unauthenticated";
+		case grpc.status.RESOURCE_EXHAUSTED:
+			return "resource_exhausted";
+		default:
+			return "internal";
+	}
+}
+
 function isGrpcUnimplemented(error: unknown): boolean {
 	return Boolean(
 		error instanceof Error
@@ -1269,6 +1298,15 @@ export class KMSClient {
 				);
 				aggregated.push(...this.mapVaultBatchReadResponse(response, chunk));
 			} catch (error) {
+				// Any chunk failure — UNIMPLEMENTED, UNAVAILABLE, DEADLINE,
+				// PERMISSION_DENIED, INTERNAL, or an AppError produced by
+				// asMinikmsSessionError — must not discard the keys earlier
+				// chunks already resolved. Fall back to per-key Read for the
+				// unresolved tail; per-key errors surface as errorCode items.
+				// Only UNIMPLEMENTED latches the capability flag so later
+				// calls skip the probe; other errors (transient infra, bad
+				// session) are not sidecar-capability signals.
+				const resolved = aggregated.length;
 				if (isGrpcUnimplemented(error)) {
 					this.vaultBatchReadUnimplemented = true;
 					infoLogs(
@@ -1276,20 +1314,22 @@ export class KMSClient {
 						LogTypes.LOGS,
 						"KMSClient",
 					);
-					// Fall back for keys we have not already resolved via BatchRead.
-					const resolved = aggregated.length;
-					const remaining: VaultBatchReadRequest = {
-						...req,
-						keys: req.keys.slice(resolved),
-					};
-					const fallback = await this.vaultReadFallbackMany(remaining, sessionToken);
-					aggregated.push(...fallback);
-					return aggregated;
+				} else {
+					if (error instanceof Error) {
+						infoLogs(
+							`Vault BatchRead chunk failed (${resolved}/${req.keys.length} keys already resolved); falling back to per-key Read: ${error.message}`,
+							LogTypes.ERROR,
+							"KMSClient",
+						);
+					}
 				}
-				if (error instanceof Error) {
-					infoLogs(`Vault BatchRead error: ${error.message}`, LogTypes.ERROR, "KMSClient");
-				}
-				throw error;
+				const remaining: VaultBatchReadRequest = {
+					...req,
+					keys: req.keys.slice(resolved),
+				};
+				const fallback = await this.vaultReadFallbackMany(remaining, sessionToken);
+				aggregated.push(...fallback);
+				return aggregated;
 			}
 		}
 		return aggregated;
@@ -1866,10 +1906,14 @@ export class KMSClient {
 
 	/**
 	 * Per-key `Read` fallback for a BatchRead-shaped request. Used when the
-	 * sidecar answers UNIMPLEMENTED. Bounded concurrency keeps us from
-	 * saturating the HTTP/2 channel when a list contains hundreds of keys.
-	 * NOT_FOUND maps to `error_code = "not_found"` so the caller sees the same
-	 * shape it would have gotten from a real BatchRead.
+	 * sidecar answers UNIMPLEMENTED on BatchRead, or when a chunk fails with a
+	 * non-UNIMPLEMENTED error — in both cases we want the earlier successful
+	 * reads to survive instead of fanning the error across every key.
+	 *
+	 * Bounded concurrency keeps us from saturating the HTTP/2 channel when a
+	 * list contains hundreds of keys. Per-key errors surface as `errorCode`
+	 * items so the caller's env-redact / secret-PiT fallback keeps running
+	 * for the keys that failed, preserving every key that did read cleanly.
 	 */
 	private async vaultReadFallbackMany(
 		req: VaultBatchReadRequest,
@@ -1901,14 +1945,19 @@ export class KMSClient {
 					// vaultRead normalises miniKMS "vault entry not found"
 					// (INTERNAL + marker) to a real gRPC NOT_FOUND. A sidecar
 					// that answers NOT_FOUND directly follows the same path.
-					// Either way we surface it as the "not_found" per-key code.
+					// Either way surface it as the "not_found" per-key code.
 					if (isVaultEntryNotFound(error) || isGrpcNotFound(error)) {
 						results[idx] = { key, errorCode: "not_found", errorMessage: "" };
 						continue;
 					}
-					// Surface transport/session errors by rejecting the batch —
-					// matches the shape per-key vaultRead has today.
-					throw error;
+					// Any other error gets isolated to this key so already-
+					// succeeded reads in the same fallback survive. Caller
+					// applies its placeholder / PiT fallback per failed key.
+					results[idx] = {
+						key,
+						errorCode: classifyBatchReadErrorCode(error),
+						errorMessage: error instanceof Error ? error.message : "",
+					};
 				}
 			}
 		};

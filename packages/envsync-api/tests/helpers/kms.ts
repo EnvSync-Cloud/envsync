@@ -617,7 +617,7 @@ export const MockKMSClient = {
 
 	async vaultBatchRead(
 		req: VaultBatchReadRequest,
-		_sessionToken: string,
+		sessionToken: string,
 	): Promise<VaultBatchReadItemResult[]> {
 		await beforeTenantOp(req.orgId, req.scopeId);
 		// Honour the sidecar's 200-key hard cap in tests so chunking logic in
@@ -627,29 +627,33 @@ export const MockKMSClient = {
 			err.code = 3; // gRPC INVALID_ARGUMENT
 			throw err;
 		}
-		return req.keys.map(key => {
-			const k = vaultKey(req.orgId, req.scopeId, req.entryType, key, req.envTypeId);
-			const entry = vaultStore.get(k);
-			if (!entry) {
-				return { key, errorCode: "not_found", errorMessage: "" };
+		// Delegate to `this.vaultRead` so tests that patch `vaultRead`
+		// (e.g. to poison ciphertext or to inject per-key failures) see the
+		// same codepath exercised by the batch hot path in production.
+		const results: VaultBatchReadItemResult[] = [];
+		for (const key of req.keys) {
+			try {
+				const result = await this.vaultRead(
+					{
+						orgId: req.orgId,
+						scopeId: req.scopeId,
+						entryType: req.entryType,
+						key,
+						envTypeId: req.envTypeId,
+						clientSideDecrypt: req.clientSideDecrypt,
+					},
+					sessionToken,
+				);
+				results.push({ key, result });
+			} catch (err) {
+				if (err instanceof Error && "code" in err && (err as { code?: number }).code === 5) {
+					results.push({ key, errorCode: "not_found", errorMessage: "" });
+					continue;
+				}
+				throw err;
 			}
-			return {
-				key,
-				result: {
-					id: `mock-${k}`,
-					orgId: req.orgId,
-					scopeId: req.scopeId,
-					entryType: req.entryType,
-					key,
-					envTypeId: req.envTypeId,
-					encryptedValue: entry.value,
-					keyVersionId: "mock-kv",
-					version: entry.version,
-					createdAt: String(Math.floor(entry.createdAt / 1000)),
-					createdBy: entry.createdBy,
-				},
-			};
-		});
+		}
+		return results;
 	},
 
 	async vaultDelete(

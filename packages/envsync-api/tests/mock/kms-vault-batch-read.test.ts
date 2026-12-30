@@ -204,6 +204,116 @@ describe("KMSClient.vaultBatchRead", () => {
 		expect(readCalls).toEqual(["X"]);
 	});
 
+	test("preserves earlier chunks when a later chunk fails with a non-UNIMPLEMENTED error", async () => {
+		// First chunk succeeds normally (200 keys), second chunk (37 keys) is
+		// rejected with UNAVAILABLE. Under the old behaviour the whole call
+		// threw and the caller treated every key as `internal`; the fix falls
+		// back to per-key Read for the unresolved tail and keeps chunk 1.
+		let batchReadCalls = 0;
+		let batchReadUnavailableArmed = true;
+		const readCallsForTail: string[] = [];
+		const handle = createRealKmsClientWithTransport(call => {
+			if (call.method === "BatchRead") {
+				batchReadCalls += 1;
+				if (batchReadUnavailableArmed && batchReadCalls === 2) {
+					return grpcStatusError(grpc.status.UNAVAILABLE, "upstream backend transient");
+				}
+				const req = call.request as { keys: string[]; org_id: string; scope_id: string; entry_type: string };
+				return {
+					items: req.keys.map(key => ({
+						key,
+						entry: emptyVaultReadResponse(key, req.org_id, req.scope_id, req.entry_type),
+						error_code: "",
+						error_message: "",
+					})),
+				};
+			}
+			if (call.method === "Read") {
+				const req = call.request as { key: string; org_id: string; scope_id: string; entry_type: string };
+				readCallsForTail.push(req.key);
+				return emptyVaultReadResponse(req.key, req.org_id, req.scope_id, req.entry_type);
+			}
+			return grpcStatusError(grpc.status.UNKNOWN, `unexpected method ${call.method}`);
+		});
+		activeClient = handle;
+
+		const totalKeys = VAULT_BATCH_READ_MAX_KEYS + 37;
+		const keys = Array.from({ length: totalKeys }, (_, idx) => `K${String(idx).padStart(4, "0")}`);
+		const results = await handle.client.vaultBatchRead(
+			{ orgId: "org-1", scopeId: "app-1", entryType: "env", envTypeId: "env-1", keys },
+			"session-token",
+		);
+
+		// Every key must come back with a result preserved — the first 200
+		// via the successful BatchRead, the last 37 via the per-key Read
+		// fallback — and UNAVAILABLE must not have latched the capability.
+		expect(results).toHaveLength(totalKeys);
+		expect(results.map(r => r.key)).toEqual(keys);
+		expect(results.every(r => r.result)).toBe(true);
+		expect(readCallsForTail.sort()).toEqual(keys.slice(VAULT_BATCH_READ_MAX_KEYS).sort());
+
+		// A subsequent call on this same client must still try BatchRead —
+		// only UNIMPLEMENTED should set the fallback-only latch, not transient
+		// transport errors.
+		batchReadUnavailableArmed = false;
+		readCallsForTail.length = 0;
+		const second = await handle.client.vaultBatchRead(
+			{ orgId: "org-1", scopeId: "app-1", entryType: "env", envTypeId: "env-1", keys: ["X"] },
+			"session-token",
+		);
+		expect(second).toHaveLength(1);
+		expect(second[0]?.result).toBeDefined();
+		expect(readCallsForTail).toEqual([]);
+	});
+
+	test("Read fallback surfaces non-NOT_FOUND errors as per-key errorCode instead of failing the batch", async () => {
+		// UNIMPLEMENTED forces the fallback, then per-key Read errors must
+		// not be promoted to a whole-batch failure — otherwise one bad key
+		// blanks every key in the list, including ones that already read.
+		const handle = createRealKmsClientWithTransport(call => {
+			if (call.method === "BatchRead") {
+				return grpcStatusError(grpc.status.UNIMPLEMENTED, "BatchRead not supported");
+			}
+			if (call.method === "Read") {
+				const req = call.request as { key: string; org_id: string; scope_id: string; entry_type: string };
+				if (req.key === "FORBIDDEN") {
+					return grpcStatusError(grpc.status.PERMISSION_DENIED, "no access");
+				}
+				if (req.key === "BROKEN") {
+					return grpcStatusError(grpc.status.INTERNAL, "upstream crash");
+				}
+				if (req.key === "MISSING") {
+					return grpcStatusError(grpc.status.NOT_FOUND, "vault entry not found");
+				}
+				return emptyVaultReadResponse(req.key, req.org_id, req.scope_id, req.entry_type);
+			}
+			return grpcStatusError(grpc.status.UNKNOWN, `unexpected method ${call.method}`);
+		});
+		activeClient = handle;
+
+		const results = await handle.client.vaultBatchRead(
+			{
+				orgId: "org-1",
+				scopeId: "app-1",
+				entryType: "env",
+				envTypeId: "env-1",
+				keys: ["OK_A", "FORBIDDEN", "MISSING", "BROKEN", "OK_B"],
+			},
+			"session-token",
+		);
+
+		expect(results.map(r => r.key)).toEqual(["OK_A", "FORBIDDEN", "MISSING", "BROKEN", "OK_B"]);
+		// Succeeded reads must survive, including both the keys before AND
+		// after the failures — this was the regression that would have
+		// blanked everything.
+		expect(results[0]?.result).toBeDefined();
+		expect(results[1]?.errorCode).toBe("permission_denied");
+		expect(results[1]?.result).toBeUndefined();
+		expect(results[2]?.errorCode).toBe("not_found");
+		expect(results[3]?.errorCode).toBe("internal");
+		expect(results[4]?.result).toBeDefined();
+	});
+
 	test("empty keys array short-circuits without calling miniKMS", async () => {
 		const handle = createRealKmsClientWithTransport(call => {
 			return grpcStatusError(grpc.status.UNKNOWN, `unexpected method ${call.method}`);
