@@ -1,5 +1,8 @@
+import type { Transaction } from "kysely";
+
 import { DB } from "@/libs/db";
 import { BusinessRuleError } from "@/libs/errors";
+import type { Database } from "@/types/db";
 
 /** A change that may take admin away from someone. */
 type AdminChange =
@@ -11,9 +14,26 @@ type AdminChange =
 	| { type: "role_demoted"; role_id: string };
 
 export class OrgAdminGuardService {
-	/** Refuses a change that would leave the organization without anyone who can administer it. */
-	public static async ensureOrgKeepsAdmin(org_id: string, change: AdminChange) {
+	/**
+	 * Writes a change, unless it would leave the organization without anyone who can administer it.
+	 * `write` must use the transaction it is given.
+	 */
+	public static async writeKeepingAdmin(
+		org_id: string,
+		change: AdminChange,
+		write: (trx: Transaction<Database>) => Promise<unknown>,
+	) {
 		const db = await DB.getInstance();
+		await db.transaction().execute(async trx => {
+			// One change at a time per organization. Otherwise two admins who demote each other at the
+			// same moment each still see the other one as the admin who remains.
+			await trx.selectFrom("orgs").select("id").where("id", "=", org_id).forNoKeyUpdate().execute();
+			await this.ensureOrgKeepsAdmin(trx, org_id, change);
+			await write(trx);
+		});
+	}
+
+	private static async ensureOrgKeepsAdmin(db: Transaction<Database>, org_id: string, change: AdminChange) {
 		const [roles, users, memberships] = await Promise.all([
 			db
 				.selectFrom("org_role")

@@ -6,6 +6,7 @@ import { DB } from "@/libs/db";
 import { orNotFound, BusinessRuleError, ValidationError } from "@/libs/errors";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
 import { AuthorizationService } from "@/services/authorization.service";
+import { OrgAdminGuardService } from "@/services/org-admin-guard.service";
 
 function tokenVaultRoleGrants(role: { name: string; is_admin?: boolean | null; is_master?: boolean | null }) {
 	const admin = Boolean(role.is_admin || role.is_master);
@@ -270,16 +271,22 @@ export class RoleService {
 			throw new BusinessRuleError("is_master cannot be updated after creation");
 		}
 
-		await db
-			.updateTable("org_role")
-			.set({
-				...data,
-				updated_at: new Date(),
-			})
-			.where("id", "=", id)
-			.where("is_master", "=", false)
-			.where("org_id", "=", org_id)
-			.execute();
+		const write = (executor: typeof db) =>
+			executor
+				.updateTable("org_role")
+				.set({
+					...data,
+					updated_at: new Date(),
+				})
+				.where("id", "=", id)
+				.where("is_master", "=", false)
+				.where("org_id", "=", org_id)
+				.execute();
+		if (data.is_admin === false) {
+			await OrgAdminGuardService.writeKeepingAdmin(org_id, { type: "role_demoted", role_id: id }, write);
+		} else {
+			await write(db);
+		}
 
 		// Re-sync FGA tuples for all users with this role
 		await AuthorizationService.resyncAllUsersWithRole(id, org_id);

@@ -1,6 +1,5 @@
 import { type Context } from "hono";
 
-import { OrgAdminGuardService } from "@/services/org-admin-guard.service";
 import { RoleService } from "@/services/role.service";
 import { AuditLogService } from "@/services/audit_log.service";
 import infoLogs, { LogTypes} from "@/libs/logger";
@@ -156,9 +155,6 @@ export class RoleController {
 			color,
 		})}`, LogTypes.LOGS, "RoleController.updateRole");
 
-		if (is_admin === false) {
-			await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "role_demoted", role_id: id });
-		}
 		await RoleService.updateRole(id, org_id, {
 			name,
 			can_edit,

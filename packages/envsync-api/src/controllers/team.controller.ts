@@ -3,7 +3,6 @@ import { type Context } from "hono";
 import { TeamService } from "@/services/team.service";
 import { AuditLogService } from "@/services/audit_log.service";
 import { AuthorizationService } from "@/services/authorization.service";
-import { OrgAdminGuardService } from "@/services/org-admin-guard.service";
 
 export class TeamController {
 	public static readonly createTeam = async (c: Context) => {
@@ -119,7 +118,6 @@ export class TeamController {
 			return c.json({ error: "Team does not belong to your organization." }, 403);
 		}
 
-		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "team_role", team_id: id, role_id: null });
 		await TeamService.deleteTeam(id);
 
 		await AuditLogService.notifyAuditSystem({
@@ -178,11 +176,6 @@ export class TeamController {
 			return c.json({ error: "Team does not belong to your organization." }, 403);
 		}
 
-		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, {
-			type: "team_member_removed",
-			team_id: id,
-			user_id,
-		});
 		await TeamService.removeTeamMember(id, user_id);
 
 		await AuditLogService.notifyAuditSystem({
@@ -209,7 +202,6 @@ export class TeamController {
 			return c.json({ error: "Team does not belong to your organization." }, 403);
 		}
 
-		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "team_role", team_id: id, role_id });
 		const result = await TeamService.assignRole(id, role_id);
 
 		await AuditLogService.notifyAuditSystem({
@@ -234,7 +226,6 @@ export class TeamController {
 			return c.json({ error: "Team does not belong to your organization." }, 403);
 		}
 
-		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "team_role", team_id: id, role_id: null });
 		const result = await TeamService.unassignRole(id);
 
 		await AuditLogService.notifyAuditSystem({

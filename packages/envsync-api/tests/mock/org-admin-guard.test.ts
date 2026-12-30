@@ -148,3 +148,46 @@ describe("the last admin", () => {
 		expect((await call("DELETE", `/api/team/${team}`)).status).toBe(200);
 	});
 });
+
+describe("two changes at the same moment", () => {
+	type Other = { admin: string; role: string; team: string };
+	const others: [string, "person" | "team", (other: Other) => ReturnType<typeof call>][] = [
+		["another role for the other admin", "person", ({ admin }) =>
+			call("PATCH", `/api/user/role/${admin}`, { role_id: seed.roles.viewer.id })],
+		["deletion of the other admin", "person", ({ admin }) => call("DELETE", `/api/user/${admin}`)],
+		["an edit of the other admin's role", "person", ({ role }) =>
+			call("PATCH", `/api/role/${role}`, { is_admin: false })],
+		["removal from the admin team", "team", ({ admin, team }) =>
+			call("DELETE", `/api/team/${team}/members/${admin}`)],
+		["another role for the admin team", "team", ({ team }) =>
+			call("POST", `/api/team/${team}/assign-role`, { role_id: seed.roles.viewer.id })],
+		["no role for the admin team", "team", ({ team }) => call("POST", `/api/team/${team}/unassign-role`)],
+		["deletion of the admin team", "team", ({ team }) => call("DELETE", `/api/team/${team}`)],
+	];
+
+	test.each(others)("cannot take both admins away: %s", async (_name, through, change) => {
+		const role = await createRole(true);
+		const admin = (await seedUser(seed.org.id, through === "person" ? role : seed.roles.viewer.id)).id;
+		const team = through === "team" ? await createTeam(role, admin) : "";
+		const db = await getDB();
+
+		// Holding the rows lets both requests read them but keeps either from writing, so that without
+		// a lock around the check, both pass it.
+		const pending = await db.transaction().execute(async trx => {
+			await trx.selectFrom("users").select("id").where("org_id", "=", seed.org.id).forShare().execute();
+			await trx.selectFrom("org_role").select("id").where("org_id", "=", seed.org.id).forShare().execute();
+			await trx.selectFrom("teams").select("id").where("org_id", "=", seed.org.id).forShare().execute();
+			await trx.selectFrom("team_members").select("id").where("user_id", "=", admin).forShare().execute();
+			const both = [
+				call("PATCH", `/api/user/role/${seed.masterUser.id}`, { role_id: seed.roles.viewer.id }),
+				change({ admin, role, team }),
+			];
+			await Bun.sleep(400);
+			return { both };
+		});
+		const answers = await Promise.all(pending.both);
+
+		expect(answers.map(({ status }) => status).sort()).toEqual([200, 409]);
+		await refused(answers.find(({ status }) => status === 409)!, "LAST_ORG_ADMIN_REQUIRED");
+	});
+});
