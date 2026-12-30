@@ -21,7 +21,7 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { Button } from "@/components/ui/button";
-import { confirmAction } from "@/components/ui/confirm";
+import { confirmAction } from "@/lib/confirm-action";
 import { Label } from "@/components/ui/label";
 import { PageError } from "@/components/ui/page-error";
 import { Switch } from "@/components/ui/switch";

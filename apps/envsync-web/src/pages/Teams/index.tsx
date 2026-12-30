@@ -7,7 +7,7 @@ import { useAuthContext } from "@/contexts/auth";
 import { PageShell } from "@/components/PageShell";
 import { PageError } from "@/components/ui/page-error";
 import { Button } from "@/components/ui/button";
-import { confirmAction } from "@/components/ui/confirm";
+import { confirmAction } from "@/lib/confirm-action";
 import { Card, CardContent, CardHeader } from "@/components/ui/card";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";

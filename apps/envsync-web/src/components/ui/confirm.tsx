@@ -11,47 +11,24 @@ import {
   AlertDialogTitle,
 } from "@/components/ui/alert-dialog";
 import { buttonVariants } from "@/components/ui/button";
-
-export interface ConfirmOptions {
-  /** A question that names the thing, such as "Delete team Payments?" */
-  title: string;
-  /** What stops working, and whether it can be undone. */
-  description: string;
-  /** The verb on the button, such as "Delete team". */
-  action: string;
-  cancel?: string;
-  tone?: "danger" | "default";
-}
-
-type Pending = ConfirmOptions & { resolve: (confirmed: boolean) => void };
-
-let show: ((pending: Pending) => void) | null = null;
-
-/** Ask before a step that cannot be undone. Resolves to false when the person backs out. */
-export function confirmAction(options: ConfirmOptions): Promise<boolean> {
-  return new Promise((resolve) => {
-    if (show) show({ ...options, resolve });
-    else resolve(false);
-  });
-}
+import { registerConfirmHost, type PendingConfirm } from "@/lib/confirm-action";
 
 /** Mounted once in App. Draws the question that confirmAction asks. */
 export function ConfirmHost() {
-  const [pending, setPending] = useState<Pending | null>(null);
+  const [pending, setPending] = useState<PendingConfirm | null>(null);
   const [open, setOpen] = useState(false);
 
-  useEffect(() => {
-    show = (next) => {
-      setPending((previous) => {
-        previous?.resolve(false);
-        return next;
-      });
-      setOpen(true);
-    };
-    return () => {
-      show = null;
-    };
-  }, []);
+  useEffect(
+    () =>
+      registerConfirmHost((next) => {
+        setPending((previous) => {
+          previous?.resolve(false);
+          return next;
+        });
+        setOpen(true);
+      }),
+    [],
+  );
 
   const answer = useCallback(
     (confirmed: boolean) => {

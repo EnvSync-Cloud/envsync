@@ -23,6 +23,7 @@ interface HeaderProps {
 export const Header = ({ onOpenMenu }: HeaderProps) => {
   const { user } = useAuthContext();
   const navigate = useNavigate();
+  const fullName = user?.user?.full_name ?? "User";
 
   const handleLogout = async () => {
     try {
@@ -130,12 +131,12 @@ export const Header = ({ onOpenMenu }: HeaderProps) => {
             <DropdownMenuTrigger asChild>
               <button
                 data-tour="tour-settings"
-                aria-label={`Account, ${user?.user?.full_name ?? "User"}`}
+                aria-label={`Account, ${fullName}`}
                 className="flex items-center gap-3 rounded-lg border border-border bg-background p-0.5 lg:px-3 lg:py-2 transition-colors hover:bg-sidebar-accent"
               >
                 <div className="hidden min-w-0 flex-col text-right lg:flex">
                   <span className="truncate text-sm font-medium text-foreground">
-                    {user?.user?.full_name ?? "User"}
+                    {fullName}
                   </span>
                 </div>
                 <div className="flex h-8 w-8 items-center justify-center rounded-full border border-border bg-muted">
@@ -159,7 +160,7 @@ export const Header = ({ onOpenMenu }: HeaderProps) => {
             >
               <div className="px-2 py-1.5">
                 <p className="text-sm font-medium text-foreground truncate">
-                  {user?.user?.full_name ?? "User"}
+                  {fullName}
                 </p>
                 <p className="hdx-mask text-xs text-tertiary truncate">
                   {user?.user?.email ?? ""}

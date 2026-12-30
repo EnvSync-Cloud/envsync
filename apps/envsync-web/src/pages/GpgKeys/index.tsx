@@ -20,7 +20,7 @@ import type { GpgKey } from "@/api/gpg-keys.api";
 import { GenerateGpgKeyRequest, SignDataRequest } from "@envsync-cloud/envsync-ts-sdk";
 
 import { Button } from "@/components/ui/button";
-import { confirmAction } from "@/components/ui/confirm";
+import { confirmAction } from "@/lib/confirm-action";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import {
   Dialog,

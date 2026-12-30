@@ -1,6 +1,6 @@
 import { useState, useCallback, useEffect } from "react";
 import { Button } from "@/components/ui/button";
-import { confirmAction } from "@/components/ui/confirm";
+import { confirmAction } from "@/lib/confirm-action";
 import { ArrowLeft, Settings } from "lucide-react";
 import { EnvironmentVariablesTable } from "@/components/env-vars/EnvironmentVariablesTable";
 import { VariableHistoryDrawer } from "@/components/env-vars/VariableHistoryDrawer";

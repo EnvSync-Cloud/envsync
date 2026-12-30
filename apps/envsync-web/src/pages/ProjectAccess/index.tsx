@@ -10,7 +10,7 @@ import { API_KEYS } from "@/constants";
 import { useAuthContext } from "@/contexts/auth";
 import { PageShell } from "@/components/PageShell";
 import { Button } from "@/components/ui/button";
-import { confirmAction } from "@/components/ui/confirm";
+import { confirmAction } from "@/lib/confirm-action";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";

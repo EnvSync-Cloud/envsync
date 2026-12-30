@@ -19,7 +19,7 @@ import { EnterpriseDeleteDialog } from "../components/EnterpriseDeleteDialog";
 import { EnterprisePageFrame } from "../components/EnterprisePageFrame";
 import { Badge } from "@shell/components/ui/badge";
 import { Button } from "@shell/components/ui/button";
-import { confirmAction } from "@shell/components/ui/confirm";
+import { confirmAction } from "@shell/lib/confirm-action";
 import { Input } from "@shell/components/ui/input";
 import { Label } from "@shell/components/ui/label";
 import { Switch } from "@shell/components/ui/switch";

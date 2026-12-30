@@ -3,7 +3,7 @@ import { useState } from "react";
 import type { Passkey } from "@/api/account.api";
 import { Button } from "@/components/ui/button";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
-import { confirmAction } from "@/components/ui/confirm";
+import { confirmAction } from "@/lib/confirm-action";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
 import { decodeCreateOptions, encodeAttestation } from "@/lib/webauthn";

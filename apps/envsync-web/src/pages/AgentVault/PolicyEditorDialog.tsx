@@ -6,7 +6,7 @@ import { toast } from "sonner";
 import { api, sdk } from "@/api";
 import type { MachineIdentityPolicy } from "@/api/agent-vault.api";
 import { Button } from "@/components/ui/button";
-import { confirmAction } from "@/components/ui/confirm";
+import { confirmAction } from "@/lib/confirm-action";
 import {
   Dialog,
   DialogContent,
