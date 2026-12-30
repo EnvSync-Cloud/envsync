@@ -22,6 +22,7 @@ function Auth() {
       initialEmail={params.get("email")?.trim() || ""}
       inviteCode={params.get("invite_code")?.trim() || ""}
       initialTicket={params.get("ticket")?.trim() || ""}
+      initialSsoResult={params.get("sso")?.trim() || ""}
     />
   );
 }

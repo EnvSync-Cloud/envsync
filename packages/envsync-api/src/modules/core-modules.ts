@@ -68,15 +68,6 @@ export const coreApiModules: ApiModule[] = [
 		},
 	},
 	{
-		// Headless tenant resolver — mounted on /auth before the membership-bound
-		// auth router so `/api/auth/tenants` is served by this module's JWT-only
-		// guard. A directory-authenticated subject with zero EnvSync memberships
-		// must get an empty list here rather than the auth middleware's 401.
-		name: "auth_tenants",
-		mountPath: "/auth",
-		createRouter: async () => (await import("@/routes/tenants.route")).default,
-	},
-	{
 		// Social sign-in tail (unauthenticated). Mounted before the membership-
 		// bound `auth` router so `/api/auth/social/*` is not blocked by the
 		// authMiddleware. Routes: POST /social/continue, /social/onboard,

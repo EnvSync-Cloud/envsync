@@ -7,7 +7,6 @@ import { cacheAside, invalidateCache } from "@/helpers/cache";
 import { CacheKeys, CacheTTL } from "@/helpers/cache-keys";
 import { scheduleUsageWrite } from "@/helpers/usage-touch";
 import { CacheClient } from "@/libs/cache";
-import { NEGATIVE_AUTH_TTL_SECONDS } from "@/libs/cache/l1";
 import { singleflight } from "@/libs/cache/singleflight";
 import { DB } from "@/libs/db";
 import { orNotFound } from "@/libs/errors";
@@ -123,20 +122,8 @@ async function writeAuthCache(record: CachedApiKeyAuth): Promise<void> {
 	}
 }
 
-async function readApiKeyMiss(digest: string): Promise<boolean> {
-	try {
-		return (await CacheClient.get(apiKeyMissKey(digest))) === "1";
-	} catch {
-		return false;
-	}
-}
-
-async function writeApiKeyMiss(digest: string): Promise<void> {
-	try {
-		await CacheClient.set(apiKeyMissKey(digest), "1", NEGATIVE_AUTH_TTL_SECONDS);
-	} catch {
-		// A missed negative-cache write only means the next attempt hits Postgres again.
-	}
+async function clearApiKeyMiss(digest: string): Promise<void> {
+	await invalidateCache(apiKeyMissKey(digest));
 }
 
 async function upgradeLegacyKey(presented: string, digest: string): Promise<ApiKeyAuthRecord | null> {
@@ -212,6 +199,7 @@ export class ApiKeyService {
 			.executeTakeFirstOrThrow();
 
 		await invalidateCache(CacheKeys.apiKeysByOrg(org_id), CacheKeys.apiKeysByUser(user_id));
+		await clearApiKeyMiss(generated.hash);
 
 		return toPublicApiKey(record, generated.raw);
 	};
@@ -319,6 +307,7 @@ export class ApiKeyService {
 
 		await invalidateApiKeyRecord(existing);
 		await invalidateCache(CacheKeys.apiKeyByHash(generated.hash));
+		await clearApiKeyMiss(generated.hash);
 
 		return { newKey: generated.raw, id };
 	};
@@ -343,7 +332,6 @@ export class ApiKeyService {
 		const digest = hashApiKey(apiKey);
 		const cached = await readAuthCache(digest);
 		if (cached) return authOf(cached);
-		if (await readApiKeyMiss(digest)) return null;
 
 		return singleflight(`es:apikey:load:${digest}`, () => ApiKeyService.loadKeyByDigest(apiKey, digest));
 	};
@@ -354,7 +342,6 @@ export class ApiKeyService {
 	): Promise<ApiKeyAuthRecord | null> => {
 		const cached = await readAuthCache(digest);
 		if (cached) return authOf(cached);
-		if (await readApiKeyMiss(digest)) return null;
 
 		const db = await DB.getInstance();
 		const row = await db
@@ -371,9 +358,8 @@ export class ApiKeyService {
 		}
 
 		void constantTimeEqual(DUMMY_API_KEY_HASH, digest);
-		const upgraded = await upgradeLegacyKey(apiKey, digest);
-		if (!upgraded) await writeApiKeyMiss(digest);
-		return upgraded;
+		// Do not cache the miss. A cached miss rejects a key created during that window.
+		return upgradeLegacyKey(apiKey, digest);
 	};
 
 	/**

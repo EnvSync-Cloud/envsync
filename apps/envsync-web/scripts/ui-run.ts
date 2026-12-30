@@ -45,6 +45,10 @@ const tiers: Record<TierKey, string[]> = {
 		"e2e/specs/features",
 		"e2e/specs/permissions",
 		"e2e/specs/journeys/collaboration-protected-flow.spec.ts",
+		// agent-onboard guards the CLI pairing (`envsync onboard` + `/auth?sid=`)
+		// handoff. It was drifting against the home card and was not in any CI
+		// tier, so UI regressions could land it quietly. Keep it on regression.
+		"e2e/specs/journeys/agent-onboard.spec.ts",
 	],
 	full: [
 		"e2e/specs/smoke",

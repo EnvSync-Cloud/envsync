@@ -5,10 +5,12 @@ import * as redis from "redis";
 import {
 	invalidateSharedL1Key,
 	invalidateSharedL1Pattern,
+	isSharedAuthCacheKey,
 	l1TtlSeconds,
 	recordCacheTierHit,
 	sharedL1,
 } from "@/libs/cache/l1";
+import { redactCacheKeyForLog } from "@/libs/cache/redact-key";
 import infoLogs, { debugLogs, LogTypes } from "@/libs/logger";
 import { withSpan } from "@/libs/telemetry";
 import { cacheOperations } from "@/libs/telemetry/metrics";
@@ -235,7 +237,7 @@ export class CacheClient {
 		return withSpan("cache SET", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "SET",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -254,7 +256,11 @@ export class CacheClient {
 			} else {
 				this._nodeClient.set(key, value, ttl ?? 0);
 			}
-			sharedL1().set(key, value, ttl ?? 0);
+			if (isSharedAuthCacheKey(key)) {
+				sharedL1().delete(key);
+			} else {
+				sharedL1().set(key, value, ttl ?? 0);
+			}
 		}, isRedis ? SpanKind.CLIENT : SpanKind.INTERNAL);
 	}
 
@@ -283,19 +289,24 @@ export class CacheClient {
 	 */
 	static async get(key: string): Promise<string | null> {
 		this.ensureInitialized();
-		const local = sharedL1().get(key);
-		if (local !== undefined) {
-			recordCacheTierHit("l1");
-			cacheOperations.add(1, { "db.operation.name": "GET", "cache.tier": "l1" });
-			debugLogs(`Cache GET tier=l1 key=${key} cache_hit=true`, "CACHE:GET");
-			return local;
+		const loggedKey = redactCacheKeyForLog(key);
+		if (isSharedAuthCacheKey(key)) {
+			sharedL1().delete(key);
+		} else {
+			const local = sharedL1().get(key);
+			if (local !== undefined) {
+				recordCacheTierHit("l1");
+				cacheOperations.add(1, { "db.operation.name": "GET", "cache.tier": "l1" });
+				debugLogs(`Cache GET tier=l1 key=${loggedKey} cache_hit=true`, "CACHE:GET");
+				return local;
+			}
 		}
 		const redisUrl = config.REDIS_URL ? new URL(config.REDIS_URL) : undefined;
 		const isRedis = this._clientMode === "production";
 		return withSpan("cache GET", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "GET",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -308,13 +319,15 @@ export class CacheClient {
 				? await (await this.requireRedis()).get(key)
 				: (this._nodeClient.get(key) as string) || null;
 			debugLogs(
-				`Cache GET tier=l2 key=${key} cache_hit=${value !== null}`,
+				`Cache GET tier=l2 key=${loggedKey} cache_hit=${value !== null}`,
 				"CACHE:GET",
 			);
 			if (value !== null) {
 				recordCacheTierHit("l2");
-				const remaining = await this.remainingTtlSeconds(key);
-				if (remaining > 0) sharedL1().set(key, value, remaining);
+				if (!isSharedAuthCacheKey(key)) {
+					const remaining = await this.remainingTtlSeconds(key);
+					if (remaining > 0) sharedL1().set(key, value, remaining);
+				}
 			}
 			return value;
 		}, isRedis ? SpanKind.CLIENT : SpanKind.INTERNAL);
@@ -330,7 +343,7 @@ export class CacheClient {
 		return withSpan("cache GETDEL", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "GETDEL",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -363,7 +376,7 @@ export class CacheClient {
 		return withSpan("cache DEL", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "DEL",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -393,7 +406,7 @@ export class CacheClient {
 		return withSpan("cache DEL_PATTERN", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "DEL_PATTERN",
-			"cache.key": pattern,
+			"cache.key": redactCacheKeyForLog(pattern),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -438,7 +451,7 @@ export class CacheClient {
 		return withSpan("cache MGET", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "MGET",
-			"cache.key": keys.join(","),
+			"cache.key": keys.map(redactCacheKeyForLog).join(","),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -468,7 +481,7 @@ export class CacheClient {
 		return withSpan("cache EXISTS", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "EXISTS",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
