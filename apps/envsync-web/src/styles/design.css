@@ -1400,6 +1400,10 @@ textarea.input {
   flex: 1;
   min-width: 0;
 }
+/* Centers the button on the first line of the title. */
+.modal header > .icon-btn {
+  margin-block: calc((15px * 1.35 - var(--control)) / 2);
+}
 .modal header :is(h2, [id$="title"]) {
   font-size: 15px;
   font-weight: 500;
@@ -1430,6 +1434,40 @@ textarea.input {
 }
 .modal footer > :first-child:not(:nth-last-child(-n + 2)) {
   margin-right: auto;
+}
+.scan {
+  display: flex;
+  align-items: center;
+  gap: var(--es-space-20);
+}
+.scan > img {
+  flex: none;
+  border-radius: var(--es-radius-control);
+}
+.scan > div {
+  flex: 1;
+  min-width: 0;
+  display: grid;
+  gap: var(--es-space-16);
+}
+.scan h3 {
+  font-size: inherit;
+  font-weight: 500;
+}
+.scan .value-box {
+  align-items: center;
+}
+.scan code {
+  text-wrap: balance;
+}
+@media (max-width: 520px) {
+  .scan {
+    flex-direction: column;
+    align-items: stretch;
+  }
+  .scan > img {
+    align-self: center;
+  }
 }
 .prose {
   color: var(--soft);

@@ -30,26 +30,25 @@ export function AuthenticatorDialog({ setup, onClose }: AuthenticatorDialogProps
       blocked={!/^\d{6}$/.test(form.code)}
       onSubmit={confirm}
     >
-      <Field label="Scan this with your authenticator app">
-        <img
-          className="hdx-block"
-          src={shown?.picture}
-          alt="A code to scan"
-          width={176}
-          height={176}
-          style={{ borderRadius: "var(--es-radius-control)" }}
-        />
-      </Field>
-      <Field label="Can't scan it? Type this in your app">
-        <span className="value-box">
-          <code className="hdx-mask">{shown?.secret.replace(/(.{4})(?=.)/g, "$1 ")}</code>
-          <IconButton
-            icon="Copy"
-            label="Copy the secret"
-            onClick={() => shown && copy(shown.secret, "Secret")}
-          />
-        </span>
-      </Field>
+      <div className="scan">
+        <img className="hdx-block" src={shown?.picture} alt="A code to scan" width={176} height={176} />
+        <div>
+          <div className="field">
+            <h3>Scan this with your authenticator app</h3>
+            <p>It gives you a new code every 30 seconds.</p>
+          </div>
+          <Field label="Can't scan it? Type this in your app">
+            <span className="value-box">
+              <code className="hdx-mask">{shown?.secret.replace(/(.{4})(?=.)/g, "$1 ")}</code>
+              <IconButton
+                icon="Copy"
+                label="Copy the secret"
+                onClick={() => shown && copy(shown.secret, "Secret")}
+              />
+            </span>
+          </Field>
+        </div>
+      </div>
       <TextField
         label="Code from your app"
         mono
