@@ -104,12 +104,12 @@ app.get(
 	describeRoute({
 		operationId: "startPublicSamlSsoRedirect",
 		summary: "Bookmark SAML SSO start",
-		description: "Success redirects to the IdP. Any error redirects to the dashboard login page.",
+		description: "Success redirects to the IdP. Any error redirects to the unified landing /auth?sso=failed error state (hosted) or to the dashboard root (self-host).",
 		tags: ["SAML SSO"],
 		security: [],
 		responses: {
 			302: {
-				description: "Redirect to the IdP or /login?sso=failed",
+				description: "Redirect to the IdP, or to /auth?sso=failed (hosted) / /?sso=failed (self-host)",
 			},
 		},
 	}),

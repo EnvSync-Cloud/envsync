@@ -30,6 +30,7 @@ import {
 	setWebAuthCookies,
 } from "@/helpers/web-auth";
 import { MissingDirectoryMembershipError, UserService } from "@/services/user.service";
+import { EditionPolicyService } from "@/services/edition-policy.service";
 import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
 import { SessionDeviceService } from "@/services/session-device.service";
 import { verifyJWTToken } from "@/helpers/jwt";
@@ -350,10 +351,18 @@ export class AccessController {
 
 		if (authType === "SAML") {
 			const dashboard = (config.DASHBOARD_URL || "http://localhost:8080").replace(/\/$/, "");
+			// SAML sessions have no identity-provider logout to visit — the SP just drops its
+			// cookie and sends the user back to the sign-in surface. Hosted → landing /auth,
+			// self-host → dashboard root (SPA bootstrap then triggers operator OIDC). The
+			// removed dashboard /login page must not be referenced here.
+			const landing = (config.LANDING_PAGE_URL || "").replace(/\/$/, "");
+			const logoutUrl = EditionPolicyService.isSelfhosted()
+				? `${dashboard}/`
+				: `${landing || dashboard}/auth`;
 			return c.json(
 				{
 					message: "Web logout prepared successfully.",
-					logoutUrl: `${dashboard}/login`,
+					logoutUrl,
 				},
 				200,
 			);

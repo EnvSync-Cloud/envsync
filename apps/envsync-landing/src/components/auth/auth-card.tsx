@@ -562,12 +562,14 @@ export function AuthCard({
             ))}
           </>
         )}
+        <FormError>{error ?? undefined}</FormError>
         <button
           type="button"
           className={button("main", "lg", "w-full")}
+          disabled={busy}
           onClick={() => void continueWithEnvSync()}
         >
-          Sign in to get started
+          {busy ? "Opening dashboard…" : error ? "Try sign-in again" : "Sign in to get started"}
         </button>
       </CardPage>
     );

@@ -621,10 +621,15 @@ describe("render helpers for supporting artifacts", () => {
 		expect(renderNginxConf("web")).toContain("root /srv/web;");
 		expect(renderNginxConf("landing")).toContain("root /srv/landing;");
 		const web = renderNginxConf("web", "envsync.cloud");
+		// Self-host (the only consumer today — landing router is disabled in the
+		// Traefik dynamic config) rewrites legacy invite links and /login into
+		// routes the dashboard SPA serves. Redirecting to `${rootDomain}/auth`
+		// would hit a host nothing is listening on.
 		expect(web).toContain("location ~ ^/onboarding/accept-(?:org|user)-invite/");
-		expect(web).toContain("return 301 https://envsync.cloud/auth?invite_code=$_invite;");
+		expect(web).toContain("return 301 /accept-invite/$_invite;");
 		expect(web).toContain("location = /login");
-		expect(web).toContain("return 301 https://envsync.cloud/auth;");
+		expect(web).toContain("return 301 /;");
+		expect(web).not.toContain("https://envsync.cloud/auth");
 		expect(renderNginxConf("landing", "envsync.cloud")).not.toContain("accept-");
 	});
 

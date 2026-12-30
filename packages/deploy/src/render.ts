@@ -1173,15 +1173,20 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 }
 
 export function renderNginxConf(kind: "web" | "landing", rootDomain?: string) {
-	// Dashboard-origin hits to the legacy invite paths redirect to the landing unified auth card.
-	// The invite code is the last URI segment; map it into the `invite_code` query param.
+	// Dashboard-origin hits to the legacy invite paths and the removed `/login` page need an
+	// in-nginx answer so they do not render NotFound. Self-host (the only consumer of this
+	// renderer today — the Traefik dynamic config omits the landing router on self-host, see
+	// `renderTraefikDynamicConfig` above) serves no landing site at the bare root domain, so
+	// we cannot redirect there. Instead we rewrite into dashboard routes that do exist:
+	// user-invite links land on the SPA `/accept-invite/:code` page and `/login` bounces to
+	// the SPA root, whose bootstrap drives the operator OIDC flow.
 	const legacyInviteRedirects = kind === "web" && rootDomain
 		? [
 			"  location ~ ^/onboarding/accept-(?:org|user)-invite/(?<_invite>.+)$ {",
-			`    return 301 https://${rootDomain}/auth?invite_code=$_invite;`,
+			"    return 301 /accept-invite/$_invite;",
 			"  }",
 			"  location = /login {",
-			`    return 301 https://${rootDomain}/auth;`,
+			"    return 301 /;",
 			"  }",
 		]
 		: [];

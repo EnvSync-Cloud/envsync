@@ -1,6 +1,7 @@
 import { useState, useCallback, useEffect, useRef } from "react";
 import { useQueryClient, useQuery, useMutation } from "@tanstack/react-query";
-import { redirectToLogin, sdk } from "@/api";
+import { goToLogin, sdk } from "@/api";
+import { deleteDeviceKey } from "@/lib/dpop-session";
 import { useAuthContext } from "@/contexts/auth";
 import { UpdateUserRequest } from "@envsync-cloud/envsync-ts-sdk";
 import { toast } from "sonner";
@@ -222,8 +223,13 @@ export const useUserSettings = () => {
       if (!userData?.id) throw new Error("User ID not found");
       return await sdk.users.deleteUser(userData.id);
     },
-    onSuccess: () => {
-      void redirectToLogin();
+    onSuccess: async () => {
+      // Drop the DPoP device key so the still-valid-in-memory access token cannot
+      // suppress navigation, then force the auth-entry hop regardless of the local
+      // cache. Server-side deletion revokes the directory record; local state has
+      // to follow or the UI keeps rendering the deleted account's cached profile.
+      await deleteDeviceKey().catch(() => undefined);
+      await goToLogin();
     },
     onError: (error) => {
       console.error("Failed to delete user account:", error);

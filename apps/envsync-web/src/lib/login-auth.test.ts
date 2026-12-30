@@ -79,6 +79,16 @@ describe("landingAuthUrl", () => {
     ).toBe("http://localhost:8002/auth");
   });
 
+  test("strips app. and pins the landing dev port on app.lvh.me", () => {
+    expect(
+      landingAuthUrl({
+        protocol: "http:",
+        host: "app.lvh.me:8001",
+        hostname: "app.lvh.me",
+      }),
+    ).toBe("http://lvh.me:8002/auth");
+  });
+
   test("falls back to same-origin /auth when no convention fits", () => {
     expect(
       landingAuthUrl({

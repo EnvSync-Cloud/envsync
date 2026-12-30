@@ -48,13 +48,17 @@ export const InvitationsPanel = () => {
     // `/accept-invite/:code` — self-host does not deploy landing so `/auth` 404s there.
     const hostname = window.location.hostname;
     const dashboardBase = (runtimeConfig.appBaseUrl || window.location.origin).replace(/\/$/, "");
-    const landingBase = hostname.startsWith("app.")
-      ? `${window.location.protocol}//${window.location.host.slice(4)}`
-      : hostname === "localhost" ||
-        hostname === "127.0.0.1" ||
-        hostname.endsWith("lvh.me") ||
-        hostname.endsWith(".local")
-        ? `${window.location.protocol}//${hostname}:8002`
+    const isLocalDevHost =
+      hostname === "localhost" ||
+      hostname === "127.0.0.1" ||
+      hostname.endsWith("lvh.me") ||
+      hostname.endsWith(".local");
+    // Local dev check comes first so `app.lvh.me:8001` strips the `app.` prefix AND pins
+    // landing's dev port 8002, instead of producing `lvh.me:8001` (the dashboard port).
+    const landingBase = isLocalDevHost
+      ? `${window.location.protocol}//${hostname.startsWith("app.") ? hostname.slice(4) : hostname}:8002`
+      : hostname.startsWith("app.")
+        ? `${window.location.protocol}//${window.location.host.slice(4)}`
         : dashboardBase;
     const inviteUrl = runtimeConfig.deploymentMode === "selfhosted"
       ? `${dashboardBase}/accept-invite/${encodeURIComponent(inviteToken)}`

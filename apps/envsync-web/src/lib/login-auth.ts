@@ -103,19 +103,24 @@ export function landingAuthUrl(location: {
 } = typeof window === "undefined"
   ? { protocol: "https:", host: "envsync.cloud", hostname: "envsync.cloud" }
   : window.location): string {
-  // Explicit dashboard subdomain → strip `app.` to reach the landing site.
-  if (location.hostname.startsWith("app.")) {
-    return `${location.protocol}//${location.host.slice(4)}/auth`;
-  }
-  // Local dev: `app.lvh.me:8001` would hit the branch above. Bare `lvh.me` / `localhost`
-  // on port 8001 hits here; landing runs on port 8002.
-  if (
+  const isLocalDevHost =
     location.hostname === "localhost" ||
     location.hostname === "127.0.0.1" ||
     location.hostname.endsWith("lvh.me") ||
-    location.hostname.endsWith(".local")
-  ) {
-    return `${location.protocol}//${location.hostname}:8002/auth`;
+    location.hostname.endsWith(".local");
+  // Local dev goes first: `app.lvh.me:8001` would otherwise match the production
+  // `app.` subdomain rule and produce `lvh.me:8001` — the dashboard port, not the
+  // landing port 8002 where /auth actually serves. Strip `app.` and pin landing's
+  // dev port so the cross-origin login cookie lands on the right host.
+  if (isLocalDevHost) {
+    const landingHost = location.hostname.startsWith("app.")
+      ? location.hostname.slice(4)
+      : location.hostname;
+    return `${location.protocol}//${landingHost}:8002/auth`;
+  }
+  // Production dashboard subdomain → strip `app.` to reach the landing site.
+  if (location.hostname.startsWith("app.")) {
+    return `${location.protocol}//${location.host.slice(4)}/auth`;
   }
   // Fallback: same origin — the operator is probably hosting landing + dashboard together.
   return `${location.protocol}//${location.host}/auth`;
