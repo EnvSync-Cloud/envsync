@@ -9,7 +9,8 @@ import { AgentClientService } from "@/services/mcp/agent-client.service";
 import { MCP_TOOL_NAMES } from "@/services/mcp/mcp-tool.service";
 import { MCP_OAUTH_SCOPES } from "@/services/mcp/mcp-scopes";
 import { OrgService } from "@/services/org.service";
-import { TOKEN_VAULT_TOOL_NAMES } from "@/services/token-vault.mcp";
+import { tokenVaultExecEnabled } from "@/services/token-vault.contract";
+import { TOKEN_VAULT_TOOL_NAMES, tokenVaultListedTools } from "@/services/token-vault.mcp";
 import {
 	resetAtriumMcpAccessTokenForTests,
 	setAtriumMcpAccessTokenForTests,
@@ -2908,7 +2909,8 @@ describe.serial("mcp atrium access token", () => {
 				expect(shown.status).toBe(200);
 				const shownNames = toolNamesOf(shown.json);
 				for (const name of MCP_TOOL_NAMES) expect(shownNames).toContain(name);
-				for (const name of TOKEN_VAULT_TOOL_NAMES) expect(shownNames).toContain(name);
+				for (const tool of tokenVaultListedTools()) expect(shownNames).toContain(tool.name);
+				expect(shownNames.includes("token_vault_exec")).toBe(tokenVaultExecEnabled());
 
 				const called = await postMcp(path, withScope, toolBody("token_vault_list"));
 				if (called.status !== 200) {
@@ -3022,7 +3024,8 @@ describe.serial("mcp atrium access token", () => {
 				const shown = await postMcp(path, withScope, { jsonrpc: "2.0", id: 2, method: "tools/list" });
 				expect(shown.status).toBe(200);
 				const names = toolNamesOf(shown.json);
-				for (const name of TOKEN_VAULT_TOOL_NAMES) expect(names).toContain(name);
+				for (const tool of tokenVaultListedTools()) expect(names).toContain(tool.name);
+				expect(names.includes("token_vault_exec")).toBe(tokenVaultExecEnabled());
 
 				const called = await postMcp(path, withScope, toolBody("token_vault_list"));
 				if (called.status !== 200) {
