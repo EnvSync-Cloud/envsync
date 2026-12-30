@@ -1,7 +1,14 @@
 import { createHash, randomUUID } from "node:crypto";
 
 import { beforeAll, describe, expect, mock, spyOn, test } from "bun:test";
-import { calculateJwkThumbprint, exportJWK, generateKeyPair, SignJWT, type JWK, type JWTHeaderParameters } from "jose";
+import {
+	calculateJwkThumbprint,
+	exportJWK,
+	generateKeyPair,
+	SignJWT,
+	type JWK,
+	type JWTHeaderParameters,
+} from "jose";
 
 import * as identity from "@/helpers/identity";
 import { setProviderHostResolverForTests } from "@/helpers/provider-url";
@@ -38,7 +45,11 @@ async function proofFor(method: string, path: string, accessToken: string) {
 		jti: randomUUID(),
 		ath: Buffer.from(digest).toString("base64url"),
 	})
-		.setProtectedHeader({ alg: "ES256", typ: "dpop+jwt", jwk: device.jwk as JWTHeaderParameters["jwk"] })
+		.setProtectedHeader({
+			alg: "ES256",
+			typ: "dpop+jwt",
+			jwk: device.jwk as JWTHeaderParameters["jwk"],
+		})
 		.setIssuedAt()
 		.sign(device.privateKey);
 }
@@ -178,7 +189,9 @@ describe.serial("broker agent sessions", () => {
 
 	test("broker start creates one 15-minute dpop agent and returns no bearer secret", async () => {
 		const before = Date.now();
-		const res = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
+		const res = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "research-tooling",
+		});
 		const body = await res.json();
 		expect(res.status).toBe(200);
 		expect(body.token).toBeUndefined();
@@ -197,16 +210,50 @@ describe.serial("broker agent sessions", () => {
 
 	test("the same tree refreshes one row and another tree gets its own row", async () => {
 		const first = (await identities()).find(row => row.access_name === "research-tooling");
-		const again = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
+		const again = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "research-tooling",
+		});
 		expect(again.status).toBe(200);
 		expect((await again.json()).id).toBe(first?.id);
-		const second = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "other-tree" });
+		const second = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "other-tree",
+		});
 		expect(second.status).toBe(200);
 		const secondBody = await second.json();
 		expect(secondBody.id).not.toBe(first?.id);
 		const rows = await identities();
 		expect(rows).toHaveLength(2);
 		expect(rows.filter(row => row.device_key_hash === device.jkt)).toHaveLength(2);
+	});
+
+	test("opening an active dpop row moves expiry forward", async () => {
+		const db = await getDB();
+		const row = (await identities()).find(item => item.access_name === "research-tooling");
+		expect(row?.status).toBe("active");
+		expect(row?.revoked_at).toBeNull();
+		const pulledBack = new Date(Date.now() + 30_000);
+		await db
+			.updateTable("machine_identity")
+			.set({
+				token_expires_at: pulledBack,
+				status: "active",
+				revoked_at: null,
+				updated_at: new Date(),
+			})
+			.where("id", "=", row!.id)
+			.execute();
+
+		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "research-tooling",
+		});
+		expect(opened.status).toBe(200);
+		const body = await opened.json<{ id: string; expires_at: string }>();
+		expect(body.id).toBe(row!.id);
+		const after = (await identities()).find(item => item.id === row!.id);
+		expect(after?.status).toBe("active");
+		expect(after?.revoked_at).toBeNull();
+		expect(new Date(after!.token_expires_at).getTime()).toBeGreaterThan(pulledBack.getTime());
+		expect(new Date(body.expires_at).getTime()).toBeGreaterThan(pulledBack.getTime());
 	});
 
 	test("env and inject before a session are denied and stay denied until a policy exists", async () => {
@@ -220,7 +267,9 @@ describe.serial("broker agent sessions", () => {
 		expect(blocked.status).toBe(403);
 		expect((await blocked.json()).code).toBe("BROKER_SESSION_REQUIRED");
 
-		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "fresh-tree" });
+		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "fresh-tree",
+		});
 		expect(opened.status).toBe(200);
 		const openedBody = await opened.json();
 		const env = await cliCall("POST", "/api/token_vault/access/fresh-tree/env", {});
@@ -333,7 +382,7 @@ describe.serial("broker agent sessions", () => {
 		expect(who.status).toBe(200);
 	});
 
-	test("revoke denies the next inject and a later broker start opens a new window", async () => {
+	test("revoke denies the next inject and a later broker start stays revoked", async () => {
 		const row = (await identities()).find(item => item.access_name === "research-tooling");
 		await MachineIdentityService.revoke(
 			{
@@ -347,21 +396,83 @@ describe.serial("broker agent sessions", () => {
 			},
 			row!.id,
 		);
+		const revoked = (await identities()).find(item => item.id === row!.id);
+		expect(revoked?.status).toBe("revoked");
+		expect(revoked?.revoked_at).toBeTruthy();
+		const revokedAt = new Date(revoked!.revoked_at!).getTime();
 		const denied = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
 			host: "api.fixture.test",
 			path: "/allowed",
 		});
 		expect(denied.status).toBe(401);
 		expect((await denied.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
-		const restarted = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
-		expect(restarted.status).toBe(200);
-		expect((await restarted.json()).id).toBe(row?.id);
-		await allowBrokerTree("research-tooling", row!.id);
-		const allowed = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
+		const restarted = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "research-tooling",
+		});
+		expect(restarted.status).toBe(401);
+		expect((await restarted.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
+		const after = (await identities()).find(item => item.id === row!.id);
+		expect(after?.status).toBe("revoked");
+		expect(new Date(after!.revoked_at!).getTime()).toBe(revokedAt);
+		const stillDenied = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
 			host: "api.fixture.test",
 			path: "/allowed",
 		});
-		expect(allowed.status).toBe(200);
+		expect(stillDenied.status).toBe(401);
+		expect((await stillDenied.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
+	});
+
+	test("a revoked dpop row is not resurrected by broker open", async () => {
+		const manager = await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" });
+		const tree = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: manager,
+			body: { name: "revoked-stick", step_up_required: false },
+		});
+		expect(tree.status).toBe(201);
+		const db = await getDB();
+		const revokedAt = new Date("2026-12-01T00:00:00.000Z");
+		const expiresAt = new Date("2026-12-01T00:15:00.000Z");
+		const id = randomUUID();
+		await db
+			.insertInto("machine_identity")
+			.values({
+				id,
+				org_id: seed.org.id,
+				name: "CLI",
+				kind: "agent",
+				client_id: randomUUID(),
+				device_key: "revoked-device-key",
+				device_key_hash: device.jkt,
+				device_key_hint: device.jkt.slice(0, 8),
+				token_hash: "revoked-stick-hash",
+				token_expires_at: expiresAt,
+				token_lifetime_seconds: 900,
+				credential: "dpop",
+				access_name: "revoked-stick",
+				status: "revoked",
+				revoked_at: revokedAt,
+				revoked_by: seed.masterUser.id,
+				created_by: seed.masterUser.id,
+				created_at: revokedAt,
+				updated_at: revokedAt,
+			})
+			.execute();
+
+		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "revoked-stick",
+		});
+		expect(opened.status).toBe(401);
+		expect((await opened.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
+		const after = await db
+			.selectFrom("machine_identity")
+			.selectAll()
+			.where("id", "=", id)
+			.executeTakeFirstOrThrow();
+		expect(after.status).toBe("revoked");
+		expect(new Date(after.revoked_at!).getTime()).toBe(revokedAt.getTime());
+		expect(new Date(after.token_expires_at).getTime()).toBe(expiresAt.getTime());
+		expect(after.token_hash).toBe("revoked-stick-hash");
 	});
 
 	test("a browser manager call does not use the broker agent path", async () => {
@@ -392,7 +503,8 @@ describe.serial("broker agent sessions", () => {
 		};
 		for (const call of [
 			() => AccessTreeService.env(unbound, "fresh-tree"),
-			() => AccessTreeService.inject(unbound, "fresh-tree", { host: "api.fixture.test", path: "/" }),
+			() =>
+				AccessTreeService.inject(unbound, "fresh-tree", { host: "api.fixture.test", path: "/" }),
 		]) {
 			let caught: unknown;
 			try {
@@ -449,7 +561,9 @@ describe.serial("broker agent sessions", () => {
 		});
 		expect(added.status).toBe(201);
 		setProviderHostResolverForTests(null);
-		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "oauth-tree" });
+		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+			access: "oauth-tree",
+		});
 		expect(opened.status).toBe(200);
 		const agentId = (await opened.json()).id as string;
 		await allowBrokerTree("oauth-tree", agentId);
@@ -480,7 +594,9 @@ describe.serial("broker agent sessions", () => {
 		});
 		expect(created.status).toBe(201);
 		const responses = await Promise.all(
-			Array.from({ length: 4 }, () => cliCall("POST", "/api/machine_vault/broker-sessions", { access: "race-tree" })),
+			Array.from({ length: 4 }, () =>
+				cliCall("POST", "/api/machine_vault/broker-sessions", { access: "race-tree" }),
+			),
 		);
 		const ids = new Set<string>();
 		for (const res of responses) {
@@ -513,21 +629,25 @@ describe.serial("broker agent sessions", () => {
 		const deviceCode = "http-cli-device-code";
 		const issuer = new URL(identity.publicTokenEndpoint()).origin;
 		const verification = `${issuer}/device?user_code=ABCD-EFGH`;
-		const startDevice = spyOn(identity, "startCliStepUpDeviceAuthorization").mockImplementation(async () => ({
-			device_code: deviceCode,
-			user_code: "ABCD-EFGH",
-			verification_uri: `${issuer}/device`,
-			verification_uri_complete: verification,
-			expires_in: 600,
-			interval: 5,
-			client_id: config.ATRIUM_CLI_CLIENT_ID,
-			token_endpoint: "https://auth.example/oauth/token",
-		}));
+		const startDevice = spyOn(identity, "startCliStepUpDeviceAuthorization").mockImplementation(
+			async () => ({
+				device_code: deviceCode,
+				user_code: "ABCD-EFGH",
+				verification_uri: `${issuer}/device`,
+				verification_uri_complete: verification,
+				expires_in: 600,
+				interval: 5,
+				client_id: config.ATRIUM_CLI_CLIENT_ID,
+				token_endpoint: "https://auth.example/oauth/token",
+			}),
+		);
 		const exchange = spyOn(identity, "exchangeAuthorizationCode").mockImplementation(async () => {
 			throw new Error("browser exchange must not run for a CLI challenge");
 		});
 		try {
-			const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: treeName });
+			const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+				access: treeName,
+			});
 			const challenge = await opened.json<{
 				code: string;
 				authorize_url: string;
@@ -609,7 +729,9 @@ describe.serial("broker agent sessions", () => {
 				}),
 			});
 			expect(completed.status).toBe(200);
-			expect(Date.parse((await completed.json<{ elevated_until: string }>()).elevated_until)).toBeGreaterThan(Date.now());
+			expect(
+				Date.parse((await completed.json<{ elevated_until: string }>()).elevated_until),
+			).toBeGreaterThan(Date.now());
 			const elevations = await db
 				.selectFrom("step_up_elevation")
 				.select(["session_key"])
@@ -619,7 +741,9 @@ describe.serial("broker agent sessions", () => {
 				.execute();
 			expect(elevations.map(row => row.session_key)).toEqual([device.jkt]);
 
-			const again = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: treeName });
+			const again = await cliCall("POST", "/api/machine_vault/broker-sessions", {
+				access: treeName,
+			});
 			expect(again.status).toBe(200);
 
 			const replay = await cliCall("POST", "/api/machine_vault/step-up/cli", {
@@ -693,7 +817,11 @@ describe.serial("broker agent sessions", () => {
 		expect(before.status).toBe(200);
 
 		const db = await getDB();
-		await db.updateTable("users").set({ role_id: seed.roles.viewer.id }).where("id", "=", manager.id).execute();
+		await db
+			.updateTable("users")
+			.set({ role_id: seed.roles.viewer.id })
+			.where("id", "=", manager.id)
+			.execute();
 		const role = await db
 			.selectFrom("users")
 			.select("role_id")
@@ -743,19 +871,22 @@ describe.serial("broker agent sessions", () => {
 			},
 		});
 		expect(firecrawl.status).toBe(201);
-		const github = await testRequest("/api/token_vault/access/Coding%20Agent%20Group/integrations", {
-			method: "POST",
-			token: manager,
-			body: {
-				name: "GitHub",
-				kind: "header",
-				host: "api.github.com",
-				header_name: "Authorization",
-				header_prefix: "Bearer ",
-				env_name: "GITHUB_TOKEN",
-				secret: "gh-group-secret-77cd",
+		const github = await testRequest(
+			"/api/token_vault/access/Coding%20Agent%20Group/integrations",
+			{
+				method: "POST",
+				token: manager,
+				body: {
+					name: "GitHub",
+					kind: "header",
+					host: "api.github.com",
+					header_name: "Authorization",
+					header_prefix: "Bearer ",
+					env_name: "GITHUB_TOKEN",
+					secret: "gh-group-secret-77cd",
+				},
 			},
-		});
+		);
 		expect(github.status).toBe(201);
 
 		const researchSession = await cliCall("POST", "/api/machine_vault/broker-sessions", {
@@ -792,7 +923,11 @@ describe.serial("broker agent sessions", () => {
 		expect(codingSession.status).toBe(200);
 		const codingSessionBody = await codingSession.json();
 		await allowBrokerTree("Coding Agent Group", codingSessionBody.id as string);
-		const codingEnv = await cliCall("POST", "/api/token_vault/access/Coding%20Agent%20Group/env", {});
+		const codingEnv = await cliCall(
+			"POST",
+			"/api/token_vault/access/Coding%20Agent%20Group/env",
+			{},
+		);
 		expect(codingEnv.status).toBe(200);
 		const codingEnvBody = await codingEnv.json();
 		expect(codingEnvBody.env.GITHUB_TOKEN).toBe("gh-group-secret-77cd");

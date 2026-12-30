@@ -11,7 +11,11 @@ import { appsCreated } from "@/libs/telemetry/metrics";
 import { KMSClient } from "@/libs/kms/client";
 import { getVaultSessionToken } from "@/libs/kms/session-manager";
 import { runSaga } from "@/helpers/saga";
-import { generateKeyPair, wrapManagedPrivateKey, unwrapManagedPrivateKey } from "@/helpers/key-store";
+import {
+	generateKeyPair,
+	wrapManagedPrivateKey,
+	unwrapManagedPrivateKey,
+} from "@/helpers/key-store";
 import { AuthorizationService } from "@/services/authorization.service";
 import { assertMemberVaultScope, isVaultScopeDenied } from "@/services/vault-scope.service";
 import { EnvTypeService } from "@/services/env_type.service";
@@ -19,7 +23,13 @@ import { appCreateNeedsByokPlan } from "@/services/app-create-policy";
 import { PlanLimitService } from "@/services/plan_limit.service";
 
 export class AppService {
-	private static getEnvCountsByOrg = async ({ org_id, app_id }: { org_id: string; app_id?: string }) => {
+	private static getEnvCountsByOrg = async ({
+		org_id,
+		app_id,
+	}: {
+		org_id: string;
+		app_id?: string;
+	}) => {
 		const db = await DB.getInstance();
 
 		const rows = await sql<{ app_id: string; count: number }>`
@@ -46,7 +56,13 @@ export class AppService {
 		return new Map(rows.rows.map(row => [row.app_id, Number(row.count)]));
 	};
 
-	private static getSecretCountsByOrg = async ({ org_id, app_id }: { org_id: string; app_id?: string }) => {
+	private static getSecretCountsByOrg = async ({
+		org_id,
+		app_id,
+	}: {
+		org_id: string;
+		app_id?: string;
+	}) => {
 		const db = await DB.getInstance();
 
 		const rows = await sql<{ app_id: string; count: number }>`
@@ -122,87 +138,98 @@ export class AppService {
 		}
 
 		const ctx: {
-			app?: { id: string; name: string; description: string; org_id: string; enable_secrets: boolean; is_managed_secret: boolean; public_key: string | null | undefined; metadata: Record<string, unknown>; created_at: Date; updated_at: Date };
+			app?: {
+				id: string;
+				name: string;
+				description: string;
+				org_id: string;
+				enable_secrets: boolean;
+				is_managed_secret: boolean;
+				public_key: string | null | undefined;
+				metadata: Record<string, unknown>;
+				created_at: Date;
+				updated_at: Date;
+			};
 			defaultEnvTypeId?: string;
 		} = {};
 		try {
 			await runSaga("createApp", ctx, [
-			{
-				name: "db-insert",
-				execute: async (c) => {
-					const db = await DB.getInstance();
-					c.app = await db
-						.insertInto("app")
-						.values({
-							id: appId,
-							name: projectName,
-							org_id,
-							description,
-							metadata,
-							created_at: new Date(),
-							updated_at: new Date(),
-							enable_secrets,
-							is_managed_secret,
-							public_key,
-							private_key: storedPrivateKey,
-						})
-						.returning([
-							"id",
-							"name",
-							"description",
-							"org_id",
-							"enable_secrets",
-							"is_managed_secret",
-							"public_key",
-							"metadata",
-							"created_at",
-							"updated_at",
-						])
-						.executeTakeFirstOrThrow();
-				},
-				compensate: async (c) => {
-					if (c.app) {
+				{
+					name: "db-insert",
+					execute: async c => {
 						const db = await DB.getInstance();
-						await db.deleteFrom("app").where("id", "=", c.app.id).execute();
-					}
+						c.app = await db
+							.insertInto("app")
+							.values({
+								id: appId,
+								name: projectName,
+								org_id,
+								description,
+								metadata,
+								created_at: new Date(),
+								updated_at: new Date(),
+								enable_secrets,
+								is_managed_secret,
+								public_key,
+								private_key: storedPrivateKey,
+							})
+							.returning([
+								"id",
+								"name",
+								"description",
+								"org_id",
+								"enable_secrets",
+								"is_managed_secret",
+								"public_key",
+								"metadata",
+								"created_at",
+								"updated_at",
+							])
+							.executeTakeFirstOrThrow();
+					},
+					compensate: async c => {
+						if (c.app) {
+							const db = await DB.getInstance();
+							await db.deleteFrom("app").where("id", "=", c.app.id).execute();
+						}
+					},
 				},
-			},
-			{
-				name: "fga-write",
-				execute: async (c) => {
-					await AuthorizationService.writeAppOrgRelation(c.app!.id, org_id);
+				{
+					name: "fga-write",
+					execute: async c => {
+						await AuthorizationService.writeAppOrgRelation(c.app!.id, org_id);
+					},
+					compensate: async c => {
+						if (c.app) {
+							await AuthorizationService.deleteResourceTuples("app", c.app.id);
+						}
+					},
 				},
-				compensate: async (c) => {
-					if (c.app) {
-						await AuthorizationService.deleteResourceTuples("app", c.app.id);
-					}
+				{
+					name: "default-env-type",
+					execute: async c => {
+						const envType = await EnvTypeService.createEnvType({
+							name: "Development",
+							org_id,
+							app_id: c.app!.id,
+							color: "#22c55e",
+							is_default: true,
+							is_protected: false,
+						});
+						c.defaultEnvTypeId = envType.id;
+					},
+					compensate: async c => {
+						if (c.defaultEnvTypeId) {
+							await EnvTypeService.deleteEnvType(c.defaultEnvTypeId);
+						}
+					},
 				},
-			},
-			{
-				name: "default-env-type",
-				execute: async (c) => {
-					const envType = await EnvTypeService.createEnvType({
-						name: "Development",
-						org_id,
-						app_id: c.app!.id,
-						color: "#22c55e",
-						is_default: true,
-						is_protected: false,
-					});
-					c.defaultEnvTypeId = envType.id;
+				{
+					name: "cache-invalidate",
+					execute: async () => {
+						await invalidateCache(CacheKeys.appsByOrg(org_id));
+					},
 				},
-				compensate: async (c) => {
-					if (c.defaultEnvTypeId) {
-						await EnvTypeService.deleteEnvType(c.defaultEnvTypeId);
-					}
-				},
-			},
-			{
-				name: "cache-invalidate",
-				execute: async () => {
-					await invalidateCache(CacheKeys.appsByOrg(org_id));
-				},
-			},
 			]);
 		} catch (error) {
 			if (isUniqueViolation(error)) {
@@ -304,11 +331,7 @@ export class AppService {
 
 		// Fetch app to get org_id for invalidation
 		const app = await orNotFound(
-			db
-				.selectFrom("app")
-				.select("org_id")
-				.where("id", "=", id)
-				.executeTakeFirstOrThrow(),
+			db.selectFrom("app").select("org_id").where("id", "=", id).executeTakeFirstOrThrow(),
 			"App",
 			id,
 		);
@@ -354,21 +377,47 @@ export class AppService {
 		const db = await DB.getInstance();
 
 		const app = await orNotFound(
-			db
-				.selectFrom("app")
-				.select("org_id")
-				.where("id", "=", id)
-				.executeTakeFirstOrThrow(),
+			db.selectFrom("app").select("org_id").where("id", "=", id).executeTakeFirstOrThrow(),
 			"App",
 			id,
 		);
+
+		// Captured after the delete commits so the cache step can drop hashes even
+		// if the first invalidation is skipped. app_id is ON DELETE SET NULL, so
+		// these rows have to go before the app row or they become org-wide.
+		const removedTokenHashes: string[] = [];
+		const removedTokenOrgIds = new Set<string>();
 
 		await runSaga("deleteApp", {}, [
 			{
 				name: "db-delete",
 				execute: async () => {
-					const db = await DB.getInstance();
-					await db.deleteFrom("app").where("id", "=", id).executeTakeFirstOrThrow();
+					const database = await DB.getInstance();
+					const removed = await database.transaction().execute(async trx => {
+						await trx
+							.selectFrom("app")
+							.select("id")
+							.where("id", "=", id)
+							.forUpdate()
+							.executeTakeFirstOrThrow();
+						const tokens = await trx
+							.deleteFrom("service_tokens")
+							.where("app_id", "=", id)
+							.returning(["token_hash", "org_id"])
+							.execute();
+						await trx.deleteFrom("app").where("id", "=", id).executeTakeFirstOrThrow();
+						return tokens;
+					});
+					for (const token of removed) {
+						removedTokenHashes.push(token.token_hash);
+						removedTokenOrgIds.add(token.org_id);
+					}
+					if (removedTokenHashes.length > 0) {
+						await invalidateCache(
+							...removedTokenHashes.map(hash => CacheKeys.serviceTokenByHash(hash)),
+							...[...removedTokenOrgIds].map(orgId => CacheKeys.serviceTokensByOrg(orgId)),
+						);
+					}
 				},
 			},
 			{
@@ -380,7 +429,12 @@ export class AppService {
 			{
 				name: "cache-invalidate",
 				execute: async () => {
-					await invalidateCache(CacheKeys.app(id), CacheKeys.appsByOrg(app.org_id));
+					await invalidateCache(
+						CacheKeys.app(id),
+						CacheKeys.appsByOrg(app.org_id),
+						...removedTokenHashes.map(hash => CacheKeys.serviceTokenByHash(hash)),
+						...[...removedTokenOrgIds].map(orgId => CacheKeys.serviceTokensByOrg(orgId)),
+					);
 				},
 			},
 		]);

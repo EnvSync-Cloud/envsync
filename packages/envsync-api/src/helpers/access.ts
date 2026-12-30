@@ -2,6 +2,7 @@ import { ApiKeyService } from "@/services/api_key.service";
 import { OidcService } from "@/services/oidc.service";
 import { ServiceTokenService } from "@/services/service_token.service";
 import { UserService } from "@/services/user.service";
+import { DB } from "@/libs/db";
 import { AppError } from "@/libs/errors";
 import { verifyJWTToken } from "./jwt";
 import { verifyOidcToken, mightBeOidcToken } from "./oidc";
@@ -23,6 +24,21 @@ export function samlSessionSecret(): string {
 		);
 	}
 	return `saml-session:${config.ATRIUM_WEB_CLIENT_SECRET}:envsync`;
+}
+
+/**
+ * API keys impersonate `api_keys.user_id`. Read `users.is_active` from the
+ * database, not the user cache: a cached active profile must not keep a
+ * deactivated member's key working. A missing row is inactive.
+ */
+async function apiKeyOwnerIsActive(userId: string): Promise<boolean> {
+	const db = await DB.getInstance();
+	const owner = await db
+		.selectFrom("users")
+		.select("is_active")
+		.where("id", "=", userId)
+		.executeTakeFirst();
+	return owner?.is_active === true;
 }
 
 export const validateAccess = async ({
@@ -117,6 +133,10 @@ export const validateAccess = async ({
 
 			if (!apiKey.is_active) {
 				throw new Error("API key is deactivated");
+			}
+
+			if (!(await apiKeyOwnerIsActive(apiKey.user_id))) {
+				throw new Error("API key user is inactive");
 			}
 
 			await ApiKeyService.registerKeyUsage(apiKey.id);
@@ -217,13 +237,26 @@ export async function issueSamlSessionToken(input: {
 		exp: now + SAML_SESSION_TTL_SECONDS,
 	};
 
-	const headerB64 = btoa(JSON.stringify(header)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
-	const payloadB64 = btoa(JSON.stringify(payload)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+	const headerB64 = btoa(JSON.stringify(header))
+		.replace(/=/g, "")
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_");
+	const payloadB64 = btoa(JSON.stringify(payload))
+		.replace(/=/g, "")
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_");
 	const signingInput = `${headerB64}.${payloadB64}`;
 	const sig = new Uint8Array(
-		await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput) as unknown as BufferSource),
+		await crypto.subtle.sign(
+			"HMAC",
+			key,
+			new TextEncoder().encode(signingInput) as unknown as BufferSource,
+		),
 	);
-	const sigB64 = btoa(String.fromCharCode(...sig)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+	const sigB64 = btoa(String.fromCharCode(...sig))
+		.replace(/=/g, "")
+		.replace(/\+/g, "-")
+		.replace(/\//g, "_");
 
 	return `${signingInput}.${sigB64}`;
 }
@@ -250,7 +283,7 @@ async function verifySamlToken(token: string): Promise<Record<string, unknown>> 
 	const signingInput = `${parts[0]}.${parts[1]}`;
 	const sigB64 = parts[2].replace(/-/g, "+").replace(/_/g, "/");
 	const sigPadded = sigB64 + "=".repeat((4 - (sigB64.length % 4)) % 4);
-	const sigBytes = Uint8Array.from(atob(sigPadded), (c) => c.charCodeAt(0));
+	const sigBytes = Uint8Array.from(atob(sigPadded), c => c.charCodeAt(0));
 
 	const valid = await crypto.subtle.verify(
 		"HMAC",
