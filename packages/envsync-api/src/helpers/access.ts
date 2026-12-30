@@ -237,26 +237,13 @@ export async function issueSamlSessionToken(input: {
 		exp: now + SAML_SESSION_TTL_SECONDS,
 	};
 
-	const headerB64 = btoa(JSON.stringify(header))
-		.replace(/=/g, "")
-		.replace(/\+/g, "-")
-		.replace(/\//g, "_");
-	const payloadB64 = btoa(JSON.stringify(payload))
-		.replace(/=/g, "")
-		.replace(/\+/g, "-")
-		.replace(/\//g, "_");
+	const headerB64 = btoa(JSON.stringify(header)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
+	const payloadB64 = btoa(JSON.stringify(payload)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 	const signingInput = `${headerB64}.${payloadB64}`;
 	const sig = new Uint8Array(
-		await crypto.subtle.sign(
-			"HMAC",
-			key,
-			new TextEncoder().encode(signingInput) as unknown as BufferSource,
-		),
+		await crypto.subtle.sign("HMAC", key, new TextEncoder().encode(signingInput) as unknown as BufferSource),
 	);
-	const sigB64 = btoa(String.fromCharCode(...sig))
-		.replace(/=/g, "")
-		.replace(/\+/g, "-")
-		.replace(/\//g, "_");
+	const sigB64 = btoa(String.fromCharCode(...sig)).replace(/=/g, "").replace(/\+/g, "-").replace(/\//g, "_");
 
 	return `${signingInput}.${sigB64}`;
 }
@@ -283,7 +270,7 @@ async function verifySamlToken(token: string): Promise<Record<string, unknown>> 
 	const signingInput = `${parts[0]}.${parts[1]}`;
 	const sigB64 = parts[2].replace(/-/g, "+").replace(/_/g, "/");
 	const sigPadded = sigB64 + "=".repeat((4 - (sigB64.length % 4)) % 4);
-	const sigBytes = Uint8Array.from(atob(sigPadded), c => c.charCodeAt(0));
+	const sigBytes = Uint8Array.from(atob(sigPadded), (c) => c.charCodeAt(0));
 
 	const valid = await crypto.subtle.verify(
 		"HMAC",

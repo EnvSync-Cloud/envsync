@@ -237,11 +237,7 @@ export class BrokerAgentService {
 	): Promise<BrokerGrant> {
 		const deviceJkt = caller.deviceJkt;
 		if (!isCliDpop(caller) || !deviceJkt) {
-			throw new BrokerAgentError(
-				"This call is not a CLI broker session.",
-				403,
-				"BROKER_CLIENT_REQUIRED",
-			);
+			throw new BrokerAgentError("This call is not a CLI broker session.", 403, "BROKER_CLIENT_REQUIRED");
 		}
 		const path = canonicalizePath(rawPath || "/");
 		if (!path) {
