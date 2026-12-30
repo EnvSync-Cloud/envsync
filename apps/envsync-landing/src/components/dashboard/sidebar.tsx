@@ -150,9 +150,15 @@ export function Sidebar({
         )}
         {level === "organization" && (
           <>
-            {ORGANIZATION_LINKS.map(({ name, views }) => (
-              <Group key={views[0]} name={name} ruled={!!name}>
-                {views.map(link)}
+            {ORGANIZATION_LINKS.map(({ name, links }) => (
+              <Group key={name ?? "work"} name={name} ruled={!!name}>
+                {links.map((to) =>
+                  typeof to === "string" ? (
+                    link(to)
+                  ) : (
+                    <Item key={to.name} {...to} onClick={later} />
+                  ),
+                )}
               </Group>
             ))}
             <button type="button" onClick={() => go("workloads")} className={`${ROW} ${QUIET}`}>

@@ -59,7 +59,6 @@ export function Dashboard({
   const counts = {
     "storefront-approvals": pendingIn("storefront"),
     requests: pendingIn(),
-    agents: 2,
   };
   const headed =
     view === "storefront-approvals"

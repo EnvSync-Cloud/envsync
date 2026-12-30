@@ -1,5 +1,7 @@
 /** The sample organization in the dashboard demo. Nothing here is a real key or person. */
 
+import type { ServiceName } from "@/components/dashboard/icon-paths";
+
 export type EnvName = "Development" | "Staging" | "Production";
 export type Tone = "good" | "warn" | "bad" | "plain";
 
@@ -417,4 +419,161 @@ export const ACTIVITY: { day: string; lines: LogLine[] }[] = [
       ],
     ],
   },
+];
+
+export interface AccessGroupSample {
+  name: string;
+  project?: string;
+  environment?: EnvName;
+  connectors: { name: string; host: string; service?: ServiceName; waiting?: boolean }[];
+  running: { who: string; device: string; left: string }[];
+}
+
+/** What one kind of agent may use. An agent started with a group reaches nothing else. */
+export const ACCESS_GROUPS: AccessGroupSample[] = [
+  {
+    name: "Coding agents",
+    project: "storefront",
+    environment: "Development",
+    connectors: [
+      { name: "GitHub", host: "api.githubcopilot.com", service: "GitHub" },
+      { name: "Linear", host: "api.linear.app" },
+      { name: "Vercel", host: "mcp.vercel.com", service: "Vercel", waiting: true },
+    ],
+    running: [
+      { who: PEOPLE.ravi, device: "ravi-mbp", left: "11 minutes left" },
+      { who: PEOPLE.tomas, device: "tomas-thinkpad", left: "14 minutes left" },
+    ],
+  },
+  {
+    name: "Research",
+    connectors: [
+      { name: "Firecrawl", host: "api.firecrawl.dev" },
+      { name: "Notion", host: "mcp.notion.com", waiting: true },
+    ],
+    running: [],
+  },
+];
+
+export const AGENT_LIST: {
+  name: string;
+  machine?: boolean;
+  uses: string;
+  lasts: string;
+  last: string;
+  off?: boolean;
+}[] = [
+  { name: "claude-on-ravis-laptop", uses: "2 places", lasts: "15 minutes", last: "4 min ago" },
+  { name: "support-helper", uses: "1 place", lasts: "30 minutes", last: "2 hr ago" },
+  {
+    name: "invoice-checks",
+    machine: true,
+    uses: "1 place",
+    lasts: "10 minutes",
+    last: "26 min ago",
+  },
+  { name: "old-migration-agent", uses: "Nothing", lasts: "15 minutes", last: "Nov 26", off: true },
+];
+
+export const AGENT_USES: {
+  ago: string;
+  agent: string;
+  secret: string;
+  project: string;
+  environment: EnvName;
+  why: string;
+  refused?: boolean;
+}[] = [
+  {
+    ago: "4 min ago",
+    agent: "claude-on-ravis-laptop",
+    secret: "STRIPE_KEY_OLD",
+    project: "storefront",
+    environment: "Production",
+    why: "No rule for Production",
+    refused: true,
+  },
+  {
+    ago: "6 min ago",
+    agent: "claude-on-ravis-laptop",
+    secret: "STRIPE_SECRET_KEY",
+    project: "storefront",
+    environment: "Staging",
+    why: "Rule for Staging",
+  },
+  {
+    ago: "26 min ago",
+    agent: "invoice-checks",
+    secret: "LEDGER_SIGNING_KEY",
+    project: "billing-api",
+    environment: "Staging",
+    why: "Rule for Staging",
+  },
+  {
+    ago: "2 hr ago",
+    agent: "support-helper",
+    secret: "RESEND_API_KEY",
+    project: "storefront",
+    environment: "Production",
+    why: "It may run with it, not read it",
+    refused: true,
+  },
+  {
+    ago: "5 hr ago",
+    agent: "claude-on-ravis-laptop",
+    secret: "REDIS_URL",
+    project: "storefront",
+    environment: "Development",
+    why: "Rule for Development",
+  },
+];
+
+/** `today` and `limit` are dollars. The limit is for one day. */
+export const PROVIDERS: {
+  name: string;
+  models: string;
+  project: string;
+  today: number;
+  limit: number;
+  code: string;
+  refused?: boolean;
+}[] = [
+  {
+    name: "Shop assistant",
+    models: "Anthropic, Large, Small",
+    project: "storefront",
+    today: 3.1,
+    limit: 12,
+    code: "No",
+  },
+  {
+    name: "Finance checks",
+    models: "OpenAI, Reasoning",
+    project: "billing-api",
+    today: 0.61,
+    limit: 8,
+    code: "Yes",
+  },
+  {
+    name: "Trial key",
+    models: "OpenAI, Trial",
+    project: "Every project",
+    today: 0,
+    limit: 2,
+    code: "No",
+    refused: true,
+  },
+];
+
+/** The last 14 days. `cost` is in dollars. */
+export const MODEL_USE = [
+  {
+    model: "Large",
+    caller: "claude-on-ravis-laptop",
+    project: "storefront",
+    calls: 453,
+    cost: 27.61,
+  },
+  { model: "Small", caller: "support-helper", project: "storefront", calls: 1397, cost: 12.57 },
+  { model: "Reasoning", caller: "invoice-checks", project: "billing-api", calls: 196, cost: 6.66 },
 ];

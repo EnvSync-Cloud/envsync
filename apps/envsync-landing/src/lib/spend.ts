@@ -29,3 +29,17 @@ export function timeOf(step: number) {
   const two = (value: number) => String(value).padStart(2, "0");
   return `${two(Math.floor(minutes / 60))}:${two(minutes % 60)}`;
 }
+
+/** Calls and cost added up by one of the fields, the most expensive first. */
+export function sumBy<Field extends string>(
+  uses: readonly (Record<Field, string> & { calls: number; cost: number })[],
+  field: Field,
+) {
+  const sums = new Map<string, { name: string; calls: number; cost: number }>();
+  for (const use of uses) {
+    const name = use[field];
+    const sum = sums.get(name) ?? { name, calls: 0, cost: 0 };
+    sums.set(name, { name, calls: sum.calls + use.calls, cost: sum.cost + use.cost });
+  }
+  return [...sums.values()].sort((a, b) => b.cost - a.cost);
+}
