@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Hono } from "hono";
 
+import { AppError } from "@/libs/errors";
 import * as atriumSocial from "@/helpers/atrium-social";
 import * as userServiceModule from "@/services/user.service";
 import { UserService } from "@/services/user.service";
@@ -7,7 +9,13 @@ import * as orgProvisioningModule from "@/services/organization-provisioning.ser
 import {
 	issueSocialContinueToken,
 	readSocialContinueToken,
+	useSingleUseStoreForTests,
 } from "@/helpers/social-continue";
+import { bindBrowserSession } from "@/helpers/web-session";
+import * as socialSelectionModule from "@/helpers/social-selection";
+import * as jwtModule from "@/helpers/jwt";
+import * as dpopModule from "@/helpers/dpop";
+import * as sessionDeviceModule from "@/services/session-device.service";
 
 import { testRequest } from "../helpers/request";
 
@@ -245,18 +253,33 @@ describe("POST /api/auth/social/select", () => {
 		expect(response.status).toBe(401);
 	});
 
-	test("refuses to pin a membership the subject does not own", async () => {
+	test("refuses to pin a membership the subject does not own and does NOT burn the jti", async () => {
 		const token = issueSocialContinueToken({ auth_service_id: DIR_SUB, email: EMAIL });
-		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([membership("u1")]);
-		const response = await testRequest("/api/auth/social/select", {
+		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([
+			membership("u1", "Alpha"),
+			membership("u2", "Beta"),
+		]);
+		const wrong = await testRequest("/api/auth/social/select", {
 			method: "POST",
 			body: { continue_token: token, user_id: "u-other" },
 		});
-		expect(response.status).toBe(403);
+		expect(wrong.status).toBe(403);
 		expect((UserService.touchLastLogin as any)).not.toHaveBeenCalled();
+
+		// Ownership probe did NOT burn the single-use jti — a real retry with a
+		// valid membership id must still succeed. Previously the jti was claimed
+		// before the ownership check, so this second call failed with 401.
+		const ok = await testRequest("/api/auth/social/select", {
+			method: "POST",
+			body: { continue_token: token, user_id: "u2" },
+		});
+		expect(ok.status).toBe(200);
+		const setCookie = ok.headers.get("set-cookie") ?? "";
+		expect(setCookie).toContain("envsync_social_pin=");
+		expect(setCookie.toLowerCase()).toContain("httponly");
 	});
 
-	test("binds the choice to a per-browser cookie and does not touch last_login", async () => {
+	test("binds the choice to a server-side pin, not a cross-tab shared value", async () => {
 		const token = issueSocialContinueToken({ auth_service_id: DIR_SUB, email: EMAIL });
 		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([
 			membership("u1", "Alpha"),
@@ -270,15 +293,18 @@ describe("POST /api/auth/social/select", () => {
 		expect(response.status).toBe(200);
 		const body = await response.json();
 		expect(body).toEqual({ ready: true });
-		// The old implementation shared `last_login` across tabs; the fix moves
-		// the choice to a per-browser cookie read by bindBrowserSession.
+		// `last_login` is not moved by /select — this is why the browser needs a
+		// per-session pin instead of racing a shared sort key.
 		expect(touch).not.toHaveBeenCalled();
 		const setCookie = response.headers.get("set-cookie") ?? "";
-		expect(setCookie).toContain("envsync_social_selection=u2");
+		// Only the opaque pin id is on the wire; the membership id and the
+		// directory subject never leave the API host.
+		expect(setCookie).toContain("envsync_social_pin=");
+		expect(setCookie).not.toContain("envsync_social_pin=u2");
 		expect(setCookie.toLowerCase()).toContain("httponly");
 	});
 
-	test("a continue token is single-use across select/select retries", async () => {
+	test("a continue token is single-use across select/select retries once ownership passes", async () => {
 		const token = issueSocialContinueToken({ auth_service_id: DIR_SUB, email: EMAIL });
 		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([
 			membership("u1"),
@@ -296,5 +322,194 @@ describe("POST /api/auth/social/select", () => {
 		});
 		expect(replay.status).toBe(401);
 		expect((await replay.json()).code).toBe("SOCIAL_CONTINUE_INVALID");
+	});
+
+	test("a single-use store outage is reported as 503, not 401", async () => {
+		// Previously the Redis wrapper collapsed "key present" (replay) and
+		// "connection failed" (outage) to the same `false` return, so an outage
+		// surfaced as SOCIAL_CONTINUE_INVALID and told the user the link was
+		// stale. The fix throws 503 for outage so retry UX is distinguishable.
+		const token = issueSocialContinueToken({ auth_service_id: DIR_SUB, email: EMAIL });
+		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([
+			membership("u1"),
+			membership("u2"),
+		]);
+		useSingleUseStoreForTests({
+			async claim() {
+				throw new AppError(
+					"Social continue store is unavailable",
+					503,
+					"SOCIAL_STORE_UNAVAILABLE",
+				);
+			},
+			async release() {},
+		});
+		try {
+			const response = await testRequest("/api/auth/social/select", {
+				method: "POST",
+				body: { continue_token: token, user_id: "u1" },
+			});
+			expect(response.status).toBe(503);
+			const body = await response.json();
+			expect(body.code).toBe("SOCIAL_STORE_UNAVAILABLE");
+		} finally {
+			// Restore the in-memory single-use Map the preload hook installs for
+			// the suite. Passing null would hand control back to the real Redis
+			// store and break every subsequent continue/select/onboard test.
+			const restored = new Map<string, number>();
+			useSingleUseStoreForTests({
+				async claim(key, ttlSeconds) {
+					const now = Date.now();
+					const existing = restored.get(key);
+					if (existing && existing > now) return false;
+					restored.set(key, now + ttlSeconds * 1000);
+					return true;
+				},
+				async release(key) {
+					restored.delete(key);
+				},
+			});
+		}
+	});
+});
+
+describe("bindBrowserSession selection enforcement", () => {
+	const ACCESS_TOKEN = "stub-access-token";
+	const JKT = "stub-jkt-thumbprint";
+
+	type BindOptions = { selection?: { sub: string; user_id: string } };
+
+	type BindResult =
+		| { ok: true; body: unknown }
+		| { ok: false; code?: string; status: number; body: unknown };
+
+	async function invokeBind(options: BindOptions): Promise<BindResult> {
+		// Drive bindBrowserSession through a one-off Hono app rather than
+		// hand-rolling a fake context. Hono's `setCookie` calls `c.header(...)`,
+		// so real header plumbing is required to validate the active-membership
+		// cookie / fail-closed error without surprises.
+		const app = new Hono();
+		app.post("/bind", async (c) => {
+			try {
+				const result = await bindBrowserSession(
+					c,
+					{ access_token: ACCESS_TOKEN, expires_in: 900 } as any,
+					JKT,
+					"Browser",
+					options,
+				);
+				return c.json({ ok: true, ...result }, 200);
+			} catch (err) {
+				const code = (err as any)?.code;
+				const status = (err as any)?.statusCode ?? 500;
+				return c.json({ ok: false, code, message: (err as any)?.message ?? "" }, status);
+			}
+		});
+		const res = await app.request("/bind", { method: "POST" });
+		const body = await res.json();
+		if (res.status === 200) {
+			return { ok: true, body };
+		}
+		return {
+			ok: false,
+			status: res.status,
+			code: (body as any)?.code,
+			body,
+		};
+	}
+
+	beforeEach(() => {
+		spyOn(jwtModule, "verifyJWTToken").mockResolvedValue({
+			sub: DIR_SUB,
+			cnf: { jkt: JKT },
+		} as any);
+		spyOn(dpopModule, "confirmationThumbprint").mockReturnValue(JKT);
+		spyOn(sessionDeviceModule.SessionDeviceService, "touch").mockResolvedValue("active" as any);
+		spyOn(UserService, "listUsersByIdpId");
+		spyOn(UserService, "resolveActiveMembershipByIdpId");
+	});
+
+	afterEach(() => {
+		(jwtModule.verifyJWTToken as any).mockRestore?.();
+		(dpopModule.confirmationThumbprint as any).mockRestore?.();
+		(sessionDeviceModule.SessionDeviceService.touch as any).mockRestore?.();
+		(UserService.listUsersByIdpId as any).mockRestore?.();
+		(UserService.resolveActiveMembershipByIdpId as any).mockRestore?.();
+	});
+
+	test("subject mismatch between selection and verified token fails closed with 401", async () => {
+		// A pin captured against another user's authorize `state` must not
+		// attach to this exchange, even if the stored user_id happens to be an
+		// active row on this subject.
+		(UserService.listUsersByIdpId as any).mockResolvedValue([
+			{ id: "u1", org_id: "org-u1", is_active: true } as any,
+		]);
+		const result = await invokeBind({
+			selection: { sub: "atrium-other-sub", user_id: "u1" },
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.code).toBe("SOCIAL_SELECTION_MISMATCH");
+			expect(result.status).toBe(401);
+		}
+		expect((UserService.resolveActiveMembershipByIdpId as any)).not.toHaveBeenCalled();
+	});
+
+	test("selection user_id that is not an active membership of sub fails closed with 401", async () => {
+		// The pin was valid when issued but the membership has since been
+		// deactivated / removed. Previously this fell through to users[0] and
+		// landed in the `last_login` winner.
+		(UserService.listUsersByIdpId as any).mockResolvedValue([
+			{ id: "u1", org_id: "org-u1", is_active: true } as any,
+			{ id: "u2", org_id: "org-u2", is_active: true } as any,
+		]);
+		const result = await invokeBind({
+			selection: { sub: DIR_SUB, user_id: "u-removed" },
+		});
+		expect(result.ok).toBe(false);
+		if (!result.ok) {
+			expect(result.code).toBe("SOCIAL_SELECTION_INVALID");
+			expect(result.status).toBe(401);
+		}
+		expect((UserService.resolveActiveMembershipByIdpId as any)).not.toHaveBeenCalled();
+	});
+
+	test("two concurrent tabs land in their own chosen org when state binds the selection", async () => {
+		// Two independent ticket exchanges → two /select calls → two pins. Each
+		// pin is consumed by its own createWebLogin, which re-keys the
+		// selection to a unique state. When the browser exchanges with that
+		// state, bind reads the state-scoped record and resolves to the right
+		// membership. A shared cross-tab cookie cannot overwrite either path.
+		(UserService.listUsersByIdpId as any).mockResolvedValue([
+			{ id: "u1", org_id: "org-u1", is_active: true } as any,
+			{ id: "u2", org_id: "org-u2", is_active: true } as any,
+		]);
+		const resolved: string[] = [];
+		(UserService.resolveActiveMembershipByIdpId as any).mockImplementation(
+			async (_sub: string, chosen?: string) => {
+				resolved.push(chosen ?? "<default>");
+				return { id: chosen ?? "u1", org_id: `org-${chosen ?? "u1"}` } as any;
+			},
+		);
+		(UserService.touchLastLogin as any).mockResolvedValue(undefined);
+
+		const tabA = await invokeBind({ selection: { sub: DIR_SUB, user_id: "u1" } });
+		const tabB = await invokeBind({ selection: { sub: DIR_SUB, user_id: "u2" } });
+		expect(tabA.ok).toBe(true);
+		expect(tabB.ok).toBe(true);
+		expect(resolved).toEqual(["u1", "u2"]);
+	});
+
+	test("state binding round-trips through the helper", async () => {
+		// Cover the pinSelectionToState/consumeStateSelection contract: write
+		// once, read once, and the second consume is null (atomic GETDEL).
+		await socialSelectionModule.pinSelectionToState("state-xyz", {
+			sub: DIR_SUB,
+			user_id: "u2",
+		});
+		const first = await socialSelectionModule.consumeStateSelection("state-xyz");
+		expect(first).toEqual({ sub: DIR_SUB, user_id: "u2" });
+		const second = await socialSelectionModule.consumeStateSelection("state-xyz");
+		expect(second).toBeNull();
 	});
 });

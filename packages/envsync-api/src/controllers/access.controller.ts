@@ -20,15 +20,22 @@ import {
 	verifyDpopProof,
 } from "@/helpers/dpop";
 import {
+	clearSocialPinCookie,
 	clearWebAuthCookies,
 	readAccessToken,
 	readIdToken,
 	readLoginState,
 	readRefreshToken,
+	readSocialPinCookie,
 	setActiveMembershipCookie,
 	setLoginStateCookie,
 	setWebAuthCookies,
 } from "@/helpers/web-auth";
+import {
+	consumeSocialSelectionPin,
+	consumeStateSelection,
+	pinSelectionToState,
+} from "@/helpers/social-selection";
 import { MissingDirectoryMembershipError, UserService } from "@/services/user.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
@@ -184,6 +191,20 @@ export class AccessController {
 	public static readonly createWebLogin = async (c: Context) => {
 		const { ATRIUM_WEB_CLIENT_ID, ATRIUM_WEB_CALLBACK_URL } = config;
 		const state = crypto.randomUUID();
+
+		// If POST /api/auth/social/select ran for this browser, it set an
+		// HttpOnly pin cookie referencing a server-side `{sub, user_id}` record.
+		// Consume it atomically and re-key the selection to the authorize state
+		// we are about to mint so the exchange cannot race another tab's state.
+		const pinId = readSocialPinCookie(c);
+		if (pinId) {
+			const pinClaims = await consumeSocialSelectionPin(pinId);
+			clearSocialPinCookie(c);
+			if (pinClaims) {
+				await pinSelectionToState(state, pinClaims);
+			}
+		}
+
 		setLoginStateCookie(c, state);
 
 		const loginUrl = `${authorizeEndpoint()}?client_id=${ATRIUM_WEB_CLIENT_ID}&response_type=code&scope=openid%20email%20profile&redirect_uri=${encodeURIComponent(ATRIUM_WEB_CALLBACK_URL)}&state=${encodeURIComponent(state)}`;
@@ -243,6 +264,11 @@ export class AccessController {
 			return c.json({ error: "Invalid login state.", code: "LOGIN_STATE_INVALID" }, 400);
 		}
 
+		// Read-and-delete the social selection (if any) bound to this state by
+		// createWebLogin. The record is consumed before `bindBrowserSession` so
+		// any downstream failure still spends the pin — a replay can't reuse it.
+		const selection = (await consumeStateSelection(expectedState)) ?? undefined;
+
 		try {
 			const proof = c.req.header("DPoP") ?? "";
 			const proofJkt = await verifyDpopProof({
@@ -263,6 +289,7 @@ export class AccessController {
 				tokenData,
 				proofJkt,
 				deviceLabel(body?.device_label, "Browser"),
+				{ selection },
 			);
 			return c.json({ message: "Web login completed.", ...session }, 200);
 		} catch (error) {

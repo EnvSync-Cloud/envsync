@@ -10,9 +10,11 @@ import {
 	acquireSocialAuthLock,
 	consumeSocialContinueToken,
 	issueSocialContinueToken,
+	readSocialContinueToken,
 } from "@/helpers/social-continue";
+import { issueSocialSelectionPin } from "@/helpers/social-selection";
 import { exchangeAtriumSocialTicket } from "@/helpers/atrium-social";
-import { setSocialSelectionCookie } from "@/helpers/web-auth";
+import { setSocialPinCookie } from "@/helpers/web-auth";
 import { errorResponseSchema } from "@/validators/common";
 
 // Serializes concurrent /social/onboard calls for the same directory subject so
@@ -36,11 +38,15 @@ const SOCIAL_ONBOARD_LOCK_TTL_SECONDS = 30;
  *         `continue_token` this endpoint issued.
  *       - `login`: exactly one membership. Card calls `createWebLogin()`.
  *       - `choose`: multiple memberships. Card renders the list; on select,
- *         it `POST`s to `/api/auth/social/select`, which sets a short-lived
- *         HttpOnly `envsync_social_selection` cookie. The next
- *         `bindBrowserSession` reads that cookie and routes the authorize
- *         callback into the chosen membership — without mutating any shared
- *         sort key, so concurrent tabs cannot race each other.
+ *         it `POST`s to `/api/auth/social/select`, which (after verifying
+ *         ownership) consumes the continue token, stores `{sub, user_id}` on
+ *         the server under an opaque pin id, and sets an HttpOnly
+ *         `envsync_social_pin` cookie carrying only that id. The subsequent
+ *         `createWebLogin` consumes the pin and binds the selection to the
+ *         OAuth `state` it mints; `bindBrowserSession` resolves the selection
+ *         from the state record, verifies the directory subject matches, and
+ *         fails closed on tampering — no shared sort-key race, no fall-through
+ *         to `users[0]`.
  *
  * The `continue_token` is AES-GCM encrypted `{auth_service_id, email, exp, jti}`
  * with a 10-minute TTL, keyed off `ATRIUM_WEB_CLIENT_SECRET`. Single-use is
@@ -219,6 +225,14 @@ app.post(
 				description: "Continue token missing, expired, or tampered",
 				content: { "application/json": { schema: resolver(errorResponseSchema) } },
 			},
+			409: {
+				description: "Another onboard is in progress or the subject already has a membership",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			503: {
+				description: "Single-use / onboard-lock store is temporarily unavailable",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
 		},
 	}),
 	zValidator("json", onboardRequestSchema),
@@ -292,11 +306,15 @@ app.post(
 				content: { "application/json": { schema: resolver(selectResponseSchema) } },
 			},
 			401: {
-				description: "Continue token missing, expired, or tampered",
+				description: "Continue token missing, expired, replayed, or tampered",
 				content: { "application/json": { schema: resolver(errorResponseSchema) } },
 			},
 			403: {
 				description: "Chosen membership is not owned by the continue token subject",
+				content: { "application/json": { schema: resolver(errorResponseSchema) } },
+			},
+			503: {
+				description: "Short-lived selection store is temporarily unavailable",
 				content: { "application/json": { schema: resolver(errorResponseSchema) } },
 			},
 		},
@@ -304,11 +322,17 @@ app.post(
 	zValidator("json", selectRequestSchema),
 	async (c) => {
 		const body = await c.req.json<{ continue_token: string; user_id: string }>();
-		const claims = await consumeSocialContinueToken(body.continue_token);
-		if (!claims) {
+
+		// Validate the continue token *without* claiming its jti first. A wrong
+		// `user_id` (or a probe) must not burn the single-use token, or the real
+		// select on retry would return 401 `SOCIAL_CONTINUE_INVALID` even though
+		// the token was never used. Ownership check happens before claim; claim
+		// happens only once we are certain the request can succeed.
+		const preview = readSocialContinueToken(body.continue_token);
+		if (!preview) {
 			throw new AppError("Continue token is invalid or expired", 401, "SOCIAL_CONTINUE_INVALID");
 		}
-		const memberships = await UserService.listMembershipSummariesByIdpId(claims.auth_service_id, "");
+		const memberships = await UserService.listMembershipSummariesByIdpId(preview.auth_service_id, "");
 		const chosen = memberships.find((m) => m.user_id === body.user_id);
 		if (!chosen) {
 			throw new AppError(
@@ -317,10 +341,24 @@ app.post(
 				"SOCIAL_SELECT_NOT_MEMBER",
 			);
 		}
-		// Bind the chosen membership to *this* browser rather than a shared
-		// `last_login` column — a second tab onchange cannot flip the first tab's
-		// landing org. bindBrowserSession reads and clears the cookie on use.
-		setSocialSelectionCookie(c, chosen.user_id);
+
+		// Ownership passed — now burn the jti. `consumeSocialContinueToken`
+		// propagates a 503 when the single-use store is unreachable so the card
+		// can distinguish "retry later" from "this ticket is spent".
+		const claims = await consumeSocialContinueToken(body.continue_token);
+		if (!claims) {
+			throw new AppError("Continue token is invalid or expired", 401, "SOCIAL_CONTINUE_INVALID");
+		}
+
+		// Pin the selection server-side keyed by an opaque id. The browser only
+		// receives that id in an HttpOnly cookie; the membership id itself and
+		// the directory subject never go on the wire. `createWebLogin` consumes
+		// the pin and re-binds `{sub, user_id}` to the just-minted OAuth state.
+		const pinId = await issueSocialSelectionPin({
+			sub: claims.auth_service_id,
+			user_id: chosen.user_id,
+		});
+		setSocialPinCookie(c, pinId);
 		return c.json({ ready: true as const });
 	},
 );

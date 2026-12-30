@@ -11,11 +11,13 @@ const LOGIN_STATE_COOKIE = "envsync_login_state";
 const ACTIVE_MEMBERSHIP_COOKIE = "envsync_active_membership";
 const DPOP_COOKIE = "envsync_dpop";
 const ONBOARD_COOKIE = "envsync_onboard";
-// Scratch cookie used only between `POST /api/auth/social/select` and the next
-// `bindBrowserSession` call. Pins the membership the user chose in the social
-// chooser so the authorize hop cannot race `last_login` and land them in a
-// different org. Cleared on consume.
-const SOCIAL_SELECTION_COOKIE = "envsync_social_selection";
+// Scratch cookie used only between `POST /api/auth/social/select` and the
+// subsequent `createWebLogin` call. The value is an opaque server-minted pin
+// id (random 256-bit) that dereferences a Redis-backed `{sub, user_id}` record.
+// The membership id itself is never on the wire, so the cookie cannot be
+// tampered with to land in the wrong org, and a missing/invalid pin fails the
+// authorize exchange closed rather than defaulting to the `last_login` winner.
+const SOCIAL_PIN_COOKIE = "envsync_social_pin";
 export const ONBOARD_NONCE_HEADER = "X-EnvSync-Onboard-Nonce";
 export const ONBOARD_POLL_HEADER = "X-EnvSync-Onboard-Poll";
 
@@ -120,27 +122,28 @@ export function clearWebAuthCookies(c: Context) {
 		LOGIN_STATE_COOKIE,
 		ACTIVE_MEMBERSHIP_COOKIE,
 		DPOP_COOKIE,
-		SOCIAL_SELECTION_COOKIE,
+		SOCIAL_PIN_COOKIE,
 	]) {
 		deleteAuthCookie(c, cookieName);
 	}
 }
 
-export function setSocialSelectionCookie(c: Context, userId: string) {
-	setCookie(c, SOCIAL_SELECTION_COOKIE, userId, {
+export function setSocialPinCookie(c: Context, pinId: string) {
+	setCookie(c, SOCIAL_PIN_COOKIE, pinId, {
 		...cookieBaseOptions("/api"),
-		// The authorize hop lands within ~1 minute; 10 minutes covers IdP latency
-		// and manual retries without extending the attacker window meaningfully.
+		// The createWebLogin handoff follows the select response within the same
+		// click; 10 minutes covers IdP latency and a single retry without
+		// meaningfully extending the attacker window. Cleared on consume.
 		maxAge: 10 * 60,
 	});
 }
 
-export function readSocialSelectionCookie(c: Context) {
-	return getCookie(c, SOCIAL_SELECTION_COOKIE);
+export function readSocialPinCookie(c: Context) {
+	return getCookie(c, SOCIAL_PIN_COOKIE);
 }
 
-export function clearSocialSelectionCookie(c: Context) {
-	deleteAuthCookie(c, SOCIAL_SELECTION_COOKIE);
+export function clearSocialPinCookie(c: Context) {
+	deleteAuthCookie(c, SOCIAL_PIN_COOKIE);
 }
 
 export function setOnboardCookie(c: Context, nonce: string, maxAgeSeconds: number) {
