@@ -23,7 +23,7 @@ func TestOnboardRepositoryAgainstHTTPTest(t *testing.T) {
 			"session_id":  "ob_1",
 			"poll_secret": pollSecret,
 			"user_code":   "WDJB-MJHT",
-			"browser_url": "http://localhost:8002/onboard?sid=ob_1",
+			"browser_url": "http://localhost:8002/auth?sid=ob_1",
 			"expires_in":  900,
 			"interval":    1,
 			"cli_login": map[string]any{

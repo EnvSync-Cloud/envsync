@@ -6,6 +6,7 @@ import {
 	TOKEN_VAULT_RESOURCE_TEXT,
 	TOKEN_VAULT_RESOURCE_URI,
 	TOKEN_VAULT_SCOPE_DENIED_MESSAGE,
+	tokenVaultExecEnabled,
 	tokenVaultScopeAllowsTools,
 } from "./token-vault.contract";
 import { negotiateMcpProtocolVersion } from "./mcp/streamable-http";
@@ -66,6 +67,12 @@ export const TOKEN_VAULT_TOOLS: Array<{
 ];
 
 export const TOKEN_VAULT_TOOL_NAMES = TOKEN_VAULT_TOOLS.map(tool => tool.name);
+
+/** Tools advertised to callers. token_vault_exec is omitted unless TOKEN_VAULT_EXEC is on. */
+export function tokenVaultListedTools(env: NodeJS.ProcessEnv = process.env) {
+	if (tokenVaultExecEnabled(env)) return TOKEN_VAULT_TOOLS;
+	return TOKEN_VAULT_TOOLS.filter(tool => tool.name !== "token_vault_exec");
+}
 
 export function isTokenVaultToolName(name: string): boolean {
 	return TOKEN_VAULT_TOOL_NAMES.includes(name);
@@ -178,7 +185,7 @@ export async function handleTokenVaultMcp(caller: TokenVaultCaller, body: Record
 	}
 
 	if (method === "tools/list") {
-		return rpcResult(id, { tools: TOKEN_VAULT_TOOLS });
+		return rpcResult(id, { tools: tokenVaultListedTools() });
 	}
 
 	if (method === "tools/call") {

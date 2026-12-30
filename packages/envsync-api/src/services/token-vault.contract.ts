@@ -10,7 +10,20 @@ export const TOKEN_VAULT_SCOPE_ID = "token-vault";
  * This is read from the process environment so the device-model branch can keep env.ts.
  */
 export function tokenVaultProcessEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
-	const raw = env.TOKEN_VAULT?.trim().toLowerCase() ?? "";
+	return processFlagOn(env.TOKEN_VAULT);
+}
+
+/**
+ * Second process gate for caller-supplied execution on the API host.
+ * Unset, blank, and any value other than on/true/1 stay off.
+ * TOKEN_VAULT alone does not open this gate.
+ */
+export function tokenVaultExecEnabled(env: NodeJS.ProcessEnv = process.env): boolean {
+	return processFlagOn(env.TOKEN_VAULT_EXEC);
+}
+
+function processFlagOn(value: string | undefined): boolean {
+	const raw = value?.trim().toLowerCase() ?? "";
 	return raw === "on" || raw === "true" || raw === "1";
 }
 

@@ -9,10 +9,9 @@ export const PAGE_PATHS = [
   ...USE_CASE_IDS.map((id) => `/use-cases/${id}`),
   "/about",
   "/trust",
-  "/onboarding",
-  "/onboard",
+  "/auth",
   "/404",
 ];
 
 /** Built like the rest, but kept out of the sitemap and of search. */
-export const HIDDEN_PATHS = ["/onboard", "/404"];
+export const HIDDEN_PATHS = ["/auth", "/404"];

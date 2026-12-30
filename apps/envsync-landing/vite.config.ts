@@ -71,7 +71,7 @@ export default defineConfig({
       sitemap: { host: "https://envsync.cloud" },
       spa: {
         enabled: true,
-        maskPath: "/onboarding/accept-org-invite/shell",
+        maskPath: "/auth",
         prerender: { outputPath: "/shell" },
       },
     }),

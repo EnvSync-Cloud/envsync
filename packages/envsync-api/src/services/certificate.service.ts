@@ -39,6 +39,14 @@ function normalizeMetadata(metadata?: Record<string, string>) {
 	return metadata ? new JsonValue(metadata) : new JsonValue<Record<string, string>>({});
 }
 
+/** Org cert list plus the per-user system-member existence bit. Never a cross-org key. */
+async function invalidateUserCertificateCaches(org_id: string, user_id: string) {
+	await invalidateCache(
+		CacheKeys.certsByOrg(org_id),
+		CacheKeys.systemMemberCertProvisioned(org_id, user_id),
+	);
+}
+
 function systemKeyAAD(certId: string) {
 	return `certificate:${certId}:system-key`;
 }
@@ -175,7 +183,7 @@ export class CertificateService {
 			{
 				name: "cache-invalidate",
 				execute: async () => {
-					await invalidateCache(CacheKeys.certsByOrg(org_id));
+					await invalidateUserCertificateCaches(org_id, user_id);
 					invalidateSessionToken(user_id, org_id);
 				},
 			},
@@ -248,7 +256,7 @@ export class CertificateService {
 		if (chain_pem) {
 			await this.importChain({ org_id, user_id, chain_pem, description: "Offline root chain" });
 		}
-		await invalidateCache(CacheKeys.certsByOrg(org_id));
+		await invalidateUserCertificateCaches(org_id, user_id);
 		return this.getCertificate(certId);
 	};
 
@@ -374,7 +382,7 @@ export class CertificateService {
 			{
 				name: "cache-invalidate",
 				execute: async () => {
-					await invalidateCache(CacheKeys.certsByOrg(org_id));
+					await invalidateUserCertificateCaches(org_id, target_user_id);
 					invalidateSessionToken(target_user_id, org_id);
 				},
 			},
@@ -511,7 +519,7 @@ export class CertificateService {
 			{
 				name: "cache-invalidate",
 				execute: async () => {
-					await invalidateCache(CacheKeys.certsByOrg(org_id));
+					await invalidateUserCertificateCaches(org_id, issued_by_user_id);
 				},
 			},
 		]);
@@ -618,7 +626,7 @@ export class CertificateService {
 			{
 				name: "cache-invalidate",
 				execute: async () => {
-					await invalidateCache(CacheKeys.certsByOrg(org_id));
+					await invalidateUserCertificateCaches(org_id, issued_by_user_id);
 				},
 			},
 		]);
@@ -772,7 +780,7 @@ export class CertificateService {
 				updated_at: now,
 			})
 			.execute();
-		await invalidateCache(CacheKeys.certsByOrg(org_id));
+		await invalidateUserCertificateCaches(org_id, user_id);
 		return this.getCertificate(certId);
 	};
 
@@ -837,7 +845,7 @@ export class CertificateService {
 				updated_at: now,
 			})
 			.execute();
-		await invalidateCache(CacheKeys.certsByOrg(org_id));
+		await invalidateUserCertificateCaches(org_id, user_id);
 		return this.getCertificate(certId);
 	};
 
@@ -909,7 +917,7 @@ export class CertificateService {
 			.where("org_id", "=", org_id)
 			.execute();
 
-		await invalidateCache(CacheKeys.certsByOrg(org_id));
+		await invalidateUserCertificateCaches(org_id, cert.user_id);
 		invalidateSessionToken(cert.user_id, org_id);
 
 		return {
@@ -1043,6 +1051,9 @@ export class CertificateService {
 					.where("id", "=", cert.id)
 					.where("status", "=", "active")
 					.execute();
+				if (cert.cert_type === "member") {
+					await invalidateCache(CacheKeys.systemMemberCertProvisioned(cert.org_id, cert.user_id));
+				}
 				await AuditLogService.notifyAuditSystem({
 					action: "cert_expired",
 					org_id: cert.org_id,

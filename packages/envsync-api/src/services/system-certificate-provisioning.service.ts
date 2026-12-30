@@ -3,6 +3,10 @@ import { CertificateService } from "@/services/certificate.service";
 import { CertificateRoleMapper } from "@/services/certificate-role.mapper";
 import { OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
+import {
+	readPositiveSystemMemberCert,
+	rememberPositiveSystemMemberCert,
+} from "@/services/system-member-cert-cache";
 import { UserService } from "@/services/user.service";
 
 export class SystemCertificateProvisioningService {
@@ -11,8 +15,16 @@ export class SystemCertificateProvisioningService {
 		orgId: string,
 		roleId: string,
 	) {
+		// Happy path: a previous request already proved this org+user has a
+		// system member cert with a stored key. Do not cache misses — a miss
+		// must still provision. The cached value is the existence bit only.
+		if (await readPositiveSystemMemberCert(orgId, userId)) {
+			return undefined;
+		}
+
 		const existingCert = await CertificateService.getLatestActiveSystemMemberCert(orgId, userId);
 		if (existingCert?.encrypted_key_pem) {
+			await rememberPositiveSystemMemberCert(orgId, userId);
 			return existingCert;
 		}
 
@@ -41,7 +53,7 @@ export class SystemCertificateProvisioningService {
 			);
 		}
 
-		return CertificateService.issueMemberCert({
+		const issued = await CertificateService.issueMemberCert({
 			org_id: orgId,
 			target_user_id: user.id,
 			target_email: user.email,
@@ -56,5 +68,9 @@ export class SystemCertificateProvisioningService {
 				issued_source: "auth_repair",
 			},
 		});
+		if (issued.encrypted_key_pem) {
+			await rememberPositiveSystemMemberCert(orgId, userId);
+		}
+		return issued;
 	}
 }

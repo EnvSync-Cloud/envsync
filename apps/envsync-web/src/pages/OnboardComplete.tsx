@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState } from "react";
-import { Link, useNavigate, useSearchParams } from "react-router-dom";
+import { useNavigate, useSearchParams } from "react-router-dom";
 
+import { goToLogin } from "@/api";
 import { useAuthContext } from "@/contexts/auth";
 import { completeOnboardWebSession } from "@/lib/dpop-session";
 import {
@@ -50,9 +51,13 @@ const OnboardComplete = () => {
         <p className="text-sm text-muted-foreground">{message}</p>
         {failed ? (
           <p className="mt-4">
-            <Link className="text-primary underline" to="/login">
+            <button
+              type="button"
+              className="text-primary underline"
+              onClick={() => void goToLogin()}
+            >
               Sign in
-            </Link>
+            </button>
           </p>
         ) : null}
       </div>

@@ -112,7 +112,7 @@ export function SignedInDevicesCard() {
         );
         if (result.current || device.current) {
           await deleteDeviceKey();
-          window.location.assign("/login");
+          await redirectToLogin();
           return;
         }
         setDevices(

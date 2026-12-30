@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
+import { goToLogin } from "@/api";
 import { orgAgentAccessPath } from "@/lib/app-routes";
 import { exchangeStepUp, exchangeWebLogin } from "@/lib/dpop-session";
 import { readLoginMethod } from "@/lib/login-auth";
@@ -103,14 +104,23 @@ const Callback = () => {
           className="w-14 h-14 mx-auto animate-pulse"
         />
         <p className="text-sm text-muted-foreground">{message}</p>
-        {failed && (
-          <Link
-            to={stepUpFlow ? orgAgentAccessPath() : "/login"}
-            className="text-sm text-accent-ink underline-offset-4 hover:underline"
-          >
-            {stepUpFlow ? "Back to Agent Access" : "Back to sign in"}
-          </Link>
-        )}
+        {failed &&
+          (stepUpFlow ? (
+            <Link
+              to={orgAgentAccessPath()}
+              className="text-sm text-accent-ink underline-offset-4 hover:underline"
+            >
+              Back to Agent Access
+            </Link>
+          ) : (
+            <button
+              type="button"
+              className="text-sm text-accent-ink underline-offset-4 hover:underline"
+              onClick={() => void goToLogin()}
+            >
+              Back to sign in
+            </button>
+          ))}
       </div>
     </div>
   );

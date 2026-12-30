@@ -1,0 +1,147 @@
+import { webLoginApi } from "@/lib/api";
+import { runtimeConfig } from "@/lib/runtime-config";
+
+const SSO_START_ERROR = "We couldn't start SSO for that organization.";
+
+export function isSafeHttpRedirectUrl(value: string): boolean {
+  try {
+    const parsed = new URL(value);
+    return parsed.protocol === "http:" || parsed.protocol === "https:";
+  } catch {
+    return false;
+  }
+}
+
+/** Start SSO for an organization slug and return the IdP redirect URL. */
+export async function requestSsoRedirectUrl(orgSlug: string): Promise<string> {
+  const response = await fetch(
+    `${runtimeConfig.apiBaseUrl.replace(/\/$/, "")}/api/saml/sso/${encodeURIComponent(orgSlug)}`,
+    {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: "{}",
+    },
+  );
+  const body = (await response.json().catch(() => null)) as { redirect_url?: string } | null;
+  if (!response.ok || !body?.redirect_url || !isSafeHttpRedirectUrl(body.redirect_url)) {
+    throw new Error(SSO_START_ERROR);
+  }
+  return body.redirect_url;
+}
+
+export { SSO_START_ERROR };
+
+/**
+ * Returning-user handoff. The credentialed client lets the browser store
+ * `envsync_login_state` before it follows `loginUrl` to the dashboard callback.
+ */
+export async function createWebLogin(): Promise<string> {
+  const response = await webLoginApi.access.createWebLogin();
+  const loginUrl = (response as { loginUrl?: string }).loginUrl;
+  if (!loginUrl || !isSafeHttpRedirectUrl(loginUrl)) {
+    throw new Error("We couldn't start sign-in. Please try again.");
+  }
+  return loginUrl;
+}
+
+export type SocialProviderId = "github" | "google";
+
+/**
+ * Build the URL that opens an Atrium headless social sign-in. Atrium validates
+ * `envsync_return_to` against its allowlist and will refuse an unknown origin,
+ * so the back-end deploy must list the landing /auth URL in
+ * `social.return_allowlist`. The provider PKCE verifier stays server-side on
+ * Atrium — the landing never holds a client secret.
+ */
+export function socialLoginUrl(provider: SocialProviderId, returnTo: string): string {
+  const base = runtimeConfig.authBaseUrl.replace(/\/$/, "");
+  const url = new URL(`${base}/login/social/${provider}`);
+  url.searchParams.set("envsync_return_to", returnTo);
+  return url.toString();
+}
+
+export interface SocialMembership {
+  user_id: string;
+  org_id: string;
+  org_name: string;
+  org_slug: string;
+  role_id: string;
+  role_name: string;
+  is_admin: boolean;
+  is_master: boolean;
+}
+
+export type SocialContinueStatus = "error" | "onboard" | "login" | "choose";
+
+export interface SocialContinueResponse {
+  status: SocialContinueStatus;
+  provider?: string;
+  user_id?: string;
+  email?: string;
+  email_verified?: boolean;
+  given_name?: string;
+  family_name?: string;
+  error_code?: string;
+  memberships?: SocialMembership[];
+  continue_token?: string;
+}
+
+/**
+ * Trade the opaque Atrium social ticket for a combined EnvSync payload: the
+ * verified profile fields plus the tenant resolution the landing card drives
+ * on (0 → onboard, 1 → login, many → chooser). Atrium's exchange runs server-
+ * side inside EnvSync so the ticket is only ever handled by code we control.
+ */
+export async function continueSocialSignIn(ticket: string): Promise<SocialContinueResponse> {
+  const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
+  const response = await fetch(`${base}/api/auth/social/continue`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticket }),
+  });
+  const body = (await response.json().catch(() => null)) as SocialContinueResponse | null;
+  if (!response.ok || !body) {
+    throw new Error("This sign-in link is invalid or has expired. Try again.");
+  }
+  return body;
+}
+
+/** First-org provisioning for a verified social subject with zero memberships. */
+export async function onboardSocialOrganization(
+  continueToken: string,
+  organizationName: string,
+  fullName: string,
+): Promise<void> {
+  const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
+  const response = await fetch(`${base}/api/auth/social/onboard`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      continue_token: continueToken,
+      organization_name: organizationName,
+      full_name: fullName,
+    }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error || "We couldn't create your organization. Try again.");
+  }
+}
+
+/** Pin a chosen membership before the authorize hop. */
+export async function selectSocialTenant(
+  continueToken: string,
+  userId: string,
+): Promise<void> {
+  const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
+  const response = await fetch(`${base}/api/auth/social/select`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ continue_token: continueToken, user_id: userId }),
+  });
+  if (!response.ok) {
+    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+    throw new Error(body?.error || "We couldn't select that organization. Try again.");
+  }
+}

@@ -1,6 +1,20 @@
 import { EnvSyncAPISDK } from "@envsync-cloud/envsync-ts-sdk";
-import { deleteDeviceKey, ensureAccessToken, readCsrfToken, resourceProofHeaders, resourceRequestUrl } from "@/lib/dpop-session";
-import { isPublicAuthPath, loginRedirectHref } from "@/lib/login-auth";
+import {
+  deleteDeviceKey,
+  ensureAccessToken,
+  readCsrfToken,
+  rememberLoginState,
+  resourceProofHeaders,
+  resourceRequestUrl,
+} from "@/lib/dpop-session";
+import { firstVisitGate } from "@/lib/first-visit-gate";
+import {
+  isPublicAuthPath,
+  isSafeHttpRedirectUrl,
+  isSelfhostedDeployment,
+  landingAuthUrl,
+  shouldRedirectUnauthenticated,
+} from "@/lib/login-auth";
 import { env, type Function } from "@/utils/env";
 import { runtimeConfig } from "@/utils/runtime-config";
 
@@ -51,9 +65,77 @@ function readErrorCode(error: unknown) {
   return "";
 }
 
-export async function redirectToLogin(error?: unknown) {
+async function selfhostedFirstVisitTarget(): Promise<string | null> {
+  try {
+    const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
+    const response = await fetch(`${base}/api/setup/first-visit`);
+    const body = (await response.json().catch(() => null)) as {
+      first_visit?: boolean;
+      code?: string;
+    } | null;
+    const gate = firstVisitGate({
+      status: response.status,
+      code: body?.code ?? null,
+      firstVisit: body?.first_visit,
+    });
+    return gate === "setup" ? "/setup" : null;
+  } catch {
+    return null;
+  }
+}
+
+async function selfhostedOidcLoginUrl(): Promise<string | null> {
+  try {
+    const response = await getSDK().access.createWebLogin();
+    const url = (response as { loginUrl?: string }).loginUrl;
+    return url && isSafeHttpRedirectUrl(url) ? url : null;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Hosted: send the browser to the landing auth card.
+ * Self-hosted: navigate to the operator's OIDC authorize URL (or `/setup` on first visit).
+ * Never render a dashboard-local login page — that route is deleted.
+ */
+async function navigateToAuthEntry(): Promise<void> {
+  if (!isSelfhostedDeployment()) {
+    window.location.href = landingAuthUrl();
+    return;
+  }
+  const setupTarget = await selfhostedFirstVisitTarget();
+  if (setupTarget) {
+    window.location.href = setupTarget;
+    return;
+  }
+  const oidcUrl = await selfhostedOidcLoginUrl();
+  if (oidcUrl) {
+    rememberLoginState(oidcUrl);
+    window.location.href = oidcUrl;
+    return;
+  }
+  // Fall back to `/setup` so the operator has a path to recover.
+  window.location.href = "/setup";
+}
+
+export async function redirectToLogin(
+  error?: unknown,
+  options: { force?: boolean } = {},
+) {
   if (typeof window === "undefined") return;
   const errorCode = readErrorCode(error);
+
+  if (options.force) {
+    if (errorCode === "DPOP_REVOKED") {
+      await deleteDeviceKey().catch(() => undefined);
+    }
+    if (loginRedirectInFlight) return;
+    loginRedirectInFlight = true;
+    await navigateToAuthEntry();
+    return;
+  }
+
   if (isPublicAuthPath(window.location.pathname)) return;
 
   let accessToken: string | null = null;
@@ -63,12 +145,21 @@ export async function redirectToLogin(error?: unknown) {
     accessToken = await ensureAccessToken();
   }
 
-  if (!loginRedirectHref(window.location.pathname, { accessToken, errorCode })) {
+  if (!shouldRedirectUnauthenticated(window.location.pathname, { accessToken, errorCode })) {
     return;
   }
   if (loginRedirectInFlight) return;
   loginRedirectInFlight = true;
-  window.location.href = "/login";
+  await navigateToAuthEntry();
+}
+
+/**
+ * User-initiated navigation to the sign-in entry point. Bypasses the public-path
+ * guard so Sign-in buttons on /setup, /auth/callback, and /onboard/complete
+ * still send the browser to the landing card (or operator IdP on self-host).
+ */
+export async function goToLogin() {
+  return redirectToLogin(undefined, { force: true });
 }
 
 export async function logoutWebSession() {

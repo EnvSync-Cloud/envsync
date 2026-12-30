@@ -48,28 +48,39 @@ func TestProxyIsOffUnlessFlagGiven(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		env := string(raw)
-		if !strings.Contains(env, "API_TOKEN=dev157-child-secret") {
-			t.Fatalf("the access tree values were not injected:\n%s", env)
-		}
-		return env
+		return string(raw)
 	}
 
-	// Without the proxy flag nothing broker-related reaches the child.
-	direct := run(t, "")
-	for _, marker := range []string{"HTTP_PROXY=http://127.0.0.1", "HTTPS_PROXY=http://127.0.0.1", "envsync-broker-ca-"} {
-		if strings.Contains(direct, marker) {
-			t.Fatalf("direct mode leaked %q:\n%s", marker, direct)
+	// Without the proxy flag the access-tree values are injected and nothing
+	// broker-related reaches the child. A blank flag is the same mode.
+	for _, proxyAddr := range []string{"", "   "} {
+		direct := run(t, proxyAddr)
+		if !strings.Contains(direct, "API_TOKEN=dev157-child-secret") {
+			t.Fatalf("proxy %q did not inject the access tree values:\n%s", proxyAddr, direct)
+		}
+		for _, marker := range []string{"HTTP_PROXY=http://127.0.0.1", "HTTPS_PROXY=http://127.0.0.1", "envsync-broker-ca-"} {
+			if strings.Contains(direct, marker) {
+				t.Fatalf("direct mode leaked %q:\n%s", marker, direct)
+			}
 		}
 	}
 
-	// With the proxy flag the listener and the merged bundle are wired in.
+	// With the proxy flag the listener and the merged bundle are wired in,
+	// and the access-tree secret name and value stay out of the child.
 	proxied := run(t, "127.0.0.1:0")
+	if strings.Contains(proxied, "API_TOKEN=") || strings.Contains(proxied, "dev157-child-secret") {
+		t.Fatalf("proxy mode put the access-tree secret in the child:\n%s", proxied)
+	}
 	if !strings.Contains(proxied, "HTTP_PROXY=http://127.0.0.1:") {
 		t.Fatalf("proxy mode did not point the child at the broker:\n%s", proxied)
 	}
 	if !strings.Contains(proxied, "envsync-broker-ca-") {
 		t.Fatalf("proxy mode did not hand the child a broker CA bundle:\n%s", proxied)
+	}
+	for _, caVar := range []string{"SSL_CERT_FILE=", "NODE_EXTRA_CA_CERTS=", "REQUESTS_CA_BUNDLE="} {
+		if !strings.Contains(proxied, caVar) {
+			t.Fatalf("proxy mode missing %s:\n%s", caVar, proxied)
+		}
 	}
 }
 

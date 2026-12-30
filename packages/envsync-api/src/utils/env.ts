@@ -69,6 +69,9 @@ export const BaseEnvSchema = z.object({
 	// Process gate for Token Vault. Unset, blank, and any value other than on/true/1 stay off.
 	// tokenVaultProcessEnabled reads process.env at call time so tests can toggle it.
 	TOKEN_VAULT: z.string().optional(),
+	// Caller-supplied token_vault_exec on the API host. Unset stays off even when TOKEN_VAULT is on.
+	// Same on/true/1 values. tokenVaultExecEnabled reads process.env at call time.
+	TOKEN_VAULT_EXEC: z.string().optional(),
 	// Session lockout. Same on/true/1 values. Unset stays off.
 	TOKEN_VAULT_REQUIRE_SCOPE: z.string().optional(),
 	// Alias of the product API origin + /api/v1/manage (same process; not a second host).

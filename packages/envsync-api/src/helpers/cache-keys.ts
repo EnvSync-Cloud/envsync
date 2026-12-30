@@ -47,6 +47,9 @@ export const CacheKeys = {
 
 	// Certificate
 	certsByOrg: (orgId: string) => `es:org:${orgId}:certs`,
+	// Positive existence only (no PEM). Scoped by org and user so memberships cannot leak.
+	systemMemberCertProvisioned: (orgId: string, userId: string) =>
+		`es:org:${orgId}:user:${userId}:system_member_cert`,
 
 	// Service Token
 	serviceTokenByHash: (hash: string) => `es:servicetoken:hash:${hash}`,

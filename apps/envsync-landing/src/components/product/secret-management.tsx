@@ -8,6 +8,7 @@ import {
 } from "@/components/article-parts";
 import { IntegrationWall } from "@/components/nearby-parts";
 import { H2, Section } from "@/components/page";
+import { INTEGRATION_DETAIL, INTEGRATION_HEADING } from "@/content/integrations";
 import { GapsDemo } from "@/components/product/gaps-demo";
 
 const ASKS: Step[] = [
@@ -117,7 +118,8 @@ export function SecretManagement() {
       />
       <Section panel className="p-10 max-md:px-3 max-md:pt-8 max-md:pb-4">
         <IntegrationWall>
-          <H2>30+ places it can go</H2>
+          <H2>{INTEGRATION_HEADING}</H2>
+          <p className="mt-3 text-[15px] leading-[1.45] text-pretty text-muted">{INTEGRATION_DETAIL}</p>
         </IntegrationWall>
       </Section>
       <Choices title="And the rest of the job" items={REST} />
