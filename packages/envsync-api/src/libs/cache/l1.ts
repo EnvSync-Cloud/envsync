@@ -23,7 +23,11 @@ export function isCredentialCacheKey(key: string): boolean {
 
 /** Cap every L1 entry. Credential records heal in a few seconds if a delete is missed. */
 export function l1TtlSeconds(key: string, ttlSeconds: number): number {
-	const cap = isCredentialCacheKey(key) ? L1_CREDENTIAL_TTL_SECONDS : L1_DEFAULT_TTL_SECONDS;
+	// Keep the credential cap and the ternary colon on separate lines.
+	// One line matches gitleaks generic-api-key (keyword "credential", then ":").
+	const cap = isCredentialCacheKey(key)
+		? L1_CREDENTIAL_TTL_SECONDS
+		: L1_DEFAULT_TTL_SECONDS;
 	if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) return cap;
 	return Math.min(Math.ceil(ttlSeconds), cap);
 }
