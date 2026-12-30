@@ -207,6 +207,33 @@ describe("POST /api/auth/social/onboard", () => {
 			provision.mockRestore();
 		}
 	});
+
+	test("a continue token cannot be replayed for a second onboard", async () => {
+		const token = issueSocialContinueToken({ auth_service_id: DIR_SUB, email: EMAIL });
+		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([]);
+		const provision = spyOn(
+			orgProvisioningModule.OrganizationProvisioningService,
+			"createOrganizationForNewSocialIdentity",
+		).mockResolvedValue({ org_id: "org-first", admin_role_id: "role-admin", user_id: "u-first" });
+		try {
+			const first = await testRequest("/api/auth/social/onboard", {
+				method: "POST",
+				body: { continue_token: token, organization_name: "Acme", full_name: "Ada L" },
+			});
+			expect(first.status).toBe(200);
+			const replay = await testRequest("/api/auth/social/onboard", {
+				method: "POST",
+				body: { continue_token: token, organization_name: "Acme Two", full_name: "Ada L" },
+			});
+			expect(replay.status).toBe(401);
+			expect((await replay.json()).code).toBe("SOCIAL_CONTINUE_INVALID");
+			// The provisioning saga ran exactly once even though two requests
+			// carried the same continue token.
+			expect(provision).toHaveBeenCalledTimes(1);
+		} finally {
+			provision.mockRestore();
+		}
+	});
 });
 
 describe("POST /api/auth/social/select", () => {
@@ -229,7 +256,7 @@ describe("POST /api/auth/social/select", () => {
 		expect((UserService.touchLastLogin as any)).not.toHaveBeenCalled();
 	});
 
-	test("touches last_login on the chosen membership so bindBrowserSession picks it", async () => {
+	test("binds the choice to a per-browser cookie and does not touch last_login", async () => {
 		const token = issueSocialContinueToken({ auth_service_id: DIR_SUB, email: EMAIL });
 		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([
 			membership("u1", "Alpha"),
@@ -243,6 +270,31 @@ describe("POST /api/auth/social/select", () => {
 		expect(response.status).toBe(200);
 		const body = await response.json();
 		expect(body).toEqual({ ready: true });
-		expect(touch).toHaveBeenCalledWith("u2");
+		// The old implementation shared `last_login` across tabs; the fix moves
+		// the choice to a per-browser cookie read by bindBrowserSession.
+		expect(touch).not.toHaveBeenCalled();
+		const setCookie = response.headers.get("set-cookie") ?? "";
+		expect(setCookie).toContain("envsync_social_selection=u2");
+		expect(setCookie.toLowerCase()).toContain("httponly");
+	});
+
+	test("a continue token is single-use across select/select retries", async () => {
+		const token = issueSocialContinueToken({ auth_service_id: DIR_SUB, email: EMAIL });
+		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([
+			membership("u1"),
+			membership("u2"),
+		]);
+		(UserService.touchLastLogin as any).mockResolvedValue(undefined);
+		const first = await testRequest("/api/auth/social/select", {
+			method: "POST",
+			body: { continue_token: token, user_id: "u1" },
+		});
+		expect(first.status).toBe(200);
+		const replay = await testRequest("/api/auth/social/select", {
+			method: "POST",
+			body: { continue_token: token, user_id: "u2" },
+		});
+		expect(replay.status).toBe(401);
+		expect((await replay.json()).code).toBe("SOCIAL_CONTINUE_INVALID");
 	});
 });

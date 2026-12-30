@@ -4,7 +4,7 @@ import { Link } from "react-router-dom";
 import { goToLogin } from "@/api";
 import { orgAgentAccessPath } from "@/lib/app-routes";
 import { exchangeStepUp, exchangeWebLogin } from "@/lib/dpop-session";
-import { readLoginMethod } from "@/lib/login-auth";
+import { readLoginMethod, ssoErrorFromSearch } from "@/lib/login-auth";
 import { isStepUpCallbackState } from "@/pages/AgentVault/step-up";
 import { trackAction } from "@/telemetry";
 
@@ -20,15 +20,29 @@ function trackLoginFailed(reason: string) {
 }
 
 const Callback = () => {
-  const callbackState = new URLSearchParams(window.location.search).get("state");
+  const initialParams = new URLSearchParams(window.location.search);
+  const callbackState = initialParams.get("state");
+  const ssoFailureMessage = ssoErrorFromSearch(initialParams.get("sso"));
   const [message, setMessage] = useState(
-    isStepUpCallbackState(callbackState) ? "Finishing step-up..." : "Finishing sign-in...",
+    ssoFailureMessage
+      ? ssoFailureMessage
+      : isStepUpCallbackState(callbackState)
+        ? "Finishing step-up..."
+        : "Finishing sign-in...",
   );
-  const [failed, setFailed] = useState(false);
+  const [failed, setFailed] = useState(Boolean(ssoFailureMessage));
   const [stepUpFlow, setStepUpFlow] = useState(isStepUpCallbackState(callbackState));
 
   useEffect(() => {
     const params = new URLSearchParams(window.location.search);
+    // Self-host SAML failure lands here (`/auth/callback?sso=failed`). There is
+    // no OIDC `code`/`state` to exchange — render the failure sentence and stop,
+    // otherwise the "missing_callback" branch below would overwrite it.
+    if (ssoFailureMessage) {
+      trackLoginFailed("sso_start_failed");
+      window.history.replaceState({}, "", "/auth/callback");
+      return;
+    }
     const code = params.get("code");
     const state = params.get("state");
     const providerError = params.get("error");
@@ -44,7 +58,7 @@ const Callback = () => {
       }
       trackLoginFailed(providerError ? "provider_rejected" : "missing_callback");
       setFailed(true);
-      setMessage("Sign-in did not complete. Start again from the login page.");
+      setMessage("Sign-in did not complete. Start again from the sign-in page.");
       return;
     }
 
