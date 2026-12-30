@@ -27,13 +27,15 @@ function dashboardUrl() {
 /**
  * Failed-SSO destination. Hosted sends the browser to the landing auth card with
  * `?sso=failed` so the surface that started the flow renders the error. Self-host
- * has no landing site deployed, so the dashboard root is used — the SPA bootstrap
- * triggers the operator OIDC flow from there. The removed `/login` page must not
- * be referenced here.
+ * has no landing site deployed, so the dashboard's /auth/callback route is used:
+ * it is on the public-auth allowlist (no redirect loop to the operator IdP), and
+ * it renders the SSO failure sentence when `?sso=failed` is present. Do NOT use
+ * the dashboard root here — the SPA bootstrap would immediately hop to the
+ * operator OIDC URL and drop the flag, hiding the error from the user.
  */
 function samlFailureRedirectUrl() {
 	if (EditionPolicyService.isSelfhosted()) {
-		return `${dashboardUrl()}/?sso=failed`;
+		return `${dashboardUrl()}/auth/callback?sso=failed`;
 	}
 	const landing = (config.LANDING_PAGE_URL || "").replace(/\/$/, "") || dashboardUrl();
 	return `${landing}/auth?sso=failed`;

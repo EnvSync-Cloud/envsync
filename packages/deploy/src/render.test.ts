@@ -519,7 +519,7 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("identifier_first: true");
 		expect(configYaml).not.toContain("disable_passwords:");
 		expect(configYaml).not.toContain("passwordless_mode:");
-		expect(configYaml).toContain("support_url: \"https://enterprise.example.com/onboarding\"");
+		expect(configYaml).toContain("support_url: \"https://enterprise.example.com/auth\"");
 		expect(configYaml).toContain("id: github");
 		expect(configYaml).toContain("id: google");
 		expect(configYaml).toContain("issuer: EnvSync");
