@@ -2,6 +2,8 @@ import { createPrivateKey, createPublicKey, createVerify, generateKeyPairSync } 
 
 import { afterEach, beforeAll, describe, expect, spyOn, test } from "bun:test";
 
+import { CacheKeys } from "@/helpers/cache-keys";
+import { CacheClient } from "@/libs/cache";
 import { DB } from "@/libs/db";
 import { CertificateService } from "@/services/certificate.service";
 import { SystemCertificateProvisioningService } from "@/services/system-certificate-provisioning.service";
@@ -215,6 +217,9 @@ describe("CertificateService system member CSR", () => {
 			seed.org.id,
 			seed.roles.developer.id,
 		);
+		if (!repaired) {
+			throw new Error("expected a repaired certificate");
+		}
 		expect(repaired.id).not.toBe(keyless.id);
 		expect(repaired.encrypted_key_pem).toBeTruthy();
 		const proof = await CertificateService.loadSystemMemberProof(seed.org.id, member.id);
@@ -254,6 +259,122 @@ describe("CertificateService system member CSR", () => {
 			expect(stored.encrypted_key_pem).toBeNull();
 		} finally {
 			issue.mockRestore();
+		}
+	});
+
+	test("provisioned existence is cached until issue, rotation, or revocation", async () => {
+		const member = await seedUser(seed.org.id, seed.roles.developer.id, {
+			email: "cache-invalidate@example.com",
+		});
+		const provisioned = await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+			member.id,
+			seed.org.id,
+			seed.roles.developer.id,
+		);
+		expect(provisioned?.encrypted_key_pem).toBeTruthy();
+		expect(await CacheClient.get(CacheKeys.systemMemberCertProvisioned(seed.org.id, member.id))).toBe(
+			"true",
+		);
+
+		const original = CertificateService.getLatestActiveSystemMemberCert;
+		let lookups = 0;
+		const lookup = spyOn(CertificateService, "getLatestActiveSystemMemberCert").mockImplementation(
+			async (orgId: string, userId: string) => {
+				lookups += 1;
+				return original(orgId, userId);
+			},
+		);
+
+		try {
+			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+				member.id,
+				seed.org.id,
+				seed.roles.developer.id,
+			);
+			expect(lookups).toBe(0);
+
+			await expect(
+				CertificateService.revokeCert(provisioned!.serial_hex, seed.org.id, 0),
+			).rejects.toThrow("System-generated certificates cannot be modified");
+			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+				member.id,
+				seed.org.id,
+				seed.roles.developer.id,
+			);
+			expect(lookups).toBe(0);
+
+			const manual = await CertificateService.issueMemberCert({
+				org_id: seed.org.id,
+				target_user_id: member.id,
+				target_email: member.email,
+				issued_by_user_id: seed.masterUser.id,
+				envsync_pki_role: "member",
+				is_system_generated: false,
+				persist_private_key: false,
+			});
+			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+				member.id,
+				seed.org.id,
+				seed.roles.developer.id,
+			);
+			expect(lookups).toBe(1);
+
+			lookups = 0;
+			await CertificateService.renewCert({
+				id: manual.id,
+				org_id: seed.org.id,
+				user_id: seed.masterUser.id,
+				revoke_previous: true,
+				reason: 1,
+			});
+			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+				member.id,
+				seed.org.id,
+				seed.roles.developer.id,
+			);
+			expect(lookups).toBe(1);
+
+			lookups = 0;
+			const revoked = await CertificateService.issueMemberCert({
+				org_id: seed.org.id,
+				target_user_id: member.id,
+				target_email: member.email,
+				issued_by_user_id: seed.masterUser.id,
+				envsync_pki_role: "member",
+				is_system_generated: false,
+				persist_private_key: false,
+			});
+			const other = await seedUser(seed.org.id, seed.roles.developer.id, {
+				email: "cache-other-user@example.com",
+			});
+			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+				member.id,
+				seed.org.id,
+				seed.roles.developer.id,
+			);
+			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+				other.id,
+				seed.org.id,
+				seed.roles.developer.id,
+			);
+			expect(lookups).toBe(2);
+
+			lookups = 0;
+			await CertificateService.revokeCert(revoked.serial_hex, seed.org.id, 1);
+			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+				other.id,
+				seed.org.id,
+				seed.roles.developer.id,
+			);
+			expect(lookups).toBe(0);
+			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+				member.id,
+				seed.org.id,
+				seed.roles.developer.id,
+			);
+			expect(lookups).toBe(1);
+		} finally {
+			lookup.mockRestore();
 		}
 	});
 });
