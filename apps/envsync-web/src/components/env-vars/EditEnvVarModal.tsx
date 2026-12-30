@@ -202,7 +202,10 @@ export const EditEnvVarModal = ({
               disabled
             >
               <SelectTrigger
-                className={`bg-card border-border text-foreground ${
+                id="edit-env-type"
+                aria-invalid={Boolean(formErrors.env_type_id)}
+                aria-describedby={formErrors.env_type_id ? "edit-env-type-error" : undefined}
+                className={`bg-card text-foreground ${
                   formErrors.env_type_id ? "border-red-500" : ""
                 }`}
               >
@@ -227,7 +230,7 @@ export const EditEnvVarModal = ({
               </SelectContent>
             </Select>
             {formErrors.env_type_id && (
-              <p className="text-red-400 text-sm">{formErrors.env_type_id}</p>
+              <p id="edit-env-type-error" role="alert" className="text-red-400 text-sm">{formErrors.env_type_id}</p>
             )}
             <p className="text-xs text-muted-foreground">
               Moving variables between environments is not supported from edit mode.
@@ -240,9 +243,11 @@ export const EditEnvVarModal = ({
               Variable Key *
             </Label>
             <Input
+              aria-invalid={Boolean(formErrors.key)}
+              aria-describedby={formErrors.key ? "edit-var-key-error" : undefined}
               id="edit-var-key"
               value={formData.key}
-              className={`bg-card border-border text-foreground font-mono ${
+              className={`bg-card text-foreground font-mono ${
                 formErrors.key ? "border-red-500" : ""
               }`}
               placeholder="DATABASE_URL"
@@ -250,7 +255,7 @@ export const EditEnvVarModal = ({
               maxLength={MAX_KEY_LENGTH}
             />
             {formErrors.key && (
-              <p className="text-red-400 text-sm">{formErrors.key}</p>
+              <p id="edit-var-key-error" role="alert" className="text-red-400 text-sm">{formErrors.key}</p>
             )}
             <p className="text-xs text-muted-foreground">
               Renaming keys is not supported from edit mode.
@@ -290,7 +295,7 @@ export const EditEnvVarModal = ({
             {isSensitiveAndHidden ? (
               <div className="bg-card border border-border rounded-md p-4 min-h-[100px] flex items-center justify-center">
                 <div className="text-center">
-                  <Shield className="w-8 h-8 text-red-400 mx-auto mb-2" />
+                  <Shield className="w-8 h-8 text-muted-foreground mx-auto mb-2" />
                   <p className="text-muted-foreground text-sm mb-3">
                     This is a sensitive value and is hidden for security
                   </p>
@@ -309,10 +314,12 @@ export const EditEnvVarModal = ({
             ) : (
               <div className="relative">
                 <Textarea
+                  aria-invalid={Boolean(formErrors.value)}
+                  aria-describedby={formErrors.value ? "edit-var-value-error" : undefined}
                   id="edit-var-value"
                   value={formData.value}
                   onChange={(e) => handleInputChange("value", e.target.value)}
-                  className={`bg-card border-border text-foreground font-mono min-h-[100px] ${
+                  className={`bg-card text-foreground font-mono min-h-[100px] ${
                     formErrors.value ? "border-red-500" : ""
                   } ${variable.sensitive ? "pr-12" : ""}`}
                   placeholder={
@@ -325,14 +332,14 @@ export const EditEnvVarModal = ({
                 />
                 {variable.sensitive && showSensitiveValue && (
                   <div className="absolute top-2 right-2">
-                    <Shield className="w-4 h-4 text-red-400" />
+                    <Shield className="w-4 h-4 text-muted-foreground" />
                   </div>
                 )}
               </div>
             )}
             
             {formErrors.value && (
-              <p className="text-red-400 text-sm">{formErrors.value}</p>
+              <p id="edit-var-value-error" role="alert" className="text-red-400 text-sm">{formErrors.value}</p>
             )}
             <div className="flex justify-between text-xs text-muted-foreground">
               <span>
@@ -355,12 +362,11 @@ export const EditEnvVarModal = ({
               id="edit-sensitive"
               checked={formData.sensitive}
               disabled
-              className="border-border"
             />
             <div className="flex-1">
               <Label htmlFor="edit-sensitive" className="text-foreground flex items-center">
                 {formData.sensitive ? (
-                  <Shield className="w-4 h-4 text-red-400 mr-2" />
+                  <Shield className="w-4 h-4 text-muted-foreground mr-2" />
                 ) : (
                   <Key className="w-4 h-4 text-muted-foreground mr-2" />
                 )}
@@ -404,7 +410,7 @@ export const EditEnvVarModal = ({
                   <span
                     className={`text-xs px-2 py-1 rounded ${
                       variable.sensitive
-                        ? "bg-red-900/20 text-red-400"
+                        ? "bg-muted text-foreground"
                         : "bg-muted text-muted-foreground"
                     }`}
                   >
@@ -436,7 +442,7 @@ export const EditEnvVarModal = ({
                   <span
                     className={`text-xs px-2 py-1 rounded ${
                       formData.sensitive
-                        ? "bg-red-900/20 text-red-400"
+                        ? "bg-muted text-foreground"
                         : "bg-muted text-muted-foreground"
                     }`}
                   >
@@ -457,14 +463,14 @@ export const EditEnvVarModal = ({
 
           {/* Security Notice for Sensitive Values */}
           {variable.sensitive && (
-            <div className="bg-red-900/10 border border-red-800/30 rounded-lg p-4">
+            <div className="rounded-lg border border-border bg-muted/50 p-4">
               <div className="flex items-start space-x-3">
-                <Shield className="w-5 h-5 text-red-400 mt-0.5 flex-shrink-0" />
+                <Shield className="w-5 h-5 text-muted-foreground mt-0.5 flex-shrink-0" />
                 <div>
-                  <h4 className="text-sm font-medium text-red-400 mb-1">
+                  <h4 className="text-sm font-medium text-foreground mb-1">
                     Security Notice
                   </h4>
-                  <p className="text-xs text-red-300/80">
+                  <p className="text-xs text-muted-foreground">
                     This is a sensitive variable. The current value is hidden for security.
                     {!isValueModified && " Only modify if you need to update the secret value."}
                     {isValueModified && " Make sure to save your changes to update the secret."}
@@ -496,7 +502,7 @@ export const EditEnvVarModal = ({
           >
             {isSaving ? (
               <>
-                <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                 Saving...
               </>
             ) : (

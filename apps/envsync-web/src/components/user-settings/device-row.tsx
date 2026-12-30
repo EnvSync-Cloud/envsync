@@ -30,13 +30,13 @@ export function SignedInDeviceRow({
         <div className="flex items-center gap-2">
           <h4 className="truncate font-medium text-foreground">{device.label}</h4>
           {device.current && (
-            <span className="rounded-md border border-border px-1.5 py-0.5 text-[11px] text-accent-ink">
+            <span className="rounded-md border border-border px-1.5 py-0.5 text-xs text-accent-ink">
               This device
             </span>
           )}
           {approve && (
             <span
-              className="rounded-md border border-border px-1.5 py-0.5 text-[11px] text-muted-foreground"
+              className="rounded-md border border-border px-1.5 py-0.5 text-xs text-muted-foreground"
               data-testid="device-waiting"
             >
               Waiting for approval

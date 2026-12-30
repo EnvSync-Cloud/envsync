@@ -269,7 +269,7 @@ export default function FirstVisitPage() {
                 </p>
               </div>
               {tokenError ? (
-                <p className="text-sm text-destructive" data-testid="first-visit-error">
+                <p className="text-sm text-destructive-text" data-testid="first-visit-error">
                   {tokenError}
                 </p>
               ) : null}
@@ -295,7 +295,7 @@ export default function FirstVisitPage() {
                     data-testid="first-visit-org-name"
                   />
                   {showFieldError("org_name") ? (
-                    <p className="text-sm text-destructive">{showFieldError("org_name")}</p>
+                    <p className="text-sm text-destructive-text">{showFieldError("org_name")}</p>
                   ) : null}
                 </div>
                 <div className="space-y-2">
@@ -309,7 +309,7 @@ export default function FirstVisitPage() {
                     data-testid="first-visit-slug"
                   />
                   {showFieldError("org_slug") ? (
-                    <p className="text-sm text-destructive">{showFieldError("org_slug")}</p>
+                    <p className="text-sm text-destructive-text">{showFieldError("org_slug")}</p>
                   ) : null}
                 </div>
               </div>
@@ -343,7 +343,7 @@ export default function FirstVisitPage() {
                     data-testid="first-visit-email"
                   />
                   {showFieldError("admin_email") ? (
-                    <p className="text-sm text-destructive">{showFieldError("admin_email")}</p>
+                    <p className="text-sm text-destructive-text">{showFieldError("admin_email")}</p>
                   ) : null}
                 </div>
                 <div className="space-y-2">
@@ -363,14 +363,14 @@ export default function FirstVisitPage() {
                   />
                   <p className="text-sm text-muted-foreground">{PASSWORD_HINT}</p>
                   {showFieldError("admin_password") ? (
-                    <p className="text-sm text-destructive">
+                    <p className="text-sm text-destructive-text">
                       {showFieldError("admin_password")}
                     </p>
                   ) : null}
                 </div>
               </div>
               {formError ? (
-                <p className="text-sm text-destructive" data-testid="first-visit-error">
+                <p className="text-sm text-destructive-text" data-testid="first-visit-error">
                   {formError}
                 </p>
               ) : null}

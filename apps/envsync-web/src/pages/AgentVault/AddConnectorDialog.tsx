@@ -333,6 +333,7 @@ export function AddConnectorDialog({
             <div className="relative">
               <Search className="pointer-events-none absolute left-3 top-1/2 size-4 -translate-y-1/2 text-muted-foreground" />
               <Input
+                aria-label="Search connectors"
                 data-testid="catalog-search"
                 value={query}
                 onChange={(event) => setQuery(event.target.value)}
@@ -354,7 +355,7 @@ export function AddConnectorDialog({
                 </Button>
               ))}
               <Select value={category || "__all__"} onValueChange={(value) => setCategory(value === "__all__" ? "" : value)}>
-                <SelectTrigger className="w-[180px]" data-testid="catalog-category">
+                <SelectTrigger aria-label="Category" className="w-[180px]" data-testid="catalog-category">
                   <SelectValue placeholder="Category" />
                 </SelectTrigger>
                 <SelectContent>
@@ -435,9 +436,9 @@ export function AddConnectorDialog({
             ) : (
                 <>
                   <div className="space-y-2">
-                    <Label>Kind</Label>
+                    <Label htmlFor="add-connector-dialog-kind">Kind</Label>
                     <Select value={kind} onValueChange={(value) => setKind(value as ConnectorKind)}>
-                      <SelectTrigger data-testid="connector-kind">
+                      <SelectTrigger id="add-connector-dialog-kind" data-testid="connector-kind">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent>
@@ -497,7 +498,7 @@ export function AddConnectorDialog({
                         placeholder="https://example.com/logo.svg"
                       />
                       {customLogoError ? (
-                        <p className="text-xs text-destructive" data-testid="connector-logo-error">
+                        <p className="text-xs text-destructive-text" data-testid="connector-logo-error">
                           {customLogoError}
                         </p>
                       ) : (
@@ -636,12 +637,12 @@ export function AddConnectorDialog({
                               />
                             </div>
                             <div className="space-y-2">
-                              <Label>Transport</Label>
+                              <Label htmlFor="add-connector-dialog-transport">Transport</Label>
                               <Select
                                 value={mcpTransport}
                                 onValueChange={(value) => setMcpTransport(value as "streamable-http" | "sse")}
                               >
-                                <SelectTrigger data-testid="connector-mcp-transport">
+                                <SelectTrigger id="add-connector-dialog-transport" data-testid="connector-mcp-transport">
                                   <SelectValue />
                                 </SelectTrigger>
                                 <SelectContent>
@@ -665,12 +666,12 @@ export function AddConnectorDialog({
                       </>
                     ) : kind === "mcp" ? (
                       <div className="space-y-2">
-                        <Label>Transport</Label>
+                        <Label htmlFor="add-connector-dialog-transport-2">Transport</Label>
                         <Select
                           value={mcpTransport}
                           onValueChange={(value) => setMcpTransport(value as "streamable-http" | "sse")}
                         >
-                          <SelectTrigger data-testid="connector-mcp-transport">
+                          <SelectTrigger id="add-connector-dialog-transport-2" data-testid="connector-mcp-transport">
                             <SelectValue />
                           </SelectTrigger>
                           <SelectContent>

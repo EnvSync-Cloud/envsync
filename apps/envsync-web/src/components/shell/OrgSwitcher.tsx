@@ -50,7 +50,7 @@ export function OrgSwitcher({ expanded = true, variant = "sidebar" }: OrgSwitche
     return (
       <div
         className={cn(
-          "flex items-center border border-sidebar-border bg-background text-foreground",
+          "flex min-w-0 items-center border border-sidebar-border bg-background text-foreground",
           variant === "header" ? "gap-2 rounded-xl px-3 py-1.5" : "rounded-2xl",
           expanded ? "gap-2 px-3 py-2" : "justify-center p-2",
         )}
@@ -61,7 +61,7 @@ export function OrgSwitcher({ expanded = true, variant = "sidebar" }: OrgSwitche
           <span className="min-w-0">
             <span className="block truncate text-sm font-medium leading-tight">{activeOrgName}</span>
             {activeRoleName ? (
-              <span className="block truncate text-[11px] leading-tight text-muted-foreground">{activeRoleName}</span>
+              <span className="block truncate text-xs leading-tight text-muted-foreground">{activeRoleName}</span>
             ) : null}
           </span>
         )}
@@ -76,7 +76,7 @@ export function OrgSwitcher({ expanded = true, variant = "sidebar" }: OrgSwitche
           <button
             data-testid="organization-switcher-trigger"
             className={cn(
-              "flex items-center border border-sidebar-border bg-background text-left text-foreground transition-colors hover:bg-sidebar-accent",
+              "flex min-w-0 items-center border border-sidebar-border bg-background text-left text-foreground transition-colors hover:bg-sidebar-accent",
               variant === "header"
                 ? "max-w-[240px] gap-2 rounded-xl px-3 py-1.5"
                 : "w-full rounded-2xl",
@@ -97,7 +97,7 @@ export function OrgSwitcher({ expanded = true, variant = "sidebar" }: OrgSwitche
                 <span className="min-w-0 flex-1">
                   <span className="block truncate text-sm font-medium leading-tight">{activeOrgName}</span>
                   {activeRoleName ? (
-                    <span className="block truncate text-[11px] leading-tight text-muted-foreground">{activeRoleName}</span>
+                    <span className="block truncate text-xs leading-tight text-muted-foreground">{activeRoleName}</span>
                   ) : null}
                 </span>
                 <ChevronsUpDown className="size-3.5 shrink-0 text-muted-foreground" />
@@ -142,7 +142,7 @@ export function OrgSwitcher({ expanded = true, variant = "sidebar" }: OrgSwitche
                         </span>
                       </span>
                       <span className="max-w-[9.5rem] shrink-0 text-right">
-                        <span className="block text-[10px] leading-none text-tertiary">Role</span>
+                        <span className="block text-xs leading-none text-tertiary">Role</span>
                         <span className="mt-1 block text-xs font-medium leading-snug text-foreground">
                           {membership.role_name}
                         </span>

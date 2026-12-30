@@ -66,7 +66,7 @@ export function EditConnectorLogoDialog({
               placeholder="https://example.com/logo.svg"
             />
             {logoError ? (
-              <p className="text-xs text-destructive" data-testid="connector-logo-error">
+              <p className="text-xs text-destructive-text" data-testid="connector-logo-error">
                 {logoError}
               </p>
             ) : null}

@@ -245,7 +245,7 @@ export default function SyncOperations() {
                           <Badge variant="outline">{event.result}</Badge>
                         </div>
                         <p className="text-muted-foreground">{new Date(event.created_at).toLocaleString()}</p>
-                        <pre className="overflow-x-auto rounded bg-muted/40 p-2 text-[11px]">
+                        <pre className="overflow-x-auto rounded bg-muted/40 p-2 text-xs">
                           {JSON.stringify(event.details, null, 2)}
                         </pre>
                       </div>

@@ -216,7 +216,7 @@ const Login = () => {
             {signInError && (
               <div
                 role="alert"
-                className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
               >
                 <AlertCircle className="mt-0.5 size-4 shrink-0" />
                 <span>{signInError}</span>
@@ -252,7 +252,7 @@ const Login = () => {
                     <div
                       role="alert"
                       data-testid="login-sso-error"
-                      className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive"
+                      className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text"
                     >
                       <AlertCircle className="mt-0.5 size-4 shrink-0" />
                       <span>{ssoError}</span>

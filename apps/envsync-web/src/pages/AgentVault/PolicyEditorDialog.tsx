@@ -6,6 +6,7 @@ import { toast } from "sonner";
 import { api, sdk } from "@/api";
 import type { MachineIdentityPolicy } from "@/api/agent-vault.api";
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/lib/confirm-action";
 import {
   Dialog,
   DialogContent,
@@ -183,9 +184,9 @@ export function PolicyEditorDialog({
 
         <div className="grid gap-3 rounded-xl border border-border p-3 md:grid-cols-2">
           <div className="space-y-2">
-            <Label>Project</Label>
+            <Label htmlFor="policy-editor-dialog-project">Project</Label>
             <Select value={projectId} onValueChange={setProjectId}>
-              <SelectTrigger data-testid="policy-project-picker">
+              <SelectTrigger id="policy-editor-dialog-project" data-testid="policy-project-picker">
                 <SelectValue placeholder="Pick a project" />
               </SelectTrigger>
               <SelectContent>
@@ -199,9 +200,9 @@ export function PolicyEditorDialog({
           </div>
 
           <div className="space-y-2">
-            <Label>Environment</Label>
+            <Label htmlFor="policy-editor-dialog-environment">Environment</Label>
             <Select value={envId} onValueChange={setEnvId}>
-              <SelectTrigger data-testid="policy-env-picker">
+              <SelectTrigger id="policy-editor-dialog-environment" data-testid="policy-env-picker">
                 <SelectValue placeholder="Pick an environment" />
               </SelectTrigger>
               <SelectContent>
@@ -216,9 +217,9 @@ export function PolicyEditorDialog({
           </div>
 
           <div className="space-y-2">
-            <Label>Secrets path</Label>
+            <Label htmlFor="policy-editor-dialog-secrets-path">Secrets path</Label>
             <Select value={path} onValueChange={setPath}>
-              <SelectTrigger data-testid="policy-path-picker">
+              <SelectTrigger id="policy-editor-dialog-secrets-path" data-testid="policy-path-picker">
                 <SelectValue placeholder="Pick a path" />
               </SelectTrigger>
               <SelectContent>
@@ -237,9 +238,9 @@ export function PolicyEditorDialog({
           </div>
 
           <div className="space-y-2">
-            <Label>Action</Label>
+            <Label htmlFor="policy-editor-dialog-action">Action</Label>
             <Select value={action} onValueChange={(value) => setAction(value as "read" | "inject")}>
-              <SelectTrigger data-testid="policy-action-picker">
+              <SelectTrigger id="policy-editor-dialog-action" data-testid="policy-action-picker">
                 <SelectValue placeholder="Pick an action" />
               </SelectTrigger>
               <SelectContent>
@@ -292,10 +293,15 @@ export function PolicyEditorDialog({
                       variant="ghost"
                       aria-label="Remove policy"
                       disabled={deletePolicy.isPending}
-                      onClick={() =>
-                        identityId &&
-                        deletePolicy.mutate({ identityId, policyId: policy.id })
-                      }
+                      onClick={async () => {
+                        if (!identityId) return;
+                        const confirmed = await confirmAction({
+                          title: "Remove this policy?",
+                          description: `The ${policy.action} rule on ${policy.path_prefix} stops applying right away.`,
+                          action: "Remove policy",
+                        });
+                        if (confirmed) deletePolicy.mutate({ identityId, policyId: policy.id });
+                      }}
                     >
                       <Trash2 className="size-4" />
                     </Button>

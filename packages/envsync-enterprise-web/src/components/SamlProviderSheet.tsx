@@ -187,7 +187,7 @@ export function SamlProviderSheet({
               value={form.name}
               onChange={(event) => setField("name", event.target.value)}
               placeholder="Okta Production"
-              className="border-border bg-card text-foreground"
+              className="bg-card text-foreground"
             />
           </label>
 
@@ -246,7 +246,7 @@ export function SamlProviderSheet({
                 value={form.idp_metadata_xml}
                 onChange={(event) => setField("idp_metadata_xml", event.target.value)}
                 placeholder={'<EntityDescriptor entityID="...">...</EntityDescriptor>'}
-                className="min-h-[180px] border-border bg-card text-foreground font-mono text-xs"
+                className="min-h-[180px] bg-card text-foreground font-mono text-xs"
               />
             </label>
           ) : (
@@ -257,7 +257,7 @@ export function SamlProviderSheet({
                   value={form.entity_id}
                   onChange={(event) => setField("entity_id", event.target.value)}
                   placeholder="http://www.okta.com/exk123456789"
-                  className="border-border bg-card text-foreground"
+                  className="bg-card text-foreground"
                 />
               </label>
               <label className="space-y-2 block">
@@ -266,7 +266,7 @@ export function SamlProviderSheet({
                   value={form.sso_url}
                   onChange={(event) => setField("sso_url", event.target.value)}
                   placeholder="https://example.okta.com/app/abc123/sso/saml"
-                  className="border-border bg-card text-foreground"
+                  className="bg-card text-foreground"
                 />
               </label>
               <label className="space-y-2 block">
@@ -277,7 +277,7 @@ export function SamlProviderSheet({
                   value={form.certificate}
                   onChange={(event) => setField("certificate", event.target.value)}
                   placeholder="-----BEGIN CERTIFICATE-----"
-                  className="min-h-[120px] border-border bg-card text-foreground font-mono text-xs"
+                  className="min-h-[120px] bg-card text-foreground font-mono text-xs"
                 />
               </label>
             </>

@@ -15,11 +15,14 @@ import { cn } from "@/lib/utils";
 interface SidebarProps {
   expanded: boolean;
   onToggle: () => void;
+  /** Set when the sidebar opens over the page on a small screen. */
+  closeLabel?: string;
 }
 
 export const Sidebar = ({
   expanded,
   onToggle,
+  closeLabel,
 }: SidebarProps) => {
   const { pathname } = useLocation();
   const { allowedScopes, user } = useAuthContext();
@@ -43,6 +46,7 @@ export const Sidebar = ({
     if (appId) writeLastProjectId(orgId, appId);
   }, [appId, orgId]);
 
+  const toggleLabel = closeLabel ?? (expanded ? "Collapse sidebar" : "Expand sidebar");
   const showProjectSwitcher = product === "secrets";
 
   return (
@@ -65,7 +69,8 @@ export const Sidebar = ({
           <button
             onClick={onToggle}
             className="rounded-lg p-1.5 text-muted-foreground transition-colors hover:bg-sidebar-accent hover:text-foreground"
-            title={expanded ? "Collapse sidebar" : "Expand sidebar"}
+            title={toggleLabel}
+            aria-label={toggleLabel}
           >
             {expanded ? <ChevronLeft className="size-4" /> : <Menu className="size-4" />}
           </button>
@@ -101,7 +106,7 @@ export const Sidebar = ({
           >
             <Keyboard className="size-3.5" />
             <span>Keyboard shortcuts</span>
-            <kbd className="ml-auto rounded border border-border bg-muted px-1.5 py-0.5 text-[10px] text-muted-foreground">
+            <kbd className="ml-auto rounded border border-border bg-muted px-1.5 py-0.5 text-xs text-muted-foreground">
               ?
             </kbd>
           </button>

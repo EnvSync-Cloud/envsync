@@ -307,7 +307,7 @@ export const EnvironmentVariablesTable = ({
         <div className="flex flex-col gap-3 sm:flex-row sm:items-center sm:justify-between">
           <CardTitle className="flex items-center">
             {isSecrets ? (
-              <Shield className="size-6 mr-2 text-destructive" />
+              <Shield className="size-6 mr-2 text-destructive-text" />
             ) : (
               <Key className="mr-2 size-6 text-muted-foreground" />
             )}
@@ -404,6 +404,7 @@ export const EnvironmentVariablesTable = ({
           <div className="relative w-full max-w-md">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-muted-foreground w-4 h-4" />
             <Input
+              aria-label={isSecrets ? "Search secrets" : "Search variables"}
               placeholder={isSecrets ? "Search secrets…" : "Search variables…"}
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
@@ -411,6 +412,8 @@ export const EnvironmentVariablesTable = ({
             />
             {searchQuery && (
               <button
+                type="button"
+                aria-label="Clear search"
                 onClick={() => setSearchQuery("")}
                 className="absolute right-3 top-1/2 transform -translate-y-1/2 text-muted-foreground hover:text-foreground"
               >
@@ -629,7 +632,7 @@ export const EnvironmentVariablesTable = ({
                               <Copy className="h-3 w-3" />
                             </Button>
                             {lastCopiedValue === variable.key && (
-                              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-[11px] text-foreground">
+                              <span className="inline-flex items-center gap-1 rounded-full bg-muted px-2 py-1 text-xs text-foreground">
                                 <CheckCircle2 className="h-3 w-3" />
                                 Copied
                               </span>
@@ -643,6 +646,7 @@ export const EnvironmentVariablesTable = ({
                         {isEditing ? (
                           <div className="flex items-center space-x-2 max-w-xs">
                             <Input
+                              aria-label={`Value of ${variable.key}`}
                               value={editState?.value || ""}
                               onChange={(e) => updateEditValue(variable.id, e.target.value)}
                               onKeyDown={(e) => handleKeyDown(e, variable)}
@@ -787,7 +791,7 @@ export const EnvironmentVariablesTable = ({
                                   </DropdownMenuItem>
                                 )}
                                 <DropdownMenuItem
-                                  className="text-destructive cursor-pointer"
+                                  className="text-destructive-text cursor-pointer"
                                   onClick={() => onDelete(variable)}
                                 >
                                   <Trash2 className="w-4 h-4 mr-2" />

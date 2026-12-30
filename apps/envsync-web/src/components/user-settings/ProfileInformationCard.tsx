@@ -63,6 +63,8 @@ export const ProfileInformationCard = ({
           <div className="space-y-2">
             <Label htmlFor="first-name">First name</Label>
             <Input
+              aria-invalid={Boolean(formErrors.firstName)}
+              aria-describedby={formErrors.firstName ? "first-name-error" : undefined}
               id="first-name"
               value={formData.firstName}
               onChange={(event) => onInputChange("firstName", event.target.value)}
@@ -70,7 +72,7 @@ export const ProfileInformationCard = ({
               className={formErrors.firstName ? "border-destructive" : undefined}
             />
             {formErrors.firstName ? (
-              <p className="text-sm text-destructive">{formErrors.firstName}</p>
+              <p id="first-name-error" role="alert" className="text-sm text-destructive-text">{formErrors.firstName}</p>
             ) : null}
           </div>
           <div className="space-y-2">
@@ -97,6 +99,8 @@ export const ProfileInformationCard = ({
             </button>
           </div>
           <Input
+            aria-invalid={Boolean(formErrors.email)}
+            aria-describedby={formErrors.email ? "email-error" : undefined}
             id="email"
             type="email"
             value={formData.email}
@@ -104,7 +108,7 @@ export const ProfileInformationCard = ({
             autoComplete="email"
             className={formErrors.email ? "border-destructive" : undefined}
           />
-          {formErrors.email ? <p className="text-sm text-destructive">{formErrors.email}</p> : null}
+          {formErrors.email ? <p id="email-error" role="alert" className="text-sm text-destructive-text">{formErrors.email}</p> : null}
         </div>
 
         {signInMethods.length > 0 ? (

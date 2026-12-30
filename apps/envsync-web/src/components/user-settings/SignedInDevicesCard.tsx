@@ -160,7 +160,7 @@ export function SignedInDevicesCard() {
             onRevoke={() => void revoke(device)}
           />
         ))}
-        {error && <p className="text-sm text-destructive">{error}</p>}
+        {error && <p className="text-sm text-destructive-text">{error}</p>}
       </CardContent>
     </Card>
   );

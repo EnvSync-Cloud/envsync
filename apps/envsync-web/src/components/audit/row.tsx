@@ -73,7 +73,7 @@ export const AuditLogRow = ({ log }: AuditLogRowProps) => {
               {log.project || log.environment || log.action}
             </div>
             {!!log.resource_type && (
-              <div className="text-[11px] text-tertiary">{log.resource_type}</div>
+              <div className="text-xs text-tertiary">{log.resource_type}</div>
             )}
           </div>
         </div>
@@ -83,7 +83,7 @@ export const AuditLogRow = ({ log }: AuditLogRowProps) => {
           <div className="text-sm text-muted-foreground">
             {formatLastUsed(log.created_at)}
           </div>
-          <div className="text-[11px] text-tertiary">
+          <div className="text-xs text-tertiary">
             <Calendar className="inline size-3 mr-1" />
             {formatDate(log.created_at)}
           </div>
@@ -95,7 +95,7 @@ export const AuditLogRow = ({ log }: AuditLogRowProps) => {
             {log.actionDescription}
           </div>
           {log.details && (
-            <div className="text-[11px] text-tertiary mt-0.5 max-w-xs truncate">
+            <div className="text-xs text-tertiary mt-0.5 max-w-xs truncate">
               {truncateUUIDs(log.details)}
             </div>
           )}

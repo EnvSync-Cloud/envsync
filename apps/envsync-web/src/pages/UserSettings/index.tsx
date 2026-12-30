@@ -110,7 +110,7 @@ export const UserSettings = () => {
 
           <div id="password">
             {account.securityError ? (
-              <p className="mb-2 text-sm text-destructive">{account.securityError}</p>
+              <p className="mb-2 text-sm text-destructive-text">{account.securityError}</p>
             ) : null}
             <AccountSettingsCard
               hasPassword={account.security?.has_password ?? true}

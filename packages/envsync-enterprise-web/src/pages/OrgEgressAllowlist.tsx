@@ -125,7 +125,7 @@ export default function OrgEgressAllowlist() {
                 <h2 className="font-medium text-foreground">{item.host}</h2>
                 <Badge variant="outline">Allowlisted</Badge>
               </div>
-              <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(item)}>
+              <Button variant="ghost" size="sm" aria-label={`Remove ${item.host}`} onClick={() => setDeleteTarget(item)}>
                 <Trash2 className="size-4" />
               </Button>
             </article>

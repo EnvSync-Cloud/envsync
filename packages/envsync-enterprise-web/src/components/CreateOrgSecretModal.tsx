@@ -177,10 +177,10 @@ export function CreateOrgSecretModal({
                 value={form.providerRefs}
                 onChange={(event) => setForm((prev) => ({ ...prev, providerRefs: event.target.value }))}
                 placeholder="github,vercel"
-                className="border-border bg-card text-foreground"
+                className="bg-card text-foreground"
               />
             </label>
-            <label className="space-y-2">
+            <label htmlFor="create-org-secret-modal-rotation-policy-manual-scheduled" className="space-y-2">
               <span className="text-sm text-muted-foreground">Rotation policy</span>
               <select
                 value={form.rotationPolicy}
@@ -198,9 +198,10 @@ export function CreateOrgSecretModal({
             <summary className="cursor-pointer text-xs font-medium text-muted-foreground">Advanced metadata JSON</summary>
             <div className="mt-3">
               <Textarea
+                id="create-org-secret-modal-rotation-policy-manual-scheduled"
                 value={form.metadataRaw}
                 onChange={(event) => setForm((prev) => ({ ...prev, metadataRaw: event.target.value }))}
-                className="min-h-[80px] border-border bg-card text-foreground font-mono text-xs"
+                className="min-h-[80px] bg-card text-foreground font-mono text-xs"
               />
             </div>
           </details>

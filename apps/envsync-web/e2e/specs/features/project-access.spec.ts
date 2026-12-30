@@ -23,6 +23,7 @@ test.describe("feature: project access", () => {
 		await switchProjectAccessTab(page, "control");
 		const grantRow = page.getByTestId("project-access-panel-control").locator("tr").filter({ hasText: teamName }).first();
 		await grantRow.getByRole("button", { name: "Revoke" }).click();
+		await page.getByTestId("confirm-action").click();
 		await expect(page.locator("tr").filter({ hasText: teamName })).toHaveCount(0);
 		await switchProjectAccessTab(page, "effective");
 		await expect(page.getByTestId("project-access-effective-teams")).not.toContainText(teamName);

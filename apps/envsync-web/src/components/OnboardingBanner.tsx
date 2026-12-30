@@ -44,6 +44,8 @@ export function OnboardingBanner({
   return (
     <div className="relative rounded-xl border border-border bg-card p-5">
       <button
+        type="button"
+        aria-label="Dismiss getting started"
         onClick={handleDismiss}
         className="absolute top-3 right-3 p-1 text-muted-foreground hover:text-foreground transition-colors"
       >
@@ -79,7 +81,7 @@ export function OnboardingBanner({
                 {step.done ? (
                   <Check className="size-3" />
                 ) : (
-                  <span className="text-[10px] font-medium">{idx + 1}</span>
+                  <span className="text-xs font-medium">{idx + 1}</span>
                 )}
               </div>
               <span

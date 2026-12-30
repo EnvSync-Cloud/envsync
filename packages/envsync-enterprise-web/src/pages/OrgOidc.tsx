@@ -248,6 +248,7 @@ export default function OrgOidc() {
               </div>
               <div className="flex items-center gap-3">
                 <Switch
+                  aria-label={`Enable ${providerLabel(provider.provider_type)} provider`}
                   checked={provider.enabled}
                   onCheckedChange={(next) =>
                     updateProvider.mutate(
@@ -259,7 +260,7 @@ export default function OrgOidc() {
                     )
                   }
                 />
-                <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(provider)}>
+                <Button variant="ghost" size="sm" aria-label={`Delete ${providerLabel(provider.provider_type)} provider`} onClick={() => setDeleteTarget(provider)}>
                   <Trash2 className="size-4" />
                 </Button>
               </div>

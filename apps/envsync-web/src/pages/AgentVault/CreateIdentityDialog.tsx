@@ -102,9 +102,9 @@ export function CreateIdentityDialog({ open, onOpenChange, onCreated }: CreateId
           </div>
 
           <div className="space-y-2">
-            <Label>Kind</Label>
+            <Label htmlFor="create-identity-dialog-kind">Kind</Label>
             <Select value={kind} onValueChange={(value) => setKind(value as "agent" | "ci")}>
-              <SelectTrigger data-testid="machine-identity-kind">
+              <SelectTrigger id="create-identity-dialog-kind" data-testid="machine-identity-kind">
                 <SelectValue placeholder="Select kind" />
               </SelectTrigger>
               <SelectContent>
@@ -115,9 +115,9 @@ export function CreateIdentityDialog({ open, onOpenChange, onCreated }: CreateId
           </div>
 
           <div className="space-y-2">
-            <Label>Token lifetime</Label>
+            <Label htmlFor="create-identity-dialog-token-lifetime">Token lifetime</Label>
             <Select value={lifetime} onValueChange={setLifetime}>
-              <SelectTrigger data-testid="machine-identity-lifetime">
+              <SelectTrigger id="create-identity-dialog-token-lifetime" data-testid="machine-identity-lifetime">
                 <SelectValue placeholder="Select lifetime" />
               </SelectTrigger>
               <SelectContent>

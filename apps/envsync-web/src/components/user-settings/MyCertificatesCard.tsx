@@ -152,9 +152,10 @@ export const MyCertificatesCard = () => {
                       </Button>
                     </div>
                     <Textarea
+                      aria-label={entry.filename}
                       readOnly
                       value={entry.value}
-                      className="min-h-[140px] font-mono text-xs text-muted-foreground border-border bg-card"
+                      className="min-h-[140px] font-mono text-xs text-muted-foreground bg-card"
                     />
                   </AccordionContent>
                 </AccordionItem>

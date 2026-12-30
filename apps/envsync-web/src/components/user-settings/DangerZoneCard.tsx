@@ -23,7 +23,7 @@ export const DangerZoneCard = ({
       </CardHeader>
       <CardContent className="space-y-4">
         <p className="text-sm text-muted-foreground">{description}</p>
-        <Button variant="outline" className="text-destructive" onClick={onDeleteAccount} disabled={isDeleteLoading}>
+        <Button variant="outline" className="text-destructive-text" onClick={onDeleteAccount} disabled={isDeleteLoading}>
           {isDeleteLoading ? "Working..." : action}
         </Button>
       </CardContent>

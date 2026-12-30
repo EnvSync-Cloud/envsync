@@ -146,7 +146,7 @@ export default function OrgVaultAccessPolicies() {
                 <Button variant="outline" size="sm" onClick={() => openEdit(policy)}>
                   Edit
                 </Button>
-                <Button variant="ghost" size="sm" onClick={() => setDeleteTarget(policy)}>
+                <Button variant="ghost" size="sm" aria-label={`Delete policy for ${policy.subject}`} onClick={() => setDeleteTarget(policy)}>
                   <Trash2 className="size-4" />
                 </Button>
               </div>

@@ -77,7 +77,7 @@ const AcceptUserInvitePage = () => {
   if (!invite_code) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-6">
-        <p className="text-destructive">Invalid invite code</p>
+        <p className="text-destructive-text">Invalid invite code</p>
       </div>
     );
   }
@@ -93,7 +93,7 @@ const AcceptUserInvitePage = () => {
   if (inviteQuery.isError || !inviteQuery.data?.invite) {
     return (
       <div className="flex min-h-screen items-center justify-center bg-background p-6">
-        <p className="text-destructive">Invalid or expired invite code</p>
+        <p className="text-destructive-text">Invalid or expired invite code</p>
       </div>
     );
   }
@@ -178,6 +178,7 @@ const AcceptUserInvitePage = () => {
                     />
                     <button
                       type="button"
+                      aria-label={showPassword ? "Hide password" : "Show password"}
                       className="absolute right-3 top-1/2 -translate-y-1/2 text-muted-foreground"
                       onClick={() => setShowPassword((v) => !v)}
                     >
@@ -193,7 +194,7 @@ const AcceptUserInvitePage = () => {
                 )}
 
                 {acceptMutation.isError && (
-                  <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive">
+                  <div className="flex items-start gap-2 rounded-lg border border-destructive/30 bg-destructive/10 px-3 py-2 text-sm text-destructive-text">
                     <AlertCircle className="mt-0.5 size-4 shrink-0" />
                     <span>{getErrorMessage(acceptMutation.error)}</span>
                   </div>
@@ -256,6 +257,7 @@ const AcceptUserInvitePage = () => {
                         </div>
                       </div>
                       <textarea
+                        aria-label={label}
                         readOnly
                         value={value}
                         className="min-h-[100px] w-full rounded-md border border-border bg-muted/40 px-3 py-2 font-mono text-xs"

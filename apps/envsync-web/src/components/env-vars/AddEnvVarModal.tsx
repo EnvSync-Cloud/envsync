@@ -154,7 +154,7 @@ export const AddEnvVarModal = ({
         <DialogHeader>
           <DialogTitle className="text-foreground flex items-center">
             {isSecretsPage ? (
-              <Shield className="w-5 h-5 text-red-500 mr-2" />
+              <Shield className="w-5 h-5 mr-2 text-muted-foreground" />
             ) : (
               <Plus className="mr-2 size-4 text-muted-foreground" />
             )}
@@ -168,14 +168,14 @@ export const AddEnvVarModal = ({
         <div className="space-y-6">
           {/* Context Banner */}
           {isSecretsPage && (
-            <div className="bg-red-900/20 border border-red-800/30 rounded-lg p-4">
+            <div className="rounded-lg border border-border bg-muted/50 p-4">
               <div className="flex items-start space-x-3">
-                <Shield className="w-5 h-5 text-red-400 mt-0.5 flex-shrink-0" />
+                <Shield className="w-5 h-5 text-muted-foreground mt-0.5 flex-shrink-0" />
                 <div>
-                  <h4 className="text-sm font-medium text-red-400 mb-1">
+                  <h4 className="text-sm font-medium text-foreground mb-1">
                     Secret Mode
                   </h4>
-                  <p className="text-xs text-red-300/80">
+                  <p className="text-xs text-muted-foreground">
                     You're adding a secret. This value will be automatically marked as sensitive, 
                     encrypted, and hidden by default for security.
                   </p>
@@ -195,7 +195,10 @@ export const AddEnvVarModal = ({
               disabled={isSaving}
             >
               <SelectTrigger
-                className={`bg-card border-border text-foreground ${
+                id="env-type"
+                aria-invalid={Boolean(formErrors.env_type_id)}
+                aria-describedby={formErrors.env_type_id ? "env-type-error" : undefined}
+                className={`bg-card text-foreground ${
                   formErrors.env_type_id ? "border-red-500" : ""
                 }`}
               >
@@ -220,7 +223,7 @@ export const AddEnvVarModal = ({
               </SelectContent>
             </Select>
             {formErrors.env_type_id && (
-              <p className="text-red-400 text-sm">{formErrors.env_type_id}</p>
+              <p id="env-type-error" role="alert" className="text-red-400 text-sm">{formErrors.env_type_id}</p>
             )}
           </div>
 
@@ -230,12 +233,14 @@ export const AddEnvVarModal = ({
               {isSecretsPage ? "Secret Key" : "Variable Key"} *
             </Label>
             <Input
+              aria-invalid={Boolean(formErrors.key)}
+              aria-describedby={formErrors.key ? "var-key-error" : undefined}
               id="var-key"
               value={formData.key}
               onChange={(e) =>
                 handleInputChange("key", e.target.value.toUpperCase())
               }
-              className={`bg-card border-border text-foreground font-mono ${
+              className={`bg-card text-foreground font-mono ${
                 formErrors.key ? "border-red-500" : ""
               }`}
               placeholder={isSecretsPage ? "API_SECRET_KEY" : "DATABASE_URL"}
@@ -243,7 +248,7 @@ export const AddEnvVarModal = ({
               maxLength={MAX_KEY_LENGTH}
             />
             {formErrors.key && (
-              <p className="text-red-400 text-sm">{formErrors.key}</p>
+              <p id="var-key-error" role="alert" className="text-red-400 text-sm">{formErrors.key}</p>
             )}
             <p className="text-xs text-muted-foreground">
               Must start with a letter and contain only uppercase letters,
@@ -258,10 +263,12 @@ export const AddEnvVarModal = ({
             </Label>
             <div className="relative">
               <Textarea
+                aria-invalid={Boolean(formErrors.value)}
+                aria-describedby={formErrors.value ? "var-value-error" : undefined}
                 id="var-value"
                 value={formData.value}
                 onChange={(e) => handleInputChange("value", e.target.value)}
-                className={`bg-card border-border text-foreground font-mono min-h-[100px] ${
+                className={`bg-card text-foreground font-mono min-h-[100px] ${
                   formErrors.value ? "border-red-500" : ""
                 } ${formData.sensitive ? "pr-12" : ""}`}
                 placeholder={
@@ -274,12 +281,12 @@ export const AddEnvVarModal = ({
               />
               {formData.sensitive && (
                 <div className="absolute top-2 right-2">
-                  <Shield className="w-4 h-4 text-red-400" />
+                  <Shield className="w-4 h-4 text-muted-foreground" />
                 </div>
               )}
             </div>
             {formErrors.value && (
-              <p className="text-red-400 text-sm">{formErrors.value}</p>
+              <p id="var-value-error" role="alert" className="text-red-400 text-sm">{formErrors.value}</p>
             )}
             <div className="flex justify-between text-xs text-muted-foreground">
               <span>
@@ -317,7 +324,7 @@ export const AddEnvVarModal = ({
                 <span
                   className={`text-xs px-2 py-1 rounded ${
                     formData.sensitive || isSecretsPage
-                      ? "bg-red-900/20 text-red-400"
+                      ? "bg-muted text-foreground"
                       : "bg-muted text-muted-foreground"
                   }`}
                 >
@@ -354,7 +361,7 @@ export const AddEnvVarModal = ({
           >
             {isSaving ? (
               <>
-                <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                 {isSecretsPage ? "Adding Secret..." : "Adding Variable..."}
               </>
             ) : (

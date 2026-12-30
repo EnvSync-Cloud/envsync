@@ -57,7 +57,7 @@ export const EmptyState = ({ canEdit, onCreateProject }: EmptyStateProps) => {
                   key={step}
                   className="flex items-center space-x-2 text-xs text-tertiary"
                 >
-                  <span className="w-5 h-5 rounded-full bg-muted text-muted-foreground flex items-center justify-center text-[10px] font-medium flex-shrink-0">
+                  <span className="w-5 h-5 rounded-full bg-muted text-muted-foreground flex items-center justify-center text-xs font-medium flex-shrink-0">
                     {i + 1}
                   </span>
                   <span>{step}</span>

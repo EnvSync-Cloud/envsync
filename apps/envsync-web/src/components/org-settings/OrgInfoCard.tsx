@@ -56,16 +56,18 @@ export const OrgInfoCard = ({
               Organization Name *
             </Label>
             <Input
+              aria-invalid={Boolean(formErrors.name)}
+              aria-describedby={formErrors.name ? "org-name-error" : undefined}
               id="org-name"
               value={formData.name}
               onChange={(e) => onInputChange("name", e.target.value)}
-              className={`bg-card border-border text-foreground ${
+              className={`bg-card text-foreground ${
                 formErrors.name ? "border-red-500" : ""
               }`}
               placeholder="Enter organization name"
             />
             {formErrors.name && (
-              <p className="text-red-400 text-sm">{formErrors.name}</p>
+              <p id="org-name-error" role="alert" className="text-red-400 text-sm">{formErrors.name}</p>
             )}
           </div>
 
@@ -77,7 +79,7 @@ export const OrgInfoCard = ({
               <Input
                 id="slug"
                 value={orgSlug || ""}
-                className="bg-card border-border text-muted-foreground"
+                className="bg-card text-muted-foreground"
                 disabled
                 readOnly
               />
@@ -107,17 +109,19 @@ export const OrgInfoCard = ({
               Contact Email
             </Label>
             <Input
+              aria-invalid={Boolean(formErrors.contact_email)}
+              aria-describedby={formErrors.contact_email ? "contact-email-error" : undefined}
               id="contact-email"
               type="email"
               value={formData.contact_email}
               onChange={(e) => onInputChange("contact_email", e.target.value)}
-              className={`bg-card border-border text-foreground ${
+              className={`bg-card text-foreground ${
                 formErrors.contact_email ? "border-red-500" : ""
               }`}
               placeholder="contact@yourorg.com"
             />
             {formErrors.contact_email && (
-              <p className="text-red-400 text-sm">{formErrors.contact_email}</p>
+              <p id="contact-email-error" role="alert" className="text-red-400 text-sm">{formErrors.contact_email}</p>
             )}
           </div>
 
@@ -126,17 +130,19 @@ export const OrgInfoCard = ({
               Website
             </Label>
             <Input
+              aria-invalid={Boolean(formErrors.website)}
+              aria-describedby={formErrors.website ? "website-error" : undefined}
               id="website"
               type="url"
               value={formData.website}
               onChange={(e) => onInputChange("website", e.target.value)}
-              className={`bg-card border-border text-foreground ${
+              className={`bg-card text-foreground ${
                 formErrors.website ? "border-red-500" : ""
               }`}
               placeholder="https://yourorg.com"
             />
             {formErrors.website && (
-              <p className="text-red-400 text-sm">{formErrors.website}</p>
+              <p id="website-error" role="alert" className="text-red-400 text-sm">{formErrors.website}</p>
             )}
           </div>
         </div>
@@ -157,7 +163,7 @@ export const OrgInfoCard = ({
           >
             {isSaving ? (
               <>
-                <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                 Saving...
               </>
             ) : (

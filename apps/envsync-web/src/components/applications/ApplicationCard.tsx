@@ -8,7 +8,7 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { TableCell, TableRow } from "@/components/ui/table";
 import { App } from "@/constants";
-import { useNavigate } from "react-router-dom";
+import { Link, useNavigate } from "react-router-dom";
 import { appDetailPath } from "@/lib/app-routes";
 
 interface ApplicationCardProps {
@@ -53,7 +53,14 @@ export const ApplicationCard = ({
       onClick={() => navigate(appDetailPath(app.id))}
     >
       <TableCell className="max-w-[28rem]">
-        <p className="truncate text-sm font-medium text-foreground">{app.name}</p>
+        <Link
+          to={appDetailPath(app.id)}
+          title={app.name}
+          className="block truncate text-sm font-medium text-foreground underline-offset-2 hover:underline"
+          onClick={(event) => event.stopPropagation()}
+        >
+          {app.name}
+        </Link>
         <p className="truncate text-xs text-muted-foreground">
           {app.description || "No description"}
         </p>
@@ -75,7 +82,7 @@ export const ApplicationCard = ({
                 variant="ghost"
                 size="icon"
                 className="size-8 text-muted-foreground hover:bg-muted hover:text-foreground"
-                aria-label="Application actions"
+                aria-label={`Application actions for ${app.name}`}
               >
                 <MoreHorizontal className="size-4" />
               </Button>

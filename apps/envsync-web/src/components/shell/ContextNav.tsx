@@ -69,6 +69,8 @@ function NavLink({
             : "text-muted-foreground hover:bg-sidebar-accent hover:text-foreground",
         )}
         title={!expanded ? item.name : undefined}
+        aria-label={!expanded ? item.name : undefined}
+        aria-current={isActive ? "page" : undefined}
       >
         <Icon className="size-4 shrink-0" />
         {expanded && (
@@ -200,7 +202,7 @@ export function ContextNav({ expanded, product, appId, allowedScopes, secretsEna
   }, [allowedScopes, groups]);
 
   return (
-    <nav className="flex-1 space-y-5 overflow-y-auto overflow-x-clip px-2 py-4">
+    <nav aria-label="Main" className="flex-1 space-y-5 overflow-y-auto overflow-x-clip px-2 py-4">
       {fallbackGroups.map((group) => (
         <NavGroup
           key={group.label}

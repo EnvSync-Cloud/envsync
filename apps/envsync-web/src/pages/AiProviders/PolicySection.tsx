@@ -66,12 +66,12 @@ function AccessLogTable({ policy }: { policy: RoutePolicy }) {
     <Table data-testid={`ai-providers-policy-log-${policy.id}`}>
       <TableHeader>
         <TableRow>
-          <TableHead className="h-8 px-2 text-[11px]">Time</TableHead>
-          <TableHead className="h-8 px-2 text-[11px]">User or agent</TableHead>
-          <TableHead className="h-8 px-2 text-[11px]">Model</TableHead>
-          <TableHead className="h-8 px-2 text-[11px]">Tokens</TableHead>
-          <TableHead className="h-8 px-2 text-[11px]">Cost</TableHead>
-          <TableHead className="h-8 px-2 text-[11px]">Status</TableHead>
+          <TableHead className="h-8 px-2 text-xs">Time</TableHead>
+          <TableHead className="h-8 px-2 text-xs">User or agent</TableHead>
+          <TableHead className="h-8 px-2 text-xs">Model</TableHead>
+          <TableHead className="h-8 px-2 text-xs">Tokens</TableHead>
+          <TableHead className="h-8 px-2 text-xs">Cost</TableHead>
+          <TableHead className="h-8 px-2 text-xs">Status</TableHead>
         </TableRow>
       </TableHeader>
       <TableBody>
@@ -172,10 +172,10 @@ function PolicyCard({
         <Table>
           <TableHeader>
             <TableRow>
-              <TableHead className="h-8 px-2 text-[11px]" />
-              <TableHead className="h-8 px-2 text-[11px]">Group</TableHead>
-              <TableHead className="h-8 px-2 text-[11px]">Individual</TableHead>
-              <TableHead className="h-8 px-2 text-[11px]">Resets every</TableHead>
+              <TableHead className="h-8 px-2 text-xs" />
+              <TableHead className="h-8 px-2 text-xs">Group</TableHead>
+              <TableHead className="h-8 px-2 text-xs">Individual</TableHead>
+              <TableHead className="h-8 px-2 text-xs">Resets every</TableHead>
             </TableRow>
           </TableHeader>
           <TableBody>

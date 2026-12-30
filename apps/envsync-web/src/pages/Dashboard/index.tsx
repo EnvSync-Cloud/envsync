@@ -104,7 +104,7 @@ export default function Dashboard() {
               <Database className="size-4 text-muted-foreground" />
               <h3 className="text-sm font-medium text-foreground">Projects</h3>
               {stats.projectsCount !== null && (
-                <Badge variant="secondary" className="text-[10px] px-1.5 py-0">
+                <Badge variant="secondary" className="text-xs px-1.5 py-0">
                   {stats.projectsCount}
                 </Badge>
               )}
@@ -139,7 +139,7 @@ export default function Dashboard() {
                     <span className="text-sm text-foreground truncate">{project.name}</span>
                   </div>
                   <div className="flex items-center gap-2 flex-shrink-0">
-                    <span className="text-[11px] text-muted-foreground">
+                    <span className="text-xs text-muted-foreground">
                       {(project.env_count ?? 0) + (project.secret_count ?? 0)}
                     </span>
                     <ChevronRight className="size-3 text-muted-foreground" />

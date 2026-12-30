@@ -1,6 +1,7 @@
 import { NuqsAdapter } from "nuqs/adapters/react";
 import { Toaster } from "@/components/ui/toaster";
 import { Toaster as Sonner } from "@/components/ui/sonner";
+import { ConfirmHost } from "@/components/ui/confirm";
 import { TooltipProvider } from "@/components/ui/tooltip";
 import { MutationCache, QueryCache, QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { AuthContextProvider } from "@/contexts/auth";
@@ -36,6 +37,7 @@ const App = () => (
             <Sonner />
             <Routes />
           </div>
+          <ConfirmHost />
           <CookieConsent />
         </NuqsAdapter>
       </TooltipProvider>

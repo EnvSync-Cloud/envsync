@@ -151,7 +151,7 @@ export function TokenVaultPreferences({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-foreground">
                     Protected environments
-                    <span className="ml-2 rounded border border-red-500/40 px-1.5 py-0.5 font-mono text-[11px] text-red-400">
+                    <span className="ml-2 rounded border border-red-500/40 px-1.5 py-0.5 font-mono text-xs text-red-400">
                       env type: protected
                     </span>
                   </p>
@@ -168,7 +168,7 @@ export function TokenVaultPreferences({
                 <div className="min-w-0 flex-1">
                   <p className="text-sm font-medium text-foreground">
                     Non-protected environments
-                    <span className="ml-2 rounded border border-emerald-500/40 px-1.5 py-0.5 font-mono text-[11px] text-emerald-400">
+                    <span className="ml-2 rounded border border-emerald-500/40 px-1.5 py-0.5 font-mono text-xs text-emerald-400">
                       all other env types
                     </span>
                   </p>

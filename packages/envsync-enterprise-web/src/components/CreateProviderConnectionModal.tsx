@@ -200,7 +200,7 @@ export function CreateProviderConnectionModal({
               value={form.name}
               onChange={(event) => setForm((prev) => ({ ...prev, name: event.target.value }))}
               placeholder={`${providerConfig.name} production`}
-              className="border-border bg-card text-foreground"
+              className="bg-card text-foreground"
             />
           </label>
 
@@ -260,7 +260,7 @@ export function CreateProviderConnectionModal({
                 <Textarea
                   value={form.authRaw}
                   onChange={(event) => setForm((prev) => ({ ...prev, authRaw: event.target.value }))}
-                  className="min-h-[80px] border-border bg-card text-foreground font-mono text-xs"
+                  className="min-h-[80px] bg-card text-foreground font-mono text-xs"
                 />
               </label>
               <label className="space-y-1.5">
@@ -268,7 +268,7 @@ export function CreateProviderConnectionModal({
                 <Textarea
                   value={form.metadataRaw}
                   onChange={(event) => setForm((prev) => ({ ...prev, metadataRaw: event.target.value }))}
-                  className="min-h-[80px] border-border bg-card text-foreground font-mono text-xs"
+                  className="min-h-[80px] bg-card text-foreground font-mono text-xs"
                 />
               </label>
             </div>

@@ -332,19 +332,21 @@ export const ManageEnvironment = () => {
         </Label>
         <Input
           id={`${mode}-env-name`}
+          aria-invalid={Boolean(formErrors.name)}
+          aria-describedby={formErrors.name ? `${mode}-env-name-error` : undefined}
           value={formData.name}
           onChange={(event) => handleInputChange("name", event.target.value)}
           placeholder="e.g. Production"
-          className="border-border bg-card text-foreground"
+          className="bg-card text-foreground"
         />
         {formErrors.name && (
-          <p className="text-xs text-red-400">{formErrors.name}</p>
+          <p id={`${mode}-env-name-error`} role="alert" className="text-xs text-red-400">{formErrors.name}</p>
         )}
       </div>
 
       <div className="space-y-3">
-        <Label className="text-foreground">Color</Label>
-        <div className="flex flex-wrap gap-2">
+        <p id="manage-environment-color" className="text-sm font-medium leading-none text-foreground">Color</p>
+        <div role="group" aria-labelledby="manage-environment-color" className="flex flex-wrap gap-2">
           {PRESET_COLORS.map((color) => (
             <button
               type="button"
@@ -357,11 +359,12 @@ export const ManageEnvironment = () => {
               style={{ backgroundColor: color }}
               onClick={() => handleInputChange("color", color)}
               aria-label={`Use ${color} as environment color`}
+              aria-pressed={formData.color === color}
             />
           ))}
         </div>
         {formErrors.color && (
-          <p className="text-xs text-red-400">{formErrors.color}</p>
+          <p role="alert" className="text-xs text-red-400">{formErrors.color}</p>
         )}
       </div>
 
@@ -374,6 +377,7 @@ export const ManageEnvironment = () => {
             </p>
           </div>
           <Switch
+            aria-label="Default environment"
             checked={formData.is_default}
             onCheckedChange={(checked) =>
               handleInputChange("is_default", checked)
@@ -389,6 +393,7 @@ export const ManageEnvironment = () => {
             </p>
           </div>
           <Switch
+            aria-label="Protected environment"
             checked={formData.is_protected}
             onCheckedChange={(checked) =>
               handleInputChange("is_protected", checked)
@@ -517,7 +522,7 @@ export const ManageEnvironment = () => {
                     {envType.is_default && (
                       <Badge
                         variant="outline"
-                        className="border-border px-1.5 py-0 text-[10px] font-normal text-foreground"
+                        className="border-border px-1.5 py-0 text-xs font-normal text-foreground"
                       >
                         Default
                       </Badge>
@@ -526,7 +531,7 @@ export const ManageEnvironment = () => {
                       <Badge
                         variant="secondary"
                         data-testid={`env-type-protected-badge-${envType.id}`}
-                        className="bg-amber-500/10 text-amber-400 border-amber-500/20 text-[10px] px-1.5 py-0"
+                        className="bg-amber-500/10 text-amber-400 border-amber-500/20 text-xs px-1.5 py-0"
                       >
                         Protected
                       </Badge>
@@ -534,7 +539,7 @@ export const ManageEnvironment = () => {
                     {!envType.is_default && !envType.is_protected && (
                       <Badge
                         variant="secondary"
-                        className="text-[10px] px-1.5 py-0"
+                        className="text-xs px-1.5 py-0"
                       >
                         Standard
                       </Badge>
@@ -685,10 +690,11 @@ export const ManageEnvironment = () => {
             </div>
             <Input
               id="delete-confirm-text"
+              aria-label="Environment name to confirm"
               value={deleteConfirmText}
               onChange={(event) => setDeleteConfirmText(event.target.value)}
               placeholder={selectedEnvironment?.name}
-              className="border-border bg-card text-foreground"
+              className="bg-card text-foreground"
             />
           </div>
           <DialogFooter>

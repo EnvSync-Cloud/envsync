@@ -10,6 +10,7 @@ import { API_KEYS } from "@/constants";
 import { useAuthContext } from "@/contexts/auth";
 import { PageShell } from "@/components/PageShell";
 import { Button } from "@/components/ui/button";
+import { confirmAction } from "@/lib/confirm-action";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
 import { Select, SelectContent, SelectItem, SelectTrigger, SelectValue } from "@/components/ui/select";
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from "@/components/ui/table";
@@ -241,7 +242,7 @@ const ProjectAccess = () => {
                       setSubjectId("");
                     }}
                   >
-                    <SelectTrigger className="border-border bg-card text-foreground">
+                    <SelectTrigger aria-label="Subject type" className="bg-card text-foreground">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="border-border bg-card">
@@ -253,7 +254,7 @@ const ProjectAccess = () => {
                 <div className="space-y-2">
                   <p className="text-sm text-muted-foreground">Subject</p>
                   <Select value={subjectId} onValueChange={setSubjectId}>
-                    <SelectTrigger className="border-border bg-card text-foreground">
+                    <SelectTrigger aria-label={`Subject, ${subjectType}`} className="bg-card text-foreground">
                       <SelectValue placeholder={`Select ${subjectType}`} />
                     </SelectTrigger>
                     <SelectContent className="border-border bg-card">
@@ -268,7 +269,7 @@ const ProjectAccess = () => {
                 <div className="space-y-2">
                   <p className="text-sm text-muted-foreground">Access level</p>
                   <Select value={relation} onValueChange={(value) => setRelation(value as "viewer" | "editor" | "admin")}>
-                    <SelectTrigger className="border-border bg-card text-foreground">
+                    <SelectTrigger aria-label="Access level" className="bg-card text-foreground">
                       <SelectValue />
                     </SelectTrigger>
                     <SelectContent className="border-border bg-card">
@@ -328,12 +329,14 @@ const ProjectAccess = () => {
                             <Button
                               variant="ghost"
                               className="text-red-300 hover:bg-red-950 hover:text-red-200"
-                              onClick={() =>
-                                revokeAccess.mutate({
-                                  appId,
-                                  payload: grant,
-                                })
-                              }
+                              onClick={async () => {
+                                const confirmed = await confirmAction({
+                                  title: `Revoke access for ${label}?`,
+                                  description: `They lose the ${grant.relation} access granted here to this project. Access from a role or another team stays.`,
+                                  action: "Revoke access",
+                                });
+                                if (confirmed) revokeAccess.mutate({ appId, payload: grant });
+                              }}
                             >
                               Revoke
                             </Button>
@@ -473,7 +476,7 @@ const ProjectAccess = () => {
                   <div className="space-y-2">
                     <p className="text-sm text-muted-foreground">Environment</p>
                     <Select value={envTypeId} onValueChange={setEnvTypeId}>
-                      <SelectTrigger data-testid="project-access-env-select" className="border-border bg-card text-foreground">
+                      <SelectTrigger aria-label="Select environment" data-testid="project-access-env-select" className="bg-card text-foreground">
                         <SelectValue placeholder="Select environment" />
                       </SelectTrigger>
                       <SelectContent className="border-border bg-card">
@@ -494,7 +497,7 @@ const ProjectAccess = () => {
                         setSubjectId("");
                       }}
                     >
-                      <SelectTrigger className="border-border bg-card text-foreground">
+                      <SelectTrigger aria-label="Subject type" className="bg-card text-foreground">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent className="border-border bg-card">
@@ -506,7 +509,7 @@ const ProjectAccess = () => {
                   <div className="space-y-2">
                     <p className="text-sm text-muted-foreground">Subject</p>
                     <Select value={subjectId} onValueChange={setSubjectId}>
-                      <SelectTrigger className="border-border bg-card text-foreground">
+                      <SelectTrigger aria-label={`Subject, ${subjectType}`} className="bg-card text-foreground">
                         <SelectValue placeholder={`Select ${subjectType}`} />
                       </SelectTrigger>
                       <SelectContent className="border-border bg-card">
@@ -521,7 +524,7 @@ const ProjectAccess = () => {
                   <div className="space-y-2">
                     <p className="text-sm text-muted-foreground">Access level</p>
                     <Select value={relation} onValueChange={(value) => setRelation(value as "viewer" | "editor" | "admin")}>
-                      <SelectTrigger className="border-border bg-card text-foreground">
+                      <SelectTrigger aria-label="Access level" className="bg-card text-foreground">
                         <SelectValue />
                       </SelectTrigger>
                       <SelectContent className="border-border bg-card">
@@ -585,12 +588,14 @@ const ProjectAccess = () => {
                                 data-testid="project-access-env-revoke"
                                 variant="ghost"
                                 className="text-red-300 hover:bg-red-950 hover:text-red-200"
-                                onClick={() =>
-                                  revokeEnvAccess.mutate({
-                                    envTypeId,
-                                    payload: grant,
-                                  })
-                                }
+                                onClick={async () => {
+                                  const confirmed = await confirmAction({
+                                    title: `Revoke access for ${label}?`,
+                                    description: `They lose the ${grant.relation} access granted here to this environment. Access from a role or another team stays.`,
+                                    action: "Revoke access",
+                                  });
+                                  if (confirmed) revokeEnvAccess.mutate({ envTypeId, payload: grant });
+                                }}
                               >
                                 Revoke
                               </Button>

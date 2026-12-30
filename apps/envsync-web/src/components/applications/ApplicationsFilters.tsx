@@ -52,13 +52,16 @@ export const ApplicationsFilters = ({
           <div className="relative">
             <Search className="absolute left-3 top-1/2 transform -translate-y-1/2 text-tertiary w-4 h-4" />
             <Input
+              aria-label="Search projects"
               placeholder="Search projects"
               value={searchQuery}
               onChange={(e) => onSearchChange(e.target.value)}
-              className="border-border bg-card pl-10 text-foreground placeholder:text-tertiary"
+              className="bg-card pl-10 text-foreground placeholder:text-tertiary"
             />
             {searchQuery && (
               <button
+                type="button"
+                aria-label="Clear search"
                 onClick={onClearSearch}
                 className="absolute right-3 top-1/2 transform -translate-y-1/2 text-tertiary hover:text-muted-foreground transition-colors"
               >
@@ -74,7 +77,7 @@ export const ApplicationsFilters = ({
             value={filterOptions.status}
             onValueChange={(value) => onFilterChange("status", value)}
           >
-            <SelectTrigger className="bg-card border-border text-muted-foreground h-9">
+            <SelectTrigger aria-label="Status" className="bg-card text-muted-foreground h-9">
               <Filter className="w-3.5 h-3.5 mr-2 text-tertiary" />
               <SelectValue />
             </SelectTrigger>
@@ -98,7 +101,7 @@ export const ApplicationsFilters = ({
             value={filterOptions.sortBy}
             onValueChange={(value) => onFilterChange("sortBy", value)}
           >
-            <SelectTrigger className="bg-card border-border text-muted-foreground h-9">
+            <SelectTrigger aria-label="Sort by" className="bg-card text-muted-foreground h-9">
               <SelectValue />
             </SelectTrigger>
             <SelectContent className="bg-card border-border">
@@ -117,6 +120,7 @@ export const ApplicationsFilters = ({
 
         {/* Sort Order Toggle */}
         <Button
+          aria-label={filterOptions.sortOrder === "asc" ? "Sort descending" : "Sort ascending"}
           onClick={onSortOrderToggle}
           variant="outline"
           size="sm"

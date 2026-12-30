@@ -358,6 +358,7 @@ export default function OrgSso() {
                   <div className="flex items-center gap-2">
                     <span className="text-xs text-muted-foreground">Enabled</span>
                     <Switch
+                      aria-label={`Enable provider ${provider.entity_id}`}
                       checked={provider.enabled}
                       disabled={Boolean(busyId)}
                       onCheckedChange={(next) => void onToggleEnabled(provider, next)}
@@ -420,7 +421,7 @@ export default function OrgSso() {
                     type="button"
                     variant="outline"
                     size="sm"
-                    className="border-destructive/40 text-destructive hover:bg-destructive/10 hover:text-destructive"
+                    className="border-destructive/40 text-destructive-text hover:bg-destructive/10 hover:text-destructive-text"
                     onClick={() => setDeleteTarget(provider)}
                   >
                     <Trash2 className="size-4" />

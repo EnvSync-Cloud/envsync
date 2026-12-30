@@ -166,7 +166,7 @@ export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNod
             {(["Sources", "Routing & policy", "Targets"] as const).map((label, index) => (
               <p
                 key={label}
-                className="pointer-events-none absolute top-2 text-[10px] uppercase tracking-wide text-muted-foreground"
+                className="pointer-events-none absolute top-2 text-xs uppercase tracking-wide text-muted-foreground"
                 style={{ left: [COL_X.source, COL_X.route, COL_X.target][index], transform: "translateX(-50%)" }}
               >
                 {label}
@@ -210,7 +210,7 @@ export function TrafficRoutingPlane({ gateways, live, policies = [], selectedNod
                   <span className="min-w-0">
                     <span className="block truncate text-xs text-foreground">{node.label}</span>
                     {node.sublabel ? (
-                      <span className="block truncate text-[10px] text-muted-foreground">{node.sublabel}</span>
+                      <span className="block truncate text-xs text-muted-foreground">{node.sublabel}</span>
                     ) : null}
                   </span>
                 </button>

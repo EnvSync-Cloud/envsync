@@ -188,9 +188,10 @@ export const ApiKeys = () => {
             </DialogHeader>
             <div className="space-y-4">
               <div className="space-y-2">
-                <Label>API Key</Label>
+                <Label htmlFor="api-keys-api-key">API Key</Label>
                 <div className="relative">
                   <Textarea
+                    id="api-keys-api-key"
                     readOnly
                     value={createdKey || ""}
                     className="hdx-block pr-12"
@@ -199,6 +200,7 @@ export const ApiKeys = () => {
                   <Button
                     size="sm"
                     variant="ghost"
+                    aria-label="Copy API key"
                     className="absolute top-2 right-2 h-8 w-8 p-0"
                     onClick={() => copy.mutate(createdKey || "")}
                   >
@@ -284,7 +286,7 @@ export const ApiKeys = () => {
               >
                 {createApiKey.isPending ? (
                   <>
-                    <div className="w-4 h-4 mr-2 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <div className="w-4 h-4 mr-2 border-2 border-current border-t-transparent rounded-full animate-spin" />
                     Creating...
                   </>
                 ) : (

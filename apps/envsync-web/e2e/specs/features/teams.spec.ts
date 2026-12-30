@@ -29,6 +29,7 @@ test.describe("feature: teams", () => {
 		await expect(page.getByTestId("teams-detail-panel")).toContainText(updatedName);
 
 		await page.getByRole("button", { name: "Delete" }).click();
+		await page.getByTestId("confirm-action").click();
 		await switchTeamsTab(page, "directory");
 		await expect(page.locator("tr").filter({ hasText: updatedName })).toHaveCount(0);
 	});
