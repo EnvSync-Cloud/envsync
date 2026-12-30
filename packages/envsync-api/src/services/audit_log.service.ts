@@ -9,7 +9,6 @@ import {
 	dispatchAuditSideEffects,
 	drainAuditOrg,
 	enqueueAuditOutbox,
-	startAuditOutboxWorker,
 	submitAuditOutbox,
 	writeAuditLogInline,
 	type AuditOutboxPayload,
@@ -95,7 +94,10 @@ export class AuditLogService {
 			analytics_details: emission.details,
 		};
 		const inline = auditOutboxRunsInline();
-		if (!inline) startAuditOutboxWorker();
+		// The API process starts the poller from core-modules. Starting it here
+		// also arms it inside one-shot CLI commands such as bootstrap-ui-harness.
+		// Each poll checks out a pg client and resets idleTimeoutMillis, so the
+		// CLI never goes idle and UI E2E waits until the job timeout.
 
 		let missingTable = false;
 		await submitAuditOutbox({
