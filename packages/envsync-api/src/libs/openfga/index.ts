@@ -6,7 +6,13 @@ import { withSpan } from "@/libs/telemetry";
 import { externalServiceCalls } from "@/libs/telemetry/metrics";
 import { config } from "@/utils/env";
 
+import { executeOpenFgaBatch, type OpenFgaCheckClient } from "./batch-check";
 import { authorizationModelDef } from "./model";
+import {
+	invalidatePermissionTuples,
+	resolvePermissionChecks,
+	type PermissionCheck,
+} from "./permission-cache";
 
 export class FGAClient {
 	private static instance: Promise<FGAClient> | undefined;
@@ -99,80 +105,101 @@ export class FGAClient {
 		return this.modelId;
 	}
 
-	/**
-	 * Check if a user has a relation to an object.
-	 */
-	async check(user: string, relation: string, object: string): Promise<boolean> {
+	private openFgaCheckClient(): OpenFgaCheckClient {
+		const batchCheck = this.client.batchCheck;
+		return {
+			batchCheck: batchCheck
+				? body => batchCheck.call(this.client, body)
+				: undefined,
+			check: body => this.client.check(body),
+		};
+	}
+
+	private loadPermissions(missing: PermissionCheck[]): Promise<Map<string, boolean>> {
+		return executeOpenFgaBatch(missing, this.openFgaCheckClient());
+	}
+
+	private tracedLoad(
+		spanName: string,
+		extra: Record<string, string | number>,
+		method: "check" | "batchCheck",
+		missing: PermissionCheck[],
+	): Promise<Map<string, boolean>> {
 		const apiUrl = new URL(config.OPENFGA_API_URL);
-		return withSpan("openfga check", {
-			"rpc.system": "http",
-			"peer.service": "openfga",
-			"server.address": apiUrl.hostname,
-			"server.port": Number(apiUrl.port || (apiUrl.protocol === "https:" ? "443" : "80")),
-			"network.peer.address": apiUrl.hostname,
-			"fga.relation": relation,
-			"fga.object": object,
-		}, async () => {
-			externalServiceCalls.add(1, { "peer.service": "openfga", "rpc.method": "check" });
-			try {
-				const { allowed } = await this.client.check({ user, relation, object });
-				const result = allowed ?? false;
-				infoLogs(
-					`check succeeded user=${user} relation=${relation} object=${object} allowed=${result}`,
-					LogTypes.LOGS,
-					"OpenFGA",
-				);
-				return result;
-			} catch (err) {
-				infoLogs(
-					`check failed user=${user} relation=${relation} object=${object}: ${FGAClient.errorMessage(err)}`,
-					LogTypes.ERROR,
-					"OpenFGA",
-				);
-				throw err;
-			}
+		return withSpan(spanName, this.spanAttributes(apiUrl, extra), async () => {
+			externalServiceCalls.add(1, { "peer.service": "openfga", "rpc.method": method });
+			return this.loadPermissions(missing);
 		}, SpanKind.CLIENT);
 	}
 
-	/**
-	 * Batch check multiple permission queries using parallel individual checks.
-	 */
-	async batchCheck(checks: ClientCheckRequest[]): Promise<Map<string, boolean>> {
-		const apiUrl = new URL(config.OPENFGA_API_URL);
-		return withSpan("openfga batchCheck", {
+	private spanAttributes(apiUrl: URL, extra: Record<string, string | number>): Record<string, string | number> {
+		return {
 			"rpc.system": "http",
 			"peer.service": "openfga",
 			"server.address": apiUrl.hostname,
 			"server.port": Number(apiUrl.port || (apiUrl.protocol === "https:" ? "443" : "80")),
 			"network.peer.address": apiUrl.hostname,
-			"fga.batch_size": checks.length,
-		}, async () => {
-			externalServiceCalls.add(1, { "peer.service": "openfga", "rpc.method": "batchCheck" });
-			try {
-				const results = new Map<string, boolean>();
+			...extra,
+		};
+	}
 
-				const responses = await Promise.all(
-					checks.map(async c => {
-						const { allowed } = await this.client.check(c);
-						return { key: `${c.relation}:${c.object}`, allowed: allowed ?? false };
-					}),
-				);
+	/**
+	 * Check if a user has a relation to an object.
+	 * Repeated checks for the same org, user, relation, and object coalesce
+	 * and reuse a short-lived result until a tuple write drops it.
+	 */
+	async check(user: string, relation: string, object: string, orgId?: string): Promise<boolean> {
+		const permissionCheck: PermissionCheck = { user, relation, object, orgId };
+		try {
+			const results = await resolvePermissionChecks([permissionCheck], missing => this.tracedLoad("openfga check", {
+				"fga.relation": relation,
+				"fga.object": object,
+			}, "check", missing));
+			const result = results.get(`${relation}:${object}`) ?? false;
+			infoLogs(
+				`check succeeded user=${user} relation=${relation} object=${object} allowed=${result}`,
+				LogTypes.LOGS,
+				"OpenFGA",
+			);
+			return result;
+		} catch (err) {
+			infoLogs(
+				`check failed user=${user} relation=${relation} object=${object}: ${FGAClient.errorMessage(err)}`,
+				LogTypes.ERROR,
+				"OpenFGA",
+			);
+			throw err;
+		}
+	}
 
-				for (const r of responses) {
-					results.set(r.key, r.allowed);
-				}
+	/**
+	 * Batch-check permissions. Uses OpenFGA BatchCheck (one HTTP round trip).
+	 * Falls back to individual checks when this server does not expose that route.
+	 * Cached decisions are not sent again until they expire or a write invalidates them.
+	 */
+	async batchCheck(checks: Array<ClientCheckRequest & { orgId?: string }>): Promise<Map<string, boolean>> {
+		if (checks.length === 0) return new Map();
 
-				infoLogs(`batchCheck succeeded count=${checks.length}`, LogTypes.LOGS, "OpenFGA");
-				return results;
-			} catch (err) {
-				infoLogs(
-					`batchCheck failed count=${checks.length}: ${FGAClient.errorMessage(err)}`,
-					LogTypes.ERROR,
-					"OpenFGA",
-				);
-				throw err;
-			}
-		}, SpanKind.CLIENT);
+		const permissionChecks: PermissionCheck[] = checks.map(check => ({
+			user: check.user,
+			relation: check.relation,
+			object: check.object,
+			orgId: check.orgId,
+		}));
+		try {
+			const results = await resolvePermissionChecks(permissionChecks, missing => this.tracedLoad("openfga batchCheck", {
+				"fga.batch_size": missing.length,
+			}, "batchCheck", missing));
+			infoLogs(`batchCheck succeeded count=${checks.length}`, LogTypes.LOGS, "OpenFGA");
+			return results;
+		} catch (err) {
+			infoLogs(
+				`batchCheck failed count=${checks.length}: ${FGAClient.errorMessage(err)}`,
+				LogTypes.ERROR,
+				"OpenFGA",
+			);
+			throw err;
+		}
 	}
 
 	/**
@@ -199,6 +226,7 @@ export class FGAClient {
 						{ authorizationModelId: this.modelId },
 					);
 				}
+				invalidatePermissionTuples(tuples);
 				infoLogs(`writeTuples succeeded count=${tuples.length}`, LogTypes.LOGS, "OpenFGA");
 			} catch (err) {
 				infoLogs(
@@ -234,6 +262,7 @@ export class FGAClient {
 						{ authorizationModelId: this.modelId },
 					);
 				}
+				invalidatePermissionTuples(tuples);
 				infoLogs(`deleteTuples succeeded count=${tuples.length}`, LogTypes.LOGS, "OpenFGA");
 			} catch (err) {
 				infoLogs(
@@ -252,6 +281,7 @@ export class FGAClient {
 	async writeTx(req: ClientWriteRequest): Promise<void> {
 		try {
 			await this.client.write(req, { authorizationModelId: this.modelId });
+			invalidatePermissionTuples([...(req.writes ?? []), ...(req.deletes ?? [])]);
 			infoLogs(
 				`writeTx succeeded writes=${req.writes?.length ?? 0} deletes=${req.deletes?.length ?? 0}`,
 				LogTypes.LOGS,

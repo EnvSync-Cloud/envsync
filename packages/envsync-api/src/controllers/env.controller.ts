@@ -70,7 +70,7 @@ export class EnvController {
 			if (resolvedEnvType.app_id !== app_id || resolvedEnvType.org_id !== org_id) {
 				throw new NotFoundError("Environment", env_type_id);
 			}
-			const canView = await AuthorizationService.check(user_id, "can_view", "env_type", resolvedEnvType.id);
+			const canView = await AuthorizationService.check(user_id, "can_view", "env_type", resolvedEnvType.id, org_id);
 			if (!canView) {
 				return c.json({ error: "You do not have permission to view this environment." }, 403);
 			}
@@ -343,7 +343,7 @@ export class EnvController {
 		}
 		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -381,7 +381,7 @@ export class EnvController {
 		}
 		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -608,7 +608,7 @@ export class EnvController {
 			return c.json({ error: "from_created_at must be less than or equal to to_created_at." }, 400);
 		}
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -634,7 +634,7 @@ export class EnvController {
 			return c.json({ error: "org_id, app_id, env_type_id, and pit_id are required." }, 400);
 		}
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -657,7 +657,7 @@ export class EnvController {
 			return c.json({ error: "org_id, app_id, env_type_id, and timestamp are required." }, 400);
 		}
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -683,7 +683,7 @@ export class EnvController {
 			);
 		}
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -733,7 +733,7 @@ export class EnvController {
 			return c.json({ error: "from_timestamp must be less than or equal to to_timestamp." }, 400);
 		}
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -771,7 +771,7 @@ export class EnvController {
 			return c.json({ error: "org_id, app_id, env_type_id, and key are required." }, 400);
 		}
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}

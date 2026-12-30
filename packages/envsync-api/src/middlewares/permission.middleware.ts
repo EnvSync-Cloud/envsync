@@ -48,7 +48,7 @@ export const requirePermission = (
 			return ctx.json({ error: "Missing resource identifier for permission check." }, 400);
 		}
 
-		const allowed = await AuthorizationService.check(userId, relation, objectType, objectId);
+		const allowed = await AuthorizationService.check(userId, relation, objectType, objectId, orgId);
 
 		if (!allowed) {
 			return ctx.json({ error: "You do not have permission to perform this action." }, 403);

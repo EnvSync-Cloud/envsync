@@ -22,11 +22,16 @@ function denyVaultScope(): never {
 	throw new ForbiddenError(DENIED_MESSAGE, VAULT_SCOPE_DENIED);
 }
 
-async function hasOrgVaultAccess(userId: string, orgId: string): Promise<boolean> {
-	const allowed = await Promise.all(
-		ORG_VAULT_RELATIONS.map(relation => AuthorizationService.check(userId, relation, "org", orgId)),
-	);
-	return allowed.some(Boolean);
+function orgRelationChecks(orgId: string) {
+	return ORG_VAULT_RELATIONS.map(relation => ({
+		relation,
+		objectType: "org" as const,
+		objectId: orgId,
+	}));
+}
+
+function orgRelationAllowed(results: Map<string, boolean>, orgId: string): boolean {
+	return ORG_VAULT_RELATIONS.some(relation => results.get(`${relation}:org:${orgId}`) === true);
 }
 
 async function appHasOrgLink(appId: string): Promise<boolean> {
@@ -49,8 +54,12 @@ export async function assertMemberVaultScope(
 	if (userId === SYSTEM_ACTOR) return;
 
 	if (appId === GPG_VAULT_SCOPE_ID) {
-		const manageGpg = await AuthorizationService.check(userId, "can_manage_gpg_keys", "org", orgId);
-		if (!manageGpg && !(await hasOrgVaultAccess(userId, orgId))) {
+		const results = await AuthorizationService.batchCheck(userId, [
+			{ relation: "can_manage_gpg_keys", objectType: "org", objectId: orgId },
+			...orgRelationChecks(orgId),
+		]);
+		const manageGpg = results.get(`can_manage_gpg_keys:org:${orgId}`) === true;
+		if (!manageGpg && !orgRelationAllowed(results, orgId)) {
 			denyVaultScope();
 		}
 		return;
@@ -69,11 +78,15 @@ export async function assertMemberVaultScope(
 		denyVaultScope();
 	}
 
-	if (await AuthorizationService.check(userId, "can_view", "app", appId)) {
+	const results = await AuthorizationService.batchCheck(userId, [
+		{ relation: "can_view", objectType: "app", objectId: appId, orgId },
+		...orgRelationChecks(orgId),
+	]);
+	if (results.get(`can_view:app:${appId}`) === true) {
 		return;
 	}
 
-	if (!(await appHasOrgLink(appId)) && (await hasOrgVaultAccess(userId, orgId))) {
+	if (!(await appHasOrgLink(appId)) && orgRelationAllowed(results, orgId)) {
 		return;
 	}
 
