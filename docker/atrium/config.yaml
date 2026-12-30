@@ -118,10 +118,19 @@ branding:
   templates: /branding/templates
 
 # GitHub callback: http://auth.lvh.me:8080/login/social/github/callback
-# GitLab callback: http://auth.lvh.me:8080/login/social/gitlab/callback
+# Google callback: http://auth.lvh.me:8080/login/social/google/callback
 # Keep providers off while secrets are placeholders. Enable only after both
-# client_id and client_secret are real values.
+# client_id and client_secret are real values. Microsoft is intentionally
+# absent — product owner has refused it.
 social:
+  # URLs that may appear in `envsync_return_to` on a social start request.
+  # Atrium issues a one-shot ticket at the allowlisted URL instead of rendering
+  # its own HTML. Required for the unified landing auth card to drive social
+  # sign-in headlessly. Additional URLs for prod environments are added by
+  # `packages/deploy` at render time.
+  return_allowlist:
+    - http://localhost:8002/auth
+    - http://envsync.lvh.me:8002/auth
   providers:
     - id: github
       type: github
@@ -129,9 +138,9 @@ social:
       enabled: false
       client_id: "replace-me-github"
       client_secret: "replace-me-github"
-    - id: gitlab
-      type: gitlab
-      name: GitLab
+    - id: google
+      type: google
+      name: Google
       enabled: false
-      client_id: "replace-me-gitlab"
-      client_secret: "replace-me-gitlab"
+      client_id: "replace-me-google"
+      client_secret: "replace-me-google"

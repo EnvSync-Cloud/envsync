@@ -230,6 +230,10 @@ describe("buildRuntimeEnv", () => {
 		expect(runtimeEnv.ATRIUM_INTERNAL_URL).toBe("http://atrium:8080");
 		expect(runtimeEnv.OPENFGA_STORE_ID).toBe("store_123");
 		expect(runtimeEnv.DASHBOARD_URL).toBe("https://app.enterprise.example.com");
+		// Hosted invite emails use LANDING_PAGE_URL + /auth. Setting this to the
+		// app host would mean every emailed `/auth?invite_code=` 404s because the
+		// dashboard SPA does not register `/auth`. Landing serves that route.
+		expect(runtimeEnv.LANDING_PAGE_URL).toBe("https://enterprise.example.com");
 		expect(runtimeEnv.MANAGEMENT_API_URL).toBe("https://api.enterprise.example.com/api/v1/manage");
 		expect(runtimeEnv.ENVSYNC_LICENSE_SERVER_URL).toBe("https://license.envsync.cloud");
 		expect(runtimeEnv.ENVSYNC_LICENSE_KEY).toBe("envsync-enterprise-key");
@@ -517,7 +521,7 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).not.toContain("passwordless_mode:");
 		expect(configYaml).toContain("support_url: \"https://enterprise.example.com/onboarding\"");
 		expect(configYaml).toContain("id: github");
-		expect(configYaml).toContain("id: gitlab");
+		expect(configYaml).toContain("id: google");
 		expect(configYaml).toContain("issuer: EnvSync");
 		expect(configYaml).toContain('data_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="');
 		expect(configYaml).toContain("optional_scopes:");
@@ -617,9 +621,16 @@ describe("render helpers for supporting artifacts", () => {
 		expect(renderNginxConf("web")).toContain("root /srv/web;");
 		expect(renderNginxConf("landing")).toContain("root /srv/landing;");
 		const web = renderNginxConf("web", "envsync.cloud");
-		expect(web).toContain("location /onboarding/accept-org-invite/");
-		expect(web).toContain("return 301 https://envsync.cloud$request_uri;");
-		expect(renderNginxConf("landing", "envsync.cloud")).not.toContain("accept-org-invite");
+		// Self-host (the only consumer today — landing router is disabled in the
+		// Traefik dynamic config) rewrites legacy invite links and /login into
+		// routes the dashboard SPA serves. Redirecting to `${rootDomain}/auth`
+		// would hit a host nothing is listening on.
+		expect(web).toContain("location ~ ^/onboarding/accept-(?:org|user)-invite/");
+		expect(web).toContain("return 301 /accept-invite/$_invite;");
+		expect(web).toContain("location = /login");
+		expect(web).toContain("return 301 /;");
+		expect(web).not.toContain("https://envsync.cloud/auth");
+		expect(renderNginxConf("landing", "envsync.cloud")).not.toContain("accept-");
 	});
 
 	test("renderApiMaintenanceConf renders 503 error", () => {
@@ -901,8 +912,15 @@ describe("Atrium social provider configuration", () => {
 		const yaml = parse(renderAtriumConfig(configured, buildRuntimeEnv(configured, generated)));
 		expect(yaml.social.providers).toEqual([
 			{ id: "github", type: "github", name: "GitHub", enabled, client_id: id, client_secret: secret },
-			{ id: "gitlab", type: "gitlab", name: "GitLab", enabled: false, client_id: "", client_secret: "" },
+			{ id: "google", type: "google", name: "Google", enabled: false, client_id: "", client_secret: "" },
 		]);
+	});
+
+	test("includes return_allowlist with the landing /auth URL", () => {
+		const yaml = parse(renderAtriumConfig(config, buildRuntimeEnv(config, generated)));
+		expect(Array.isArray(yaml.social.return_allowlist)).toBe(true);
+		const expected = `https://${config.domain.root_domain}/auth`;
+		expect(yaml.social.return_allowlist).toContain(expected);
 	});
 });
 

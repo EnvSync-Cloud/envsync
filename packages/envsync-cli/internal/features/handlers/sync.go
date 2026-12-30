@@ -72,10 +72,7 @@ func (h *SyncHandler) Pull(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	if len(diff.Warnings) > 0 {
-		// Handle warnings, e.g., print or log them
-		for _, warning := range diff.Warnings {
-			fmt.Printf("Warning: %s\n", warning)
-		}
+		printConflictWarnings(cmd, diff.Warnings)
 		return nil
 	}
 
@@ -147,10 +144,7 @@ func (h *SyncHandler) Push(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	if len(diff.Warnings) > 0 {
-		// Handle warnings, e.g., print or log them
-		for _, warning := range diff.Warnings {
-			fmt.Printf("Warning: %s\n", warning)
-		}
+		printConflictWarnings(cmd, diff.Warnings)
 		return nil
 	}
 
@@ -163,6 +157,30 @@ func (h *SyncHandler) Push(ctx context.Context, cmd *cli.Command) error {
 	}
 
 	return nil
+}
+
+// conflictWarningLine keeps the key and drops any local or remote value.
+// Legacy lines look like: Conflict for key 'NAME': remote='...' local='...'.
+func conflictWarningLine(warning string) string {
+	const prefix = "Conflict for key '"
+	if !strings.HasPrefix(warning, prefix) {
+		return "Conflict"
+	}
+	rest := strings.TrimPrefix(warning, prefix)
+	key, _, _ := strings.Cut(rest, "'")
+	return prefix + key + "'"
+}
+
+// printConflictWarnings writes key-only conflict lines. The write has already
+// happened; the process still exits 0.
+func printConflictWarnings(cmd *cli.Command, warnings []string) {
+	w := io.Writer(os.Stdout)
+	if cmd != nil && cmd.Writer != nil {
+		w = cmd.Writer
+	}
+	for _, warning := range warnings {
+		_, _ = fmt.Fprintf(w, "Warning: %s\n", conflictWarningLine(warning))
+	}
 }
 
 // formatUseCaseError renders a use case failure. The text is built from the

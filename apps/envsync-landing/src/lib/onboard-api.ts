@@ -34,6 +34,13 @@ async function onboardFetch<T>(
   return body;
 }
 
+export function createOnboardSession(input: { email?: string; device_label?: string } = {}) {
+  return onboardFetch<{ session_id: string; user_code: string; browser_url: string; expires_in: number }>(
+    `/api/onboard/sessions`,
+    { method: "POST", body: JSON.stringify(input) },
+  );
+}
+
 export function bindOnboardBrowser(sessionId: string) {
   return onboardFetch<{ status: string; browser_nonce?: string; user_code: string }>(
     `/api/onboard/sessions/${encodeURIComponent(sessionId)}/bind-browser`,

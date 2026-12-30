@@ -2,6 +2,7 @@ import { ApiKeyService } from "@/services/api_key.service";
 import { OidcService } from "@/services/oidc.service";
 import { ServiceTokenService } from "@/services/service_token.service";
 import { UserService } from "@/services/user.service";
+import { DB } from "@/libs/db";
 import { AppError } from "@/libs/errors";
 import { verifyJWTToken } from "./jwt";
 import { verifyOidcToken, mightBeOidcToken } from "./oidc";
@@ -38,6 +39,21 @@ export function samlSessionSecret(): string {
 		);
 	}
 	return `saml-session:${config.ATRIUM_WEB_CLIENT_SECRET}:envsync`;
+}
+
+/**
+ * API keys impersonate `api_keys.user_id`. Read `users.is_active` from the
+ * database, not the user cache: a cached active profile must not keep a
+ * deactivated member's key working. A missing row is inactive.
+ */
+async function apiKeyOwnerIsActive(userId: string): Promise<boolean> {
+	const db = await DB.getInstance();
+	const owner = await db
+		.selectFrom("users")
+		.select("is_active")
+		.where("id", "=", userId)
+		.executeTakeFirst();
+	return owner?.is_active === true;
 }
 
 export const validateAccess = async ({
@@ -127,6 +143,10 @@ export const validateAccess = async ({
 			const apiKey = await ApiKeyService.getKeyByCreds(token);
 
 			assertApiKeyActive(apiKey);
+
+			if (!(await apiKeyOwnerIsActive(apiKey.user_id))) {
+				throw new Error("API key user is inactive");
+			}
 
 			await ApiKeyService.registerKeyUsage(apiKey.id);
 

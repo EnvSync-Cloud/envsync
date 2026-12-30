@@ -363,12 +363,41 @@ export class AppService {
 			id,
 		);
 
+		// Filled after the token delete commits. app_id is ON DELETE SET NULL, so
+		// these rows have to go before the app row or they become org-wide.
+		const removedTokenHashes: string[] = [];
+		const removedTokenOrgIds = new Set<string>();
+
 		await runSaga("deleteApp", {}, [
 			{
 				name: "db-delete",
 				execute: async () => {
-					const db = await DB.getInstance();
-					await db.deleteFrom("app").where("id", "=", id).executeTakeFirstOrThrow();
+					const database = await DB.getInstance();
+					const removed = await database.transaction().execute(async trx => {
+						await trx
+							.selectFrom("app")
+							.select("id")
+							.where("id", "=", id)
+							.forUpdate()
+							.executeTakeFirstOrThrow();
+						const tokens = await trx
+							.deleteFrom("service_tokens")
+							.where("app_id", "=", id)
+							.returning(["token_hash", "org_id"])
+							.execute();
+						await trx.deleteFrom("app").where("id", "=", id).executeTakeFirstOrThrow();
+						return tokens;
+					});
+					for (const token of removed) {
+						removedTokenHashes.push(token.token_hash);
+						removedTokenOrgIds.add(token.org_id);
+					}
+					if (removedTokenHashes.length > 0) {
+						await invalidateCache(
+							...removedTokenHashes.map(hash => CacheKeys.serviceTokenByHash(hash)),
+							...[...removedTokenOrgIds].map(orgId => CacheKeys.serviceTokensByOrg(orgId)),
+						);
+					}
 				},
 			},
 			{
@@ -380,7 +409,12 @@ export class AppService {
 			{
 				name: "cache-invalidate",
 				execute: async () => {
-					await invalidateCache(CacheKeys.app(id), CacheKeys.appsByOrg(app.org_id));
+					await invalidateCache(
+						CacheKeys.app(id),
+						CacheKeys.appsByOrg(app.org_id),
+						...removedTokenHashes.map(hash => CacheKeys.serviceTokenByHash(hash)),
+						...[...removedTokenOrgIds].map(orgId => CacheKeys.serviceTokensByOrg(orgId)),
+					);
 				},
 			},
 		]);

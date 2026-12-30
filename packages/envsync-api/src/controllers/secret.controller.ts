@@ -542,7 +542,7 @@ export class SecretController {
 		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
 		await assertMemberVaultScope(user_id, org_id, app_id);
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -588,7 +588,7 @@ export class SecretController {
 		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
 		await assertMemberVaultScope(user_id, org_id, app_id);
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -643,7 +643,7 @@ export class SecretController {
 
 		// Check env type permissions
 		const env_type = await EnvTypeService.getEnvType(env_type_id);
-		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -685,7 +685,7 @@ export class SecretController {
 
 		// Check env type permissions
 		const env_type = await EnvTypeService.getEnvType(env_type_id);
-		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -723,7 +723,7 @@ export class SecretController {
 
 		// Check env type permissions
 		const env_type = await EnvTypeService.getEnvType(env_type_id);
-		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -770,7 +770,7 @@ export class SecretController {
 
 		// Check env type permissions
 		const env_type = await EnvTypeService.getEnvType(env_type_id);
-		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -821,7 +821,7 @@ export class SecretController {
 		}
 
 		const env_type = await EnvTypeService.getEnvType(env_type_id);
-		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -861,7 +861,7 @@ export class SecretController {
 
 		// Check env type permissions
 		const env_type = await EnvTypeService.getEnvType(env_type_id);
-		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), env_type.is_protected ? "can_manage_protected" : "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}
@@ -1486,7 +1486,7 @@ export class SecretController {
 		const { app_id, env_type_id } = await resolveProjectEnvScope(org_id, body);
 		await assertMemberVaultScope(user_id, org_id, app_id);
 
-		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id);
+		const canView = await AuthorizationService.check(c.get("user_id"), "can_view", "env_type", env_type_id, c.get("org_id"));
 		if (!canView) {
 			return c.json({ error: "You do not have permission to view this environment." }, 403);
 		}

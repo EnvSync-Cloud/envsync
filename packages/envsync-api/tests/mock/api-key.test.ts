@@ -261,6 +261,118 @@ describe("POST /api/api_key/:id/regenerate", () => {
 	});
 });
 
+describe("API key owner activity", () => {
+	test("accepts an active key for an active user", async () => {
+		const owner = await seedUser(seed.org.id, seed.roles.developer.id);
+		const db = await DB.getInstance();
+		const raw = `eVs_active_${randomUUID().replace(/-/g, "")}`;
+		await db
+			.insertInto("api_keys")
+			.values({
+				id: randomUUID(),
+				org_id: seed.org.id,
+				user_id: owner.id,
+				key: raw,
+				description: "Active user key",
+				is_active: true,
+				created_at: new Date(),
+				updated_at: new Date(),
+			})
+			.execute();
+
+		const ok = await testRequest("/api/auth/me", { apiKey: raw });
+		expect(ok.status).toBe(200);
+	});
+
+	test("rejects an active key when the user is inactive, even if the user cache is warm", async () => {
+		const owner = await seedUser(seed.org.id, seed.roles.developer.id);
+		const db = await DB.getInstance();
+		const raw = `eVs_inactive_${randomUUID().replace(/-/g, "")}`;
+		await db
+			.insertInto("api_keys")
+			.values({
+				id: randomUUID(),
+				org_id: seed.org.id,
+				user_id: owner.id,
+				key: raw,
+				description: "Inactive user key",
+				is_active: true,
+				created_at: new Date(),
+				updated_at: new Date(),
+			})
+			.execute();
+
+		const warmed = await testRequest("/api/auth/me", { apiKey: raw });
+		expect(warmed.status).toBe(200);
+
+		await db
+			.updateTable("users")
+			.set({ is_active: false, updated_at: new Date() })
+			.where("id", "=", owner.id)
+			.execute();
+
+		const rejected = await testRequest("/api/auth/me", { apiKey: raw });
+		expect(rejected.status).toBe(401);
+		const body = await rejected.json<{ error?: string; code?: string }>();
+		expect(body.code).toBe("AUTH_API_KEY_INVALID");
+		expect(body.error ?? "").toContain("inactive");
+	});
+
+	test("rejects a deactivated key for an active user", async () => {
+		const createRes = await testRequest("/api/api_key", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "Deactivated key", description: "Deactivated key" },
+		});
+		expect(createRes.status).toBe(201);
+		const { id, key } = await createRes.json<{ id: string; key: string }>();
+
+		const updated = await testRequest(`/api/api_key/${id}`, {
+			method: "PUT",
+			token: seed.masterUser.token,
+			body: { description: "Deactivated key", is_active: false },
+		});
+		expect(updated.status).toBe(200);
+
+		const rejected = await testRequest("/api/auth/me", { apiKey: key });
+		expect(rejected.status).toBe(401);
+		const body = await rejected.json<{ error?: string; code?: string }>();
+		expect(body.code).toBe("AUTH_API_KEY_INVALID");
+		expect(body.error ?? "").toContain("deactivated");
+	});
+
+	test("deleting the user cascades the key and authentication fails", async () => {
+		const owner = await seedUser(seed.org.id, seed.roles.developer.id);
+		const db = await DB.getInstance();
+		const raw = `eVs_gone_${randomUUID().replace(/-/g, "")}`;
+		const id = randomUUID();
+		await db
+			.insertInto("api_keys")
+			.values({
+				id,
+				org_id: seed.org.id,
+				user_id: owner.id,
+				key: raw,
+				description: "Cascaded key",
+				is_active: true,
+				created_at: new Date(),
+				updated_at: new Date(),
+			})
+			.execute();
+
+		const warmed = await testRequest("/api/auth/me", { apiKey: raw });
+		expect(warmed.status).toBe(200);
+
+		await db.deleteFrom("users").where("id", "=", owner.id).execute();
+		const remaining = await db.selectFrom("api_keys").select("id").where("id", "=", id).execute();
+		expect(remaining).toHaveLength(0);
+
+		const rejected = await testRequest("/api/auth/me", { apiKey: raw });
+		expect(rejected.status).toBe(401);
+		expect((await rejected.json<{ code?: string }>()).code).toBe("AUTH_API_KEY_INVALID");
+	});
+});
+
 describe("DELETE /api/api_key/:id", () => {
 	test("deletes an API key", async () => {
 		const createRes = await testRequest("/api/api_key", {

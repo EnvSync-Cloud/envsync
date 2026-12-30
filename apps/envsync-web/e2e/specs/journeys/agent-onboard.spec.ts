@@ -42,7 +42,7 @@ test.describe("agent-driven onboard", () => {
 		const context = await browser.newContext({ viewport: VIEWPORT });
 		const page = await context.newPage();
 		try {
-			await gotoLanding(page, `/onboard?sid=${created.body.session_id}&email=hint@example.com`);
+			await gotoLanding(page, `/auth?sid=${created.body.session_id}&email=hint@example.com`);
 			await expect(page.getByRole("heading", { name: "Sign in" })).toBeVisible();
 			await expect(page.getByText(created.body.user_code ?? "")).toBeVisible();
 			await expect(page.locator("#email")).toHaveValue("hint@example.com");
@@ -60,7 +60,7 @@ test.describe("agent-driven onboard", () => {
 		const context = await browser.newContext({ viewport: VIEWPORT });
 		const page = await context.newPage();
 		try {
-			await gotoLanding(page, `/onboard?sid=${sessionId}&email=${encodeURIComponent(email)}`);
+			await gotoLanding(page, `/auth?sid=${sessionId}&email=${encodeURIComponent(email)}`);
 			await expect(page.getByRole("button", { name: "Send code" })).toBeEnabled();
 			await page.locator("#email").fill(email);
 			await page.getByRole("button", { name: "Send code" }).click();

@@ -121,6 +121,7 @@ export class VaultEntryService {
 				envType.is_protected ? "can_manage_protected" : "can_edit",
 				"env_type",
 				env_type_id,
+				org_id,
 			));
 		if (!canEdit) {
 			throw new ForbiddenError("You do not have permission to perform this action.");

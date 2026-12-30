@@ -38,8 +38,8 @@ import { TOKEN_VAULT_OAUTH_SCOPE } from "@/services/token-vault.contract";
 import {
 	handleTokenVaultMcp,
 	isTokenVaultToolName,
-	TOKEN_VAULT_TOOLS,
 	tokenVaultCallerForAtriumMember,
+	tokenVaultListedTools,
 } from "@/services/token-vault.mcp";
 import { TokenVaultService } from "@/services/token-vault.service";
 
@@ -121,7 +121,7 @@ async function toolsFor(orgId: string, scopes: readonly string[]) {
 	if (!scopes.includes(TOKEN_VAULT_OAUTH_SCOPE)) return main;
 	const flags = await TokenVaultService.readFlags(orgId);
 	if (!flags.enabled) return main;
-	return [...main, ...TOKEN_VAULT_TOOLS];
+	return [...main, ...tokenVaultListedTools()];
 }
 
 async function callTokenVaultTool(
