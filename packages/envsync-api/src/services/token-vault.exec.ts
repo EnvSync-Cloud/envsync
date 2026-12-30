@@ -1,5 +1,7 @@
 import { spawn } from "node:child_process";
 
+import { tokenVaultExecEnabled } from "./token-vault.contract";
+
 const EXEC_TIMEOUT_MS = 4000;
 
 export type ChildRunResult = {
@@ -18,6 +20,9 @@ export function runReferenceChild(input: {
 	value: string;
 	useStdin: boolean;
 }): Promise<ChildRunResult> {
+	if (!tokenVaultExecEnabled()) {
+		return Promise.reject(new Error("Token vault execution is disabled."));
+	}
 	const env: NodeJS.ProcessEnv = {};
 	if (process.env.PATH) env.PATH = process.env.PATH;
 	if (!input.useStdin) {

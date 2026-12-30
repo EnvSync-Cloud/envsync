@@ -9,11 +9,37 @@ import (
 	"strings"
 )
 
-// ChildEnv builds the child environment. Access-tree env names are included.
+// envWithoutNames returns base with every variable named in names removed.
+// Proxy mode uses it so a parent copy of an access-tree secret does not
+// survive into the child after the secret map itself is emptied.
+func envWithoutNames(base []string, names map[string]string) []string {
+	if len(names) == 0 {
+		return base
+	}
+	out := make([]string, 0, len(base))
+	for _, item := range base {
+		name, _, ok := strings.Cut(item, "=")
+		if ok {
+			if _, drop := names[name]; drop {
+				continue
+			}
+		}
+		out = append(out, item)
+	}
+	return out
+}
+
+// ChildEnv builds the child environment.
+// values are access-tree secrets. They are copied only when proxyURL is empty.
+// When proxyURL is set, those names are removed from the inherited environment
+// and are not set again: the proxy injects secrets per request. Proxy mode
+// passes an empty values map. A non-empty map is still omitted, so a secret
+// cannot reach the child because a caller forgot to clear it.
 // When the proxy is on, proxy variables point only at the broker and the CA
 // file is the system bundle with the broker CA appended, so the child can
 // reach both public https sites and the brokered host. When the proxy is off,
-// no proxy or CA variable is touched. The EnvSync access token is not copied.
+// no proxy or CA variable is touched and values are copied as given.
+// The EnvSync access token is not copied.
 // mcpConfig, when set, is the session mcpServers file path (ENVSYNC_MCP_CONFIG).
 // A parent ENVSYNC_MCP_CONFIG is always dropped so a previous session cannot leak.
 func ChildEnv(base []string, values map[string]string, proxyURL, caFile string, mcpConfig ...string) []string {
@@ -49,8 +75,11 @@ func ChildEnv(base []string, values map[string]string, proxyURL, caFile string, 
 		}
 		out = append(out, item)
 	}
-	for name, value := range values {
-		out = append(out, name+"="+value)
+	// Access-tree values belong in the child only when there is no proxy.
+	if proxyURL == "" {
+		for name, value := range values {
+			out = append(out, name+"="+value)
+		}
 	}
 	if proxyURL != "" {
 		const loopbackNoProxy = "127.0.0.1,localhost,::1"

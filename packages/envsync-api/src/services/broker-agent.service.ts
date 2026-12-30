@@ -1,5 +1,7 @@
 import { randomUUID } from "node:crypto";
 
+import { sql, type SqlBool } from "kysely";
+
 import { AppError, ForbiddenError, NotFoundError, ValidationError } from "@/libs/errors";
 import { DB } from "@/libs/db";
 import { SessionDeviceService } from "@/services/session-device.service";
@@ -166,6 +168,10 @@ export class BrokerAgentService {
 		// machine_identity_dpop_device_tree (org_id, device_key_hash, access_name)
 		// WHERE credential = 'dpop'. The conflict target repeats that predicate
 		// so Postgres infers the partial index.
+		//
+		// The update WHERE leaves a revoked row untouched. Clearing status or
+		// revoked_at here would undo MachineIdentityService.revoke. A suppressed
+		// update returns no row.
 		const row = await db
 			.insertInto("machine_identity")
 			.values({
@@ -184,10 +190,22 @@ export class BrokerAgentService {
 				oc
 					.columns(["org_id", "device_key_hash", "access_name"])
 					.where("credential", "=", "dpop")
-					.doUpdateSet(shared),
+					.doUpdateSet(shared)
+					.where(
+						sql<SqlBool>`machine_identity.status <> 'revoked' and machine_identity.revoked_at is null`,
+					),
 			)
 			.returningAll()
-			.executeTakeFirstOrThrow();
+			.executeTakeFirst();
+
+		if (!row) {
+			throw new BrokerAgentError(
+				"Machine identity is revoked.",
+				401,
+				"MACHINE_IDENTITY_REVOKED",
+				"revoked",
+			);
+		}
 
 		await MachineIdentityService.writeAudit({
 			org_id: caller.orgId,

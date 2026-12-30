@@ -113,7 +113,7 @@ func (uc *pushUseCase) calculateEnvDiff(remoteEnv, localEnv map[string]string) (
 		} else if remoteVal != localVal {
 			updated = append(updated, domain.EnvironmentVariable{Key: k, Value: localVal})
 			conflicts = append(conflicts, domain.EnvironmentVariable{Key: k, Value: localVal})
-			warnings = append(warnings, "Conflict for key '"+k+"': remote='"+remoteVal+"' local='"+localVal+"'")
+			warnings = append(warnings, conflictWarning(k))
 		}
 		delete(remoteKeys, k)
 	}
