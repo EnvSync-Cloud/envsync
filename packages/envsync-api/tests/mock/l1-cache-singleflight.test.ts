@@ -4,7 +4,7 @@ import { cacheAside, invalidateCache } from "@/helpers/cache";
 import { CacheClient } from "@/libs/cache";
 import {
 	cacheTierHits,
-	L1_CREDENTIAL_TTL_SECONDS,
+	L1_SHORT_TTL_SECONDS,
 	L1_DEFAULT_TTL_SECONDS,
 	L1Cache,
 	resetSharedL1ForTests,
@@ -38,8 +38,8 @@ describe("L1 LRU", () => {
 		cache.set("es:apikey:hash:abc", "auth", 300);
 		cache.set("es:servicetoken:hash:abc", "token", 300);
 		cache.set("es:org:a", "org", 300);
-		expect(cache.peek("es:apikey:hash:abc")?.expiresAt).toBe(now + L1_CREDENTIAL_TTL_SECONDS * 1000);
-		expect(cache.peek("es:servicetoken:hash:abc")?.expiresAt).toBe(now + L1_CREDENTIAL_TTL_SECONDS * 1000);
+		expect(cache.peek("es:apikey:hash:abc")?.expiresAt).toBe(now + L1_SHORT_TTL_SECONDS * 1000);
+		expect(cache.peek("es:servicetoken:hash:abc")?.expiresAt).toBe(now + L1_SHORT_TTL_SECONDS * 1000);
 		expect(cache.peek("es:org:a")?.expiresAt).toBe(now + L1_DEFAULT_TTL_SECONDS * 1000);
 	});
 });
