@@ -412,7 +412,9 @@ func (s Session) Start(ctx context.Context) error {
 
 	// The local proxy is opt-in: without --proxy the child talks to the API
 	// directly (the default) and no broker listener, CA file or proxy
-	// variable exists.
+	// variable exists. Access-tree values are placed in the child environment.
+	// With --proxy, that secret map is empty. The proxy injects values per
+	// request. The proxy URL, CA bundle, and MCP config are still passed.
 	proxyURL := ""
 	caPath := ""
 	if strings.TrimSpace(s.ProxyAddr) != "" {
@@ -438,7 +440,13 @@ func (s Session) Start(ctx context.Context) error {
 		s.errf("broker listening on %s", ProxyURL(addr))
 		proxyURL = ProxyURL(addr)
 	}
-	return RunChild(ctx, s.Argv, ChildEnv(os.Environ(), envMap, proxyURL, caPath, mcpRuntime.ConfigPath()), stdout, stderr)
+	baseEnv := os.Environ()
+	childSecrets := envMap
+	if strings.TrimSpace(s.ProxyAddr) != "" {
+		baseEnv = envWithoutNames(baseEnv, envMap)
+		childSecrets = map[string]string{}
+	}
+	return RunChild(ctx, s.Argv, ChildEnv(baseEnv, childSecrets, proxyURL, caPath, mcpRuntime.ConfigPath()), stdout, stderr)
 }
 
 type accessInjector struct {

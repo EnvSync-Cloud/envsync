@@ -32,7 +32,7 @@
 - **[Agent access](https://envsync.cloud/llms.txt)**: Let your agents talk to your apps and services—never your secrets.
 - **[Audit log](https://docs.envsync.cloud/envsync/security/audit-logging)**: Full auditability for every action—whether taken by an agent or a human.
 - **[Encryption](https://docs.envsync.cloud/envsync/security/encryption-and-kms)**: Keys are handled by our miniKMS service using quantum-resistant AES-256-GCM envelope encryption with isolated per-tenant key hierarchies and zero plaintext at rest.
-- **[Integrations](https://docs.envsync.cloud/envsync/integrations/provider-integrations)**: Sync to GitHub, GitLab, Vercel, AWS, and more upto 38 integrations — straight out of the box.
+- **[Integrations](https://docs.envsync.cloud/envsync/integrations/provider-integrations)**: Sync secrets to 28 providers — GitHub, GitLab, Vercel, AWS, and the rest — plus Slack and Discord webhooks and log forwarding.
 
 Some features, including agent access and integrations, are not in the open-source edition. [Compare editions](./EDITIONING.md).
 
