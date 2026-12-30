@@ -896,7 +896,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		'  text_color: "#f5f5f6"',
 		"  show_register: false",
 		"  show_forgot_password: true",
-		`  support_url: ${yamlQuote(publicHttpsUrl(config, domainMap(config.domain.root_domain).landing, "/onboarding"))}`,
+		`  support_url: ${yamlQuote(publicHttpsUrl(config, domainMap(config.domain.root_domain).landing, "/auth"))}`,
 		"  templates: /branding/templates",
 		"",
 		...renderAtriumSocial(config),

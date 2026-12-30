@@ -3,7 +3,12 @@ import type { Context } from "hono";
 import { confirmationThumbprint } from "@/helpers/dpop";
 import type { IdentityTokenSet } from "@/helpers/identity";
 import { verifyJWTToken } from "@/helpers/jwt";
-import { setActiveMembershipCookie, setWebAuthCookies } from "@/helpers/web-auth";
+import {
+	clearSocialSelectionCookie,
+	readSocialSelectionCookie,
+	setActiveMembershipCookie,
+	setWebAuthCookies,
+} from "@/helpers/web-auth";
 import { AppError } from "@/libs/errors";
 import { SessionDeviceService } from "@/services/session-device.service";
 import { UserService } from "@/services/user.service";
@@ -27,7 +32,17 @@ export async function bindBrowserSession(
 		);
 	}
 
-	const user = await UserService.resolveActiveMembershipByIdpId(directoryUserId);
+	// `envsync_social_selection` is set by POST /api/auth/social/select. Pinning
+	// the user's choice here, instead of mutating `last_login` server-side, lets
+	// two concurrent tabs each enter the membership *they* chose rather than
+	// racing a shared sort key. resolveActiveMembershipByIdpId verifies the id
+	// still belongs to this directory subject before honoring it.
+	const selectedMembershipId = readSocialSelectionCookie(c)?.trim() || undefined;
+	const user = await UserService.resolveActiveMembershipByIdpId(
+		directoryUserId,
+		selectedMembershipId,
+	);
+	clearSocialSelectionCookie(c);
 	await SessionDeviceService.touch({
 		directoryUserId,
 		userId: user.id,
