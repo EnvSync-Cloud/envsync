@@ -7,6 +7,13 @@ export type CachedOpenApiDocument = {
 
 const documents = new Map<string, CachedOpenApiDocument>();
 const inflight = new Map<string, Promise<CachedOpenApiDocument>>();
+/**
+ * hono-openapi's generateSpecs replaces each route's schema builder with a
+ * `$ref` on first use and only then returns the component body. A later app
+ * in the same process (tests, or a second surface) keeps the `$ref` but does
+ * not receive the component. Keep the first body we see and copy it back.
+ */
+const retainedComponentSchemas = new Map<string, Record<string, unknown>>();
 let buildCount = 0;
 
 /**
@@ -44,7 +51,9 @@ export async function getMemoizedOpenApiDocument(
 	if (!pending) {
 		pending = (async () => {
 			buildCount += 1;
-			const body = JSON.stringify(await build());
+			const built = await build();
+			retainOpenApiComponentSchemas(built);
+			const body = JSON.stringify(built);
 			const entry = { body, etag: openApiEtag(body) };
 			documents.set(key, entry);
 			return entry;
@@ -84,4 +93,55 @@ export function clearOpenApiSpecCacheForTests(): void {
 	documents.clear();
 	inflight.clear();
 	buildCount = 0;
+}
+
+const SCHEMA_REF_PREFIX = "#/components/schemas/";
+
+/** Fill `$ref`s whose component body was emitted by an earlier generateSpecs. */
+export function retainOpenApiComponentSchemas(document: unknown): void {
+	if (!document || typeof document !== "object") return;
+	const doc = document as {
+		components?: { schemas?: Record<string, Record<string, unknown>> };
+	};
+	const components = (doc.components ??= {});
+	const schemas = (components.schemas ??= {});
+	for (const [name, schema] of Object.entries(schemas)) {
+		if (schema && typeof schema === "object" && !retainedComponentSchemas.has(name)) {
+			retainedComponentSchemas.set(name, schema);
+		}
+	}
+
+	const missing = new Set<string>();
+	collectSchemaRefs(doc, missing);
+	for (let pass = 0; pass < 8 && missing.size > 0; pass++) {
+		let added = false;
+		for (const name of [...missing]) {
+			if (schemas[name]) {
+				missing.delete(name);
+				continue;
+			}
+			const retained = retainedComponentSchemas.get(name);
+			if (!retained) continue;
+			schemas[name] = retained;
+			missing.delete(name);
+			added = true;
+			collectSchemaRefs(retained, missing);
+		}
+		if (!added) break;
+	}
+}
+
+function collectSchemaRefs(value: unknown, into: Set<string>): void {
+	if (!value || typeof value !== "object") return;
+	if (Array.isArray(value)) {
+		for (const item of value) collectSchemaRefs(item, into);
+		return;
+	}
+	const record = value as Record<string, unknown>;
+	const ref = record.$ref;
+	if (typeof ref === "string" && ref.startsWith(SCHEMA_REF_PREFIX)) {
+		const name = ref.slice(SCHEMA_REF_PREFIX.length);
+		if (name) into.add(name);
+	}
+	for (const child of Object.values(record)) collectSchemaRefs(child, into);
 }
