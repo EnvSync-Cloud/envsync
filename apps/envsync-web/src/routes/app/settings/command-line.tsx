@@ -1,7 +1,7 @@
 import { createFileRoute, useNavigate } from "@tanstack/react-router";
 import { useState } from "react";
 
-import { Button } from "@/components/ui/button";
+import { Button, IconButton } from "@/components/ui/button";
 import { useAsk } from "@/components/ui/dialog";
 import { Grid, type GridColumn } from "@/components/ui/grid";
 import { Badge, Time } from "@/components/ui/marks";
@@ -11,8 +11,11 @@ import { Empty } from "@/components/ui/states";
 import { WaitingTabs } from "@/components/ui/waiting-tools";
 import { approveDevice, type Device, loadDevices, signOutDevice } from "@/data/account.functions";
 import { accessOf } from "@/lib/access";
+import { copy } from "@/lib/copy";
 import { COMMAND_LINE_APPROVAL } from "@/lib/feature-switches";
 import { useAccess, useAct } from "@/lib/use-shell";
+
+const SIGN_IN = "envsync auth login";
 
 export const Route = createFileRoute("/_app/settings/command-line")({
   staticData: { title: "Command Line", waiting: () => <WaitingTabs options={[{ value: "waiting", label: "Waiting" }, { value: "all", label: "Every computer" }]} /> },
@@ -150,14 +153,21 @@ function Computers({ computers }: { computers: Device[] }) {
         nameOf={(computer) => computer.name}
         columns={columns}
         empty={
-          <Empty sketch="keys" title={nobody ? "Nobody is waiting" : "No computers yet"}>
-            {nobody ? (
-              "New computers show here when you sign in from the command line."
-            ) : (
-              <>
-                Run <code>envsync auth login</code> on your computer. It shows here for approval.
-              </>
-            )}
+          <Empty
+            sketch="keys"
+            title={nobody ? "Nobody is waiting" : "No computers yet"}
+            action={
+              !nobody && (
+                <div className="value-box command">
+                  <code>{SIGN_IN}</code>
+                  <IconButton icon="Copy" label="Copy the command" onClick={() => copy(SIGN_IN, "Command")} />
+                </div>
+              )
+            }
+          >
+            {nobody
+              ? "New computers show here when you sign in from the command line."
+              : "Run this in a terminal on your computer. It shows here for approval."}
           </Empty>
         }
       />
