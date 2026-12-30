@@ -1,11 +1,13 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 
-import { cacheAside, invalidateCache } from "@/helpers/cache";
+import { cacheAside, invalidateCache, ttlForCacheAsideStore } from "@/helpers/cache";
 import { CacheClient } from "@/libs/cache";
+import { redactCacheKeyForLog } from "@/libs/cache/redact-key";
 import {
 	cacheTierHits,
 	L1_SHORT_TTL_SECONDS,
 	L1_DEFAULT_TTL_SECONDS,
+	NEGATIVE_AUTH_TTL_SECONDS,
 	L1Cache,
 	resetSharedL1ForTests,
 	sharedL1,
@@ -129,7 +131,7 @@ describe("cache aside L1 and singleflight", () => {
 		expect(sharedL1().peek(key)).toBeUndefined();
 	});
 
-	test("caches an auth miss for a couple of seconds, not the caller ttl", async () => {
+	test("caches a service-token miss in the shared cache, not in the process cache", async () => {
 		const key = `es:servicetoken:hash:${crypto.randomUUID()}`;
 		let calls = 0;
 		expect(await cacheAside<null>(key, 300, async () => {
@@ -141,21 +143,40 @@ describe("cache aside L1 and singleflight", () => {
 			return null;
 		})).toBeNull();
 		expect(calls).toBe(1);
-		const expiresIn = (sharedL1().peek(key)?.expiresAt ?? 0) - Date.now();
-		expect(expiresIn).toBeGreaterThan(500);
-		expect(expiresIn).toBeLessThanOrEqual(2_000);
+		expect(sharedL1().peek(key)).toBeUndefined();
+		expect(ttlForCacheAsideStore(key, 300, null)).toBe(NEGATIVE_AUTH_TTL_SECONDS);
+		expect(ttlForCacheAsideStore(key, 300, { ok: true })).toBe(300);
 	});
 
-	test("keeps the shared L1 credential cap at five seconds", async () => {
+	test("does not serve API key auth from the process cache", async () => {
 		const key = `es:apikey:hash:${"ab".repeat(32)}`;
 		const orgKey = `es:org:${crypto.randomUUID()}`;
 		await CacheClient.set(key, "{\"is_active\":false}", 300);
 		await CacheClient.set(orgKey, "org", 300);
-		const credentialTtl = (sharedL1().peek(key)?.expiresAt ?? 0) - Date.now();
+		expect(sharedL1().peek(key)).toBeUndefined();
 		const orgTtl = (sharedL1().peek(orgKey)?.expiresAt ?? 0) - Date.now();
-		expect(credentialTtl).toBeGreaterThan(4_000);
-		expect(credentialTtl).toBeLessThanOrEqual(5_000);
 		expect(orgTtl).toBeGreaterThan(14_000);
 		expect(orgTtl).toBeLessThanOrEqual(15_000);
+
+		sharedL1().set(key, "{\"is_active\":true}", 30);
+		expect(await CacheClient.get(key)).toBe("{\"is_active\":false}");
+		expect(sharedL1().peek(key)).toBeUndefined();
+
+		await CacheClient.del(key);
+		sharedL1().set(key, "{\"is_active\":true}", 30);
+		expect(await CacheClient.get(key)).toBeNull();
+		expect(sharedL1().peek(key)).toBeUndefined();
+	});
+
+	test("redacts org ids and credential digests in cache logs", () => {
+		const orgId = "6b3f0c2a-1c2d-4e5f-8a9b-0c1d2e3f4a5b";
+		const digest = "ab".repeat(32);
+		expect(redactCacheKeyForLog(`es:org:${orgId}:apps`)).toBe("es:org:[id]:apps");
+		expect(redactCacheKeyForLog(`es:user:${orgId}:apikeys`)).toBe("es:user:[id]:apikeys");
+		expect(redactCacheKeyForLog(`es:apikey:hash:${digest}`)).toBe("es:apikey:hash:[hash]");
+		expect(redactCacheKeyForLog(`es:apikey:miss:${digest}`)).toBe("es:apikey:miss:[hash]");
+		expect(redactCacheKeyForLog(`es:org:${orgId}:user:${orgId}:system_member_cert`)).toBe(
+			"es:org:[id]:user:[id]:system_member_cert",
+		);
 	});
 });

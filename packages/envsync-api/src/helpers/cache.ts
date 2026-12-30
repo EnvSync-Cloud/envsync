@@ -6,6 +6,7 @@ import {
 	trackInflight,
 	untrackInflight,
 } from "@/libs/cache/l1";
+import { redactCacheKeyForLog } from "@/libs/cache/redact-key";
 import { singleflight } from "@/libs/cache/singleflight";
 import infoLogs, { LogTypes } from "@/libs/logger";
 
@@ -28,18 +29,22 @@ export async function cacheAside<T>(key: string, ttl: number, loader: () => Prom
 			const result = await loader();
 			if (currentGeneration(key) !== generation || result === undefined) return result;
 
-			const storeTtl = result === null && isCredentialCacheKey(key) ? NEGATIVE_AUTH_TTL_SECONDS : ttl;
+			const storeTtl = ttlForCacheAsideStore(key, ttl, result);
 			try {
 				await CacheClient.set(key, JSON.stringify(result), storeTtl);
 			} catch (err) {
-				infoLogs(`Cache write error for key=${key}: ${err}`, LogTypes.ERROR, "CACHE:WRITE");
+				infoLogs(
+					`Cache write error for key=${redactCacheKeyForLog(key)}: ${err}`,
+					LogTypes.ERROR,
+					"CACHE:WRITE",
+				);
 			}
 			if (currentGeneration(key) !== generation) {
 				try {
 					await CacheClient.del(key);
 				} catch (err) {
 					infoLogs(
-						`Cache invalidation error for pattern=${key}: ${err}`,
+						`Cache invalidation error for pattern=${redactCacheKeyForLog(key)}: ${err}`,
 						LogTypes.ERROR,
 						"CACHE:INVALIDATE",
 					);
@@ -52,6 +57,12 @@ export async function cacheAside<T>(key: string, ttl: number, loader: () => Prom
 	});
 }
 
+/** Unknown service-token hashes expire quickly. Other values use the caller's TTL. */
+export function ttlForCacheAsideStore(key: string, ttl: number, result: unknown): number {
+	if (result === null && isCredentialCacheKey(key)) return NEGATIVE_AUTH_TTL_SECONDS;
+	return ttl;
+}
+
 async function readCached<T>(key: string): Promise<{ hit: true; value: T } | { hit: false }> {
 	try {
 		const cached = await CacheClient.get(key);
@@ -59,7 +70,11 @@ async function readCached<T>(key: string): Promise<{ hit: true; value: T } | { h
 			return { hit: true, value: JSON.parse(cached) as T };
 		}
 	} catch (err) {
-		infoLogs(`Cache read error for key=${key}: ${err}`, LogTypes.ERROR, "CACHE:READ");
+		infoLogs(
+			`Cache read error for key=${redactCacheKeyForLog(key)}: ${err}`,
+			LogTypes.ERROR,
+			"CACHE:READ",
+		);
 	}
 	return { hit: false };
 }
@@ -89,7 +104,7 @@ export async function invalidateCache(...keysOrPatterns: string[]): Promise<void
 			}
 		} catch (err) {
 			infoLogs(
-				`Cache invalidation error for pattern=${keyOrPattern}: ${err}`,
+				`Cache invalidation error for pattern=${redactCacheKeyForLog(keyOrPattern)}: ${err}`,
 				LogTypes.ERROR,
 				"CACHE:INVALIDATE",
 			);

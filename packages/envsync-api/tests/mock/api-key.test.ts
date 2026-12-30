@@ -3,6 +3,7 @@ import { createHash, randomUUID } from "node:crypto";
 import { beforeAll, describe, expect, test } from "bun:test";
 
 import { CacheClient } from "@/libs/cache";
+import { sharedL1 } from "@/libs/cache/l1";
 import { DB } from "@/libs/db";
 import { CacheKeys } from "@/helpers/cache-keys";
 import { ApiKeyService } from "@/services/api_key.service";
@@ -137,6 +138,42 @@ describe("API key cache", () => {
 		const cached = await CacheClient.get(CacheKeys.apiKeyByHash(digestOf(created.key)));
 		expect(cached).not.toBeNull();
 		expect(cached).not.toContain(created.key);
+		expect(sharedL1().peek(CacheKeys.apiKeyByHash(digestOf(created.key)))).toBeUndefined();
+	});
+
+	test("ignores a stale miss and a process-local auth entry after deactivation", async () => {
+		const res = await testRequest("/api/api_key", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "Revoke cache key", description: "Revoke cache key" },
+		});
+		const created = await res.json<{ id: string; key: string }>();
+		const digest = digestOf(created.key);
+		const cacheKey = CacheKeys.apiKeyByHash(digest);
+		const missKey = `es:apikey:miss:${digest}`;
+
+		await CacheClient.set(missKey, "1", 30);
+		const lookedUp = await ApiKeyService.getKeyByCreds(created.key);
+		expect(lookedUp?.id).toBe(created.id);
+		expect(lookedUp?.is_active).toBe(true);
+		expect(await CacheClient.get(missKey)).toBeNull();
+		expect(sharedL1().peek(cacheKey)).toBeUndefined();
+
+		await ApiKeyService.updateKey(created.id, { is_active: false });
+		sharedL1().set(
+			cacheKey,
+			JSON.stringify({
+				id: created.id,
+				user_id: lookedUp?.user_id,
+				org_id: lookedUp?.org_id,
+				is_active: true,
+				key_hash: digest,
+			}),
+			30,
+		);
+		const after = await ApiKeyService.getKeyByCreds(created.key);
+		expect(after?.is_active).toBe(false);
+		expect(sharedL1().peek(cacheKey)).toBeUndefined();
 	});
 
 	test("getKeyByUserId does not return or cache the raw secret", async () => {

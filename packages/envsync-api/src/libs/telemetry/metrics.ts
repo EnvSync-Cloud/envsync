@@ -11,6 +11,10 @@ export const cacheOperations = meter.createCounter("cache.operations", {
 	description: "Number of cache operations",
 });
 
+export const usageTouchFailures = meter.createCounter("envsync.usage_touch.failures", {
+	description: "last_used_at writes that failed",
+});
+
 export const externalServiceCalls = meter.createCounter("external.service.calls", {
 	description: "Number of external service calls",
 });
