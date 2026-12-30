@@ -6,6 +6,7 @@ import {
 } from "node:crypto";
 
 import { CacheClient } from "@/libs/cache";
+import { AppError } from "@/libs/errors";
 import { config } from "@/utils/env";
 
 /**
@@ -138,9 +139,15 @@ const redisSingleUseStore: SingleUseStore = {
 		try {
 			return await CacheClient.setNx(key, "1", ttlSeconds);
 		} catch {
-			// A store outage cannot silently allow replay or let two tabs race —
-			// fail the caller, which surfaces as 401/503 and the card retries.
-			return false;
+			// Replay (key already present) is distinct from a store outage: Redis
+			// returns `null`/`false` for the former but throws for the latter. We
+			// re-throw here as 503 so routes can tell the two apart instead of
+			// collapsing both to "invalid token".
+			throw new AppError(
+				"Social continue store is unavailable",
+				503,
+				"SOCIAL_STORE_UNAVAILABLE",
+			);
 		}
 	},
 	async release(key) {
