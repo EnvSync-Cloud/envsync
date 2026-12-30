@@ -129,7 +129,15 @@ export async function onboardSocialOrganization(
   }
 }
 
-/** Pin a chosen membership before the authorize hop. */
+/**
+ * Pin a chosen membership before the authorize hop. Credentials are required:
+ * the hosted landing calls a cross-origin API (`https://api.<root>` ≠ landing
+ * origin) and the API responds with an HttpOnly `envsync_social_pin` cookie
+ * carrying only an opaque server-minted pin id. Without `credentials: "include"`
+ * the browser would drop that `Set-Cookie`, the next `createWebLogin` call
+ * would have no selection to bind to the authorize state, and the exchange
+ * would silently land in the `last_login` winner instead of the chosen org.
+ */
 export async function selectSocialTenant(
   continueToken: string,
   userId: string,
@@ -137,6 +145,7 @@ export async function selectSocialTenant(
   const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
   const response = await fetch(`${base}/api/auth/social/select`, {
     method: "POST",
+    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ continue_token: continueToken, user_id: userId }),
   });
