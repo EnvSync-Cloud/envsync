@@ -1,13 +1,21 @@
 import { v4 as uuidv4 } from "uuid";
-import { createHash } from "node:crypto";
 
 import { DB } from "@/libs/db";
-import infoLogs, { LogTypes } from "@/libs/logger";
 import { prepareAuditEmission } from "envsync-analytics";
-
-import { WebhookService } from "./webhook.service";
-import { LogForwardingService } from "./log-forwarding.service";
 import { z } from "zod";
+
+import {
+	auditOutboxRunsInline,
+	dispatchAuditSideEffects,
+	drainAuditOrg,
+	enqueueAuditOutbox,
+	startAuditOutboxWorker,
+	submitAuditOutbox,
+	writeAuditLogInline,
+	type AuditOutboxPayload,
+} from "./audit-outbox";
+
+export { AUDIT_GENESIS_HASH, computeAuditEntryHash } from "./audit-chain";
 
 export const ActionCategories = z.enum([
 	'app*',
@@ -58,37 +66,6 @@ function escapeIlikeContains(query: string): string {
 		.replaceAll("_", "\\_")}%`;
 }
 
-// Genesis hash for the first entry in the audit chain (Issue #11)
-export const AUDIT_GENESIS_HASH = "0000000000000000000000000000000000000000000000000000000000000000";
-const GENESIS_HASH = AUDIT_GENESIS_HASH;
-
-/**
- * Compute the hash for an audit entry.
- * hash = SHA256(previous_hash + timestamp + action + org_id + user_id + details)
- */
-export function computeAuditEntryHash(
-	previousHash: string,
-	timestamp: string,
-	action: string,
-	orgId: string,
-	userId: string,
-	details: string,
-) {
-	return computeEntryHash(previousHash, timestamp, action, orgId, userId, details);
-}
-
-function computeEntryHash(
-	previousHash: string,
-	timestamp: string,
-	action: string,
-	orgId: string,
-	userId: string,
-	details: string,
-): string {
-	const data = previousHash + timestamp + action + orgId + userId + details;
-	return createHash("sha256").update(data).digest("hex");
-}
-
 export class AuditLogService {
 	public static notifyAuditSystem = async ({
 		action,
@@ -103,81 +80,53 @@ export class AuditLogService {
 		user_id: string;
 		message: string;
 	}) => {
-		const db = await DB.getInstance();
 		const emission = prepareAuditEmission({ action, org_id, user_id, message, details });
-
 		const now = new Date();
-		const timestamp = now.toISOString();
-		const detailsStr = emission.detailsJson;
-
-		await db.transaction().execute(async (trx) => {
-			// Lock the latest audit entry for this org to prevent concurrent hash chain forks
-			let previousHash = GENESIS_HASH;
-			try {
-				const latestEntry = await trx
-					.selectFrom("audit_log")
-					.select("entry_hash")
-					.where("org_id", "=", org_id)
-					.where("entry_hash", "is not", null)
-					.orderBy("created_at", "desc")
-					.limit(1)
-					.forUpdate()
-					.executeTakeFirst();
-
-				if (latestEntry?.entry_hash) {
-					previousHash = latestEntry.entry_hash;
-				}
-			} catch {
-				// If entry_hash column doesn't exist yet (pre-migration), use genesis hash
-			}
-
-			const entryHash = computeEntryHash(
-				previousHash,
-				timestamp,
-				action,
-				org_id,
-				user_id,
-				detailsStr,
-			);
-
-			await trx
-				.insertInto("audit_log")
-				.values({
-					id: uuidv4(),
-					action,
-					org_id,
-					user_id,
-					details: detailsStr,
-					message: emission.message,
-					previous_hash: previousHash,
-					entry_hash: entryHash,
-					created_at: now,
-					updated_at: now,
-				})
-				.execute();
-		});
-
-		WebhookService.triggerWebhook({
-			event_type: action,
-			org_id: org_id || "",
-			user_id: user_id || "",
+		const payload: AuditOutboxPayload = {
+			action,
+			org_id,
+			user_id,
+			details_json: emission.detailsJson,
+			message: emission.message,
+			webhook_message: emission.webhookMessage,
 			app_id: typeof emission.details.app_id === "string" ? emission.details.app_id : undefined,
-			message: emission.webhookMessage,
-		}).catch(() => {});
+			timestamp: now.toISOString(),
+			forwarded: emission.forwarded,
+			analytics_details: emission.details,
+		};
+		const inline = auditOutboxRunsInline();
+		if (!inline) startAuditOutboxWorker();
 
-		LogForwardingService.forwardAuditLog(emission.forwarded).catch(error => {
-			infoLogs(
-				`Log forwarding rejected: ${error instanceof Error ? error.message : String(error)}`,
-				LogTypes.ERROR,
-				"AuditLogService",
-			);
+		let missingTable = false;
+		await submitAuditOutbox({
+			inline,
+			insert: async () => {
+				const queued = await enqueueAuditOutbox({
+					id: uuidv4(),
+					orgId: org_id,
+					payload,
+					createdAt: now,
+				});
+				missingTable = queued === "missing_table";
+			},
+			drain: async () => {
+				if (missingTable) return;
+				await drainAuditOrg(org_id);
+			},
 		});
 
-		void import("@/libs/posthog")
-			.then(({ captureAuditAnalytics }) => {
-				captureAuditAnalytics({ action, org_id, user_id, details: emission.details });
-			})
-			.catch(() => {});
+		if (!missingTable) return;
+
+		await writeAuditLogInline({
+			action,
+			orgId: org_id,
+			userId: user_id,
+			details: emission.detailsJson,
+			message: emission.message,
+			createdAt: now,
+			timestamp: now.toISOString(),
+		});
+		void dispatchAuditSideEffects(payload).catch(() => {});
 	};
 
 	public static getAuditLogs = async (

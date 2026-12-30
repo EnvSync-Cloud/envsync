@@ -62,6 +62,10 @@ export const coreApiModules: ApiModule[] = [
 		name: "audit_log",
 		mountPath: "/audit_log",
 		createRouter: async () => (await import("@/routes/audit_log.route")).default,
+		registerBackgroundHandlers: async () => {
+			const { startAuditOutboxWorker } = await import("@/services/audit-outbox");
+			startAuditOutboxWorker();
+		},
 	},
 	{
 		name: "auth",

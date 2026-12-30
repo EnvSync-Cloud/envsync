@@ -97,6 +97,16 @@ export interface AuditLog extends BaseTable {
 	entry_hash?: ColumnType<string | null>;
 }
 
+export interface AuditOutbox {
+	id: ColumnType<string>;
+	org_id: ColumnType<string>;
+	payload: ColumnType<Record<string, unknown>>;
+	status: ColumnType<string, string | undefined, string>;
+	attempts: ColumnType<number, number | undefined, number>;
+	created_at: ColumnType<Date>;
+	updated_at: ColumnType<Date>;
+}
+
 export interface App extends BaseTable {
 	name: ColumnType<string>;
 	org_id: ColumnType<string>;
@@ -1090,6 +1100,7 @@ export interface BaseDatabase {
 	invite_user: InviteUser;
 	org_role: OrgRole;
 	audit_log: AuditLog;
+	audit_outbox: AuditOutbox;
 	app: App;
 	env_type: EnvType;
 	users: Users;

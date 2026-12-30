@@ -242,8 +242,58 @@ const PROTO_LOADER_OPTIONS: protoLoader.Options = {
 	oneofs: true,
 };
 
+/**
+ * One HTTP/2 connection per client. Keepalive stays at or above the default
+ * Go gRPC server MinTime (5 minutes) and does not ping idle channels, so a
+ * stock miniKMS does not answer with ENHANCE_YOUR_CALM.
+ */
+const MINIKMS_CHANNEL_OPTIONS: grpc.ChannelOptions = {
+	"grpc.keepalive_time_ms": 300_000,
+	"grpc.keepalive_timeout_ms": 20_000,
+	"grpc.keepalive_permit_without_calls": 0,
+	"grpc.http2.min_time_between_pings_ms": 300_000,
+};
+
 /** Type for service constructor extracted from a loaded proto definition */
-type GrpcServiceCtor = new (addr: string, creds: grpc.ChannelCredentials) => grpc.Client;
+type GrpcServiceCtor = new (
+	addr: string,
+	creds: grpc.ChannelCredentials,
+	options?: grpc.ChannelOptions & { channelOverride?: grpc.Channel },
+) => grpc.Client;
+
+type LoadedMinikmsServices = {
+	KMSService: GrpcServiceCtor;
+	HealthService: GrpcServiceCtor;
+	PKIService: GrpcServiceCtor;
+	VaultService: GrpcServiceCtor;
+	SessionService: GrpcServiceCtor;
+};
+
+let loadedMinikmsServices: LoadedMinikmsServices | undefined;
+let minikmsProtoLoads = 0;
+
+/** How many times proto-loader has parsed the miniKMS set in this process. */
+export function minikmsProtoLoadCount(): number {
+	return minikmsProtoLoads;
+}
+
+function loadMinikmsServices(): LoadedMinikmsServices {
+	if (loadedMinikmsServices) return loadedMinikmsServices;
+	minikmsProtoLoads += 1;
+	const packageDefinition = protoLoader.loadSync(
+		["kms.proto", "health.proto", "pki.proto", "vault.proto", "session.proto"].map(protoPath),
+		PROTO_LOADER_OPTIONS,
+	);
+	const root = grpc.loadPackageDefinition(packageDefinition) as unknown as NestedProto;
+	loadedMinikmsServices = {
+		KMSService: root.minikms.v1.KMSService,
+		HealthService: root.grpc.health.v1.Health,
+		PKIService: root.minikms.v1.PKIService,
+		VaultService: root.minikms.v1.VaultService,
+		SessionService: root.minikms.v1.SessionService,
+	};
+	return loadedMinikmsServices;
+}
 
 /** Helper to navigate nested proto package definitions by string keys */
 interface NestedProto { [key: string]: NestedProto & GrpcServiceCtor }
@@ -426,6 +476,7 @@ export class KMSClient {
 	private static instance: Promise<KMSClient> | undefined;
 	static #provider: TenantWrappingProvider | null = null;
 	private grpcAddr: string;
+	private channel: grpc.Channel;
 	private kmsStub: grpc.Client;
 	private healthStub: grpc.Client;
 	private pkiStub: grpc.Client;
@@ -435,36 +486,15 @@ export class KMSClient {
 	private constructor() {
 		this.grpcAddr = config.MINIKMS_GRPC_ADDR;
 		const credentials = loadMinikmsGrpcCredentials();
-
-		// Load KMS service proto
-		const kmsPackageDef = protoLoader.loadSync(protoPath("kms.proto"), PROTO_LOADER_OPTIONS);
-		const kmsProto = grpc.loadPackageDefinition(kmsPackageDef);
-		const KMSService = (kmsProto as unknown as NestedProto).minikms.v1.KMSService;
-		this.kmsStub = new KMSService(this.grpcAddr, credentials);
-
-		// Load gRPC health check proto
-		const healthPackageDef = protoLoader.loadSync(protoPath("health.proto"), PROTO_LOADER_OPTIONS);
-		const healthProto = grpc.loadPackageDefinition(healthPackageDef);
-		const HealthService = (healthProto as unknown as NestedProto).grpc.health.v1.Health;
-		this.healthStub = new HealthService(this.grpcAddr, credentials);
-
-		// Load PKI service proto
-		const pkiPackageDef = protoLoader.loadSync(protoPath("pki.proto"), PROTO_LOADER_OPTIONS);
-		const pkiProto = grpc.loadPackageDefinition(pkiPackageDef);
-		const PKIService = (pkiProto as unknown as NestedProto).minikms.v1.PKIService;
-		this.pkiStub = new PKIService(this.grpcAddr, credentials);
-
-		// Load Vault service proto
-		const vaultPackageDef = protoLoader.loadSync(protoPath("vault.proto"), PROTO_LOADER_OPTIONS);
-		const vaultProto = grpc.loadPackageDefinition(vaultPackageDef);
-		const VaultService = (vaultProto as unknown as NestedProto).minikms.v1.VaultService;
-		this.vaultStub = new VaultService(this.grpcAddr, credentials);
-
-		// Load Session service proto
-		const sessionPackageDef = protoLoader.loadSync(protoPath("session.proto"), PROTO_LOADER_OPTIONS);
-		const sessionProto = grpc.loadPackageDefinition(sessionPackageDef);
-		const SessionService = (sessionProto as unknown as NestedProto).minikms.v1.SessionService;
-		this.sessionStub = new SessionService(this.grpcAddr, credentials);
+		// Five service stubs share this channel, so the process pays for one TLS handshake.
+		this.channel = new grpc.Channel(this.grpcAddr, credentials, MINIKMS_CHANNEL_OPTIONS);
+		const services = loadMinikmsServices();
+		const clientOptions = { ...MINIKMS_CHANNEL_OPTIONS, channelOverride: this.channel };
+		this.kmsStub = new services.KMSService(this.grpcAddr, credentials, clientOptions);
+		this.healthStub = new services.HealthService(this.grpcAddr, credentials, clientOptions);
+		this.pkiStub = new services.PKIService(this.grpcAddr, credentials, clientOptions);
+		this.vaultStub = new services.VaultService(this.grpcAddr, credentials, clientOptions);
+		this.sessionStub = new services.SessionService(this.grpcAddr, credentials, clientOptions);
 	}
 
 	public static setTenantWrappingProvider(fn: TenantWrappingProvider | null) {
@@ -498,7 +528,19 @@ export class KMSClient {
 		return new KMSClient();
 	}
 
+	/** The single HTTP/2 channel used by every stub on this client. */
+	public sharedGrpcChannel(): grpc.Channel {
+		return this.channel;
+	}
+
+	public stubChannelsForTests(): grpc.Channel[] {
+		return [this.kmsStub, this.healthStub, this.pkiStub, this.vaultStub, this.sessionStub].map(
+			stub => stub.getChannel() as unknown as grpc.Channel,
+		);
+	}
+
 	public closeForTests(): void {
+		this.channel.close();
 		this.kmsStub.close();
 		this.healthStub.close();
 		this.pkiStub.close();

@@ -15,6 +15,10 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_HOST: postgres
+      DB_POOL_MAX: ${DB_POOL_MAX:-25}
+      DB_POOL_MIN: ${DB_POOL_MIN:-2}
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-120000}
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-60000}
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://rustfs:9000
       S3_BUCKET_URL: http://rustfs:9000
@@ -85,6 +89,10 @@ services:
       MCP_DCR_RATE_LIMIT_MAX: ${MCP_DCR_RATE_LIMIT_MAX:-10}
       MCP_DCR_RATE_LIMIT_WINDOW_MS: ${MCP_DCR_RATE_LIMIT_WINDOW_MS:-60000}
       DATABASE_HOST: postgres
+      DB_POOL_MAX: ${DB_POOL_MAX:-25}
+      DB_POOL_MIN: ${DB_POOL_MIN:-2}
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-120000}
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-60000}
       REDIS_URL: redis://redis:6379
       S3_ENDPOINT: http://rustfs:9000
       S3_BUCKET_URL: http://rustfs:9000
@@ -130,6 +138,10 @@ services:
     environment:
       NODE_ENV: production
       DATABASE_HOST: postgres
+      DB_POOL_MAX: ${DB_POOL_MAX:-25}
+      DB_POOL_MIN: ${DB_POOL_MIN:-2}
+      DB_STATEMENT_TIMEOUT_MS: ${DB_STATEMENT_TIMEOUT_MS:-120000}
+      DB_IDLE_IN_TRANSACTION_TIMEOUT_MS: ${DB_IDLE_IN_TRANSACTION_TIMEOUT_MS:-60000}
       S3_ENDPOINT: http://rustfs:9000
       OPENFGA_API_URL: http://openfga:8090
       ATRIUM_INTERNAL_URL: http://atrium:8080
@@ -170,6 +182,20 @@ services:
         max-size: "10m"
         max-file: "3"
     restart: unless-stopped
+    # Shared memory for the larger buffer pool. Planner settings below stay inside one pod.
+    shm_size: 256mb
+    command:
+      - postgres
+      - -c
+      - max_connections=100
+      - -c
+      - shared_buffers=256MB
+      - -c
+      - work_mem=8MB
+      - -c
+      - effective_cache_size=768MB
+      - -c
+      - idle_in_transaction_session_timeout=60s
     environment:
       POSTGRES_USER: ${POSTGRES_USER:-postgres}
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?POSTGRES_PASSWORD is required}
@@ -192,6 +218,7 @@ services:
         max-size: "10m"
         max-file: "3"
     restart: unless-stopped
+    command: ["redis-server", "--tcp-keepalive", "60", "--timeout", "0"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 10s
@@ -412,8 +439,8 @@ services:
       MINIKMS_ROOT_CA_KEY_FILE: /tmp/minikms-root-ca-key
       MINIKMS_DB_URL: postgres://${MINIKMS_DB_USER:-postgres}:${MINIKMS_DB_PASSWORD:?MINIKMS_DB_PASSWORD is required}@minikms_db:5432/minikms?sslmode=disable
       MINIKMS_REDIS_URL: redis://redis:6379
-      MINIKMS_RATE_LIMIT_PER_SECOND: "200"
-      MINIKMS_RATE_LIMIT_BURST: "200"
+      MINIKMS_RATE_LIMIT_PER_SECOND: ${MINIKMS_RATE_LIMIT_PER_SECOND:-1000}
+      MINIKMS_RATE_LIMIT_BURST: ${MINIKMS_RATE_LIMIT_BURST:-2000}
       MINIKMS_HYBRID_KEM_MODE: ${MINIKMS_HYBRID_KEM_MODE:-off}
       # 0.2.0-rc.4 refreshes the org admin session on CreateOrgCA.
       # TLS stays on because MINIKMS_TLS_ENABLED is true.

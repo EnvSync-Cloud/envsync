@@ -133,6 +133,8 @@ if (!isE2E) {
 		Object.assign(process.env, {
 			NODE_ENV: "development",
 			PORT: "0",
+			// Hash the audit chain before notifyAuditSystem returns so existing tests can read audit_log.
+			AUDIT_OUTBOX_MODE: process.env.AUDIT_OUTBOX_MODE ?? "sync",
 			DB_LOGGING: "false",
 			DB_AUTO_MIGRATE: process.env.DB_AUTO_MIGRATE ?? "true",
 			DATABASE_SSL: "false",
