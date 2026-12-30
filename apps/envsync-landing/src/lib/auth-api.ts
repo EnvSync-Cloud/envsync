@@ -41,3 +41,48 @@ export async function createWebLogin(): Promise<string> {
   }
   return loginUrl;
 }
+
+export type SocialProviderId = "github" | "google";
+
+/**
+ * Build the URL that opens an Atrium headless social sign-in. Atrium validates
+ * `envsync_return_to` against its allowlist and will refuse an unknown origin,
+ * so the back-end deploy must list the landing /auth URL in
+ * `social.return_allowlist`. The provider PKCE verifier stays server-side on
+ * Atrium — the landing never holds a client secret.
+ */
+export function socialLoginUrl(provider: SocialProviderId, returnTo: string): string {
+  const base = runtimeConfig.authBaseUrl.replace(/\/$/, "");
+  const url = new URL(`${base}/login/social/${provider}`);
+  url.searchParams.set("envsync_return_to", returnTo);
+  return url.toString();
+}
+
+export interface SocialTicketPayload {
+  provider: string;
+  subject: string;
+  email: string;
+  email_verified: boolean;
+  given_name: string;
+  family_name: string;
+  error_code: string;
+}
+
+/**
+ * Trade the opaque social ticket for the verified profile. Called once on the
+ * landing /auth page after Atrium redirects back with `?ticket=`. The POST is
+ * cross-origin to the Atrium host; Atrium answers no-cache JSON.
+ */
+export async function exchangeSocialTicket(ticket: string): Promise<SocialTicketPayload> {
+  const base = runtimeConfig.authBaseUrl.replace(/\/$/, "");
+  const response = await fetch(`${base}/login/social/ticket/exchange`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ ticket }),
+  });
+  const body = (await response.json().catch(() => null)) as SocialTicketPayload | null;
+  if (!response.ok || !body) {
+    throw new Error("This sign-in link is invalid or has expired. Try again.");
+  }
+  return body;
+}

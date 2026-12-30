@@ -65,6 +65,8 @@ export interface DeployConfig {
 		github_client_secret?: string;
 		gitlab_client_id?: string;
 		gitlab_client_secret?: string;
+		google_client_id?: string;
+		google_client_secret?: string;
 	};
 	observability: {
 		retention_days: number;
@@ -899,10 +901,21 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 }
 
 function renderAtriumSocial(config: DeployConfig): string[] {
-	const lines = ["social:", "  providers:"];
+	const lines = ["social:"];
+	// Allowlist the landing /auth URL so Atrium will issue a headless ticket
+	// there instead of rendering its own HTML. The unified landing auth card
+	// is the only legitimate consumer today; expand this list deliberately
+	// per environment.
+	const hosts = domainMap(config.domain.root_domain);
+	const landingAuth = publicHttpsUrl(config, hosts.landing, "/auth");
+	lines.push("  return_allowlist:");
+	lines.push(`    - ${yamlQuote(landingAuth)}`);
+	lines.push("  providers:");
 	const github = socialProvider("github", "github", "GitHub", config.auth.github_client_id, config.auth.github_client_secret);
-	const gitlab = socialProvider("gitlab", "gitlab", "GitLab", config.auth.gitlab_client_id, config.auth.gitlab_client_secret);
-	lines.push(...github, ...gitlab);
+	// Microsoft is intentionally absent — product owner refused it. GitHub +
+	// Google are the only social providers the unified auth card offers.
+	const google = socialProvider("google", "google", "Google", config.auth.google_client_id, config.auth.google_client_secret);
+	lines.push(...github, ...google);
 	return lines;
 }
 

@@ -83,6 +83,15 @@ export const coreWebModules: WebModule[] = [
         loadComponent: () => import("@/pages/OnboardComplete"),
       },
       {
+        // Self-host user-invite accept page. Hosted installs land teammates on the
+        // landing auth card; self-host does not deploy landing so the dashboard
+        // keeps a minimal surface for the emailed invite link.
+        id: "accept-invite",
+        layout: "standalone",
+        path: "/accept-invite/:invite_code",
+        loadComponent: () => import("@/pages/AcceptInvite"),
+      },
+      {
         id: "dashboard-index",
         layout: "root",
         index: true,

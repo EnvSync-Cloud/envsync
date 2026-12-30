@@ -44,8 +44,8 @@ export const InvitationsPanel = () => {
   const [copiedInviteId, setCopiedInviteId] = useState<string | null>(null);
 
   const handleCopyInviteUrl = useCallback(async (inviteToken: string, inviteId: string) => {
-    // Hosted: send invitees to the landing unified auth card. Self-host: same origin as the
-    // dashboard. The landing path is strictly `/auth?invite_code=…`; no more /onboarding routes.
+    // Hosted: send invitees to the landing unified auth card. Self-host: dashboard route
+    // `/accept-invite/:code` — self-host does not deploy landing so `/auth` 404s there.
     const hostname = window.location.hostname;
     const dashboardBase = (runtimeConfig.appBaseUrl || window.location.origin).replace(/\/$/, "");
     const landingBase = hostname.startsWith("app.")
@@ -56,8 +56,9 @@ export const InvitationsPanel = () => {
         hostname.endsWith(".local")
         ? `${window.location.protocol}//${hostname}:8002`
         : dashboardBase;
-    const base = runtimeConfig.deploymentMode === "selfhosted" ? dashboardBase : landingBase;
-    const inviteUrl = `${base}/auth?invite_code=${encodeURIComponent(inviteToken)}`;
+    const inviteUrl = runtimeConfig.deploymentMode === "selfhosted"
+      ? `${dashboardBase}/accept-invite/${encodeURIComponent(inviteToken)}`
+      : `${landingBase}/auth?invite_code=${encodeURIComponent(inviteToken)}`;
     try {
       await navigator.clipboard.writeText(inviteUrl);
       setCopiedInviteId(inviteId);

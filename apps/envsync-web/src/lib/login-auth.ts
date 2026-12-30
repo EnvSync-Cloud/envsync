@@ -31,7 +31,8 @@ export function isPublicAuthPath(pathname: string) {
   return (
     pathname === "/setup" ||
     pathname === "/auth/callback" ||
-    pathname === "/onboard/complete"
+    pathname === "/onboard/complete" ||
+    pathname.startsWith("/accept-invite/")
   );
 }
 

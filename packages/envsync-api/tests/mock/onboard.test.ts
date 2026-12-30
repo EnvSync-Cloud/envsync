@@ -216,37 +216,76 @@ describe("onboard email OTP", () => {
 		expect(existing.status).toBe(unknown.status);
 	});
 
-	test("existing user skips org after OTP", async () => {
+	test("existing user with a password refuses OTP so it never overwrites their password", async () => {
 		const { masterUser } = await seedOrg();
 		const { DB } = await import("@/libs/db");
 		const db = await DB.getInstance();
 		const before = Number((await db.selectFrom("orgs").select(({ fn }) => fn.count<string>("id").as("count")).executeTakeFirstOrThrow()).count);
-		const created = await createSession();
-		const session = await created.json();
-		const bind = await testRequest(`/api/onboard/sessions/${session.session_id}/bind-browser`, {
-			method: "POST",
-		});
-		const nonce = (await bind.json()).browser_nonce as string;
+		const identity = await import("@/helpers/identity");
+		const setPasswordSpy = spyOn(identity, "setDirectoryUserPassword");
+		try {
+			const created = await createSession();
+			const session = await created.json();
+			const bind = await testRequest(`/api/onboard/sessions/${session.session_id}/bind-browser`, {
+				method: "POST",
+			});
+			const nonce = (await bind.json()).browser_nonce as string;
 
-		await testRequest(`/api/onboard/sessions/${session.session_id}/email`, {
-			method: "POST",
-			headers: { "X-EnvSync-Onboard-Nonce": nonce },
-			body: { email: masterUser.email },
-		});
-		const code = lastOtp();
+			await testRequest(`/api/onboard/sessions/${session.session_id}/email`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Nonce": nonce },
+				body: { email: masterUser.email },
+			});
+			const code = lastOtp();
 
-		const verify = await testRequest(`/api/onboard/sessions/${session.session_id}/otp/verify`, {
-			method: "POST",
-			headers: { "X-EnvSync-Onboard-Nonce": nonce },
-			body: { code },
-		});
-		expect(verify.status).toBe(200);
-		const body = await verify.json();
-		expect(body.account).toBe("existing");
-		expect(body.status).toBe("pending_cli");
-		expect(body.complete_url).toContain("/onboard/complete");
-		const after = Number((await db.selectFrom("orgs").select(({ fn }) => fn.count<string>("id").as("count")).executeTakeFirstOrThrow()).count);
-		expect(after).toBe(before);
+			const verify = await testRequest(`/api/onboard/sessions/${session.session_id}/otp/verify`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Nonce": nonce },
+				body: { code },
+			});
+			expect(verify.status).toBe(409);
+			const body = await verify.json();
+			expect(body.code).toBe("ONBOARD_EXISTING_PASSWORD");
+			expect(setPasswordSpy).not.toHaveBeenCalled();
+			const after = Number((await db.selectFrom("orgs").select(({ fn }) => fn.count<string>("id").as("count")).executeTakeFirstOrThrow()).count);
+			expect(after).toBe(before);
+		} finally {
+			setPasswordSpy.mockRestore();
+		}
+	});
+
+	test("existing user without a password (migration subject) proceeds to bootstrap", async () => {
+		const { masterUser } = await seedOrg();
+		const identity = await import("@/helpers/identity");
+		const hasPasswordSpy = spyOn(identity, "directoryUserHasPassword").mockResolvedValue(false);
+		try {
+			const created = await createSession();
+			const session = await created.json();
+			const bind = await testRequest(`/api/onboard/sessions/${session.session_id}/bind-browser`, {
+				method: "POST",
+			});
+			const nonce = (await bind.json()).browser_nonce as string;
+
+			await testRequest(`/api/onboard/sessions/${session.session_id}/email`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Nonce": nonce },
+				body: { email: masterUser.email },
+			});
+			const code = lastOtp();
+
+			const verify = await testRequest(`/api/onboard/sessions/${session.session_id}/otp/verify`, {
+				method: "POST",
+				headers: { "X-EnvSync-Onboard-Nonce": nonce },
+				body: { code },
+			});
+			expect(verify.status).toBe(200);
+			const body = await verify.json();
+			expect(body.account).toBe("existing");
+			expect(body.status).toBe("pending_cli");
+			expect(body.complete_url).toContain("/onboard/complete");
+		} finally {
+			hasPasswordSpy.mockRestore();
+		}
 	});
 
 	test("new user requires org after OTP", async () => {

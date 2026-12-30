@@ -64,6 +64,15 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/audit_log.route")).default,
 	},
 	{
+		// Headless tenant resolver — mounted on /auth before the membership-bound
+		// auth router so `/api/auth/tenants` is served by this module's JWT-only
+		// guard. A directory-authenticated subject with zero EnvSync memberships
+		// must get an empty list here rather than the auth middleware's 401.
+		name: "auth_tenants",
+		mountPath: "/auth",
+		createRouter: async () => (await import("@/routes/tenants.route")).default,
+	},
+	{
 		name: "auth",
 		mountPath: "/auth",
 		createRouter: async () => (await import("@/routes/auth.route")).default,

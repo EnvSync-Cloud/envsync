@@ -14,10 +14,11 @@ import {
 } from "./login-auth";
 
 describe("isPublicAuthPath", () => {
-  test("keeps the setup, callback, and onboard-complete routes public", () => {
+  test("keeps the setup, callback, onboard-complete, and self-host invite routes public", () => {
     expect(isPublicAuthPath("/setup")).toBe(true);
     expect(isPublicAuthPath("/auth/callback")).toBe(true);
     expect(isPublicAuthPath("/onboard/complete")).toBe(true);
+    expect(isPublicAuthPath("/accept-invite/abc123")).toBe(true);
   });
 
   test("the deleted /login and /onboarding/accept-user-invite paths are no longer public", () => {

@@ -119,9 +119,23 @@ async function navigateToAuthEntry(): Promise<void> {
   window.location.href = "/setup";
 }
 
-export async function redirectToLogin(error?: unknown) {
+export async function redirectToLogin(
+  error?: unknown,
+  options: { force?: boolean } = {},
+) {
   if (typeof window === "undefined") return;
   const errorCode = readErrorCode(error);
+
+  if (options.force) {
+    if (errorCode === "DPOP_REVOKED") {
+      await deleteDeviceKey().catch(() => undefined);
+    }
+    if (loginRedirectInFlight) return;
+    loginRedirectInFlight = true;
+    await navigateToAuthEntry();
+    return;
+  }
+
   if (isPublicAuthPath(window.location.pathname)) return;
 
   let accessToken: string | null = null;
@@ -137,6 +151,15 @@ export async function redirectToLogin(error?: unknown) {
   if (loginRedirectInFlight) return;
   loginRedirectInFlight = true;
   await navigateToAuthEntry();
+}
+
+/**
+ * User-initiated navigation to the sign-in entry point. Bypasses the public-path
+ * guard so Sign-in buttons on /setup, /auth/callback, and /onboard/complete
+ * still send the browser to the landing card (or operator IdP on self-host).
+ */
+export async function goToLogin() {
+  return redirectToLogin(undefined, { force: true });
 }
 
 export async function logoutWebSession() {

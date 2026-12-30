@@ -21,6 +21,7 @@ function Auth() {
       initialSid={params.get("sid")?.trim() || ""}
       initialEmail={params.get("email")?.trim() || ""}
       inviteCode={params.get("invite_code")?.trim() || ""}
+      initialTicket={params.get("ticket")?.trim() || ""}
     />
   );
 }

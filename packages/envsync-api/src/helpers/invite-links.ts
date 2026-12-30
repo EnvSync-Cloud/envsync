@@ -7,12 +7,14 @@ function trimSlash(url: string) {
 
 /**
  * User invite accept URL.
- * Self-host: dashboard (no landing). Hosted: landing unified auth card.
+ * Self-host: dashboard route `/accept-invite/:code` — a thin page that drives the
+ * operator OIDC sign-in and the join call. Hosted: landing unified auth card.
  */
 export function userInviteAcceptLink(inviteToken: string) {
-	const base = EditionPolicyService.isSelfhosted()
-		? config.DASHBOARD_URL
-		: (config.LANDING_PAGE_URL?.trim() || config.DASHBOARD_URL);
+	if (EditionPolicyService.isSelfhosted()) {
+		return `${trimSlash(config.DASHBOARD_URL)}/accept-invite/${encodeURIComponent(inviteToken)}`;
+	}
+	const base = config.LANDING_PAGE_URL?.trim() || config.DASHBOARD_URL;
 	return `${trimSlash(base)}/auth?invite_code=${encodeURIComponent(inviteToken)}`;
 }
 

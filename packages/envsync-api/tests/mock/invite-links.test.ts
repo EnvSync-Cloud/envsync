@@ -15,14 +15,15 @@ afterEach(() => {
 });
 
 describe("invite-links", () => {
-	test("selfhosted user invites use dashboard URL with /auth query", () => {
+	test("selfhosted user invites use dashboard /accept-invite/:code route", () => {
 		EditionPolicyService.setTestOverrides({ deployment_mode: "selfhosted", edition: "oss" });
 		Object.assign(config, {
 			DASHBOARD_URL: "https://app.example.com",
 			LANDING_PAGE_URL: "https://example.com",
 		});
+		// Self-host dashboard owns the accept page; landing is not deployed in that mode.
 		expect(userInviteAcceptLink("tok123")).toBe(
-			"https://app.example.com/auth?invite_code=tok123",
+			"https://app.example.com/accept-invite/tok123",
 		);
 	});
 

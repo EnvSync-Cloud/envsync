@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent } from "react";
 
-import { redirectToLogin } from "@/api";
+import { goToLogin } from "@/api";
 import { Button } from "@/components/ui/button";
 import {
   Card,
@@ -112,7 +112,7 @@ export default function FirstVisitPage() {
       return "complete" as const;
     }
     if (result.gate === "login") {
-      void redirectToLogin();
+      void goToLogin();
       return "login" as const;
     }
     if (result.status === 401) {
@@ -129,7 +129,7 @@ export default function FirstVisitPage() {
 
   useEffect(() => {
     if (runtimeConfig.deploymentMode !== "selfhosted") {
-      void redirectToLogin();
+      void goToLogin();
       return undefined;
     }
     let cancelled = false;
@@ -188,7 +188,7 @@ export default function FirstVisitPage() {
         return;
       }
       if (gate === "login") {
-        void redirectToLogin();
+        void goToLogin();
         return;
       }
       if (!response.ok) {
@@ -227,7 +227,7 @@ export default function FirstVisitPage() {
               <Button
                 type="button"
                 className="w-full"
-                onClick={() => void redirectToLogin()}
+                onClick={() => void goToLogin()}
                 data-testid="first-visit-sign-in"
               >
                 Sign in
@@ -242,7 +242,7 @@ export default function FirstVisitPage() {
               <Button
                 type="button"
                 className="w-full"
-                onClick={() => void redirectToLogin()}
+                onClick={() => void goToLogin()}
                 data-testid="first-visit-continue"
               >
                 Continue to sign in

@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from "react";
 import { useNavigate, useSearchParams } from "react-router-dom";
 
-import { redirectToLogin } from "@/api";
+import { goToLogin } from "@/api";
 import { useAuthContext } from "@/contexts/auth";
 import { completeOnboardWebSession } from "@/lib/dpop-session";
 import {
@@ -54,7 +54,7 @@ const OnboardComplete = () => {
             <button
               type="button"
               className="text-primary underline"
-              onClick={() => void redirectToLogin()}
+              onClick={() => void goToLogin()}
             >
               Sign in
             </button>

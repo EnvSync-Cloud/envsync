@@ -517,7 +517,7 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).not.toContain("passwordless_mode:");
 		expect(configYaml).toContain("support_url: \"https://enterprise.example.com/onboarding\"");
 		expect(configYaml).toContain("id: github");
-		expect(configYaml).toContain("id: gitlab");
+		expect(configYaml).toContain("id: google");
 		expect(configYaml).toContain("issuer: EnvSync");
 		expect(configYaml).toContain('data_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="');
 		expect(configYaml).toContain("optional_scopes:");
@@ -903,8 +903,15 @@ describe("Atrium social provider configuration", () => {
 		const yaml = parse(renderAtriumConfig(configured, buildRuntimeEnv(configured, generated)));
 		expect(yaml.social.providers).toEqual([
 			{ id: "github", type: "github", name: "GitHub", enabled, client_id: id, client_secret: secret },
-			{ id: "gitlab", type: "gitlab", name: "GitLab", enabled: false, client_id: "", client_secret: "" },
+			{ id: "google", type: "google", name: "Google", enabled: false, client_id: "", client_secret: "" },
 		]);
+	});
+
+	test("includes return_allowlist with the landing /auth URL", () => {
+		const yaml = parse(renderAtriumConfig(config, buildRuntimeEnv(config, generated)));
+		expect(Array.isArray(yaml.social.return_allowlist)).toBe(true);
+		const expected = `https://${config.domain.root_domain}/auth`;
+		expect(yaml.social.return_allowlist).toContain(expected);
 	});
 });
 

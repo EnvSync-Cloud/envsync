@@ -4,7 +4,14 @@ import { button } from "@/components/ui/button";
 import { CardPage } from "@/components/onboarding/card";
 import { Field, FormError, Labelled, Submit } from "@/components/ui/fields";
 import { Select } from "@/components/ui/select";
-import { createWebLogin, requestSsoRedirectUrl, SSO_START_ERROR } from "@/lib/auth-api";
+import {
+  createWebLogin,
+  exchangeSocialTicket,
+  requestSsoRedirectUrl,
+  socialLoginUrl,
+  SSO_START_ERROR,
+  type SocialProviderId,
+} from "@/lib/auth-api";
 import { api, errorMessage, failureReason } from "@/lib/api";
 import { downloadText } from "@/lib/download";
 import {
@@ -38,7 +45,9 @@ type Step =
   | "invite_org"
   | "invite_user"
   | "invite_done"
-  | "invite_problem";
+  | "invite_problem"
+  | "social_loading"
+  | "social_org";
 
 interface OrgInviteState {
   kind: "org";
@@ -89,13 +98,18 @@ export function AuthCard({
   initialSid,
   initialEmail,
   inviteCode,
+  initialTicket,
 }: {
   initialSid: string;
   initialEmail: string;
   inviteCode: string;
+  initialTicket?: string;
 }) {
   const hasInvite = Boolean(inviteCode);
-  const [step, setStep] = useState<Step>(hasInvite ? "invite_loading" : "home");
+  const hasTicket = Boolean(initialTicket);
+  const [step, setStep] = useState<Step>(
+    hasInvite ? "invite_loading" : hasTicket ? "social_loading" : "home",
+  );
   const [sessionId, setSessionId] = useState(initialSid);
   const [bound, setBound] = useState({ nonce: "", userCode: "" });
   const [email, setEmail] = useState(initialEmail);
@@ -115,6 +129,73 @@ export function AuthCard({
   const [inviteProblem, setInviteProblem] = useState<"not_found" | "consumed" | "unreachable" | null>(null);
   // Bind returns the nonce once; a second effect run has to share it.
   const binding = useRef<ReturnType<typeof bindOnboardBrowser>>(undefined);
+
+  // Headless social return. When Atrium redirects back with `?ticket=`, we
+  // trade it for the verified profile and drive the next step from here.
+  // Success for an existing membership → sign in via createWebLogin.
+  // Success for a tenantless subject → organization-name step.
+  // Benign error (email_in_use, social_registration_disabled) → OTP flow so
+  // the subject can prove ownership and then link.
+  useEffect(() => {
+    if (!hasTicket || !initialTicket) return;
+    let gone = false;
+    (async () => {
+      try {
+        const payload = await exchangeSocialTicket(initialTicket);
+        // Strip the ticket from the address bar so refreshes don't retry it.
+        window.history.replaceState({}, "", "/auth");
+        if (gone) return;
+        if (!payload.email_verified || !payload.email) {
+          setError("Your provider didn't return a verified email. Try email + code instead.");
+          setStep("home");
+          return;
+        }
+        if (payload.error_code === "email_in_use" || payload.error_code === "social_registration_disabled") {
+          // Owner rule: never silently merge a new social subject into an
+          // existing membership. Verify email ownership via OTP first.
+          setEmail(payload.email);
+          try {
+            const session = await createOnboardSession({ email: payload.email });
+            if (gone) return;
+            setSessionId(session.session_id);
+            setStep("email");
+          } catch (reason) {
+            setError(errorMessage(reason));
+            setStep("home");
+          }
+          return;
+        }
+        if (payload.error_code) {
+          setError("Social sign-in failed. Try again, or use email + code.");
+          setStep("home");
+          return;
+        }
+        // Success: the subject has a directory account. Ask the API whether
+        // that subject has an EnvSync membership. With one, we go straight to
+        // the dashboard via the returning-user flow; with none, we present the
+        // organization-name step so they can finish onboarding.
+        setEmail(payload.email);
+        try {
+          const loginUrl = await createWebLogin();
+          if (gone) return;
+          window.location.assign(loginUrl);
+        } catch {
+          // No membership for this directory subject yet. Continue onboarding.
+          setFullName(
+            [payload.given_name, payload.family_name].filter(Boolean).join(" ").trim(),
+          );
+          setStep("social_org");
+        }
+      } catch (reason) {
+        if (gone) return;
+        setError(errorMessage(reason));
+        setStep("home");
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [hasTicket, initialTicket]);
 
   // Load invite details when the card opens with an invite_code.
   useEffect(() => {
@@ -268,7 +349,20 @@ export function AuthCard({
       openDashboard(result.complete_url, bound.nonce);
     });
 
-  // Invite: accept an organization invite, then route to returning sign-in
+  // After an invite is accepted, the dashboard session is minted by the same
+  // returning-user flow as a normal sign-in. If that login URL resolves we
+  // hand the browser off directly rather than parking on "You're in" — the
+  // old sign-in-again dead-end was explicitly out in the auth plan.
+  const continueAfterInvite = async () => {
+    try {
+      const loginUrl = await createWebLogin();
+      window.location.assign(loginUrl);
+    } catch {
+      // Leave the card in invite_done so the user can retry manually.
+    }
+  };
+
+  // Invite: accept an organization invite, then hand off to the dashboard.
   const acceptOrgInvite = () =>
     attempt(async () => {
       if (invite?.kind !== "org") return;
@@ -282,13 +376,14 @@ export function AuthCard({
         trackOnboarding("org_invite_accept_completed", true, { org_name: orgName.trim() });
         setBundle(result.generated_certificate_bundle ?? null);
         setStep("invite_done");
+        void continueAfterInvite();
       } catch (reason) {
         trackOnboarding("org_invite_accept_failed", false, { reason: failureReason(reason) });
         throw reason;
       }
     });
 
-  // Invite: accept a user invite, then route to returning sign-in
+  // Invite: accept a user invite, then hand off to the dashboard.
   const acceptUserInvite = () =>
     attempt(async () => {
       if (invite?.kind !== "user") return;
@@ -301,6 +396,7 @@ export function AuthCard({
         trackOnboarding("user_invite_accept_completed", true, {});
         setBundle(result.generated_certificate_bundle ?? null);
         setStep("invite_done");
+        void continueAfterInvite();
       } catch (reason) {
         trackOnboarding("user_invite_accept_failed", false, { reason: failureReason(reason) });
         throw reason;
@@ -360,7 +456,7 @@ export function AuthCard({
     return (
       <CardPage
         title="You’re in"
-        lead="Your account is ready. Sign in to start using EnvSync."
+        lead="Your account is ready. Opening the dashboard now."
       >
         {bundle && (
           <>
@@ -526,6 +622,47 @@ export function AuthCard({
     return <CardPage title="Opening the dashboard…" />;
   }
 
+  if (step === "social_loading") {
+    return <CardPage title="Finishing social sign-in…" />;
+  }
+
+  if (step === "social_org") {
+    return (
+      <CardPage
+        title="Name your organization"
+        lead={`Signed in as ${email}. Create the organization you'll administer.`}
+      >
+        <form onSubmit={onFormSubmit(createOrg)} className="grid gap-5">
+          <Field
+            id="orgName"
+            label="Organization name"
+            autoComplete="organization"
+            autoFocus
+            value={orgName}
+            disabled={busy}
+            onChange={setOrgName}
+          />
+          <Field
+            id="fullName"
+            label="Full name"
+            autoComplete="name"
+            value={fullName}
+            disabled={busy}
+            onChange={setFullName}
+          />
+          <FormError>{error ?? undefined}</FormError>
+          <Submit
+            busy={busy}
+            busyWords="Creating…"
+            disabled={!orgName.trim() || !fullName.trim()}
+          >
+            Continue
+          </Submit>
+        </form>
+      </CardPage>
+    );
+  }
+
   if (step === "email") {
     return (
       <CardPage title="Create your account" lead="We’ll email a 6-digit code.">
@@ -649,6 +786,11 @@ export function AuthCard({
         Continue with EnvSync
       </button>
 
+      <div className="grid gap-2">
+        <SocialButton provider="github" label="Continue with GitHub" />
+        <SocialButton provider="google" label="Continue with Google" />
+      </div>
+
       <div className="flex items-center gap-3 text-[14px] text-muted">
         <span className="h-px flex-1 bg-line" />
         or
@@ -750,6 +892,33 @@ function PasswordRow({
         </button>
       </div>
     </div>
+  );
+}
+
+function SocialButton({
+  provider,
+  label,
+}: {
+  provider: SocialProviderId;
+  label: string;
+}) {
+  const start = () => {
+    // Round-trip back to the same landing /auth page. Atrium checks this URL
+    // against `social.return_allowlist` server-side; if the operator hasn't
+    // added it, Begin returns 400 and the browser stays here.
+    const returnTo = `${window.location.origin}/auth`;
+    trackOnboarding("login_started", true, { method: `social_${provider}` });
+    window.location.assign(socialLoginUrl(provider, returnTo));
+  };
+  return (
+    <button
+      type="button"
+      data-testid={`auth-social-${provider}`}
+      className={button("key", "lg", "w-full")}
+      onClick={start}
+    >
+      {label}
+    </button>
   );
 }
 

@@ -1,7 +1,7 @@
 import { useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 
-import { redirectToLogin } from "@/api";
+import { goToLogin } from "@/api";
 import { orgAgentAccessPath } from "@/lib/app-routes";
 import { exchangeStepUp, exchangeWebLogin } from "@/lib/dpop-session";
 import { readLoginMethod } from "@/lib/login-auth";
@@ -116,7 +116,7 @@ const Callback = () => {
             <button
               type="button"
               className="text-sm text-accent-ink underline-offset-4 hover:underline"
-              onClick={() => void redirectToLogin()}
+              onClick={() => void goToLogin()}
             >
               Back to sign in
             </button>
