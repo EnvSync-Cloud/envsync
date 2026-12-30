@@ -440,10 +440,7 @@ export const ACCESS_GROUPS: AccessGroupSample[] = [
       { name: "Linear", host: "api.linear.app" },
       { name: "Vercel", host: "mcp.vercel.com", service: "Vercel", waiting: true },
     ],
-    running: [
-      { who: PEOPLE.ravi, device: "ravi-mbp", left: "11 minutes left" },
-      { who: PEOPLE.tomas, device: "tomas-thinkpad", left: "14 minutes left" },
-    ],
+    running: [{ who: ravi, device: "ravi-mbp", left: "11 minutes left" }],
   },
   {
     name: "Research",
@@ -453,6 +450,57 @@ export const ACCESS_GROUPS: AccessGroupSample[] = [
     ],
     running: [],
   },
+];
+
+/** What agents wait for a person to answer. Without a `secret`, someone wants to start an agent. */
+export interface AgentAsk {
+  id: string;
+  who: string;
+  why: string;
+  secret?: string;
+  where?: string;
+  facts: [name: string, value: string][];
+}
+
+export const AGENT_ASKS: AgentAsk[] = [
+  {
+    id: "start-tomas",
+    who: tomas,
+    why: "It gets nothing until you let it in.",
+    facts: [
+      ["Group", "Coding agents"],
+      ["Can reach", "GitHub, Linear, Vercel"],
+      ["Computer", "tomas-thinkpad"],
+    ],
+  },
+  {
+    id: "secret-helpdesk",
+    who: "support-helper",
+    why: "To read open tickets before it answers one",
+    secret: "HELPDESK_TOKEN",
+    where: "storefront, Development",
+    facts: [
+      ["Where", "storefront, Development"],
+      ["Asked", "14 min ago"],
+    ],
+  },
+  {
+    id: "secret-stripe",
+    who: "claude-on-ravis-laptop",
+    why: "To look into a payment that failed this morning",
+    secret: "STRIPE_SECRET_KEY",
+    where: "storefront, Production",
+    facts: [
+      ["Where", "storefront, Production"],
+      ["Asked", "38 min ago"],
+    ],
+  },
+];
+
+/** Stand-ins agents already hold. The agent sees the reference and never the value. */
+export const REFERENCES = [
+  { name: "Stripe for test orders", where: "storefront, Staging", reference: "ref_7c1e90" },
+  { name: "Read the ledger", where: "billing-api, Staging", reference: "ref_b20f4d" },
 ];
 
 export const AGENT_LIST: {

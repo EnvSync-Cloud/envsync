@@ -89,7 +89,7 @@ export const USE_CASES: Record<UseCaseId, UseCase> = {
     screen: {
       start: "agents",
       title: "What each group of agents can reach",
-      text: "Open a group for its connectors. Agents and Activity are one press away.",
+      text: "Open a group for its connectors. Requests holds what agents wait for you to answer.",
     },
     know: [
       {

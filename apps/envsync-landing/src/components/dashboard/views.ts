@@ -128,7 +128,7 @@ export const VIEWS: Record<DashboardView, View> = {
   },
   agents: {
     level: "organization",
-    name: "Access Groups",
+    name: "Agent Access",
     icon: "agent",
     actions: [add("Create Access Group", "C")],
   },
@@ -170,13 +170,7 @@ export const ORGANIZATION_LINKS: { name?: string; links: (DashboardView | Unopen
   { links: ["projects", "requests", "activity"] },
   {
     name: "Agents",
-    links: [
-      "agents",
-      { name: "MCP Agents", icon: "link", count: 1 },
-      "assistant",
-      "gateway",
-      { name: "Workspace", icon: "show" },
-    ],
+    links: ["agents", { name: "MCP Agents", icon: "link", count: 1 }, "assistant", "gateway"],
   },
 ];
 

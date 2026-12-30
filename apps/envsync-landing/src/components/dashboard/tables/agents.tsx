@@ -1,6 +1,8 @@
 import { useState } from "react";
 
 import { AccessGroup } from "@/components/dashboard/access-group";
+import { AgentRequests } from "@/components/dashboard/agent-requests";
+import { useDashboard } from "@/components/dashboard/dashboard-context";
 import { Grid } from "@/components/dashboard/grid";
 import { DashIcon } from "@/components/dashboard/icons";
 import { Badge } from "@/components/dashboard/parts/badges";
@@ -8,13 +10,7 @@ import { Segments } from "@/components/dashboard/parts/controls";
 import { Tools } from "@/components/dashboard/parts/layout";
 import { CUT } from "@/components/dashboard/parts/styles";
 import { Code, Env, Soft, Two } from "@/components/dashboard/tables/cells";
-import { ACCESS_GROUPS, AGENT_USES, AGENT_LIST } from "@/content/dashboard";
-
-const TABS = [
-  { id: "groups", name: "Access Groups", count: ACCESS_GROUPS.length },
-  { id: "agents", name: "Agents", count: AGENT_LIST.length },
-  { id: "activity", name: "Activity" },
-];
+import { ACCESS_GROUPS, AGENT_ASKS, AGENT_LIST, AGENT_USES } from "@/content/dashboard";
 
 const Groups = ({ back, onOpen }: { back?: string; onOpen: (name: string) => void }) => (
   <Grid
@@ -116,8 +112,9 @@ const Uses = () => (
   />
 );
 
-/** What agents may use, group by group, who they are, and what each one did. */
+/** What agents may use, what they ask for, who they are, and what each one did. */
 export function Agents() {
+  const { statuses } = useDashboard();
   const [tab, setTab] = useState("groups");
   const [open, setOpen] = useState<string>();
   const [back, setBack] = useState<string>();
@@ -140,7 +137,16 @@ export function Agents() {
       <Tools>
         <Segments
           label="Show"
-          items={TABS}
+          items={[
+            { id: "groups", name: "Groups", count: ACCESS_GROUPS.length },
+            {
+              id: "requests",
+              name: "Requests",
+              count: AGENT_ASKS.filter(({ id }) => statuses[id] === "pending").length,
+            },
+            { id: "agents", name: "Agents", count: AGENT_LIST.length },
+            { id: "activity", name: "Agent activity" },
+          ]}
           value={tab}
           onChange={(next) => {
             setBack(undefined);
@@ -149,6 +155,7 @@ export function Agents() {
         />
       </Tools>
       {tab === "groups" && <Groups back={back} onOpen={setOpen} />}
+      {tab === "requests" && <AgentRequests />}
       {tab === "agents" && <Identities />}
       {tab === "activity" && <Uses />}
     </>
