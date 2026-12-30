@@ -1,7 +1,11 @@
 import { afterEach, expect, test } from "bun:test";
 
 import { api, webLoginApi } from "@/lib/api";
-import { continueSocialSignIn, createWebLogin } from "@/lib/auth-api";
+import {
+  continueSocialSignIn,
+  createWebLogin,
+  selectSocialTenant,
+} from "@/lib/auth-api";
 
 const originalFetch = globalThis.fetch;
 
@@ -42,6 +46,36 @@ test("createWebLogin rejects a login URL the browser must not follow", async () 
     })) as unknown as typeof fetch;
 
   await expect(createWebLogin()).rejects.toThrow("couldn't start sign-in");
+});
+
+test("selectSocialTenant sends credentials so the pin cookie actually lands", async () => {
+  // The hosted landing is a different origin than the API; fetch defaults
+  // credentials to "same-origin" which drops cookies on cross-origin calls.
+  // The server responds with an HttpOnly envsync_social_pin cookie that
+  // createWebLogin reads on the next request — without credentials: "include"
+  // the browser ignores that Set-Cookie and the chooser silently lands in the
+  // last_login winner instead of the picked org (Grok PR 407 High A).
+  const seen: Array<{ url: string; credentials?: RequestCredentials; body?: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({
+      url: String(input),
+      credentials: init?.credentials,
+      body: typeof init?.body === "string" ? init.body : undefined,
+    });
+    return new Response(JSON.stringify({ ready: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+
+  await selectSocialTenant("continue-token-abc", "user-xyz");
+
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.url).toContain("/api/auth/social/select");
+  expect(seen[0]?.credentials).toBe("include");
+  expect(seen[0]?.body).toBe(
+    JSON.stringify({ continue_token: "continue-token-abc", user_id: "user-xyz" }),
+  );
 });
 
 test("social continue posts the ticket without attaching cookies", async () => {
