@@ -63,6 +63,15 @@ function collectStrings(input: unknown, values: string[] = []): string[] {
 	return values;
 }
 
+/** What someone reads in the mail, with its links. Styles go, because their colors look like codes. */
+function readable(message: Record<string, unknown>) {
+	return collectStrings(message)
+		.join("\n")
+		.replace(/<style[\s\S]*?<\/style>/gi, "")
+		.replace(/&#x2F;/gi, "/")
+		.replace(/&amp;/g, "&");
+}
+
 function recipientMatches(message: Record<string, unknown>, recipient: string) {
 	const needle = normalizeRecipient(recipient);
 	return collectStrings(message).some(value => value.toLowerCase().includes(needle));
@@ -100,7 +109,7 @@ function extractInviteFromMessage(
 	message: Record<string, unknown>,
 	kind?: InviteLink["kind"],
 ): InviteLink | null {
-	const haystack = collectStrings(message).join("\n");
+	const haystack = readable(message);
 
 	if (kind) {
 		const match = haystack.match(INVITE_PATTERNS[kind]);
@@ -210,7 +219,7 @@ export class LocalMailpitAdapter implements MailpitAdapter {
 				);
 				if (!messageId) continue;
 				const detail = await fetchMessageDetail(messageId);
-				const haystack = collectStrings(detail).join("\n");
+				const haystack = readable(detail).replace(/<[^>]+>/g, " ");
 				const match = haystack.match(codePattern);
 				if (match?.[1]) {
 					return { code: match[1], messageId, recipient };

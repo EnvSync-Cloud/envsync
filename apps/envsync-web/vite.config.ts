@@ -1,113 +1,68 @@
-import { defineConfig, type Plugin } from "vite";
-import react from "@vitejs/plugin-react-swc";
-import fs from "node:fs";
-import path from "path";
+import { resolve } from "node:path";
 
-function hostedRuntimeConfigPlugin(): Plugin {
+import tailwindcss from "@tailwindcss/vite";
+import { tanstackStart } from "@tanstack/react-start/plugin/vite";
+import { layout, physical, rootRoute } from "@tanstack/virtual-file-routes";
+import react from "@vitejs/plugin-react";
+import { defineConfig, loadEnv } from "vite";
+
+const appDir = import.meta.dirname;
+const repoRoot = resolve(appDir, "../..");
+const enterprise = process.env.VITE_SERVER_LICENSE !== "oss";
+
+/** Proprietary pages, which an open source build leaves out altogether. */
+const enterpriseRoutes = enterprise
+  ? [physical("", "../../../../packages/envsync-enterprise-web/src/routes")]
+  : [];
+
+const routes = rootRoute("__root.tsx", [
+  physical("", "open"),
+  layout("app", "app.tsx", [physical("", "app"), ...enterpriseRoutes]),
+]);
+
+export default defineConfig(({ command, mode }) => {
+  // The server reads its settings when it runs. In development they come from the repo's `.env`.
+  if (command === "serve") {
+    const file = loadEnv(mode, process.env.ENVSYNC_ENV_DIR ?? repoRoot, "");
+    for (const [name, value] of Object.entries(file)) process.env[name] ??= value;
+  }
   return {
-    name: "hosted-runtime-config",
-    closeBundle() {
-      const api = process.env.VITE_API_BASE_URL;
-      if (!api) return;
-      let apiUrl: URL;
-      try {
-        apiUrl = new URL(api);
-      } catch {
-        return;
-      }
-      if (apiUrl.hostname === "localhost" || apiUrl.hostname.endsWith(".lvh.me")) return;
-      const root = apiUrl.hostname.replace(/^api\./, "");
-      const proto = apiUrl.protocol;
-      const apiBase = api.replace(/\/$/, "");
-      const track = `${proto}//t.${root}`;
-      const otel = `${track}/obs`;
-      const edition = process.env.VITE_SERVER_LICENSE === "oss" ? "oss" : "enterprise";
-      const deploymentMode = process.env.VITE_ENVSYNC_DEPLOYMENT_MODE === "hosted"
-        ? "hosted"
-        : "selfhosted";
-      const config = {
-        apiBaseUrl: apiBase,
-        appBaseUrl: `${proto}//app.${root}`,
-        authBaseUrl: `${proto}//auth.${root}`,
-        managementApiUrl: `${apiBase}/api/v1/manage`,
-        webClientId: "envsync-web",
-        apiDocsUrl: process.env.VITE_API_DOCS_URL || "https://docs.envsync.cloud/api",
-        edition,
-        dashboardVariant: edition,
-        managementEnabled: edition === "enterprise",
-        deploymentMode,
-        canCreateOrganization: deploymentMode === "hosted",
-        otelEndpoint: otel,
-        hyperdxUrl: otel,
-        hyperdxApiKey: process.env.VITE_HYPERDX_API_KEY || undefined,
-        hyperdxDisabled: process.env.VITE_HYPERDX_DISABLED === "true",
-        posthogKey: process.env.VITE_POSTHOG_KEY || process.env.VITE_POSTHOG_PROJECT_TOKEN || undefined,
-        posthogHost: process.env.VITE_POSTHOG_HOST || `${track}/ph`,
-        posthogDisabled: process.env.VITE_POSTHOG_DISABLED === "true",
-      };
-      fs.writeFileSync(
-        path.resolve(__dirname, "dist/runtime-config.js"),
-        `window.__ENVSYNC_RUNTIME_CONFIG__ = ${JSON.stringify(config, null, 2)};\n`,
-      );
+    envDir: repoRoot,
+    define: { __ENTERPRISE__: JSON.stringify(enterprise) },
+    resolve: {
+      alias: {
+        "@": resolve(appDir, "src"),
+        "@shell": resolve(appDir, "src"),
+        "@enterprise-modules": enterprise
+          ? resolve(repoRoot, "packages/envsync-enterprise-web/src/modules.ts")
+          : resolve(appDir, "src/lib/enterprise-modules.stub.ts"),
+      },
+      dedupe: ["react", "react-dom", "@tanstack/react-router", "@tanstack/react-start"],
     },
-  };
-}
-
-// Load .env from monorepo root (single source of truth)
-const rootDir = path.resolve(__dirname, "../..");
-const dashboardVariant = process.env.VITE_SERVER_LICENSE === "oss" ? "oss" : "enterprise";
-
-const enterpriseModulesEntry =
-  dashboardVariant === "enterprise"
-    ? path.resolve(rootDir, "packages/envsync-enterprise-web/src/modules.ts")
-    : path.resolve(__dirname, "./src/modules/enterprise-modules.stub.ts");
-
-// https://vitejs.dev/config/
-export default defineConfig(({ mode }) => ({
-  envDir: rootDir,
-  server: {
-    host: "0.0.0.0",
-    port: 8001,
-    allowedHosts: ["app.lvh.me", "api.lvh.me", "localhost", "127.0.0.1"],
-  },
-  plugins: [
-    react(),
-    hostedRuntimeConfigPlugin(),
-  ].filter(Boolean),
-  resolve: {
-    alias: {
-      "@": path.resolve(__dirname, "./src"),
-      // Phase 5b: enterprise modules from proprietary package; OSS uses empty stub.
-      "@enterprise-modules": enterpriseModulesEntry,
-      // Enterprise package pages import shell chrome via @shell/*
-      "@shell": path.resolve(__dirname, "./src"),
+    server: {
+      host: "0.0.0.0",
+      port: 8001,
+      strictPort: true,
+      allowedHosts: ["app.lvh.me", ".localhost", "127.0.0.1"],
+      fs: { allow: [repoRoot] },
     },
-  },
-  optimizeDeps: {
-    // Workspace SDK is rebuilt independently; prebundling it leaves enterpriseCmk undefined.
-    exclude: ["@envsync-cloud/envsync-ts-sdk"],
-  },
-  build: {
-    chunkSizeWarningLimit: 1000,
-    rollupOptions: {
-      output: {
-        manualChunks(id) {
-          if (!id.includes("node_modules")) return;
-          if (id.includes("react-router")) return "router";
-          if (id.includes("react-dom") || id.includes("/react/")) return "react-vendor";
-          if (id.includes("@tanstack/react-query")) return "react-query";
-          if (id.includes("@radix-ui")) return "radix";
-          if (id.includes("recharts")) return "recharts";
-          if (id.includes("lucide-react")) return "lucide";
-          if (id.includes("@envsync-cloud/envsync-ts-sdk")) return "envsync-sdk";
-          if (id.includes("date-fns")) return "date-fns";
-          if (id.includes("clsx")) return "clsx";
-          if (id.includes("embla-carousel-react")) return "embla-carousel-react";
-          if (id.includes("zod")) return "zod";
-          if (id.includes("react-hook-form")) return "react-hook-form";
-          if (id.includes("react-day-picker")) return "react-day-picker";
+    environments: {
+      ssr: {
+        build: { rollupOptions: { external: ["bun"] } },
+        // The image carries only this app's output, so every package has to be in it.
+        resolve: { noExternal: true, external: ["bun"] },
+        optimizeDeps: {
+          noDiscovery: false,
+          include: [
+            "react",
+            "react/jsx-runtime",
+            "react/jsx-dev-runtime",
+            "react-dom",
+            "react-dom/server",
+          ],
         },
       },
     },
-  },
-}));
+    plugins: [tailwindcss(), tanstackStart({ router: { virtualRouteConfig: routes } }), react()],
+  };
+});

@@ -1,120 +1,51 @@
 import { expect, test } from "../../fixtures/test";
-import { mkdirSync, writeFileSync } from "node:fs";
-
-import {
-	getArtifactPath,
-	getUiHarnessConfig,
-	uniqueName,
-} from "../../helpers/config";
-import { createProductFixtureState } from "../../helpers/journey-data";
-import {
-	acceptOrgInvite,
-	clickStartWorking,
-	submitLandingOrgInvite,
-} from "../../helpers/landing";
-import { mailpit } from "../../helpers/mailpit";
-import {
-	createProject,
-	createSecret,
-	createVariable,
-	setEnvironmentProtected,
-} from "../../helpers/project-flows";
-import { ensureAuthenticatedPageWithCredential } from "../../helpers/auth";
 import { VIEWPORT } from "../../helpers/config";
+import { newPerson } from "../../helpers/journey-data";
+import { acceptOrgInvite, askForOrganization } from "../../helpers/landing";
+import { mailpit } from "../../helpers/mailpit";
+import { uiPaths } from "../../helpers/paths";
+import { visit } from "../../helpers/ui";
 
-test.describe("onboarding journey from landing", () => {
-	test("onboards a new org and performs first product setup", async ({ browser }) => {
-		const config = getUiHarnessConfig();
-		const state = createProductFixtureState("e2e-onboard");
-		const snapshotPath = getArtifactPath("journeys", `onboarding-${Date.now()}.json`);
-		mkdirSync(snapshotPath.replace(/\/[^/]+$/, ""), { recursive: true });
+test("a new organization goes from the landing site to its first project", async ({
+	browser,
+	credentialFactory,
+	makeName,
+}) => {
+	test.slow();
+	const founder = newPerson("e2e-onboard", "EnvSync Founder");
+	const organization = makeName("UI_JOURNEY_ORG");
+	const outside = await browser.newContext({ viewport: VIEWPORT, storageState: { cookies: [], origins: [] } });
+	const site = await outside.newPage();
+	await askForOrganization(site, founder.email);
+	const invite = await mailpit.waitForInviteLink(founder.email, "org");
+	await acceptOrgInvite(site, invite.url, organization, founder);
+	await site.getByRole("button", { name: "Sign in to get started" }).click();
+	await expect(site).toHaveURL(/\/login/);
+	await outside.close();
 
-		const context = await browser.newContext({ viewport: VIEWPORT });
-		const page = await context.newPage();
+	const context = await credentialFactory(founder.storageKey, founder);
+	const page = await context.newPage();
+	await visit(page, uiPaths.projects);
+	await expect(page.getByRole("button", { name: `${organization}, organization menu` })).toBeVisible();
 
-		try {
-			await submitLandingOrgInvite(page, state.founder.email);
-			let loginCredential = {
-				email: state.founder.email,
-				password: state.founder.password,
-			};
-			let orgInviteMessage: string | null = null;
-			try {
-				const orgInvite = await mailpit.waitForInviteLink(state.founder.email, "org");
-				orgInviteMessage = orgInvite.messageId;
-				await acceptOrgInvite(page, orgInvite.url, {
-					orgName: state.org.name,
-					companySize: state.org.companySize,
-					website: state.org.website,
-					fullName: state.founder.fullName,
-					password: state.founder.password,
-				});
-				await clickStartWorking(page);
-			} catch {
-				loginCredential = {
-					email: config.roleCredentials.master.email,
-					password: config.roleCredentials.master.password,
-				};
-			}
+	const name = makeName("ONBOARD_PROJECT");
+	await page.goto(`${uiPaths.projects}?create=true`);
+	await page.locator("html[data-ready]").waitFor();
+	const form = page.locator(".modal");
+	await form.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+	await form.getByRole("textbox", { name: "Description" }).fill("Made by the browser tests.");
+	await form.locator("footer").getByRole("button", { name: "Create project" }).click();
+	await expect(page).toHaveURL(/\/projects\/[0-9a-f-]{36}/);
+	await expect(page.getByText(name).first()).toBeVisible();
+	const projectPath = new URL(page.url()).pathname;
 
-			// Some environments can redirect back to onboarding if Atrium login is not ready.
-			await ensureAuthenticatedPageWithCredential(page, `${state.founder.storageKey}-foundation`, {
-				email: loginCredential.email,
-				password: loginCredential.password,
-			});
-
-			await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-			await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-
-			const projectName = uniqueName("ONBOARD_PROJECT");
-			const project = await createProject(page, projectName);
-			const variableKey = uniqueName("ONBOARD_VAR");
-			const secretKey = uniqueName("ONBOARD_SECRET");
-
-			await page.goto(`/projects/${project.appId}`, { waitUntil: "domcontentloaded" });
-			await createVariable(page, project.appId, "Development", variableKey, `${state.variableValue}`);
-			await page.goto(`/projects/${project.appId}/secrets`, { waitUntil: "domcontentloaded" });
-			await createSecret(page, project.appId, "Development", secretKey, `${state.secretValue}`);
-			await setEnvironmentProtected(page, project.appId, state.environments.production, true);
-
-			await page.goto("/org/certificates", { waitUntil: "domcontentloaded" });
-			await expect(page.getByRole("heading", { name: "Certificates" }).first()).toBeVisible();
-
-			await page.goto("/settings", { waitUntil: "domcontentloaded" });
-			await expect(page.getByRole("heading", { name: "Account Settings" }).first()).toBeVisible();
-
-			await page.goto("/org", { waitUntil: "domcontentloaded" });
-			await expect(
-				page.getByRole("heading", { name: /^(Organization|Organisation) Settings$/i }),
-			).toBeVisible();
-
-			await page
-				.goto("/audit", { waitUntil: "domcontentloaded" })
-				.catch(() => undefined);
-			const auditHeading = page.getByRole("heading", { name: /Activity|Audit/i }).first();
-			if (await auditHeading.isVisible().catch(() => false)) {
-				await expect(auditHeading).toBeVisible();
-			} else {
-				const auditSearch = page.getByPlaceholder(/Search audit logs/i).first();
-				await expect(auditSearch).toBeVisible();
-			}
-
-			writeFileSync(
-				snapshotPath,
-				JSON.stringify(
-					{
-						onboardingUrl: config.baseUrl,
-						orgInviteMessage,
-						projectName,
-						projectId: project.appId,
-					},
-					null,
-					2,
-				),
-			);
-			await expect.soft({}).toMatchObject({});
-		} finally {
-			await context.close().catch(() => undefined);
-		}
-	});
+	for (const [path, title] of [
+		[`${projectPath}/variables`, "Variables"],
+		[uiPaths.account, "Account"],
+		[uiPaths.organization, "Organization"],
+		[uiPaths.activity, "Activity"],
+	] as const) {
+		await visit(page, path, title);
+	}
+	await context.close();
 });

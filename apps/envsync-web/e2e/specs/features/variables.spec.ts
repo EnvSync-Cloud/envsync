@@ -1,19 +1,13 @@
-import { expect, test } from "../../fixtures/test";
-import { createProject, createVariable, deleteVariable, updateVariable } from "../../helpers/project-flows";
+import { test } from "../../fixtures/test";
+import { createKey, createProject, deleteKey, updateKey } from "../../helpers/project-flows";
 
 test.describe("feature: variables", () => {
-	test("runs variable create, update, and delete with contract assertions", async ({ page, makeName }) => {
-		const project = await createProject(page, makeName("UI_FEATURE_VAR_APP"));
+	test("adds, changes and deletes a variable", async ({ page, makeName }) => {
+		const { id: projectId } = await createProject(page, makeName("UI_FEATURE_VAR_APP"));
+		const place = { kind: "variables", projectId, env: "Development" } as const;
 		const key = makeName("UI_FEATURE_VAR");
-		const value = makeName("VALUE");
-		const nextValue = `${value}_UPDATED`;
-
-		await page.goto(`/projects/${project.appId}`, { waitUntil: "domcontentloaded" });
-		const envTypeId = await createVariable(page, project.appId, "Development", key, value);
-		await updateVariable(page, project.appId, envTypeId, key, nextValue);
-		await deleteVariable(page, project.appId, envTypeId, key);
-
-		await expect(page.locator("tr").filter({ hasText: key })).toHaveCount(0);
+		await createKey(page, place, key, "first value");
+		await updateKey(page, place, key, "second value");
+		await deleteKey(page, place, key);
 	});
 });
-

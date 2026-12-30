@@ -1,52 +1,31 @@
-import { test, expect } from "../../fixtures/test";
+import { expect, test } from "../../fixtures/test";
 import { getUiHarnessConfig } from "../../helpers/config";
-
-async function getAuthSession(page: import("@playwright/test").Page) {
-  const { apiBaseUrl } = getUiHarnessConfig();
-  const response = await page.context().request.get(`${apiBaseUrl}/api/auth/me`);
-  if (!response.ok()) {
-    throw new Error(`Failed to load auth session: ${response.status()}`);
-  }
-  return await response.json() as {
-    org: { id: string; name: string; slug: string };
-    memberships: Array<{ org_id: string; org_name: string; org_slug: string }>;
-  };
-}
+import { uiPaths } from "../../helpers/paths";
+import { dialog, submit, visit } from "../../helpers/ui";
 
 test.describe("organization switcher", () => {
-  test("lists the current organization and creates one only on hosted", async ({ page, makeName }) => {
-    await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-    const originalSession = await getAuthSession(page);
-    const organizationName = makeName("Org");
+	// Which organization is open belongs to a session, so this one isn't shared.
+	test("shows the current organization, and creates one only on hosted", async ({ credentialFactory, makeName }) => {
+		const context = await credentialFactory("organizations", getUiHarnessConfig().roleCredentials.master);
+		const page = await context.newPage();
+		await visit(page, uiPaths.projects, "Projects");
+		const menu = page.getByRole("button", { name: /, organization menu$/ });
+		const first = (await menu.getAttribute("aria-label"))!.replace(/, organization menu$/, "");
+		await menu.click();
+		await expect(page.getByRole("menuitemcheckbox", { name: first, exact: true })).toBeVisible();
 
-    await page.getByTestId("organization-switcher-trigger").click();
-    await expect(page.getByTestId(`organization-switcher-item-${originalSession.org.slug}`)).toBeVisible();
+		const create = page.getByRole("menuitem", { name: "Create organization" });
+		if (await create.isVisible()) {
+			const second = makeName("Org");
+			await create.click();
+			await dialog(page).getByRole("textbox", { name: "Name" }).fill(second);
+			await submit(page, "Create organization");
+			await expect(menu).toHaveAccessibleName(`${second}, organization menu`);
 
-    const createAction = page.getByTestId("create-organization-action");
-    if (!(await createAction.isVisible().catch(() => false))) {
-      return;
-    }
-
-    await createAction.click();
-
-    await expect(page.getByTestId("create-organization-dialog")).toBeVisible();
-    await page.getByTestId("create-organization-name-input").fill(organizationName);
-    await page.getByTestId("create-organization-submit").click();
-
-    await page.waitForURL("**/dashboard");
-    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-    await expect(page.getByTestId("organization-switcher-trigger")).toContainText(organizationName);
-
-    const createdSession = await getAuthSession(page);
-    expect(createdSession.org.name).toBe(organizationName);
-    expect(createdSession.memberships.length).toBeGreaterThanOrEqual(2);
-
-    await page.getByTestId("organization-switcher-trigger").click();
-    await expect(page.getByTestId(`organization-switcher-item-${originalSession.org.slug}`)).toBeVisible();
-    await expect(page.getByTestId(`organization-switcher-item-${createdSession.org.slug}`)).toBeVisible();
-
-    await page.getByTestId(`organization-switcher-item-${originalSession.org.slug}`).click();
-    await page.waitForURL("**/");
-    await expect(page.getByTestId("organization-switcher-trigger")).toContainText(originalSession.org.name);
-  });
+			await menu.click();
+			await page.getByRole("menuitemcheckbox", { name: `Switch to ${first}`, exact: true }).click();
+			await expect(menu).toHaveAccessibleName(`${first}, organization menu`);
+		}
+		await context.close();
+	});
 });

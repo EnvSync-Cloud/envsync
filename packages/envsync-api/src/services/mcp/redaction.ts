@@ -6,7 +6,7 @@ import infoLogs, { LogTypes } from "@/libs/logger";
  */
 export const MCP_SECRET_STUB = "********";
 export const AGENT_CHECK_ACCESS_PENDING = "authentication successful, approval required";
-export const AGENT_ACCESS_QUEUE_PATH = "/org/mcp-agents";
+export const AGENT_ACCESS_QUEUE_PATH = "/mcp";
 
 const PIPELINE_KEYS = new Set([
 	"submitter",

@@ -213,7 +213,7 @@ describe.serial("agent vault browser step-up", () => {
 		expect(row?.directory_user_id).toBe(seed.masterUser.authServiceId);
 		expect(row?.session_key).toBe(deviceJkt);
 		expect(row?.consumed_at).toBeNull();
-		expect(row?.return_path).toBe("/org/agent-access");
+		expect(row?.return_path).toBe("/agents");
 	});
 
 	test("missing, unknown, and expired states fail closed", async () => {
@@ -307,9 +307,9 @@ describe.serial("agent vault browser step-up", () => {
 			const started = await begin(token, returnPath);
 			expect(started.status).toBe(200);
 			const body = await started.json<{ state: string; return_path: string }>();
-			expect(body.return_path).toBe("/org/agent-access");
+			expect(body.return_path).toBe("/agents");
 			const row = await stateRow(body.state);
-			expect(row?.return_path).toBe("/org/agent-access");
+			expect(row?.return_path).toBe("/agents");
 		}
 	});
 

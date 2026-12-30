@@ -45,8 +45,7 @@ report.[0-9]_.[0-9]_.[0-9]_.[0-9]_.json
 .wrangler
 
 .tmp
-integrations
-!apps/envsync-web/public/images/integrations
+/integrations
 packages/minikms
 packages/license-server
 test-results
