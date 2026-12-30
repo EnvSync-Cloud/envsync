@@ -532,6 +532,28 @@ describe("OnboardingController user invite branches", () => {
 		expect(rows.length).toBe(0);
 	});
 
+	test("another organization's invite cannot be edited or deleted", async () => {
+		const seed = await seedOrg();
+		const other = await seedOrg();
+		const invite = await InviteService.createUserInvite("joiner@x.y", seed.org.id, seed.roles.developer.id);
+		const vars = { org_id: other.org.id, user_id: other.masterUser.id };
+
+		const edit = callHandler(OnboardingController.updateUserInvite, {
+			params: { invite_code: invite.invite_token },
+			vars,
+			body: { role_id: other.roles.master.id },
+		});
+		await edit.done;
+		expect(edit.state).toEqual({ status: 404, body: { error: "Invite not found." } });
+
+		const remove = callHandler(OnboardingController.deleteUserInvite, { params: { invite_id: invite.id }, vars });
+		await remove.done;
+		expect(remove.state).toEqual({ status: 404, body: { error: "Invite not found." } });
+
+		const kept = await InviteService.getUserInviteByCode(invite.invite_token);
+		expect(kept.role_id).toBe(seed.roles.developer.id);
+	});
+
 	test("listing user invites returns the pending invites", async () => {
 		const seed = await seedOrg();
 		await InviteService.createUserInvite("joiner@x.y", seed.org.id, seed.roles.developer.id);
