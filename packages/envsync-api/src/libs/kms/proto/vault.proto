@@ -31,6 +31,15 @@ service VaultService {
 
   // History returns the version history of a vault entry.
   rpc History(VaultHistoryRequest) returns (VaultHistoryResponse);
+
+  // BatchRead fetches the latest live version of many keys in one RPC.
+  // The session is checked once. org_id must match the session organization.
+  // scope_id (app), entry_type, and env_type_id apply to every key, so a key
+  // that belongs to another org, app, or env is not returned.
+  // Per-key failures set error_code on that item and do not fail the RPC.
+  // Those errors never include another tenant's ciphertext or identifiers.
+  // At most 200 keys. Read, ReadVersion, and List are unchanged.
+  rpc BatchRead(VaultBatchReadRequest) returns (VaultBatchReadResponse);
 }
 
 message VaultWriteRequest {
@@ -154,4 +163,30 @@ message VaultVersionEntry {
   string created_by = 4;
   bool deleted = 5;
   bool destroyed = 6;
+}
+
+message VaultBatchReadRequest {
+  string org_id = 1;
+  string scope_id = 2;       // app_id, applied to every key
+  string entry_type = 3;     // "env", "secret", "gpg"
+  string env_type_id = 4;    // applied to every key; empty means the null env
+  repeated string keys = 5;  // 1 to 200 keys, result order matches this list
+  // Same meaning as VaultReadRequest.client_side_decrypt, for every key.
+  bool client_side_decrypt = 6;
+}
+
+message VaultBatchReadResponse {
+  repeated VaultBatchReadItem items = 1;
+}
+
+message VaultBatchReadItem {
+  string key = 1;
+  // Set when error_code is empty.
+  VaultReadResponse entry = 2;
+  // Empty on success. Otherwise a stable domain code:
+  // not_found, failed_precondition, invalid_argument, internal,
+  // permission_denied, unauthenticated, resource_exhausted.
+  string error_code = 3;
+  // Client-safe message. No other tenant's data.
+  string error_message = 4;
 }

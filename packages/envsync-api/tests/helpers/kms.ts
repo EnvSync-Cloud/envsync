@@ -20,6 +20,8 @@ import type {
 	VaultReadResult,
 	VaultListEntry,
 	VaultVersionEntry,
+	VaultBatchReadRequest,
+	VaultBatchReadItemResult,
 	CreateSessionManagedRequest,
 	CreateSessionByCertRequest,
 	CreateSessionResult,
@@ -611,6 +613,43 @@ export const MockKMSClient = {
 			keyVersionId: "mock-kv", version: entry.version,
 			createdAt: String(Math.floor(entry.createdAt / 1000)), createdBy: entry.createdBy,
 		};
+	},
+
+	async vaultBatchRead(
+		req: VaultBatchReadRequest,
+		_sessionToken: string,
+	): Promise<VaultBatchReadItemResult[]> {
+		await beforeTenantOp(req.orgId, req.scopeId);
+		// Honour the sidecar's 200-key hard cap in tests so chunking logic in
+		// callers is exercised without needing a real gRPC stub.
+		if (req.keys.length > 200) {
+			const err = new Error("BatchRead keys exceeds 200") as any;
+			err.code = 3; // gRPC INVALID_ARGUMENT
+			throw err;
+		}
+		return req.keys.map(key => {
+			const k = vaultKey(req.orgId, req.scopeId, req.entryType, key, req.envTypeId);
+			const entry = vaultStore.get(k);
+			if (!entry) {
+				return { key, errorCode: "not_found", errorMessage: "" };
+			}
+			return {
+				key,
+				result: {
+					id: `mock-${k}`,
+					orgId: req.orgId,
+					scopeId: req.scopeId,
+					entryType: req.entryType,
+					key,
+					envTypeId: req.envTypeId,
+					encryptedValue: entry.value,
+					keyVersionId: "mock-kv",
+					version: entry.version,
+					createdAt: String(Math.floor(entry.createdAt / 1000)),
+					createdBy: entry.createdBy,
+				},
+			};
+		});
 	},
 
 	async vaultDelete(

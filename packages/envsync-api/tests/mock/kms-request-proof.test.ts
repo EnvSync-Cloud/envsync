@@ -25,6 +25,7 @@ const AUTHORIZATION = `DPoP ${ORIGINAL_TOKEN}`;
 const USER_REQUEST_METHODS = [
 	"BatchDecrypt",
 	"BatchEncrypt",
+	"BatchRead",
 	"Check",
 	"CheckOCSP",
 	"ClearTenantWrappingKey",
