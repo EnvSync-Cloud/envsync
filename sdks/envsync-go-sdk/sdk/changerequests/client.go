@@ -117,7 +117,7 @@ func (c *Client) CreatePromotionChangeRequest(
 	return response, nil
 }
 
-// List change requests for the current organization. Pass app_id to limit the list to one project.
+// List the change requests the caller can view, with the changed keys but not their values. Pass app_id to limit the list to one project.
 func (c *Client) ListChangeRequests(
 	ctx context.Context,
 	opts ...option.RequestOption,
@@ -173,6 +173,18 @@ func (c *Client) GetChangeRequest(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
+	errorCodes := internal.ErrorCodes{
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+		404: func(apiError *core.APIError) error {
+			return &sdk.NotFoundError{
+				APIError: apiError,
+			}
+		},
+	}
 
 	var response *sdk.ChangeRequestResponse
 	if err := c.caller.Call(
@@ -186,6 +198,7 @@ func (c *Client) GetChangeRequest(
 			QueryParameters: options.QueryParameters,
 			Client:          options.HTTPClient,
 			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
 		},
 	); err != nil {
 		return nil, err
