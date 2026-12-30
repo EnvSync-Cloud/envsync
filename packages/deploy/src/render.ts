@@ -668,8 +668,12 @@ export function buildRuntimeEnv(
 		ATRIUM_WEB_CALLBACK_URL: publicHttpsUrl(config, hosts.app, "/auth/callback"),
 		ATRIUM_API_REDIRECT_URI: publicHttpsUrl(config, hosts.api, "/api/access/api/callback"),
 		ATRIUM_IMAGE: config.images.atrium,
-		// Self-host: no landing; invite emails use dashboard accept routes (Phase 2).
-		LANDING_PAGE_URL: publicHttpsUrl(config, hosts.app),
+		// Hosted: the landing site serves `/auth`, so invite emails and bootstrap
+		// URLs must point at the marketing origin. Self-host has no landing, but
+		// `invite-links.ts` detects that and routes to `/accept-invite/:code` on
+		// the dashboard instead — so this value is harmless on self-host and is
+		// correct on hosted. See grok review (30 Dec 2026) finding #3.
+		LANDING_PAGE_URL: publicHttpsUrl(config, hosts.landing),
 		DASHBOARD_URL: publicHttpsUrl(config, hosts.app),
 		OPENFGA_API_URL: "http://openfga:8090",
 		OPENFGA_STORE_ID: generated.openfga.store_id,

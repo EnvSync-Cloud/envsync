@@ -5,11 +5,14 @@ import { CardPage } from "@/components/onboarding/card";
 import { Field, FormError, Labelled, Submit } from "@/components/ui/fields";
 import { Select } from "@/components/ui/select";
 import {
+  continueSocialSignIn,
   createWebLogin,
-  exchangeSocialTicket,
+  onboardSocialOrganization,
   requestSsoRedirectUrl,
+  selectSocialTenant,
   socialLoginUrl,
   SSO_START_ERROR,
+  type SocialMembership,
   type SocialProviderId,
 } from "@/lib/auth-api";
 import { api, errorMessage, failureReason } from "@/lib/api";
@@ -47,7 +50,8 @@ type Step =
   | "invite_done"
   | "invite_problem"
   | "social_loading"
-  | "social_org";
+  | "social_org"
+  | "social_choose";
 
 interface OrgInviteState {
   kind: "org";
@@ -127,64 +131,100 @@ export function AuthCard({
   const [bundle, setBundle] = useState<CertificateBundle | null>(null);
   const [invite, setInvite] = useState<InviteState | null>(null);
   const [inviteProblem, setInviteProblem] = useState<"not_found" | "consumed" | "unreachable" | null>(null);
+  const [socialContinueToken, setSocialContinueToken] = useState<string>("");
+  const [socialMemberships, setSocialMemberships] = useState<SocialMembership[]>([]);
   // Bind returns the nonce once; a second effect run has to share it.
   const binding = useRef<ReturnType<typeof bindOnboardBrowser>>(undefined);
 
   // Headless social return. When Atrium redirects back with `?ticket=`, we
-  // trade it for the verified profile and drive the next step from here.
-  // Success for an existing membership → sign in via createWebLogin.
-  // Success for a tenantless subject → organization-name step.
-  // Benign error (email_in_use, social_registration_disabled) → OTP flow so
-  // the subject can prove ownership and then link.
+  // post it to EnvSync which (a) server-side exchanges the ticket with Atrium
+  // and (b) resolves tenants for the verified directory subject. The server
+  // tells us which of four screens to render; we never gate the flow on
+  // whether createWebLogin() throws, because that endpoint does not probe
+  // membership — it just builds an /oauth/authorize URL.
   useEffect(() => {
     if (!hasTicket || !initialTicket) return;
     let gone = false;
     (async () => {
       try {
-        const payload = await exchangeSocialTicket(initialTicket);
+        const payload = await continueSocialSignIn(initialTicket);
         // Strip the ticket from the address bar so refreshes don't retry it.
         window.history.replaceState({}, "", "/auth");
         if (gone) return;
-        if (!payload.email_verified || !payload.email) {
-          setError("Your provider didn't return a verified email. Try email + code instead.");
+        if (payload.email) setEmail(payload.email);
+
+        if (payload.status === "error") {
+          if (
+            payload.error_code === "email_in_use" ||
+            payload.error_code === "social_registration_disabled"
+          ) {
+            // Owner rule: never silently merge a new social subject into an
+            // existing membership. Verify email ownership via OTP first.
+            if (payload.email) {
+              try {
+                const session = await createOnboardSession({ email: payload.email });
+                if (gone) return;
+                setSessionId(session.session_id);
+                setStep("email");
+                return;
+              } catch (reason) {
+                setError(errorMessage(reason));
+                setStep("home");
+                return;
+              }
+            }
+          }
+          if (payload.error_code === "email_missing") {
+            setError("Your provider didn't return a verified email. Try email + code instead.");
+          } else if (payload.error_code === "provider_not_found") {
+            setError("That sign-in method isn't enabled yet. Try email + code or another provider.");
+          } else {
+            setError("Social sign-in failed. Try again, or use email + code.");
+          }
           setStep("home");
           return;
         }
-        if (payload.error_code === "email_in_use" || payload.error_code === "social_registration_disabled") {
-          // Owner rule: never silently merge a new social subject into an
-          // existing membership. Verify email ownership via OTP first.
-          setEmail(payload.email);
+
+        if (payload.status === "login") {
+          // Atrium's headless callback set a session for us before redirecting.
+          // createWebLogin() returns the `/oauth/authorize` URL, which Atrium
+          // immediately completes using that session — the browser never sees
+          // the Atrium login page.
           try {
-            const session = await createOnboardSession({ email: payload.email });
+            const loginUrl = await createWebLogin();
             if (gone) return;
-            setSessionId(session.session_id);
-            setStep("email");
+            window.location.assign(loginUrl);
           } catch (reason) {
             setError(errorMessage(reason));
             setStep("home");
           }
           return;
         }
-        if (payload.error_code) {
-          setError("Social sign-in failed. Try again, or use email + code.");
-          setStep("home");
-          return;
-        }
-        // Success: the subject has a directory account. Ask the API whether
-        // that subject has an EnvSync membership. With one, we go straight to
-        // the dashboard via the returning-user flow; with none, we present the
-        // organization-name step so they can finish onboarding.
-        setEmail(payload.email);
-        try {
-          const loginUrl = await createWebLogin();
-          if (gone) return;
-          window.location.assign(loginUrl);
-        } catch {
-          // No membership for this directory subject yet. Continue onboarding.
+
+        if (payload.status === "onboard") {
+          if (!payload.continue_token) {
+            setError("Social sign-in didn't carry an onboarding token. Try again.");
+            setStep("home");
+            return;
+          }
+          setSocialContinueToken(payload.continue_token);
           setFullName(
             [payload.given_name, payload.family_name].filter(Boolean).join(" ").trim(),
           );
           setStep("social_org");
+          return;
+        }
+
+        if (payload.status === "choose") {
+          if (!payload.continue_token || !payload.memberships?.length) {
+            setError("Social sign-in couldn't load your organizations. Try again.");
+            setStep("home");
+            return;
+          }
+          setSocialContinueToken(payload.continue_token);
+          setSocialMemberships(payload.memberships);
+          setStep("social_choose");
+          return;
         }
       } catch (reason) {
         if (gone) return;
@@ -347,6 +387,29 @@ export function AuthCard({
       const cert = result.generated_certificate_bundle?.member_cert_pem;
       if (cert) downloadText("envsync-member-cert.pem", cert, "application/x-pem-file");
       openDashboard(result.complete_url, bound.nonce);
+    });
+
+  // Social onboarding: 0-membership subject names an organization. The server
+  // provisions the org tied to the existing Atrium directory subject (no new
+  // directory user is minted), then the browser hands off to createWebLogin()
+  // which the just-established Atrium session completes without prompting.
+  const createSocialOrg = () =>
+    attempt(async () => {
+      await onboardSocialOrganization(socialContinueToken, orgName.trim(), fullName.trim());
+      trackOnboarding("register_org_created", true, { method: "social" });
+      const loginUrl = await createWebLogin();
+      window.location.assign(loginUrl);
+    });
+
+  // Social chooser: many-membership subject picks a tenant. The server pins
+  // last_login on the chosen row so `bindBrowserSession` (which sorts by
+  // last_login first) enters that membership instead of its default pick.
+  const chooseSocialMembership = (membershipUserId: string) =>
+    attempt(async () => {
+      await selectSocialTenant(socialContinueToken, membershipUserId);
+      trackOnboarding("login_started", true, { method: "social_tenant_chooser" });
+      const loginUrl = await createWebLogin();
+      window.location.assign(loginUrl);
     });
 
   // After an invite is accepted, the dashboard session is minted by the same
@@ -632,7 +695,7 @@ export function AuthCard({
         title="Name your organization"
         lead={`Signed in as ${email}. Create the organization you'll administer.`}
       >
-        <form onSubmit={onFormSubmit(createOrg)} className="grid gap-5">
+        <form onSubmit={onFormSubmit(createSocialOrg)} className="grid gap-5">
           <Field
             id="orgName"
             label="Organization name"
@@ -659,6 +722,34 @@ export function AuthCard({
             Continue
           </Submit>
         </form>
+      </CardPage>
+    );
+  }
+
+  if (step === "social_choose") {
+    return (
+      <CardPage
+        title="Choose an organization"
+        lead={`Signed in as ${email}. You belong to more than one — pick where to go.`}
+      >
+        <div className="grid gap-3">
+          {socialMemberships.map((m) => (
+            <button
+              key={m.user_id}
+              type="button"
+              data-testid={`auth-social-choose-${m.org_slug}`}
+              disabled={busy}
+              className={button("key", "lg", "w-full")}
+              onClick={() => void chooseSocialMembership(m.user_id)}
+            >
+              <span className="flex flex-col items-start">
+                <span className="text-ink">{m.org_name}</span>
+                <span className="text-[13px] text-muted">{m.role_name}</span>
+              </span>
+            </button>
+          ))}
+        </div>
+        <FormError>{error ?? undefined}</FormError>
       </CardPage>
     );
   }

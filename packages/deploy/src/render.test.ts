@@ -230,6 +230,10 @@ describe("buildRuntimeEnv", () => {
 		expect(runtimeEnv.ATRIUM_INTERNAL_URL).toBe("http://atrium:8080");
 		expect(runtimeEnv.OPENFGA_STORE_ID).toBe("store_123");
 		expect(runtimeEnv.DASHBOARD_URL).toBe("https://app.enterprise.example.com");
+		// Hosted invite emails use LANDING_PAGE_URL + /auth. Setting this to the
+		// app host would mean every emailed `/auth?invite_code=` 404s because the
+		// dashboard SPA does not register `/auth`. Landing serves that route.
+		expect(runtimeEnv.LANDING_PAGE_URL).toBe("https://enterprise.example.com");
 		expect(runtimeEnv.MANAGEMENT_API_URL).toBe("https://api.enterprise.example.com/api/v1/manage");
 		expect(runtimeEnv.ENVSYNC_LICENSE_SERVER_URL).toBe("https://license.envsync.cloud");
 		expect(runtimeEnv.ENVSYNC_LICENSE_KEY).toBe("envsync-enterprise-key");
