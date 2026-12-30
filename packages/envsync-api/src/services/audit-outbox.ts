@@ -117,6 +117,16 @@ export async function submitAuditOutbox(input: {
 const runExclusive = createOrgSerialQueue();
 let pollTimer: ReturnType<typeof setInterval> | null = null;
 
+export function auditOutboxWorkerIsRunning(): boolean {
+	return pollTimer !== null;
+}
+
+/**
+ * Background poller for the long-running API process only.
+ * Call this from registerBackgroundHandlers, not from notifyAuditSystem.
+ * The timer is unref'd, but each poll still checks out a pooled connection.
+ * In a short-lived CLI that is enough to refresh idleTimeoutMillis forever.
+ */
 export function startAuditOutboxWorker(): void {
 	if (auditOutboxRunsInline()) return;
 	if (pollTimer) return;

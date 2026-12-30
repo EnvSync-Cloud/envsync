@@ -15,10 +15,12 @@ import { AUDIT_GENESIS_HASH, AuditLogService, computeAuditEntryHash } from "@/se
 import { linkAuditChain, createOrgSerialQueue } from "@/services/audit-chain";
 import {
 	auditOutboxRunsInline,
+	auditOutboxWorkerIsRunning,
 	buildAuditChainHeadQuery,
 	buildAuditOutboxInsert,
 	drainAuditOrg,
 	enqueueAuditOutbox,
+	stopAuditOutboxWorkerForTests,
 	submitAuditOutbox,
 	type AuditOutboxPayload,
 } from "@/services/audit-outbox";
@@ -185,6 +187,29 @@ describe("audit outbox enqueue", () => {
 });
 
 describe("audit outbox worker", () => {
+	test("an async audit write does not arm the background poller", async () => {
+		stopAuditOutboxWorkerForTests();
+		const previous = process.env.AUDIT_OUTBOX_MODE;
+		process.env.AUDIT_OUTBOX_MODE = "async";
+		try {
+			await ensureAuditOutbox();
+			const seed = await seedOrg();
+			await AuditLogService.notifyAuditSystem({
+				action: "app_created",
+				org_id: seed.org.id,
+				user_id: seed.masterUser.id,
+				message: "cli-safe",
+				details: { marker: "cli-safe" },
+			});
+			expect(auditOutboxWorkerIsRunning()).toBe(false);
+			await drainAuditOrg(seed.org.id);
+		} finally {
+			if (previous === undefined) delete process.env.AUDIT_OUTBOX_MODE;
+			else process.env.AUDIT_OUTBOX_MODE = previous;
+			stopAuditOutboxWorkerForTests();
+		}
+	});
+
 	test("links each org on its own chain in enqueue order", () => {
 		const linked = linkAuditChain([
 			{ id: "a2", orgId: "a", userId: "ua", action: "app_updated", details: "second", timestamp: "t2", createdAtMs: 2 },
