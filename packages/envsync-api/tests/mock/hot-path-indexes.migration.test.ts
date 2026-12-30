@@ -3,6 +3,9 @@ import path from "node:path";
 
 import { describe, expect, test } from "bun:test";
 
+import * as hotPathMigration from "@/libs/db/migrations/20261230120000_hot_path_indexes";
+import { migrationDisablesTransactions } from "@/libs/db/migration-runner";
+
 const migrationPath = path.resolve(
 	import.meta.dir,
 	"../../src/libs/db/migrations/20261230120000_hot_path_indexes.ts",
@@ -63,7 +66,7 @@ function schemaColumns(schema: string): Map<string, Set<string>> {
 
 function indexStatements(source: string): IndexStatement[] {
 	const statements: IndexStatement[] = [];
-	const pattern = /CREATE INDEX IF NOT EXISTS ([a-z0-9_]+)\s+ON ([a-z0-9_]+)\s*\(([^)]+)\)(\s+WHERE\s+[^;]+?)?(?=\s*`)/g;
+	const pattern = /CREATE INDEX CONCURRENTLY IF NOT EXISTS ([a-z0-9_]+)\s+ON ([a-z0-9_]+)\s*\(([^)]+)\)(\s+WHERE\s+[^`]+?)?(?=\s*`)/g;
 	for (const match of source.matchAll(pattern)) {
 		const name = match[1];
 		const table = match[2];
@@ -84,8 +87,16 @@ describe("hot-path index migration", () => {
 	const indexes = indexStatements(source);
 	const tables = schemaColumns(readFileSync(schemaPath, "utf8"));
 
-	test("creates idempotent indexes on real columns and drops them", () => {
-		expect(source.includes("CREATE INDEX CONCURRENTLY")).toBe(false);
+	test("creates concurrent indexes outside the migration transaction", () => {
+		expect(hotPathMigration.disableTransactions).toBe(true);
+		expect(migrationDisablesTransactions(hotPathMigration)).toBe(true);
+		expect(source.includes("export const disableTransactions = true")).toBe(true);
+		expect(source.includes("CREATE INDEX IF NOT EXISTS")).toBe(false);
+		expect(source.includes("CREATE INDEX CONCURRENTLY IF NOT EXISTS")).toBe(true);
+		expect(source.match(/CREATE INDEX CONCURRENTLY IF NOT EXISTS/g)?.length).toBe(12);
+		expect(source.match(/DROP INDEX CONCURRENTLY IF EXISTS/g)?.length).toBe(12);
+		expect(source.includes("dropInvalidIndexIfPresent")).toBe(true);
+
 		expect(indexes.map(index => index.name)).toEqual([
 			"audit_log_org_created_idx",
 			"audit_log_org_chain_head_idx",
@@ -107,7 +118,8 @@ describe("hot-path index migration", () => {
 			for (const column of index.columns) {
 				expect(columns?.has(column), `${index.table}.${column}`).toBe(true);
 			}
-			expect(source.includes(`DROP INDEX IF EXISTS ${index.name}`)).toBe(true);
+			expect(source.includes(`DROP INDEX CONCURRENTLY IF EXISTS ${index.name}`)).toBe(true);
+			expect(source.includes(`createConcurrentIndex(db, "${index.name}"`)).toBe(true);
 		}
 
 		const chain = indexes.find(index => index.name === "audit_log_org_chain_head_idx");

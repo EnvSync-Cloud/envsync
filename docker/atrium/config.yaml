@@ -113,8 +113,9 @@ branding:
   text_color: "#f5f5f6"
   show_register: false
   show_forgot_password: true
-  # Sign-in page "Get Started" link. Point this at the landing onboarding page.
-  support_url: "http://localhost:8002/onboarding"
+  # Sign-in page "Get Started" link. Point this at the unified landing auth card;
+  # the legacy /onboarding route only redirects there, so keep the canonical URL.
+  support_url: "http://localhost:8002/auth"
   templates: /branding/templates
 
 # GitHub callback: http://auth.lvh.me:8080/login/social/github/callback
