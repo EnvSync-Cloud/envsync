@@ -2,7 +2,7 @@ import { existsSync } from "node:fs";
 import fs from "node:fs/promises";
 import path from "node:path";
 
-import { FileMigrationProvider, Kysely, Migrator, sql, type Expression, type Migration, type MigrationProvider, type OperationNode } from "kysely";
+import { FileMigrationProvider, Kysely, sql, type Expression, type Migration, type MigrationProvider, type OperationNode } from "kysely";
 
 import infoLogs, { LogTypes } from "@/libs/logger";
 import { collectMigrationDirectories } from "@/modules/load-modules";
@@ -10,6 +10,7 @@ import { type Database } from "@/types/db";
 import { config } from "@/utils/env";
 
 import { PostgresDB } from "./adapters/postgresql";
+import { TransactionAwareMigrator } from "./migration-runner";
 
 function enterpriseMigrationDirectory(): string | null {
 	const candidate = path.resolve(import.meta.dir, "../../../../envsync-enterprise/src/migrations");
@@ -54,9 +55,13 @@ export class CompositeMigrationProvider implements MigrationProvider {
 	}
 }
 
+function migrationProvider() {
+	return new CompositeMigrationProvider(collectMigrationDirectories(defaultMigrationDirectories()));
+}
+
 export class DB {
 	private static kysely: Promise<Kysely<Database>> | undefined;
-	private static kysely_migration: Promise<Migrator> | undefined;
+	private static kysely_migration: Promise<TransactionAwareMigrator> | undefined;
 
 	static getInstance(): Promise<Kysely<Database>> {
 		this.kysely ??= this._getInstance().catch(err => {
@@ -94,22 +99,15 @@ export class DB {
 			return;
 		}
 
-		const migrator = new Migrator({
-			db: kysely as any,
-			provider: new CompositeMigrationProvider(
-				collectMigrationDirectories(defaultMigrationDirectories()),
-			),
-		});
+		const migrator = new TransactionAwareMigrator(kysely, migrationProvider());
 
 		infoLogs("Running migrations...", LogTypes.LOGS, "DB:Kysely");
 
-		const { results, error } = (await migrator.migrateToLatest()) as {
-			results: { migrationName: string; status: string }[] | null;
-			error: Error | null;
-		};
+		const { results, error } = await migrator.migrateToLatest();
 
 		if (error) {
-			infoLogs(error.message, LogTypes.CUSTOMOBJ, "DB:Kysely");
+			const message = error instanceof Error ? error.message : String(error);
+			infoLogs(message, LogTypes.CUSTOMOBJ, "DB:Kysely");
 		} else if (results?.length) {
 			infoLogs("Migrations finished!", LogTypes.LOGS, "DB:Kysely");
 			for (const { migrationName, status } of results) {
@@ -128,13 +126,7 @@ export class DB {
 
 	static async _migrator() {
 		const kysely = await this.getInstance();
-
-		return new Migrator({
-			db: kysely as any,
-			provider: new CompositeMigrationProvider(
-				collectMigrationDirectories(defaultMigrationDirectories()),
-			),
-		});
+		return new TransactionAwareMigrator(kysely, migrationProvider());
 	}
 
 	static async backup() {
