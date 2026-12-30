@@ -3,9 +3,11 @@ import { beforeEach, describe, expect, test } from "bun:test";
 import { assertApiKeyActive } from "@/helpers/access";
 import {
 	claimUsageWrite,
+	flushUsageWritesForTests,
 	resetUsageWritesForTests,
 	scheduleUsageWrite,
 	USAGE_TOUCH_INTERVAL_MS,
+	usageWriteFailureCount,
 } from "@/helpers/usage-touch";
 import { ServiceTokenService } from "@/services/service_token.service";
 import { planSessionDeviceTouch } from "@/services/session-device.service";
@@ -35,6 +37,29 @@ describe("last_used_at debounce", () => {
 		expect(writes).toBe(1);
 		expect(scheduleUsageWrite("api_key", "key-1", write, 5_000 + USAGE_TOUCH_INTERVAL_MS)).toBe(true);
 		expect(writes).toBe(2);
+	});
+
+	test("records a failed usage write and retries on the next claim", async () => {
+		let attempts = 0;
+		expect(
+			scheduleUsageWrite("api_key", "key-err", async () => {
+				attempts += 1;
+				throw new Error(`db down org ${"6b3f0c2a-1c2d-4e5f-8a9b-0c1d2e3f4a5b"} hash ${"ab".repeat(32)}`);
+			}, 8_000),
+		).toBe(true);
+		await flushUsageWritesForTests();
+		expect(attempts).toBe(1);
+		expect(usageWriteFailureCount("api_key")).toBe(1);
+		expect(usageWriteFailureCount("service_token")).toBe(0);
+
+		expect(
+			scheduleUsageWrite("api_key", "key-err", async () => {
+				attempts += 1;
+			}, 8_000),
+		).toBe(true);
+		await flushUsageWritesForTests();
+		expect(attempts).toBe(2);
+		expect(usageWriteFailureCount("api_key")).toBe(1);
 	});
 
 	test("still rejects a deactivated key, an expired token, and a revoked device", () => {

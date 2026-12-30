@@ -25,6 +25,7 @@ import {
   verifyOnboardOtp,
 } from "@/lib/onboard-api";
 import { canSubmitOtp, onboardCompleteUrl, otpDigits } from "@/lib/onboard-flow";
+import { ssoErrorFromFlag } from "@/lib/sso-return";
 import { trackOnboarding } from "@/lib/track";
 
 const SLUG_STORAGE_KEY = "envsync_sso_slug";
@@ -103,16 +104,29 @@ export function AuthCard({
   initialEmail,
   inviteCode,
   initialTicket,
+  initialSsoResult,
 }: {
   initialSid: string;
   initialEmail: string;
   inviteCode: string;
   initialTicket?: string;
+  initialSsoResult?: string;
 }) {
   const hasInvite = Boolean(inviteCode);
   const hasTicket = Boolean(initialTicket);
+  const hasSid = Boolean(initialSid);
+  // CLI pairing: `envsync onboard` opens /auth?sid=…&email=… expecting the
+  // card to start on the email step so the pairing code and the email form
+  // are visible. Falling through to `home` (as before the fix) hid the code
+  // and left the user on a generic sign-in card. Invite and ticket still win.
   const [step, setStep] = useState<Step>(
-    hasInvite ? "invite_loading" : hasTicket ? "social_loading" : "home",
+    hasInvite
+      ? "invite_loading"
+      : hasTicket
+        ? "social_loading"
+        : hasSid
+          ? "email"
+          : "home",
   );
   const [sessionId, setSessionId] = useState(initialSid);
   const [bound, setBound] = useState({ nonce: "", userCode: "" });
@@ -125,7 +139,13 @@ export function AuthCard({
   const [password, setPassword] = useState("");
   const [passwordShown, setPasswordShown] = useState(false);
   const [slug, setSlug] = useState(readStoredSlug);
-  const [ssoError, setSsoError] = useState<string | null>(null);
+  // Pre-paint SSO failure: hosted SAML redirects back to /auth?sso=failed,
+  // and self-host does the same (via the dashboard root). Render the sentence
+  // on the home card immediately — before the first user interaction — so the
+  // person who just bounced off an IdP sees *why* they're back at sign-in.
+  const [ssoError, setSsoError] = useState<string | null>(() =>
+    ssoErrorFromFlag(initialSsoResult ?? ""),
+  );
   const [error, setError] = useState<string | null>(null);
   const [busy, setBusy] = useState(false);
   const [bundle, setBundle] = useState<CertificateBundle | null>(null);
@@ -154,25 +174,25 @@ export function AuthCard({
         if (payload.email) setEmail(payload.email);
 
         if (payload.status === "error") {
-          if (
-            payload.error_code === "email_in_use" ||
-            payload.error_code === "social_registration_disabled"
-          ) {
+          if (payload.error_code === "email_in_use") {
             // Owner rule: never silently merge a new social subject into an
-            // existing membership. Verify email ownership via OTP first.
-            if (payload.email) {
-              try {
-                const session = await createOnboardSession({ email: payload.email });
-                if (gone) return;
-                setSessionId(session.session_id);
-                setStep("email");
-                return;
-              } catch (reason) {
-                setError(errorMessage(reason));
-                setStep("home");
-                return;
-              }
-            }
+            // existing membership. There is no link endpoint in this PR, so
+            // the only safe path is to tell the user to sign in with the
+            // credentials already on file. Do NOT open an onboard OTP session
+            // here — `verifyOtp` would hit ONBOARD_EXISTING_PASSWORD and
+            // strand the user on the OTP card (no Back, no sign-in button).
+            setError(
+              "That email already has an EnvSync account. Sign in with your existing password or SSO.",
+            );
+            setStep("home");
+            return;
+          }
+          if (payload.error_code === "social_registration_disabled") {
+            setError(
+              "New accounts from this provider aren't allowed. Sign in with your existing EnvSync credentials.",
+            );
+            setStep("home");
+            return;
           }
           if (payload.error_code === "email_missing") {
             setError("Your provider didn't return a verified email. Try email + code instead.");
@@ -401,9 +421,10 @@ export function AuthCard({
       window.location.assign(loginUrl);
     });
 
-  // Social chooser: many-membership subject picks a tenant. The server pins
-  // last_login on the chosen row so `bindBrowserSession` (which sorts by
-  // last_login first) enters that membership instead of its default pick.
+  // Social chooser: many-membership subject picks a tenant. The server sets a
+  // per-browser HttpOnly cookie carrying the chosen membership id; the next
+  // `bindBrowserSession` reads it and routes this browser into that
+  // membership. A second tab cannot flip our choice via a shared sort key.
   const chooseSocialMembership = (membershipUserId: string) =>
     attempt(async () => {
       await selectSocialTenant(socialContinueToken, membershipUserId);
@@ -415,13 +436,15 @@ export function AuthCard({
   // After an invite is accepted, the dashboard session is minted by the same
   // returning-user flow as a normal sign-in. If that login URL resolves we
   // hand the browser off directly rather than parking on "You're in" — the
-  // old sign-in-again dead-end was explicitly out in the auth plan.
+  // old sign-in-again dead-end was explicitly out in the auth plan. If the
+  // handoff fails we surface the error on the invite_done screen so the
+  // "Try sign-in again" button is visible with context, not silently blank.
   const continueAfterInvite = async () => {
     try {
       const loginUrl = await createWebLogin();
       window.location.assign(loginUrl);
-    } catch {
-      // Leave the card in invite_done so the user can retry manually.
+    } catch (reason) {
+      setError(errorMessage(reason));
     }
   };
 
@@ -822,6 +845,19 @@ export function AuthCard({
             onClick={() => void requestCode()}
           >
             Send again
+          </button>
+          <button
+            type="button"
+            data-testid="auth-otp-back"
+            disabled={busy}
+            className={button("key", "lg", "w-full")}
+            onClick={() => {
+              setError(null);
+              setOtp("");
+              setStep("home");
+            }}
+          >
+            Back to sign in
           </button>
         </form>
       </CardPage>

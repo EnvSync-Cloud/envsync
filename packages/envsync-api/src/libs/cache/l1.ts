@@ -1,16 +1,19 @@
 /**
  * Process-local L1 in front of Redis (or the development NodeCache).
  * Keys are the full cache key, which already includes the tenant.
- * Credential hashes stay in this map only; nothing here is serialized out of process.
+ * API-key and service-token auth records are not stored here. They stay in the
+ * shared cache so a revoke on one instance is visible to the others on the next read.
  */
 
 export const L1_MAX_ENTRIES = 5_000;
 export const L1_DEFAULT_TTL_SECONDS = 15;
 export const L1_SHORT_TTL_SECONDS = 5;
-/** Wrong-key misses must not stampede Postgres, and must not block a new key for minutes. */
+/** Shared-cache TTL when a service-token hash is unknown. API-key misses are not stored. */
 export const NEGATIVE_AUTH_TTL_SECONDS = 2;
 
 const CREDENTIAL_KEY = /^es:(?:apikey|servicetoken):hash:/;
+/** Auth state is shared-cache only. A process copy would outlive revoke on other instances. */
+const SHARED_AUTH_KEY = /^es:(?:apikey:(?:hash|miss)|servicetoken:hash):/;
 
 export type L1Entry = {
 	value: string;
@@ -21,7 +24,12 @@ export function isCredentialCacheKey(key: string): boolean {
 	return CREDENTIAL_KEY.test(key);
 }
 
-/** Cap every L1 entry. Short-lived auth records heal in a few seconds if a delete is missed. */
+/** True for auth records that must be read from Redis or the database, never from this process. */
+export function isSharedAuthCacheKey(key: string): boolean {
+	return SHARED_AUTH_KEY.test(key);
+}
+
+/** Cap every L1 entry. Auth records are not inserted; this cap is only a backstop. */
 export function l1TtlSeconds(key: string, ttlSeconds: number): number {
 	const cap = ttlCapSeconds(key);
 	if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) return cap;

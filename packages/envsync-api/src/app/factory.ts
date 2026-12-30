@@ -204,9 +204,9 @@ export async function createApiApp(surface: ApiSurface) {
 	);
 
 	// Compression stays outside the hot-path logger/pretty middleware so it
-	// sees the final body. No X-Powered-By. Production skips the stdout
-	// request logger, and compact JSON stays compact unless the caller
-	// passes ?pretty.
+	// sees the final body. It only compresses public documents such as
+	// /openapi. No X-Powered-By. Production skips the stdout request logger,
+	// and compact JSON stays compact unless the caller passes ?pretty.
 	app.use(compressJsonResponses());
 	mountHotPathResponseMiddleware(app, config.NODE_ENV);
 

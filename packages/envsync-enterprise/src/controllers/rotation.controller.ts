@@ -22,7 +22,7 @@ export class RotationController {
 		}
 
 		// Check permissions on the env type
-		const canEdit = await AuthorizationService.check(user_id, "can_edit", "env_type", env_type_id);
+		const canEdit = await AuthorizationService.check(user_id, "can_edit", "env_type", env_type_id, org_id);
 		if (!canEdit) {
 			return c.json({ error: "You do not have permission to manage rotation for this environment." }, 403);
 		}
@@ -93,7 +93,7 @@ export class RotationController {
 		// Verify the policy exists first to check permissions
 		const existing = await RotationService.getPolicyById(id, org_id);
 
-		const canEdit = await AuthorizationService.check(user_id, "can_edit", "env_type", existing.env_type_id);
+		const canEdit = await AuthorizationService.check(user_id, "can_edit", "env_type", existing.env_type_id, org_id);
 		if (!canEdit) {
 			return c.json({ error: "You do not have permission to manage rotation for this environment." }, 403);
 		}
@@ -125,7 +125,7 @@ export class RotationController {
 		// Verify exists and check permissions
 		const existing = await RotationService.getPolicyById(id, org_id);
 
-		const canEdit = await AuthorizationService.check(user_id, "can_edit", "env_type", existing.env_type_id);
+		const canEdit = await AuthorizationService.check(user_id, "can_edit", "env_type", existing.env_type_id, org_id);
 		if (!canEdit) {
 			return c.json({ error: "You do not have permission to manage rotation for this environment." }, 403);
 		}
@@ -152,7 +152,7 @@ export class RotationController {
 		// Verify exists and check permissions
 		const existing = await RotationService.getPolicyById(id, org_id);
 
-		const canEdit = await AuthorizationService.check(user_id, "can_edit", "env_type", existing.env_type_id);
+		const canEdit = await AuthorizationService.check(user_id, "can_edit", "env_type", existing.env_type_id, org_id);
 		if (!canEdit) {
 			return c.json({ error: "You do not have permission to trigger rotation for this environment." }, 403);
 		}
