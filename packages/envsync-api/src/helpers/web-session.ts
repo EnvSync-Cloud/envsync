@@ -4,21 +4,32 @@ import { confirmationThumbprint } from "@/helpers/dpop";
 import type { IdentityTokenSet } from "@/helpers/identity";
 import { verifyJWTToken } from "@/helpers/jwt";
 import {
-	clearSocialSelectionCookie,
-	readSocialSelectionCookie,
 	setActiveMembershipCookie,
 	setWebAuthCookies,
 } from "@/helpers/web-auth";
+import type { SocialSelectionClaims } from "@/helpers/social-selection";
 import { AppError } from "@/libs/errors";
 import { SessionDeviceService } from "@/services/session-device.service";
 import { UserService } from "@/services/user.service";
 import { config } from "@/utils/env";
+
+export interface BindBrowserSessionOptions {
+	/**
+	 * Server-side selection pin resolved from the authorize `state` by the
+	 * caller. When present, the exchange MUST land in the named membership and
+	 * MUST verify it belongs to the directory subject on the just-issued token.
+	 * Any mismatch fails the exchange closed instead of silently defaulting to
+	 * the `last_login` winner of `users[0]`.
+	 */
+	selection?: SocialSelectionClaims;
+}
 
 export async function bindBrowserSession(
 	c: Context,
 	tokenData: IdentityTokenSet,
 	proofJkt: string,
 	label: string,
+	options?: BindBrowserSessionOptions,
 ) {
 	const verified = await verifyJWTToken(tokenData.access_token);
 	const payload = verified as Record<string, unknown>;
@@ -32,17 +43,37 @@ export async function bindBrowserSession(
 		);
 	}
 
-	// `envsync_social_selection` is set by POST /api/auth/social/select. Pinning
-	// the user's choice here, instead of mutating `last_login` server-side, lets
-	// two concurrent tabs each enter the membership *they* chose rather than
-	// racing a shared sort key. resolveActiveMembershipByIdpId verifies the id
-	// still belongs to this directory subject before honoring it.
-	const selectedMembershipId = readSocialSelectionCookie(c)?.trim() || undefined;
+	// A selection record is present iff `/social/select` ran for this authorize
+	// state. Enforce subject match first so a pin captured against another
+	// user's state cannot attach to this exchange, then require the pinned id
+	// to still resolve to an active membership of that subject. Fail closed —
+	// otherwise a stale/forged selection would silently land the user in the
+	// `last_login` winner, which is the regression Grok's High A called out.
+	let selectedMembershipId: string | undefined;
+	if (options?.selection) {
+		if (options.selection.sub !== directoryUserId) {
+			throw new AppError(
+				"Social selection does not match the signed-in subject.",
+				401,
+				"SOCIAL_SELECTION_MISMATCH",
+			);
+		}
+		const memberships = await UserService.listUsersByIdpId(directoryUserId);
+		const owned = memberships.find((m) => m.id === options.selection!.user_id);
+		if (!owned) {
+			throw new AppError(
+				"Selected organization is no longer available for this account.",
+				401,
+				"SOCIAL_SELECTION_INVALID",
+			);
+		}
+		selectedMembershipId = owned.id;
+	}
+
 	const user = await UserService.resolveActiveMembershipByIdpId(
 		directoryUserId,
 		selectedMembershipId,
 	);
-	clearSocialSelectionCookie(c);
 	await SessionDeviceService.touch({
 		directoryUserId,
 		userId: user.id,
