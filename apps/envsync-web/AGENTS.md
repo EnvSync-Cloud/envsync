@@ -32,6 +32,14 @@ browser ── HttpOnly session cookie ──► this app (Bun) ── DPoP toke
 - **`zone.js` can't come back.** It replaces `Promise`, and every server function call with data then arrives empty.
 - Dates, counts and names: `src/lib/format.ts`. Render dates with `Time`, since the server doesn't know the visitor's time zone.
 
+## Addresses
+
+Every page inside the dashboard has the organization's slug in front (`/acme/projects`). The router takes it off and puts it back (`src/lib/org-address.ts`), so routes, links and `useLocation` work with `/projects`. Only `window.location` and `publicHref` have the slug.
+
+- `routes/app.tsx` puts the session in the organization the address names before any loader runs. An address without a slug moves to the one with it.
+- Going to another organization is a new document (`leave`), never `navigate`. What was loaded for one must not show up in the other.
+- A new first part of an address, such as `/reports`, has to be reserved in `org-address.ts` and in the API's `reserved-slugs.ts`. `org-address.test.ts` fails until it is. An organization may already have that slug: `bun run packages/envsync-api/scripts/cli.ts list-reserved-slugs` lists those, and they keep the addresses without a slug.
+
 ## Adding a page
 
 1. `src/routes/app/<path>.tsx` with `staticData: { title }`, a `loader` and a component that returns `Page`. `projects/$projectId/environments.tsx` is a good one to copy.

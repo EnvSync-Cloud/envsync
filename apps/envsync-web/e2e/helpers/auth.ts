@@ -41,7 +41,10 @@ export async function isSignedIn(context: BrowserContext) {
 	});
 	await response.body?.cancel();
 	if (response.status === 200) return true;
-	if (response.headers.get("location")?.startsWith("/login")) return false;
+	const location = response.headers.get("location");
+	if (location?.startsWith("/login")) return false;
+	// Someone signed in goes on to the same page with their organization in front.
+	if (location?.endsWith("/projects")) return true;
 	throw new Error(`/projects answered ${response.status}, so it's unclear whether the session still works`);
 }
 
@@ -69,7 +72,7 @@ async function signInOnPage(page: Page, credential: AuthCredential) {
 	await page.goto(`${config.baseUrl}/login`);
 	await page.getByRole("textbox", { name: "Email" }).fill(credential.email);
 	await page.getByRole("button", { name: "Continue", exact: true }).click();
-	const done = page.waitForURL(`${config.baseUrl}/projects`, { timeout: config.loginTimeoutMs });
+	const done = page.waitForURL(/\/projects$/, { timeout: config.loginTimeoutMs });
 	if (config.allowLocalAutologin) {
 		const submit = page.locator("button.primary");
 		const username = page.locator("#username");

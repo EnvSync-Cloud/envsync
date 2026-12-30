@@ -2,12 +2,14 @@ import { createRouter } from "@tanstack/react-router";
 import type { ComponentType } from "react";
 
 import { PageError, PageMissing, PagePending } from "@/components/ui/route-states";
+import { addressRewrite } from "@/lib/org-address";
 
 import { routeTree } from "./routeTree.gen";
 
 export function getRouter() {
   return createRouter({
     routeTree,
+    rewrite: addressRewrite(),
     scrollRestoration: true,
     defaultPendingMs: 300,
     defaultPendingComponent: PagePending,

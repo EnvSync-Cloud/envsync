@@ -11,6 +11,7 @@ import { readProjects } from "@/server/projects.server";
 import { publicConfig, serverEnv } from "@/server/env.server";
 import { remembered } from "@/server/remembered.server";
 import { closeSession, sessionId } from "@/server/session.server";
+import { forgetWhoami, whoami } from "@/server/whoami.server";
 
 export const loadPage = createServerFn().handler(() => ({
   config: publicConfig(),
@@ -66,10 +67,26 @@ function noRequests(error: unknown): RequestBrief[] {
   return [];
 }
 
+/**
+ * Makes the organization in the address the one this session is in. Answers with the slug of the
+ * organization that is open now, or null when the person isn't in the one they asked for.
+ */
+export const openOrganization = createServerFn({ method: "POST" })
+  .validator((slug: string | null) => slug)
+  .handler(async ({ data: slug }) => {
+    const { org, memberships } = await whoami();
+    if (slug === null || slug === org.slug) return org.slug;
+    const wanted = memberships.find((one) => one.org_slug === slug);
+    if (!wanted) return null;
+    await api.authentication.switchOrg({ org_id: wanted.org_id });
+    forgetWhoami();
+    return slug;
+  });
+
 /** Everything the frame around each page needs. */
 export const loadShell = createServerFn().handler(async () => {
   const [me, permissions, projects, flags] = await Promise.all([
-    api.authentication.whoami(),
+    whoami(),
     api.permissions.getMyPermissions(),
     readProjects(),
     api.featureFlags.getFeatureFlags().catch(() => null),
@@ -95,6 +112,7 @@ export const loadShell = createServerFn().handler(async () => {
     organizations: me.memberships.map((one) => ({
       id: one.org_id,
       name: one.org_name,
+      slug: one.org_slug,
       role: one.role_name,
       current: one.is_current,
     })),
@@ -120,7 +138,8 @@ export const switchOrganization = createServerFn({ method: "POST" })
 export const createOrganization = createServerFn({ method: "POST" })
   .validator((name: string) => name)
   .handler(async ({ data }) => {
-    await api.authentication.createOrganization({ name: data });
+    const { org } = await api.authentication.createOrganization({ name: data });
+    return org.slug;
   });
 
 export const signOut = createServerFn({ method: "POST" }).handler(async () => {
