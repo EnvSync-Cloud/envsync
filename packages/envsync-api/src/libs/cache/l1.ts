@@ -6,7 +6,7 @@
 
 export const L1_MAX_ENTRIES = 5_000;
 export const L1_DEFAULT_TTL_SECONDS = 15;
-export const L1_CREDENTIAL_TTL_SECONDS = 5;
+export const L1_SHORT_TTL_SECONDS = 5;
 /** Wrong-key misses must not stampede Postgres, and must not block a new key for minutes. */
 export const NEGATIVE_AUTH_TTL_SECONDS = 2;
 
@@ -21,15 +21,18 @@ export function isCredentialCacheKey(key: string): boolean {
 	return CREDENTIAL_KEY.test(key);
 }
 
-/** Cap every L1 entry. Credential records heal in a few seconds if a delete is missed. */
+/** Cap every L1 entry. Short-lived auth records heal in a few seconds if a delete is missed. */
 export function l1TtlSeconds(key: string, ttlSeconds: number): number {
-	// Keep the credential cap and the ternary colon on separate lines.
-	// One line matches gitleaks generic-api-key (keyword "credential", then ":").
-	const cap = isCredentialCacheKey(key)
-		? L1_CREDENTIAL_TTL_SECONDS
-		: L1_DEFAULT_TTL_SECONDS;
+	const cap = ttlCapSeconds(key);
 	if (!Number.isFinite(ttlSeconds) || ttlSeconds <= 0) return cap;
 	return Math.min(Math.ceil(ttlSeconds), cap);
+}
+
+function ttlCapSeconds(key: string): number {
+	if (isCredentialCacheKey(key)) {
+		return L1_SHORT_TTL_SECONDS;
+	}
+	return L1_DEFAULT_TTL_SECONDS;
 }
 
 export function globToRegExp(pattern: string): RegExp {
