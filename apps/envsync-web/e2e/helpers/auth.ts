@@ -5,6 +5,7 @@ import { chromium } from "playwright";
 
 import { devSession } from "./api";
 import { type AuthCredential, getStorageStatePath, getUiHarnessConfig, type UiRole, VIEWPORT } from "./config";
+import { cookieHeader, newCookies } from "./cookies";
 
 export type { AuthCredential } from "./config";
 
@@ -33,10 +34,15 @@ export async function waitForUiServices() {
 
 /** The dashboard sends someone without a session to `/login`, so asking for a page is the test. */
 export async function isSignedIn(context: BrowserContext) {
-	const response = await context.request.get(`${getUiHarnessConfig().baseUrl}/projects`, { maxRedirects: 0 });
-	if (response.status() === 200) return true;
-	if (response.headers().location?.startsWith("/login")) return false;
-	throw new Error(`/projects answered ${response.status()}, so it's unclear whether the session still works`);
+	const { baseUrl } = getUiHarnessConfig();
+	const response = await fetch(`${baseUrl}/projects`, {
+		headers: { Cookie: cookieHeader(await context.cookies(baseUrl)) },
+		redirect: "manual",
+	});
+	await response.body?.cancel();
+	if (response.status === 200) return true;
+	if (response.headers.get("location")?.startsWith("/login")) return false;
+	throw new Error(`/projects answered ${response.status}, so it's unclear whether the session still works`);
 }
 
 /**
@@ -48,11 +54,12 @@ async function adoptDevSession(context: BrowserContext, credential: AuthCredenti
 	if (!session) return false;
 	// A new session ends the one it replaces, and other tests may still be using that.
 	await context.clearCookies();
-	const cookie = session.cookies.map(({ name, value }) => `${name}=${value}`).join("; ");
-	await context.request.get(`${getUiHarnessConfig().baseUrl}/api/session/company`, {
-		headers: { Cookie: cookie },
-		maxRedirects: 0,
+	const { baseUrl } = getUiHarnessConfig();
+	const response = await fetch(`${baseUrl}/api/session/company`, {
+		headers: { Cookie: cookieHeader(session.cookies) },
+		redirect: "manual",
 	});
+	await context.addCookies(newCookies(response).map((cookie) => ({ ...cookie, url: baseUrl, httpOnly: true })));
 	return isSignedIn(context);
 }
 

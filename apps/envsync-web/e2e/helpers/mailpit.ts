@@ -63,12 +63,12 @@ function collectStrings(input: unknown, values: string[] = []): string[] {
 	return values;
 }
 
-/** What someone reads in the mail, with its links. Styles go, because their colors look like codes. */
+/** Everything in the mail, with links that work. Colors go, because they look like codes. */
 function readable(message: Record<string, unknown>) {
 	return collectStrings(message)
 		.join("\n")
-		.replace(/<style[\s\S]*?<\/style>/gi, "")
 		.replace(/&#x2F;/gi, "/")
+		.replace(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi, "")
 		.replace(/&amp;/g, "&");
 }
 

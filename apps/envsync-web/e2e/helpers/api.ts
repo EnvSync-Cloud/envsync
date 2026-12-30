@@ -1,21 +1,18 @@
-import { type APIRequestContext, request } from "@playwright/test";
-
 import { type AuthCredential, getUiHarnessConfig } from "./config";
+import { cookieHeader, type HttpCookie, newCookies } from "./cookies";
 
 /** The API's own cookies, which it hands out for a password on a development install. */
-export type DevSession = { context: APIRequestContext; cookies: { name: string; value: string }[] };
+export type DevSession = { cookies: HttpCookie[] };
 
 const sessions = new Map<string, Promise<DevSession | null>>();
 
 async function open({ email, password }: AuthCredential): Promise<DevSession | null> {
 	const { apiBaseUrl } = getUiHarnessConfig();
-	const context = await request.newContext();
 	const query = new URLSearchParams({ email, password });
-	const response = await context.get(`${apiBaseUrl}/api/access/web/dev-session?${query}`);
-	const { cookies } = await context.storageState();
-	if (response.ok() && cookies.some(({ name }) => name === "access_token")) return { context, cookies };
-	console.warn(`[ui-login] no development session: ${response.status()} ${await response.text()}`);
-	await context.dispose();
+	const response = await fetch(`${apiBaseUrl}/api/access/web/dev-session?${query}`);
+	const cookies = newCookies(response);
+	if (response.ok && cookies.some(({ name }) => name === "access_token")) return { cookies };
+	console.warn(`[ui-login] no development session: ${response.status} ${await response.text()}`);
 	return null;
 }
 
@@ -39,13 +36,17 @@ export async function askApi<T>(
 	const session = await devSession(options.as ?? roleCredentials.master);
 	if (!session) throw new Error("These tests need the API's development sign-in (ATRIUM_E2E_CLIENT_ID)");
 	const csrf = session.cookies.find(({ name }) => name === "envsync_csrf")?.value;
-	const response = await session.context.fetch(`${apiBaseUrl}${path}`, {
+	const response = await fetch(`${apiBaseUrl}${path}`, {
 		method: options.method ?? "GET",
-		data: options.data,
-		headers: csrf ? { "X-CSRF-Token": csrf } : {},
+		body: options.data === undefined ? undefined : JSON.stringify(options.data),
+		headers: {
+			Cookie: cookieHeader(session.cookies),
+			"Content-Type": "application/json",
+			...(csrf && { "X-CSRF-Token": csrf }),
+		},
 	});
-	if (!response.ok()) {
-		throw new Error(`${options.method ?? "GET"} ${path} answered ${response.status()}: ${await response.text()}`);
+	if (!response.ok) {
+		throw new Error(`${options.method ?? "GET"} ${path} answered ${response.status}: ${await response.text()}`);
 	}
 	return (await response.json()) as T;
 }

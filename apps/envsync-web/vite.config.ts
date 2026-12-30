@@ -39,6 +39,8 @@ export default defineConfig(({ command, mode }) => {
       },
       dedupe: ["react", "react-dom", "@tanstack/react-router", "@tanstack/react-start"],
     },
+    // Part of the runtime. Without this, the scan for packages gives up and pages reload while in use.
+    optimizeDeps: { exclude: ["bun"] },
     server: {
       host: "0.0.0.0",
       port: 8001,
