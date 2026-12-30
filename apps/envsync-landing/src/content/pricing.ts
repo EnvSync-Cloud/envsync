@@ -101,7 +101,6 @@ export const COMPARISON: {
       },
       {
         name: "Integrations",
-        note: "On Plus+, not with key stores in AWS, Google Cloud or Azure",
         cells: [false, true, true],
       },
     ],

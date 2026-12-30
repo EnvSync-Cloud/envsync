@@ -64,9 +64,9 @@ export const HANDOVERS: Record<HandoverId, Handover> = {
         secret: "DATABASE_URL=postgres://shop:mango…",
       },
       {
-        agent: "Connected to ********. 3 migrations done.",
-        note: "It gets the output, cleaned.",
-        ours: "Hides the value wherever the command printed it.",
+        agent: "Connected. 3 migrations done.",
+        note: "It gets the command’s output.",
+        ours: "Passes that output through, as the command printed it.",
       },
     ],
   },

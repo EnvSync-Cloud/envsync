@@ -209,6 +209,34 @@ describe.serial("broker agent sessions", () => {
 		expect(rows.filter(row => row.device_key_hash === device.jkt)).toHaveLength(2);
 	});
 
+	test("opening an active dpop row moves expiry forward", async () => {
+		const db = await getDB();
+		const row = (await identities()).find(item => item.access_name === "research-tooling");
+		expect(row?.status).toBe("active");
+		expect(row?.revoked_at).toBeNull();
+		const pulledBack = new Date(Date.now() + 30_000);
+		await db
+			.updateTable("machine_identity")
+			.set({
+				token_expires_at: pulledBack,
+				status: "active",
+				revoked_at: null,
+				updated_at: new Date(),
+			})
+			.where("id", "=", row!.id)
+			.execute();
+
+		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
+		expect(opened.status).toBe(200);
+		const body = await opened.json<{ id: string; expires_at: string }>();
+		expect(body.id).toBe(row!.id);
+		const after = (await identities()).find(item => item.id === row!.id);
+		expect(after?.status).toBe("active");
+		expect(after?.revoked_at).toBeNull();
+		expect(new Date(after!.token_expires_at).getTime()).toBeGreaterThan(pulledBack.getTime());
+		expect(new Date(body.expires_at).getTime()).toBeGreaterThan(pulledBack.getTime());
+	});
+
 	test("env and inject before a session are denied and stay denied until a policy exists", async () => {
 		const created = await testRequest("/api/token_vault/access", {
 			method: "POST",
@@ -333,7 +361,7 @@ describe.serial("broker agent sessions", () => {
 		expect(who.status).toBe(200);
 	});
 
-	test("revoke denies the next inject and a later broker start opens a new window", async () => {
+	test("revoke denies the next inject and a later broker start stays revoked", async () => {
 		const row = (await identities()).find(item => item.access_name === "research-tooling");
 		await MachineIdentityService.revoke(
 			{
@@ -347,6 +375,10 @@ describe.serial("broker agent sessions", () => {
 			},
 			row!.id,
 		);
+		const revoked = (await identities()).find(item => item.id === row!.id);
+		expect(revoked?.status).toBe("revoked");
+		expect(revoked?.revoked_at).toBeTruthy();
+		const revokedAt = new Date(revoked!.revoked_at!).getTime();
 		const denied = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
 			host: "api.fixture.test",
 			path: "/allowed",
@@ -354,14 +386,68 @@ describe.serial("broker agent sessions", () => {
 		expect(denied.status).toBe(401);
 		expect((await denied.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
 		const restarted = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "research-tooling" });
-		expect(restarted.status).toBe(200);
-		expect((await restarted.json()).id).toBe(row?.id);
-		await allowBrokerTree("research-tooling", row!.id);
-		const allowed = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
+		expect(restarted.status).toBe(401);
+		expect((await restarted.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
+		const after = (await identities()).find(item => item.id === row!.id);
+		expect(after?.status).toBe("revoked");
+		expect(new Date(after!.revoked_at!).getTime()).toBe(revokedAt);
+		const stillDenied = await cliCall("POST", "/api/token_vault/access/research-tooling/inject", {
 			host: "api.fixture.test",
 			path: "/allowed",
 		});
-		expect(allowed.status).toBe(200);
+		expect(stillDenied.status).toBe(401);
+		expect((await stillDenied.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
+	});
+
+	test("a revoked dpop row is not resurrected by broker open", async () => {
+		const manager = await signTestJwt(seed.masterUser.authServiceId, { scope: "token_vault" });
+		const tree = await testRequest("/api/token_vault/access", {
+			method: "POST",
+			token: manager,
+			body: { name: "revoked-stick", step_up_required: false },
+		});
+		expect(tree.status).toBe(201);
+		const db = await getDB();
+		const revokedAt = new Date("2026-12-01T00:00:00.000Z");
+		const expiresAt = new Date("2026-12-01T00:15:00.000Z");
+		const id = randomUUID();
+		await db
+			.insertInto("machine_identity")
+			.values({
+				id,
+				org_id: seed.org.id,
+				name: "CLI",
+				kind: "agent",
+				client_id: randomUUID(),
+				device_key: "revoked-device-key",
+				device_key_hash: device.jkt,
+				device_key_hint: device.jkt.slice(0, 8),
+				token_hash: "revoked-stick-hash",
+				token_expires_at: expiresAt,
+				token_lifetime_seconds: 900,
+				credential: "dpop",
+				access_name: "revoked-stick",
+				status: "revoked",
+				revoked_at: revokedAt,
+				revoked_by: seed.masterUser.id,
+				created_by: seed.masterUser.id,
+				created_at: revokedAt,
+				updated_at: revokedAt,
+			})
+			.execute();
+
+		const opened = await cliCall("POST", "/api/machine_vault/broker-sessions", { access: "revoked-stick" });
+		expect(opened.status).toBe(401);
+		expect((await opened.json()).code).toBe("MACHINE_IDENTITY_REVOKED");
+		const after = await db
+			.selectFrom("machine_identity")
+			.selectAll()
+			.where("id", "=", id)
+			.executeTakeFirstOrThrow();
+		expect(after.status).toBe("revoked");
+		expect(new Date(after.revoked_at!).getTime()).toBe(revokedAt.getTime());
+		expect(new Date(after.token_expires_at).getTime()).toBe(expiresAt.getTime());
+		expect(after.token_hash).toBe("revoked-stick-hash");
 	});
 
 	test("a browser manager call does not use the broker agent path", async () => {
