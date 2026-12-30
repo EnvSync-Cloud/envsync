@@ -325,7 +325,23 @@ export class RoleService {
 			throw new BusinessRuleError("Cannot delete master role");
 		}
 
-		await db.deleteFrom("org_role").where("id", "=", id).executeTakeFirstOrThrow();
+		await db.transaction().execute(async trx => {
+			// The foreign key deletes everyone who holds the role along with it. The lock keeps the role
+			// from being given to someone between the check and the delete.
+			await trx.selectFrom("org_role").select("id").where("id", "=", id).forUpdate().execute();
+			const [user, team] = await Promise.all([
+				trx.selectFrom("users").select("id").where("role_id", "=", id).executeTakeFirst(),
+				trx.selectFrom("teams").select("id").where("role_id", "=", id).executeTakeFirst(),
+			]);
+			if (user || team) {
+				throw new BusinessRuleError(
+					"This role is still assigned. Give its people and teams another role first.",
+					409,
+					"ROLE_IN_USE",
+				);
+			}
+			await trx.deleteFrom("org_role").where("id", "=", id).executeTakeFirstOrThrow();
+		});
 
 		await invalidateCache(CacheKeys.role(id), CacheKeys.rolesByOrg(org_id));
 	};

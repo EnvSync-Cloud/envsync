@@ -119,6 +119,7 @@ export class TeamController {
 			return c.json({ error: "Team does not belong to your organization." }, 403);
 		}
 
+		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "team_role", team_id: id, role_id: null });
 		await TeamService.deleteTeam(id);
 
 		await AuditLogService.notifyAuditSystem({
@@ -177,7 +178,11 @@ export class TeamController {
 			return c.json({ error: "Team does not belong to your organization." }, 403);
 		}
 
-		await OrgAdminGuardService.ensureOrgHasAdminAfterTeamMemberRemoval(org_id, id, user_id);
+		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, {
+			type: "team_member_removed",
+			team_id: id,
+			user_id,
+		});
 		await TeamService.removeTeamMember(id, user_id);
 
 		await AuditLogService.notifyAuditSystem({
@@ -204,6 +209,7 @@ export class TeamController {
 			return c.json({ error: "Team does not belong to your organization." }, 403);
 		}
 
+		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "team_role", team_id: id, role_id });
 		const result = await TeamService.assignRole(id, role_id);
 
 		await AuditLogService.notifyAuditSystem({
@@ -228,6 +234,7 @@ export class TeamController {
 			return c.json({ error: "Team does not belong to your organization." }, 403);
 		}
 
+		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "team_role", team_id: id, role_id: null });
 		const result = await TeamService.unassignRole(id);
 
 		await AuditLogService.notifyAuditSystem({

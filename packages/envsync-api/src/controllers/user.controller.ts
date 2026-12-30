@@ -159,7 +159,7 @@ export class UserController {
 			return c.json({ error: "You do not have permission to delete this user." }, 403);
 		}
 
-		await OrgAdminGuardService.ensureOrgHasAdminAfterUserDeletion(org_id, id);
+		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "user_removed", user_id: id });
 		const deleteIdentity = user.auth_service_id
 			? !(await UserService.hasOtherMembershipsForAuthService(user.auth_service_id, id))
 			: false;
@@ -201,6 +201,7 @@ export class UserController {
 			return c.json({ error: "You do not have permission to update this user." }, 403);
 		}
 
+		await OrgAdminGuardService.ensureOrgKeepsAdmin(org_id, { type: "user_role", user_id: id, role_id });
 		await UserService.updateUser(id, { role_id });
 
 		await AuditLogService.notifyAuditSystem({
