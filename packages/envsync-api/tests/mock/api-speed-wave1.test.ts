@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { enterpriseManagementModules } from "envsync-enterprise";
 import { Hono } from "hono";
 
 import { createApiApp } from "@/app/factory";
@@ -20,6 +21,7 @@ import {
 import { invalidateCache } from "@/helpers/cache";
 import { CacheKeys } from "@/helpers/cache-keys";
 import { CacheClient } from "@/libs/cache";
+import { clearManagementModulesForTests, registerManagementModules } from "@/modules/load-modules";
 import { CertificateService } from "@/services/certificate.service";
 import { RoleService } from "@/services/role.service";
 import { SystemCertificateProvisioningService } from "@/services/system-certificate-provisioning.service";
@@ -177,6 +179,43 @@ describe("OpenAPI document cache", () => {
 		const version = await app.request("http://localhost/version");
 		expect(version.headers.get("x-powered-by")).toBeNull();
 	});
+
+	test("a later app still receives component schemas from the first generateSpecs", async () => {
+		clearOpenApiSpecCacheForTests();
+		const first = await createApiApp("core");
+		const firstResponse = await first.request("http://localhost/openapi?pretty=0");
+		expect(firstResponse.status).toBe(200);
+		const firstSpec = JSON.parse(await firstResponse.text()) as {
+			components?: { schemas?: Record<string, { properties?: Record<string, unknown> }> };
+		};
+		expect(firstSpec.components?.schemas?.SessionDevice?.properties).toHaveProperty(
+			"approval_status",
+		);
+
+		clearOpenApiSpecCacheForTests();
+		clearManagementModulesForTests();
+		registerManagementModules(enterpriseManagementModules);
+		try {
+			const second = await createApiApp("core");
+			const secondResponse = await second.request("http://localhost/openapi?pretty=0");
+			expect(secondResponse.status).toBe(200);
+			const secondSpec = JSON.parse(await secondResponse.text()) as {
+				paths?: Record<string, unknown>;
+				components?: { schemas?: Record<string, { properties?: Record<string, unknown> }> };
+			};
+			expect(
+				Object.keys(secondSpec.paths ?? {}).some(path => path.startsWith("/api/v1/manage/")),
+			).toBe(true);
+			expect(secondSpec.components?.schemas?.SessionDevice?.properties).toHaveProperty(
+				"approval_status",
+			);
+			expect(secondSpec.components?.schemas?.SessionDeviceList?.properties).toHaveProperty(
+				"device_approval",
+			);
+		} finally {
+			clearManagementModulesForTests();
+		}
+	});
 });
 
 describe("system member certificate existence cache", () => {
@@ -201,18 +240,20 @@ describe("system member certificate existence cache", () => {
 		);
 
 		try {
-			const first = await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
-				USER_A,
-				ORG_A,
-				"role-1",
-			);
+			const first =
+				await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+					USER_A,
+					ORG_A,
+					"role-1",
+				);
 			expect(first?.id).toBe(`${ORG_A}-${USER_A}`);
 
-			const cached = await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
-				USER_A,
-				ORG_A,
-				"role-1",
-			);
+			const cached =
+				await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
+					USER_A,
+					ORG_A,
+					"role-1",
+				);
 			expect(cached).toBeUndefined();
 
 			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
@@ -247,9 +288,9 @@ describe("system member certificate existence cache", () => {
 			undefined,
 		);
 		const user = spyOn(UserService, "getUser").mockRejectedValue(new Error("still provisioning"));
-		const role = spyOn(RoleService, "getRole").mockResolvedValue({} as Awaited<
-			ReturnType<typeof RoleService.getRole>
-		>);
+		const role = spyOn(RoleService, "getRole").mockResolvedValue(
+			{} as Awaited<ReturnType<typeof RoleService.getRole>>,
+		);
 		const orgCA = spyOn(CertificateService, "getOrgCA").mockResolvedValue(
 			{} as Awaited<ReturnType<typeof CertificateService.getOrgCA>>,
 		);
@@ -270,7 +311,9 @@ describe("system member certificate existence cache", () => {
 				),
 			).rejects.toThrow("still provisioning");
 			expect(lookup).toHaveBeenCalledTimes(2);
-			expect(await CacheClient.get(CacheKeys.systemMemberCertProvisioned(ORG_A, USER_A))).toBeNull();
+			expect(
+				await CacheClient.get(CacheKeys.systemMemberCertProvisioned(ORG_A, USER_A)),
+			).toBeNull();
 		} finally {
 			lookup.mockRestore();
 			user.mockRestore();
@@ -278,10 +321,12 @@ describe("system member certificate existence cache", () => {
 			orgCA.mockRestore();
 		}
 
-		const positive = spyOn(CertificateService, "getLatestActiveSystemMemberCert").mockResolvedValue({
-			id: "cert-1",
-			encrypted_key_pem: "ciphertext",
-		} as Awaited<ReturnType<typeof CertificateService.getLatestActiveSystemMemberCert>>);
+		const positive = spyOn(CertificateService, "getLatestActiveSystemMemberCert").mockResolvedValue(
+			{
+				id: "cert-1",
+				encrypted_key_pem: "ciphertext",
+			} as Awaited<ReturnType<typeof CertificateService.getLatestActiveSystemMemberCert>>,
+		);
 		try {
 			await SystemCertificateProvisioningService.ensureProvisionedForAuthenticatedUser(
 				USER_A,
@@ -317,7 +362,7 @@ describe("system member certificate existence cache", () => {
 
 describe("openapi etag helper", () => {
 	test("etag is a quoted sha256 of the body", () => {
-		const body = "{\"ok\":true}";
+		const body = '{"ok":true}';
 		expect(openApiEtag(body)).toBe(`"${createHash("sha256").update(body).digest("hex")}"`);
 	});
 });
