@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { afterEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { enterpriseManagementModules } from "envsync-enterprise";
 import { Hono } from "hono";
 
@@ -102,6 +102,12 @@ describe("hot-path response middleware", () => {
 });
 
 describe("OpenAPI document cache", () => {
+	// buildCount is process-global, and bun test runs every mock file in one process.
+	// An earlier file's GET /openapi has to be cleared before this file asserts a count of 1.
+	beforeEach(() => {
+		clearOpenApiSpecCacheForTests();
+	});
+
 	afterEach(() => {
 		clearOpenApiSpecCacheForTests();
 	});
