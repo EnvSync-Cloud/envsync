@@ -127,6 +127,29 @@ test("a Seroval-encoded DPoP challenge is signed and retried", async () => {
   }
 });
 
+test("a long run of proof challenges is signed, not given up at twelve", async () => {
+  useDeviceKeyStore(memoryStore());
+  await createDeviceKey();
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    const proofs = JSON.parse(headers.get("x-envsync-dpop-proofs") ?? "[]") as string[];
+    if (proofs.length >= 16) return new Response("ok", { status: 200 });
+    return new Response(
+      `DPOP_CHALLENGE {"method":"GET","htu":"https://api.example.test/api/item/${proofs.length}"}`,
+      { status: 200 },
+    );
+  }) as typeof fetch;
+  try {
+    const response = await dpopFetch()("https://app.example.test/fn", { method: "POST" });
+    expect(response.status).toBe(200);
+    expect(await response.text()).toBe("ok");
+  } finally {
+    globalThis.fetch = original;
+    useDeviceKeyStore(null);
+  }
+});
+
 test("commitDeviceKey is what replaces the stored key", async () => {
   useDeviceKeyStore(memoryStore());
   const current = await createDeviceKey();

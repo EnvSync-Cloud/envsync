@@ -57,7 +57,9 @@ export function dpopFetch(attempt?: string): typeof fetch {
     headers.set("x-envsync-dpop-proofs", JSON.stringify(proofs));
     if (bindProof) headers.set("x-envsync-dpop-bind", bindProof);
     const response = await fetch(input, { ...init, headers });
-    if (++spins >= 12) return response;
+    // One server function can ask for a proof per request. A staff page
+    // reads every person, role, team and key, so twelve is not enough.
+    if (++spins >= 48) return response;
     const challenge = readChallenge(await response.clone().text());
     if (!challenge) {
       await acceptRotation(response.headers.get("x-envsync-dpop-jkt") ?? "");
