@@ -39,8 +39,8 @@ function inferFallbackRuntimeConfig(): RuntimeConfig {
   if (typeof window === "undefined") {
     return {
       apiBaseUrl: defaultApiBaseUrl,
-      appBaseUrl: "http://app.lvh.me:8001",
-      authBaseUrl: "http://auth.lvh.me:8080",
+      appBaseUrl: "http://app.localhost:8001",
+      authBaseUrl: "http://auth.localhost:8080",
       webClientId: "envsync-web",
       apiDocsUrl: defaultApiDocsUrl,
       docsUrl: defaultDocsUrl,
@@ -94,6 +94,7 @@ function isLocalDevHost(hostname: string): boolean {
   return (
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
+    hostname.endsWith(".localhost") ||
     hostname.endsWith(".lvh.me") ||
     hostname.endsWith(".local")
   );

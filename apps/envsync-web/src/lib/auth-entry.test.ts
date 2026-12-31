@@ -8,6 +8,7 @@ const production = locationFromUrl("https://app.envsync.cloud");
 describe("landingAuthUrl", () => {
   test("pins the landing dev port and strips the app prefix", () => {
     expect(landingAuthUrl(local)).toBe("http://lvh.me:8002/auth");
+    expect(landingAuthUrl(locationFromUrl("http://app.localhost:8001"))).toBe("http://localhost:8002/auth");
     expect(landingAuthUrl(locationFromUrl("http://localhost:8001"))).toBe("http://localhost:8002/auth");
   });
 
