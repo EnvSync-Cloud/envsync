@@ -7,6 +7,7 @@ WORKDIR /app
 ENV NODE_ENV=production PORT=8080
 
 COPY server.ts ./
+COPY src/server/csp.server.ts ./src/server/csp.server.ts
 COPY dist/ ./dist/
 
 USER bun

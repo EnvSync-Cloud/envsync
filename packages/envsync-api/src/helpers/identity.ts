@@ -373,14 +373,17 @@ export async function exchangeAuthorizationCode(
 	clientId: string,
 	clientSecret: string,
 	dpopProof?: string,
+	codeVerifier?: string,
 ): Promise<IdentityTokenSet> {
-	return tokenRequest(new URLSearchParams({
+	const body = new URLSearchParams({
 		grant_type: "authorization_code",
 		code,
 		redirect_uri: redirectUri,
 		client_id: clientId,
 		client_secret: clientSecret,
-	}), dpopProof);
+	});
+	if (codeVerifier) body.set("code_verifier", codeVerifier);
+	return tokenRequest(body, dpopProof);
 }
 
 export type DirectoryOAuthClient = {

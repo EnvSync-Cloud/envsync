@@ -7,7 +7,8 @@ import { Sheet } from "@/components/ui/dialog";
 import { Avatar, Kernel } from "@/components/ui/marks";
 import { Menu, type MenuAct } from "@/components/ui/menu";
 import { required, QuickForm } from "@/components/ui/quick-form";
-import { createOrganization, signOut, switchOrganization } from "@/data/session.functions";
+import { createOrganization, switchOrganization } from "@/data/session.functions";
+import { endBrowserSession } from "@/lib/sign-out";
 import { leave } from "@/lib/leave";
 import { areaOf, type Nav, type NavGroup, settingsHome } from "@/lib/nav";
 import { joinAddress } from "@/lib/org-address";
@@ -242,7 +243,7 @@ function PersonMenu() {
           label: "Sign out",
           icon: "Out",
           line: true,
-          run: async () => location.assign(await signOut()),
+          run: async () => location.assign(await endBrowserSession()),
         },
       ]}
     >

@@ -9,7 +9,9 @@
       "redirect_uris": [
         "http://api.lvh.me:4000/api/access/web/callback",
         "http://app.lvh.me:8001/auth/callback",
-        "http://app.lvh.me:8001"
+        "http://app.lvh.me:8001",
+        "http://landing.lvh.me:8002/auth",
+        "http://localhost:8002/auth"
       ],
       "post_logout_redirect_uris": ["http://app.lvh.me:8001"],
       "grant_types": ["authorization_code", "refresh_token", "password"],
