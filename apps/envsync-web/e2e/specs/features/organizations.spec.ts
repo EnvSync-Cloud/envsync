@@ -67,11 +67,17 @@ test.describe("organization switcher", () => {
 			await ready(page);
 			await expect(menu).toHaveAccessibleName(`${first}, organization menu`);
 
-			// Another tab moved the session on. This one takes it back before anything is saved.
+			// Another tab moved the session. This tab takes it back only after it has
+			// heard which organization that was, and only while this tab is visible.
+			// One synthetic focus misses both, and the session then stays put.
 			const other = await context.newPage();
 			await visit(other, secondPage, "Projects");
-			await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-			await expect.poll(() => isOrganizationOf(page, first)).toBe(true);
+			await expect.poll(() => isOrganizationOf(page, second)).toBe(true);
+			await expect.poll(async () => {
+				await page.bringToFront();
+				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+				return isOrganizationOf(page, first);
+			}).toBe(true);
 			await other.close();
 
 			// A page further in reads its data from the organization in its own address.
