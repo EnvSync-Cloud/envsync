@@ -14,7 +14,7 @@ export const STEP_UP_ELEVATION_MS = 5 * 60 * 1000;
 /** Single-use authorize state lifetime. Matches the web login state TTL. */
 export const STEP_UP_STATE_TTL_MS = 10 * 60 * 1000;
 
-export const STEP_UP_RETURN_PATH = "/org/agent-access";
+export const STEP_UP_RETURN_PATH = "/agents";
 
 const STEP_UP_STATE_PATTERN = /^su_[A-Za-z0-9_-]{32,128}$/;
 

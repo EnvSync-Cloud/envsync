@@ -1,55 +1,31 @@
-import { getAppByName } from "../../helpers/app-data";
-import {
-	createProject,
-	createSecret,
-	createVariable,
-	deleteSecret,
-	deleteVariable,
-	updateSecret,
-	updateVariable,
-} from "../../helpers/project-flows";
-import { test, expect } from "../../fixtures/test";
+import { expect, test } from "../../fixtures/test";
+import { seededProject } from "../../helpers/app-data";
+import { uiPaths } from "../../helpers/paths";
+import { createKey, createProject, deleteKey, updateKey } from "../../helpers/project-flows";
+import { visit } from "../../helpers/ui";
 
 test.describe("UI smoke", () => {
-	test("covers dashboard, project create, variable CRUD, secret CRUD, certificates and settings", async ({ page, makeName }) => {
-		await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-		await expect(page.getByText("Projects").first()).toBeVisible();
-		await expect(page.getByTestId("product-switcher-trigger")).toBeVisible();
+	test("creates a project, changes a variable and a secret, and opens settings", async ({ page, makeName }) => {
+		await visit(page, "/", "Projects");
+		await expect(page).toHaveURL(/\/projects$/);
 
-		const projectName = makeName("UI_SMOKE_APP");
-		const { appId } = await createProject(page, projectName);
+		const { id: projectId } = await createProject(page, makeName("UI_SMOKE_APP"));
+		for (const kind of ["variables", "secrets"] as const) {
+			const place = { kind, projectId, env: "Development" };
+			const key = makeName(`UI_SMOKE_${kind.toUpperCase()}`);
+			await createKey(page, place, key, "first");
+			await updateKey(page, place, key, "second");
+			await deleteKey(page, place, key);
+		}
 
-		const variableKey = makeName("UI_SMOKE_VAR");
-		const variableValue = makeName("VALUE");
-		const variableEnvTypeId = await createVariable(page, appId, "Development", variableKey, variableValue);
-		await updateVariable(page, appId, variableEnvTypeId, variableKey, `${variableValue}_UPDATED`);
-		await deleteVariable(page, appId, variableEnvTypeId, variableKey);
-
-		await page.goto(`/projects/${appId}/secrets`, { waitUntil: "domcontentloaded" });
-		await expect(page.getByTestId("project-secrets-primary-action")).toBeVisible();
-		const secretKey = makeName("UI_SMOKE_SECRET");
-		const secretValue = makeName("SECRET");
-		const secretEnvTypeId = await createSecret(page, appId, "Development", secretKey, secretValue);
-		await updateSecret(page, appId, secretEnvTypeId, secretKey, `${secretValue}_UPDATED`);
-		await deleteSecret(page, appId, secretEnvTypeId, secretKey);
-
-		await page.goto("/org/certificates", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Certificates" }).first()).toBeVisible();
-
-		await page.goto("/settings", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Account Settings" }).first()).toBeVisible();
-		await expect(page.getByTestId("my-certs-status-row")).toBeVisible();
-
-		await page.goto("/org", { waitUntil: "domcontentloaded" });
-		await expect(page.getByTestId("org-settings-heading")).toBeVisible();
+		await visit(page, uiPaths.certificates, "Certificates");
+		await visit(page, uiPaths.account, "Account");
+		await visit(page, uiPaths.organization, "Organization");
 	});
 
-	test("reuses saved session and can reach a seeded project", async ({ page }) => {
-		const seededApp = await getAppByName(page, "Core Platform");
-		expect(seededApp).toBeTruthy();
-		await page.goto(`/projects/${seededApp!.id}`, { waitUntil: "domcontentloaded" });
-		await expect(page).toHaveURL(new RegExp(`/projects/${seededApp!.id}`));
-		await expect(page.getByTestId("project-variables-primary-action")).toBeVisible();
+	test("reuses the saved session and opens a seeded project", async ({ page }) => {
+		const project = await seededProject();
+		await visit(page, uiPaths.variables(project.id), "Variables");
+		await expect(page.getByRole("button", { name: "Add variable" }).first()).toBeVisible();
 	});
 });

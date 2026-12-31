@@ -70,14 +70,19 @@ export class ChangeRequestController {
 		const org_id = c.get("org_id");
 		const status = c.req.query("status");
 		const app_id = c.req.query("app_id") || undefined;
-		const requests = await ChangeRequestService.listChangeRequests(org_id, status, app_id);
+		const requests = await ChangeRequestService.listChangeRequests({
+			org_id,
+			user_id: c.get("user_id"),
+			status,
+			app_id,
+		});
 		return c.json(requests, 200);
 	};
 
 	public static readonly get = async (c: Context) => {
 		const org_id = c.get("org_id");
 		const id = c.req.param("id");
-		const request = await ChangeRequestService.getChangeRequest(id, org_id);
+		const request = await ChangeRequestService.readChangeRequest(id, org_id, c.get("user_id"));
 		return c.json(request, 200);
 	};
 

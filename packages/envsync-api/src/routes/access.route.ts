@@ -79,14 +79,41 @@ app.get(
 	describeRoute({
 		operationId: "createWebLogin",
 		summary: "Create Web Login URL",
-		description: "Generate authentication URL for web login",
+		description:
+			"Generate an authentication URL for web login. Optional query social_pin is the opaque id returned by POST /api/auth/social/select for this tab. When it is present, the pin must still be in the selection store or the request fails closed and no authorize URL is issued.",
 		tags: ["Access"],
+		parameters: [
+			{
+				name: "social_pin",
+				in: "query",
+				required: false,
+				schema: { type: "string" },
+				description:
+					"Opaque per-tab pin from the social organization chooser. Omit for sign-in that did not go through the chooser.",
+			},
+		],
 		responses: {
 			201: {
 				description: "Web login URL created successfully",
 				content: {
 					"application/json": {
 						schema: resolver(loginUrlResponseSchema),
+					},
+				},
+			},
+			401: {
+				description: "Presented social pin is missing, expired, or already consumed",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+			503: {
+				description: "Selection store is temporarily unavailable",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
 					},
 				},
 			},
