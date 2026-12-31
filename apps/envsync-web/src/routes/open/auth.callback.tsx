@@ -5,6 +5,7 @@ import { useEffect, useState } from "react";
 import { Gate } from "@/components/gate/gate";
 import { AppError } from "@/lib/app-error";
 import { rememberTokenHash } from "@/lib/dpop-proof";
+import { moveToSecureLoopback } from "@/lib/secure-loopback";
 import { completePkceLogin } from "@/server/session.server";
 import { finishStepUp } from "@/server/step-up.server";
 
@@ -25,6 +26,8 @@ export const Route = createFileRoute("/auth/callback")({
 function Callback() {
   const [problem, setProblem] = useState("");
   useEffect(() => {
+    // The fragment holds the code. Move before replaceState drops it.
+    if (moveToSecureLoopback()) return;
     const query = new URLSearchParams(window.location.search);
     const hash = new URLSearchParams(window.location.hash.slice(1));
     window.history.replaceState({}, "", "/auth/callback");
