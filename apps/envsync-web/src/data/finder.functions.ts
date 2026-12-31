@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 
+import { unlessDpopChallenge } from "@/lib/app-error";
 import { api } from "@/server/api.server";
 import { eachOf, readKeys } from "@/server/keys.server";
 import { readProjects } from "@/server/projects.server";
@@ -32,7 +33,7 @@ export const findKeys = createServerFn({ method: "POST" })
     const found = new Map<string, FoundKey>();
     await eachOf(places, async ({ project, env, kind }) => {
       // Someone may not be allowed into every environment, and the rest still counts.
-      for (const { key } of await readKeys(project.id, env.id, kind).catch(() => [])) {
+      for (const { key } of await readKeys(project.id, env.id, kind).catch(unlessDpopChallenge([]))) {
         const line = `${key} ${project.name}`.toLowerCase();
         if (!words.every((word) => line.includes(word))) continue;
         const id = `${project.id}/${kind}/${key}`;

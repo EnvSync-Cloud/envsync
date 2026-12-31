@@ -10,7 +10,7 @@ import { Page } from "@/components/ui/page";
 import { Empty } from "@/components/ui/states";
 import { type ActivityFilters, type Entry, loadActivity } from "@/data/activity.functions";
 import { type Colleague, loadPeople } from "@/data/projects.functions";
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
 import { texts } from "@/lib/search";
 import { type PageOf, usePages } from "@/lib/use-pages";
 import { useShell } from "@/lib/use-shell";
@@ -35,6 +35,7 @@ export const Route = createFileRoute("/_app/activity")({
       const [first, people] = await Promise.all([loadActivity({ data: { ...filters, page: 1 } }), loadPeople()]);
       return { filters, first, people };
     } catch (error) {
+      rethrowDpopChallenge(error);
       if (error instanceof AppError && error.status === 403) return null;
       throw error;
     }

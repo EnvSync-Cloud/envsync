@@ -3,7 +3,7 @@ import type { RoleResponse, UserResponse } from "@envsync-cloud/envsync-ts-sdk";
 
 import type { Ability, Role, Team } from "@/lib/roles";
 
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
 
 import { api, apiJson } from "./api.server";
 import { eachOf } from "./keys.server";
@@ -79,7 +79,8 @@ export async function readRoles(): Promise<Role[]> {
 export async function readTeams(): Promise<Team[]> {
   const list = await everyPage<{ id: string }>("/api/team");
   const teams = await eachOf(list, ({ id }) =>
-    api.teams.getTeam(id).catch((error) => {
+    api.teams.getTeam(id).catch((error: unknown) => {
+      rethrowDpopChallenge(error);
       // Someone deleted it after the list was made.
       if (error instanceof AppError && error.status === 404) return null;
       throw error;

@@ -1,7 +1,7 @@
 import type { ChangeRequestResponse } from "@envsync-cloud/envsync-ts-sdk";
 import { createServerFn } from "@tanstack/react-start";
 
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge, unlessDpopChallenge } from "@/lib/app-error";
 import type { KeyChange } from "@/lib/keys";
 import { type ChangeRequest, isWaiting, type LiveKeys, type RequestItem } from "@/lib/requests";
 import { api, apiJson } from "@/server/api.server";
@@ -49,6 +49,7 @@ async function readLive({ app_id, target_env_type_id }: ChangeRequestResponse): 
       secrets: secrets.map(({ key }) => key),
     };
   } catch (error) {
+    rethrowDpopChallenge(error);
     // The environment may be gone, or closed to this person. The request can still be read.
     if (error instanceof AppError) return null;
     throw error;
@@ -177,7 +178,7 @@ export type AgentChange = {
 export const loadAgentChanges = createServerFn().handler(async (): Promise<AgentChange[]> => {
   const [changes, agents] = await Promise.all([
     api.mcp.listMcpChangeRequests(),
-    api.mcp.listMcpAgentAccess().catch(() => ({ items: [] })),
+    api.mcp.listMcpAgentAccess().catch(unlessDpopChallenge({ items: [] })),
   ]);
   const names = new Map(agents.items.map((agent) => [agent.id, agent.client_name]));
   return changes.items
