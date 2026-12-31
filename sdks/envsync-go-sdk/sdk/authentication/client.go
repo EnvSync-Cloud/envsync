@@ -31,6 +31,172 @@ func NewClient(opts ...option.RequestOption) *Client {
 	}
 }
 
+// Server-side exchanges the Atrium ticket, returns the verified social profile alongside the directory subject's EnvSync memberships. Zero memberships yields an onboard token; one auto-signs-in; many triggers a chooser. Never mints a directory user.
+func (c *Client) ContinueSocialSignIn(
+	ctx context.Context,
+	request *sdk.ContinueSocialSignInRequest,
+	opts ...option.RequestOption,
+) (*sdk.ContinueSocialSignInResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/auth/social/continue"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		400: func(apiError *core.APIError) error {
+			return &sdk.BadRequestError{
+				APIError: apiError,
+			}
+		},
+		502: func(apiError *core.APIError) error {
+			return &sdk.BadGatewayError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.ContinueSocialSignInResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Called after `continue` returned `status=onboard`. Creates the organization, default roles, system CA, and admin membership for the Atrium directory subject carried by the continue token. Never inserts a second directory user.
+func (c *Client) SocialOnboardOrganization(
+	ctx context.Context,
+	request *sdk.SocialOnboardOrganizationRequest,
+	opts ...option.RequestOption,
+) (*sdk.SocialOnboardOrganizationResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/auth/social/onboard"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+		409: func(apiError *core.APIError) error {
+			return &sdk.ConflictError{
+				APIError: apiError,
+			}
+		},
+		503: func(apiError *core.APIError) error {
+			return &sdk.ServiceUnavailableError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.SocialOnboardOrganizationResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
+// Called when the landing card's chooser has more than one membership. Returns an opaque pin id for this tab. The tab sends that id on its own createWebLogin request. The server binds the choice to that request's OAuth state. A second tab has its own pin and cannot overwrite this one.
+func (c *Client) SocialSelectTenant(
+	ctx context.Context,
+	request *sdk.SocialSelectTenantRequest,
+	opts ...option.RequestOption,
+) (*sdk.SocialSelectTenantResponse, error) {
+	options := core.NewRequestOptions(opts...)
+	baseURL := internal.ResolveBaseURL(
+		options.BaseURL,
+		c.baseURL,
+		"http://api.lvh.me:4000",
+	)
+	endpointURL := baseURL + "/api/auth/social/select"
+	headers := internal.MergeHeaders(
+		c.header.Clone(),
+		options.ToHeader(),
+	)
+	headers.Set("Content-Type", "application/json")
+	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
+		403: func(apiError *core.APIError) error {
+			return &sdk.ForbiddenError{
+				APIError: apiError,
+			}
+		},
+		503: func(apiError *core.APIError) error {
+			return &sdk.ServiceUnavailableError{
+				APIError: apiError,
+			}
+		},
+	}
+
+	var response *sdk.SocialSelectTenantResponse
+	if err := c.caller.Call(
+		ctx,
+		&internal.CallParams{
+			URL:             endpointURL,
+			Method:          http.MethodPost,
+			Headers:         headers,
+			MaxAttempts:     options.MaxAttempts,
+			BodyProperties:  options.BodyProperties,
+			QueryParameters: options.QueryParameters,
+			Client:          options.HTTPClient,
+			Request:         request,
+			Response:        &response,
+			ErrorDecoder:    internal.NewErrorDecoder(errorCodes),
+		},
+	); err != nil {
+		return nil, err
+	}
+	return response, nil
+}
+
 // Retrieve the current authenticated user's information and their organization details
 func (c *Client) Whoami(
 	ctx context.Context,
