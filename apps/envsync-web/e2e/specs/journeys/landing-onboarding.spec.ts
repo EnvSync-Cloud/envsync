@@ -1,113 +1,56 @@
 import { expect, test } from "../../fixtures/test";
-import { mkdirSync, writeFileSync } from "node:fs";
-
-import {
-	getArtifactPath,
-	getUiHarnessConfig,
-	uniqueName,
-} from "../../helpers/config";
-import { createProductFixtureState } from "../../helpers/journey-data";
-import {
-	acceptOrgInvite,
-	clickStartWorking,
-	submitLandingOrgInvite,
-} from "../../helpers/landing";
+import { getUiHarnessConfig, VIEWPORT } from "../../helpers/config";
+import { gotoLanding } from "../../helpers/landing";
 import { mailpit } from "../../helpers/mailpit";
-import {
-	createProject,
-	createSecret,
-	createVariable,
-	setEnvironmentProtected,
-} from "../../helpers/project-flows";
-import { ensureAuthenticatedPageWithCredential } from "../../helpers/auth";
-import { VIEWPORT } from "../../helpers/config";
+import { uiPaths } from "../../helpers/paths";
+import { ready, visit } from "../../helpers/ui";
 
-test.describe("onboarding journey from landing", () => {
-	test("onboards a new org and performs first product setup", async ({ browser }) => {
-		const config = getUiHarnessConfig();
-		const state = createProductFixtureState("e2e-onboard");
-		const snapshotPath = getArtifactPath("journeys", `onboarding-${Date.now()}.json`);
-		mkdirSync(snapshotPath.replace(/\/[^/]+$/, ""), { recursive: true });
+test("a new organization goes from the landing auth card to its first project", async ({
+	browser,
+	makeName,
+}) => {
+	test.slow();
+	const config = getUiHarnessConfig();
+	const email = `${makeName("e2e-onboard")}@${config.testEmailDomain}`;
+	const organization = makeName("UI_JOURNEY_ORG");
+	const outside = await browser.newContext({ viewport: VIEWPORT, storageState: { cookies: [], origins: [] } });
+	const site = await outside.newPage();
 
-		const context = await browser.newContext({ viewport: VIEWPORT });
-		const page = await context.newPage();
+	await gotoLanding(site, "/auth");
+	await site.getByTestId("auth-get-started").click();
+	await site.locator("#email").fill(email);
+	await site.getByRole("button", { name: "Send code" }).click();
+	const otp = await mailpit.waitForSignupOtp(email);
+	await site.locator("#otp").fill(otp.code);
+	await site.getByRole("button", { name: "Continue" }).click();
+	await expect(site.getByRole("heading", { name: "Name your organization" })).toBeVisible();
+	await site.locator("#orgName").fill(organization);
+	await site.locator("#fullName").fill("EnvSync Founder");
+	await site.getByRole("button", { name: "Continue" }).click();
+	await site.waitForURL(/\/onboard\/complete/, { timeout: config.loginTimeoutMs });
+	await site.getByRole("link", { name: "Go to my dashboard" }).click();
+	await expect(site).toHaveURL(/\/projects$/);
+	await ready(site);
+	await expect(site.getByRole("button", { name: `${organization}, organization menu` })).toBeVisible();
 
-		try {
-			await submitLandingOrgInvite(page, state.founder.email);
-			// The invite email must arrive and the accept flow must complete —
-			// falling back to the seeded master user previously masked a broken
-			// invite path by signing in as someone else entirely, so a regressed
-			// hosted invite link could pass this journey. Let a mail failure
-			// fail the test instead.
-			const orgInvite = await mailpit.waitForInviteLink(state.founder.email, "org");
-			const orgInviteMessage = orgInvite.messageId;
-			await acceptOrgInvite(page, orgInvite.url, {
-				orgName: state.org.name,
-				companySize: state.org.companySize,
-				website: state.org.website,
-				fullName: state.founder.fullName,
-				password: state.founder.password,
-			});
-			await clickStartWorking(page);
+	const name = makeName("ONBOARD_PROJECT");
+	await site.goto(`${uiPaths.projects}?create=true`);
+	await ready(site);
+	const form = site.locator(".modal");
+	await form.getByRole("textbox", { name: "Name", exact: true }).fill(name);
+	await form.getByRole("textbox", { name: "Description" }).fill("Made by the browser tests.");
+	await form.locator("footer").getByRole("button", { name: "Create project" }).click();
+	await expect(site).toHaveURL(/\/projects\/[0-9a-f-]{36}/);
+	await expect(site.getByText(name).first()).toBeVisible();
+	const projectPath = new URL(site.url()).pathname;
 
-			// Some environments can redirect back to onboarding if Atrium login is not ready.
-			await ensureAuthenticatedPageWithCredential(page, `${state.founder.storageKey}-foundation`, {
-				email: state.founder.email,
-				password: state.founder.password,
-			});
-
-			await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-			await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-
-			const projectName = uniqueName("ONBOARD_PROJECT");
-			const project = await createProject(page, projectName);
-			const variableKey = uniqueName("ONBOARD_VAR");
-			const secretKey = uniqueName("ONBOARD_SECRET");
-
-			await page.goto(`/projects/${project.appId}`, { waitUntil: "domcontentloaded" });
-			await createVariable(page, project.appId, "Development", variableKey, `${state.variableValue}`);
-			await page.goto(`/projects/${project.appId}/secrets`, { waitUntil: "domcontentloaded" });
-			await createSecret(page, project.appId, "Development", secretKey, `${state.secretValue}`);
-			await setEnvironmentProtected(page, project.appId, state.environments.production, true);
-
-			await page.goto("/org/certificates", { waitUntil: "domcontentloaded" });
-			await expect(page.getByRole("heading", { name: "Certificates" }).first()).toBeVisible();
-
-			await page.goto("/settings", { waitUntil: "domcontentloaded" });
-			await expect(page.getByRole("heading", { name: "Account Settings" }).first()).toBeVisible();
-
-			await page.goto("/org", { waitUntil: "domcontentloaded" });
-			await expect(
-				page.getByRole("heading", { name: /^(Organization|Organisation) Settings$/i }),
-			).toBeVisible();
-
-			await page
-				.goto("/audit", { waitUntil: "domcontentloaded" })
-				.catch(() => undefined);
-			const auditHeading = page.getByRole("heading", { name: /Activity|Audit/i }).first();
-			if (await auditHeading.isVisible().catch(() => false)) {
-				await expect(auditHeading).toBeVisible();
-			} else {
-				const auditSearch = page.getByPlaceholder(/Search audit logs/i).first();
-				await expect(auditSearch).toBeVisible();
-			}
-
-			writeFileSync(
-				snapshotPath,
-				JSON.stringify(
-					{
-						onboardingUrl: config.baseUrl,
-						orgInviteMessage,
-						projectName,
-						projectId: project.appId,
-					},
-					null,
-					2,
-				),
-			);
-			await expect.soft({}).toMatchObject({});
-		} finally {
-			await context.close().catch(() => undefined);
-		}
-	});
+	for (const [path, title] of [
+		[`${projectPath}/variables`, "Variables"],
+		[uiPaths.account, "Account"],
+		[uiPaths.organization, "Organization"],
+		[uiPaths.activity, "Activity"],
+	] as const) {
+		await visit(site, path, title);
+	}
+	await outside.close();
 });

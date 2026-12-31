@@ -18,7 +18,7 @@ interface TourStepCatalogEntry {
 /**
  * Product tour steps and the features they cover. A step is skipped when the
  * org does not have its feature (for example Agent Vault or AI Gateway).
- * Keep in sync with the step catalog in apps/envsync-web/src/lib/product-tour.ts.
+ * The dashboard has its own stops (apps/envsync-web/src/components/shell/tour.tsx) and skips by the same features.
  */
 export const PRODUCT_TOUR_STEPS: readonly TourStepCatalogEntry[] = [
 	{ id: "projects" },

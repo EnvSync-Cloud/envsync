@@ -100,6 +100,33 @@ describe("Role Management E2E", () => {
 		expect(body.message).toBe("Role updated successfully.");
 	});
 
+	test("a role that someone holds cannot be deleted", async () => {
+		const holder = await seedE2EUser(seed.org.id, customRoleId);
+		const refused = await testRequest(`/api/role/${customRoleId}`, {
+			method: "DELETE",
+			token: seed.masterUser.token,
+		});
+		expect(refused.status).toBe(409);
+		expect((await refused.json<{ code: string }>()).code).toBe("ROLE_IN_USE");
+
+		const moved = await testRequest(`/api/user/role/${holder.id}`, {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { role_id: seed.roles.viewer.id },
+		});
+		expect(moved.status).toBe(200);
+	});
+
+	test("the last admin keeps their role", async () => {
+		const res = await testRequest(`/api/user/role/${seed.masterUser.id}`, {
+			method: "PATCH",
+			token: seed.masterUser.token,
+			body: { role_id: seed.roles.viewer.id },
+		});
+		expect(res.status).toBe(409);
+		expect((await res.json<{ code: string }>()).code).toBe("LAST_ORG_ADMIN_REQUIRED");
+	});
+
 	test("delete custom role", async () => {
 		const res = await testRequest(`/api/role/${customRoleId}`, {
 			method: "DELETE",

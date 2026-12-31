@@ -1,25 +1,25 @@
 import { expect, test } from "../../fixtures/test";
+import { uiPaths } from "../../helpers/paths";
+import { visit } from "../../helpers/ui";
 
 test.describe("permissions: editor vs admin", () => {
-	test("editor and admin can access teams while admin can access organization settings", async ({ roleFactory }) => {
-		const editorContext = await roleFactory("editor");
-		const adminContext = await roleFactory("admin");
-		const editorPage = await editorContext.newPage();
-		const adminPage = await adminContext.newPage();
+	test("both see teams, and only an admin manages them and the organization", async ({ roleFactory }) => {
+		const editor = await roleFactory("editor");
+		const admin = await roleFactory("admin");
+		const editorPage = await editor.newPage();
+		const adminPage = await admin.newPage();
+		const create = { name: "New team" };
 
-		try {
-			await editorPage.goto("/org/access/teams", { waitUntil: "domcontentloaded" });
-			await expect(editorPage.getByRole("heading", { name: "Teams" }).first()).toBeVisible();
+		await visit(editorPage, uiPaths.teams, "Teams");
+		await expect(editorPage.getByRole("button", create)).toHaveCount(0);
+		await visit(editorPage, uiPaths.organization, "Organization");
+		await expect(editorPage.getByText("Organization settings are for Org Admins.")).toBeVisible();
 
-			await adminPage.goto("/org/access/teams", { waitUntil: "domcontentloaded" });
-			await expect(adminPage.getByRole("heading", { name: "Teams" }).first()).toBeVisible();
-			await expect(adminPage.getByTestId("teams-create")).toBeVisible();
-
-			await adminPage.goto("/org", { waitUntil: "domcontentloaded" });
-			await expect(adminPage.getByTestId("org-settings-heading")).toBeVisible();
-		} finally {
-			await editorContext.close();
-			await adminContext.close();
-		}
+		await visit(adminPage, uiPaths.teams, "Teams");
+		await expect(adminPage.getByRole("button", create).first()).toBeVisible();
+		await visit(adminPage, uiPaths.organization, "Organization");
+		await expect(adminPage.getByRole("textbox", { name: "Name", exact: true })).toBeVisible();
+		await editor.close();
+		await admin.close();
 	});
 });

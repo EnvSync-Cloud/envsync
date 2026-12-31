@@ -158,7 +158,8 @@ jobs:
           labels: ${{ steps.meta.outputs.labels }}
 
   build-frontend-static-images:
-    name: Build & Push Frontend Static Images
+    # The dashboard image is a Bun server. The landing image only carries files.
+    name: Build & Push Frontend Images
     needs: release-meta
     runs-on: ubuntu-latest
     permissions:
@@ -171,14 +172,17 @@ jobs:
           - package_name: envsync-web
             build_script: build:oss
             context: apps/envsync-web
-            image: ghcr.io/envsync-cloud/envsync-web-oss-static
+            dockerfile: docker/web.Dockerfile
+            image: ghcr.io/envsync-cloud/envsync-web-oss
           - package_name: envsync-web
             build_script: build:enterprise
             context: apps/envsync-web
-            image: ghcr.io/envsync-cloud/envsync-web-static
+            dockerfile: docker/web.Dockerfile
+            image: ghcr.io/envsync-cloud/envsync-web
           - package_name: envsync-landing
             build_script: build
             context: apps/envsync-landing
+            dockerfile: docker/frontend-static.Dockerfile
             image: ghcr.io/envsync-cloud/envsync-landing-static
     steps:
       - uses: actions/checkout@v4
@@ -234,7 +238,7 @@ jobs:
         uses: docker/build-push-action@v6
         with:
           context: ${{ matrix.context }}
-          file: docker/frontend-static.Dockerfile
+          file: ${{ matrix.dockerfile }}
           push: true
           tags: ${{ steps.meta.outputs.tags }}
           labels: ${{ steps.meta.outputs.labels }}

@@ -1,20 +1,4 @@
 {
-  "compilerOptions": {
-    "target": "ES2020",
-    "lib": ["ES2020", "DOM", "DOM.Iterable"],
-    "module": "ESNext",
-    "skipLibCheck": true,
-    "moduleResolution": "bundler",
-    "allowImportingTsExtensions": true,
-    "isolatedModules": true,
-    "moduleDetection": "force",
-    "noEmit": true,
-    "jsx": "react-jsx",
-    "strict": false,
-    "baseUrl": ".",
-    "paths": {
-      "@shell/*": ["../../apps/envsync-web/src/*"]
-    }
-  },
-  "include": ["src"]
+  "extends": "../../apps/envsync-web/tsconfig.json",
+  "include": ["src", "../../apps/envsync-web/src/vite-env.d.ts", "../../apps/envsync-web/src/routeTree.gen.ts"]
 }
