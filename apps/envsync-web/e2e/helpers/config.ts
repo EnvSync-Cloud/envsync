@@ -48,10 +48,10 @@ export const VIEWPORT = { width: 1600, height: 1000 } as const;
 export function getUiHarnessConfig(): UiHarnessConfig {
 	return {
 		appDir,
-		baseUrl: process.env.ENVSYNC_UI_BASE_URL ?? "http://app.lvh.me:8001",
+		baseUrl: process.env.ENVSYNC_UI_BASE_URL ?? "http://app.localhost:8001",
 		landingUrl: process.env.ENVSYNC_UI_LANDING_URL ?? "http://localhost:8002",
-		apiBaseUrl: process.env.ENVSYNC_UI_API_BASE_URL ?? "http://api.lvh.me:4000",
-		authUrl: process.env.ENVSYNC_UI_AUTH_URL ?? "http://auth.lvh.me:8080",
+		apiBaseUrl: process.env.ENVSYNC_UI_API_BASE_URL ?? "http://api.localhost:4000",
+		authUrl: process.env.ENVSYNC_UI_AUTH_URL ?? "http://auth.localhost:8080",
 		mailpitUrl: process.env.ENVSYNC_UI_MAILPIT_URL ?? "http://localhost:8025",
 		actionTimeoutMs: Number(process.env.ENVSYNC_UI_ACTION_TIMEOUT_MS ?? "30000"),
 		loginTimeoutMs: Number(process.env.ENVSYNC_UI_LOGIN_TIMEOUT_MS ?? "180000"),
