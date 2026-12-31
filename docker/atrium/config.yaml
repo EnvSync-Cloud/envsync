@@ -19,6 +19,11 @@ security:
   disable_social_registration: false
   mfa:
     issuer: EnvSync
+  # The web client requires DPoP-bound tokens either way. This switch is the
+  # banner and the nonce policy. The browser does not send a DPoP nonce.
+  dpop:
+    enabled: true
+    nonce_required: false
   webauthn:
     enabled: true
     rp_id: lvh.me
