@@ -8,7 +8,7 @@ database:
   migrations: true
 
 security:
-  issuer: http://auth.lvh.me:8080
+  issuer: http://auth.localhost:8080
   login_identifier: username
   identifier_first: true
   access_token_format: jwt
@@ -26,11 +26,12 @@ security:
     nonce_required: false
   webauthn:
     enabled: true
-    rp_id: lvh.me
+    rp_id: localhost
     rp_display_name: EnvSync
     origins:
-      - http://auth.lvh.me:8080
-      - http://app.lvh.me:8001
+      - http://auth.localhost:8080
+      - http://app.localhost:8001
+      - http://localhost:8002
     challenge_ttl: 5m
   hash_algo: internal/hashalgo/algo.go
   # Local and CI only. Atrium refuses to serve without a 32-byte key.
@@ -123,8 +124,8 @@ branding:
   support_url: "http://localhost:8002/auth"
   templates: /branding/templates
 
-# GitHub callback: http://auth.lvh.me:8080/login/social/github/callback
-# Google callback: http://auth.lvh.me:8080/login/social/google/callback
+# GitHub callback: http://auth.localhost:8080/login/social/github/callback
+# Google callback: http://auth.localhost:8080/login/social/google/callback
 # Keep providers off while secrets are placeholders. Enable only after both
 # client_id and client_secret are real values. Microsoft is intentionally
 # absent — product owner has refused it.

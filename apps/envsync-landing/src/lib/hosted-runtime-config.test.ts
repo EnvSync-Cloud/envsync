@@ -15,6 +15,7 @@ test("every hosted address follows from the API origin", () => {
 test("a local or missing API keeps the checked-in config", () => {
   expect(hostedRuntimeConfig({})).toBeNull();
   expect(hostedRuntimeConfig({ VITE_API_BASE_URL: "http://api.lvh.me:4000" })).toBeNull();
+  expect(hostedRuntimeConfig({ VITE_API_BASE_URL: "http://api.localhost:4000" })).toBeNull();
 });
 
 test("the file has the shape the self-host smoke test parses", () => {
