@@ -13,6 +13,107 @@ import type { BaseHttpRequest } from '../core/BaseHttpRequest';
 export class AuthenticationService {
     constructor(public readonly httpRequest: BaseHttpRequest) {}
     /**
+     * Exchange an Atrium social ticket and resolve EnvSync memberships
+     * Server-side exchanges the Atrium ticket, returns the verified social profile alongside the directory subject's EnvSync memberships. Zero memberships yields an onboard token; one auto-signs-in; many triggers a chooser. Never mints a directory user.
+     * @param requestBody
+     * @returns any Continue payload for the landing card
+     * @throws ApiError
+     */
+    public continueSocialSignIn(
+        requestBody?: {
+            ticket: string;
+        },
+    ): CancelablePromise<{
+        status: 'error' | 'onboard' | 'login' | 'choose';
+        provider?: string;
+        user_id?: string;
+        email?: string;
+        email_verified?: boolean;
+        given_name?: string;
+        family_name?: string;
+        error_code?: string;
+        memberships?: Array<{
+            user_id: string;
+            org_id: string;
+            org_name: string;
+            org_slug: string;
+            role_id: string;
+            role_name: string;
+            is_admin: boolean;
+            is_master: boolean;
+        }>;
+        continue_token?: string;
+    }> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/auth/social/continue',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                400: `Ticket missing or malformed`,
+                502: `Atrium ticket exchange failed`,
+            },
+        });
+    }
+    /**
+     * Create the first organization for a verified social identity
+     * Called after `continue` returned `status=onboard`. Creates the organization, default roles, system CA, and admin membership for the Atrium directory subject carried by the continue token. Never inserts a second directory user.
+     * @param requestBody
+     * @returns any Organization provisioned
+     * @throws ApiError
+     */
+    public socialOnboardOrganization(
+        requestBody?: {
+            continue_token: string;
+            organization_name: string;
+            full_name: string;
+        },
+    ): CancelablePromise<{
+        ready: boolean;
+        org_id: string;
+        user_id: string;
+    }> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/auth/social/onboard',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                401: `Continue token missing, expired, or tampered`,
+                409: `Another onboard is in progress or the subject already has a membership`,
+                503: `Single-use / onboard-lock store is temporarily unavailable`,
+            },
+        });
+    }
+    /**
+     * Pin a chosen membership before the authorize hop
+     * Called when the landing card's chooser has more than one membership. Returns an opaque pin id for this tab. The tab sends that id on its own createWebLogin request. The server binds the choice to that request's OAuth state. A second tab has its own pin and cannot overwrite this one.
+     * @param requestBody
+     * @returns any Membership pinned
+     * @throws ApiError
+     */
+    public socialSelectTenant(
+        requestBody?: {
+            continue_token: string;
+            user_id: string;
+        },
+    ): CancelablePromise<{
+        ready: boolean;
+        pin: string;
+    }> {
+        return this.httpRequest.request({
+            method: 'POST',
+            url: '/api/auth/social/select',
+            body: requestBody,
+            mediaType: 'application/json',
+            errors: {
+                401: `Continue token missing, expired, replayed, or tampered`,
+                403: `Chosen membership is not owned by the continue token subject`,
+                503: `Short-lived selection store is temporarily unavailable`,
+            },
+        });
+    }
+    /**
      * Get Current User
      * Retrieve the current authenticated user's information and their organization details
      * @returns WhoAmIResponse User information retrieved successfully

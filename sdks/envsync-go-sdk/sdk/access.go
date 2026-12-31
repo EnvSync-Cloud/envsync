@@ -12,6 +12,11 @@ type CallbackApiLoginRequest struct {
 	Code string `json:"-" url:"code"`
 }
 
+type CreateWebLoginRequest struct {
+	// Opaque per-tab pin from the social organization chooser. Omit for sign-in that did not go through the chooser.
+	SocialPin *string `json:"-" url:"social_pin,omitempty"`
+}
+
 type ExchangeWebLoginRequest struct {
 	Code        string  `json:"code" url:"-"`
 	State       string  `json:"state" url:"-"`
