@@ -11,14 +11,20 @@ import { api, apiFetch, apiJson } from "@/server/api.server";
 import { publicConfig, serverEnv } from "@/server/env.server";
 import { readProjects } from "@/server/projects.server";
 import { remembered } from "@/server/remembered.server";
-import { closeSession, sessionId } from "@/server/session.server";
+import { closeSession, rememberOrganization, secretNamesForDocument, sessionId } from "@/server/session.server";
 import { forgetWhoami, whoami } from "@/server/whoami.server";
 
-export const loadPage = createServerFn().handler(() => ({
-  config: publicConfig(),
-  preferences: readPreferences(getCookie(PREFERENCES_COOKIE)),
-  consent: getCookie("envsync_consent") ?? "",
-}));
+export const loadPage = createServerFn().handler(async () => {
+  // Names only, and only on a secrets document. The values stay on the server
+  // until someone asks to see one.
+  const secretNames = await secretNamesForDocument();
+  return {
+    config: publicConfig(),
+    preferences: readPreferences(getCookie(PREFERENCES_COOKIE)),
+    consent: getCookie("envsync_consent") ?? "",
+    ...(secretNames.length > 0 ? { secretNames } : {}),
+  };
+});
 
 /** A change request without its values, which stay on the server until someone opens it. */
 export type RequestBrief = {
@@ -77,11 +83,15 @@ export const openOrganization = createServerFn({ method: "POST" })
   .validator((slug: string | null) => slug)
   .handler(async ({ data: slug }) => {
     const { org, memberships } = await whoami();
-    if (slug === null || slug === org.slug) return org.slug;
+    if (slug === null || slug === org.slug) {
+      await rememberOrganization(org.slug);
+      return org.slug;
+    }
     const wanted = memberships.find((one) => one.org_slug === slug);
     if (!wanted) return null;
     await api.authentication.switchOrg({ org_id: wanted.org_id });
     forgetWhoami();
+    await rememberOrganization(slug);
     return slug;
   });
 
@@ -94,6 +104,7 @@ export const loadShell = createServerFn().handler(async () => {
     api.featureFlags.getFeatureFlags().catch(unlessDpopChallenge(null)),
   ]);
   const edits = permissions.can_edit || permissions.is_admin || permissions.is_master;
+  await rememberOrganization(me.org.slug);
   return {
     me: {
       id: me.user.id,
@@ -141,6 +152,7 @@ export const createOrganization = createServerFn({ method: "POST" })
   .validator((name: string) => name)
   .handler(async ({ data }) => {
     const { org } = await api.authentication.createOrganization({ name: data });
+    await rememberOrganization(org.slug);
     return org.slug;
   });
 

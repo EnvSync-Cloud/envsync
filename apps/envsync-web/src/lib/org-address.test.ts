@@ -3,7 +3,15 @@ import { readdirSync } from "node:fs";
 import { join } from "node:path";
 
 import { isReservedSlug } from "../../../../packages/envsync-api/src/utils/reserved-slugs";
-import { addressRewrite, canLead, isOpenPath, isReserved, joinAddress, splitAddress } from "./org-address";
+import {
+  addressRewrite,
+  canLead,
+  isOpenPath,
+  isReserved,
+  joinAddress,
+  organizationTarget,
+  splitAddress,
+} from "./org-address";
 
 const firstParts = (folder: string) =>
   readdirSync(join(import.meta.dir, folder)).map((name) => name.replace(/\.tsx?$/, "").split(".")[0]!);
@@ -32,6 +40,17 @@ describe("addresses with an organization in front", () => {
   test("keeps the short addresses for an organization whose slug is a page", () => {
     expect(canLead("projects")).toBe(false);
     expect(joinAddress({ slug: "projects", path: "/agents" })).toBe("/agents");
+  });
+
+  test("sends a dashboard address with no organization to the one the session is in", () => {
+    expect(organizationTarget("/projects", "", "acme")).toBe("/acme/projects");
+    expect(organizationTarget("/projects/p1/secrets", "?env=dev", "acme")).toBe(
+      "/acme/projects/p1/secrets?env=dev",
+    );
+    expect(organizationTarget("/acme/projects", "", "globex")).toBeNull();
+    expect(organizationTarget("/login", "", "acme")).toBeNull();
+    expect(organizationTarget("/projects", "", null)).toBeNull();
+    expect(organizationTarget("/projects", "", "projects")).toBeNull();
   });
 
   test("doesn't mix up two visitors' organizations", () => {

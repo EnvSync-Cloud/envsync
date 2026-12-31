@@ -3,6 +3,7 @@ import type { Place } from "@/data/recovery.functions";
 import { BATCH, type KeyEdit, type Operation } from "@/lib/keys";
 
 import { api } from "./api.server";
+import { adjustSecretNames } from "./session.server";
 
 const whereOf = ({ projectId, envId }: Omit<Place, "kind">) => ({ app_id: projectId, env_type_id: envId });
 
@@ -49,6 +50,13 @@ export async function writeKeys(place: Place, edits: KeyEdit[]) {
       if (batch.length === 1) await writeOne(place, batch[0]!);
       else await writeMany(place, operation, batch);
     }
+  }
+  if (place.kind === "secrets") {
+    await adjustSecretNames(
+      place.projectId,
+      place.envId,
+      edits.map(({ key, operation }) => ({ key, operation })),
+    );
   }
 }
 

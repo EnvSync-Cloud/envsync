@@ -72,6 +72,18 @@ export function joinAddress({ slug, path }: Address) {
   return `/${encodeURIComponent(slug)}${path === "/" ? "" : path}`;
 }
 
+/**
+ * Where a dashboard address with no organization in front should send the browser.
+ * Null when the address already names one, isn't a dashboard page, or the slug can't lead.
+ * `search` includes the leading `?` when there is one.
+ */
+export function organizationTarget(pathname: string, search: string, slug: string | null): string | null {
+  if (!slug || !canLead(slug)) return null;
+  const address = splitAddress(pathname);
+  if (address.slug !== null || !DASHBOARD.has(firstPart(address.path))) return null;
+  return joinAddress({ slug, path: address.path }) + search;
+}
+
 /** The two halves of the router's `rewrite`. Each router needs its own, since the server runs one per visitor. */
 export function addressRewrite() {
   let slug: string | null = null;

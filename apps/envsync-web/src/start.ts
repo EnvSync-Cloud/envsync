@@ -3,6 +3,21 @@ import { createCsrfMiddleware, createMiddleware, createStart } from "@tanstack/r
 
 import { AppError, appErrorAdapter, isSignedOut } from "@/lib/app-error";
 import { dpopFetch } from "@/lib/dpop-channel";
+import { organizationTarget } from "@/lib/org-address";
+import { rememberedOrganization } from "@/server/session.server";
+
+/**
+ * `/projects` answers with the organization the session is already in.
+ * The device key is in the browser, so this redirect uses the slug a signed
+ * call stored and does not ask the API again.
+ */
+const sendToOrganization = createMiddleware().server(async ({ next, request, handlerType }) => {
+  if (handlerType !== "router" || (request.method !== "GET" && request.method !== "HEAD")) return next();
+  const url = new URL(request.url);
+  const target = organizationTarget(url.pathname, url.search, await rememberedOrganization());
+  if (!target) return next();
+  return Response.redirect(new URL(target, url.origin), 307);
+});
 
 /** Every server function retries until the browser has signed each DPoP proof it needs. */
 const signProofs = createMiddleware({ type: "function" }).client(async ({ next }) => {
@@ -28,6 +43,7 @@ export const startInstance = createStart(() => ({
   serializationAdapters: [appErrorAdapter],
   functionMiddleware: [signProofs, signInAgain],
   requestMiddleware: [
+    sendToOrganization,
     // Someone arriving from the sign-in page is cross-site, so only server functions are checked.
     createCsrfMiddleware({ filter: ({ handlerType }) => handlerType === "serverFn" }),
   ],
