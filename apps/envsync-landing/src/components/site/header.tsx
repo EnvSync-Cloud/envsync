@@ -6,7 +6,7 @@ import { Logo } from "@/components/drawings/logo";
 import { MenuIcon } from "@/components/site/menu-icon";
 import { PhoneMenu } from "@/components/site/phone-menu";
 import { SiteLink } from "@/components/ui/site-link";
-import { StartPair } from "@/components/site/start-pair";
+import { LoginPair } from "@/components/site/login-pair";
 import { LINKS } from "@/content/links";
 import { type Menu, NAV } from "@/content/navigation";
 import { flag } from "@/lib/cx";
@@ -175,7 +175,7 @@ export function Header() {
           <GitHubMark />
           Star us
         </a>
-        <StartPair variant="nav" />
+        <LoginPair variant="nav" />
         <PhoneMenu />
       </div>
     </header>

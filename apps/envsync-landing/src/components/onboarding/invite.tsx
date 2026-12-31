@@ -5,8 +5,8 @@ import { CardPage } from "@/components/onboarding/card";
 import { SiteLink } from "@/components/ui/site-link";
 import { mailto } from "@/content/links";
 import { announce } from "@/lib/announce";
+import { dashboardLogin } from "@/lib/dashboard-login";
 import { downloadText } from "@/lib/download";
-import { runtimeConfig } from "@/lib/runtime-config";
 
 type Lookup<Invite> = "loading" | "invalid" | "used" | "unreachable" | Invite;
 
@@ -72,8 +72,6 @@ export function InviteProblem({ problem }: { problem: keyof typeof PROBLEMS | "l
     </CardPage>
   );
 }
-
-const dashboardLogin = () => `${runtimeConfig.appBaseUrl.replace(/\/$/, "")}/login`;
 
 export interface CertificateBundle {
   root_ca_pem: string;
