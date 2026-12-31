@@ -3,16 +3,17 @@ import { createHash } from "node:crypto";
 import { getRequestHeader } from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
+import { takeMatchingProof } from "@/lib/dpop-match";
 
 type Cached = { status: number; body: string; contentType: string | null; setCookie: string[] };
-type Slot = { next: number; done: Map<string, Cached>; commitJkt: string };
+type Slot = { used: Set<number>; done: Map<string, Cached>; commitJkt: string };
 
 const slots = new Map<string, Slot>();
 
 function slotFor(id: string) {
   let slot = slots.get(id);
   if (!slot) {
-    slot = { next: 0, done: new Map(), commitJkt: "" };
+    slot = { used: new Set(), done: new Map(), commitJkt: "" };
     slots.set(id, slot);
     setTimeout(() => slots.delete(id), 60_000).unref?.();
   }
@@ -32,7 +33,7 @@ function attempt() {
   return { proofs, slot: slotFor(id) };
 }
 
-function challenge(input: { method: string; url: string; accessToken?: string; rotate?: boolean }) {
+function challenge(input: { method: string; url: string; accessToken?: string; rotate?: boolean }): never {
   const target = new URL(input.url);
   target.search = "";
   target.hash = "";
@@ -71,11 +72,8 @@ export function nextBrowserProof(input: { method: string; url: string; accessTok
   const key = `proof:${input.method.toUpperCase()}:${input.url}`;
   const cached = current.slot.done.get(key);
   if (cached) return cached.body;
-  if (current.proofs.length <= current.slot.next) {
-    challenge({ method: input.method, url: input.url, accessToken: input.accessToken });
-  }
-  const proof = current.proofs[current.slot.next]!;
-  current.slot.next += 1;
+  const proof = takeMatchingProof(current.proofs, current.slot.used, input.method, input.url);
+  if (!proof) challenge({ method: input.method, url: input.url, accessToken: input.accessToken });
   current.slot.done.set(key, { status: 0, body: proof, contentType: null, setCookie: [] });
   return proof;
 }
@@ -97,11 +95,13 @@ export async function fetchWithBrowserProof(
     return new Response(cached.body, { status: cached.status, headers });
   }
   const bind = getRequestHeader("x-envsync-dpop-bind") ?? "";
-  if (current.proofs.length <= current.slot.next || (init.rotateDpop && !bind)) {
+  if (init.rotateDpop && !bind) {
+    challenge({ method, url: init.htu, accessToken: init.accessToken, rotate: true });
+  }
+  const proof = takeMatchingProof(current.proofs, current.slot.used, method, init.htu);
+  if (!proof) {
     challenge({ method, url: init.htu, accessToken: init.accessToken, rotate: Boolean(init.rotateDpop) });
   }
-  const proof = current.proofs[current.slot.next]!;
-  current.slot.next += 1;
   const { accessToken: _accessToken, htu: _htu, rotateDpop: _rotateDpop, ...rest } = init;
   const headers = new Headers(rest.headers);
   headers.set("DPoP", proof);

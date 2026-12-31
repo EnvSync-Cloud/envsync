@@ -13,7 +13,7 @@ bun install
 bun run --filter envsync-landing dev
 ```
 
-Open <http://localhost:8002>. The marketing pages need nothing else. The sign-up and invite pages call the API at `api.lvh.me:4000`.
+Open <http://localhost:8002>. The marketing pages need nothing else. The sign-up and invite pages call the API at `api.localhost:4000`.
 
 ## Scripts
 
