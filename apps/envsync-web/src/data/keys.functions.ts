@@ -1,6 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
 import type { KeyEdit, KeyKind, Operation } from "@/lib/keys";
 import { openSecrets, readTimeline, rollBackOne, writeKeys } from "@/server/key-writes.server";
 import { eachOf, readKeys, type StoredKey } from "@/server/keys.server";
@@ -19,6 +19,7 @@ export const loadKeys = createServerFn({ method: "POST" })
       try {
         return [envId, await readKeys(projectId, envId, kind)] as const;
       } catch (error) {
+        rethrowDpopChallenge(error);
         if (error instanceof AppError && error.status === 403) return [envId, null] as const;
         throw error;
       }
