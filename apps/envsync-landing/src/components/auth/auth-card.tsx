@@ -74,6 +74,12 @@ interface CertificateBundle {
   member_cert_pem: string;
 }
 
+interface AcceptedInvite {
+  generated_certificate_bundle?: CertificateBundle | null;
+  complete_url?: string | null;
+  browser_nonce?: string | null;
+}
+
 const SSO_UNAVAILABLE = "We couldn't start SSO for that organization.";
 
 function readStoredSlug() {
@@ -96,7 +102,7 @@ function persistSlug(slug: string) {
  * Unified auth card shown on `/` and on `/auth`. States morph inside the same card:
  *   home → email → otp → (org) → redirect (handoff to dashboard)
  *   home → SSO (external IdP redirect) or returning sign-in (backend login URL)
- *   `?invite_code=…` → invite_loading → invite_org | invite_user → invite_done → returning sign-in
+ *   `?invite_code=…` → invite_loading → invite_org | invite_user → one-time dashboard handoff
  *   `?sid=…` reuses an `envsync onboard` session created by the CLI.
  */
 export function AuthCard({
@@ -433,18 +439,21 @@ export function AuthCard({
       window.location.assign(loginUrl);
     });
 
-  // After an invite is accepted, the dashboard session is minted by the same
-  // returning-user flow as a normal sign-in. If that login URL resolves we
-  // hand the browser off directly rather than parking on "You're in" — the
-  // old sign-in-again dead-end was explicitly out in the auth plan. If the
-  // handoff fails we surface the error on the invite_done screen so the
-  // "Try sign-in again" button is visible with context, not silently blank.
-  const continueAfterInvite = async () => {
+  // Accept stored a one-time bootstrap secret and returned its complete_url.
+  // The dashboard's onboard/complete page password-grants that secret. A
+  // returning-user authorize URL cannot finish for someone who has never
+  // signed in at the identity host. Without a handoff (an existing account
+  // that did not just set a password), stay on the invite screen.
+  const continueAfterInvite = (completeUrl: string | null | undefined, nonce: string | null | undefined) => {
+    if (!completeUrl || !nonce) {
+      setStep("invite_done");
+      return;
+    }
     try {
-      const loginUrl = await createWebLogin();
-      window.location.assign(loginUrl);
+      openDashboard(completeUrl, nonce);
     } catch (reason) {
       setError(errorMessage(reason));
+      setStep("invite_done");
     }
   };
 
@@ -458,11 +467,10 @@ export function AuthCard({
         const result = (await api.onboarding.acceptOrgInvite(inviteCode, {
           org_data: { name: orgName.trim(), size: orgSize, website },
           user_data: { full_name: fullName.trim(), password },
-        })) as { generated_certificate_bundle?: CertificateBundle | null };
+        })) as AcceptedInvite;
         trackOnboarding("org_invite_accept_completed", true, { org_name: orgName.trim() });
         setBundle(result.generated_certificate_bundle ?? null);
-        setStep("invite_done");
-        void continueAfterInvite();
+        continueAfterInvite(result.complete_url, result.browser_nonce);
       } catch (reason) {
         trackOnboarding("org_invite_accept_failed", false, { reason: failureReason(reason) });
         throw reason;
@@ -478,11 +486,10 @@ export function AuthCard({
         const result = (await api.onboarding.acceptUserInvite(
           inviteCode,
           invite.account_exists ? {} : { full_name: fullName.trim(), password },
-        )) as { generated_certificate_bundle?: CertificateBundle | null };
+        )) as AcceptedInvite;
         trackOnboarding("user_invite_accept_completed", true, {});
         setBundle(result.generated_certificate_bundle ?? null);
-        setStep("invite_done");
-        void continueAfterInvite();
+        continueAfterInvite(result.complete_url, result.browser_nonce);
       } catch (reason) {
         trackOnboarding("user_invite_accept_failed", false, { reason: failureReason(reason) });
         throw reason;
@@ -542,7 +549,7 @@ export function AuthCard({
     return (
       <CardPage
         title="You’re in"
-        lead="Your account is ready. Opening the dashboard now."
+        lead="Your account is ready. Sign in to open the dashboard."
       >
         {bundle && (
           <>
