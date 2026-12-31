@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 
+import { unlessDpopChallenge } from "@/lib/app-error";
 import { DAY } from "@/lib/format";
 import { compareKeys, type KeyKind } from "@/lib/keys";
 import { api, apiJson } from "@/server/api.server";
@@ -20,7 +21,7 @@ export const loadEnvCounts = createServerFn({ method: "POST" })
   .validator((project: Brief) => project)
   .handler(async ({ data: project }): Promise<Record<string, EnvCount>> => {
     const sets = await eachOf(placesOf(project), async ({ env, kind }) => {
-      const keys = await readKeys(project.id, env.id, kind).catch(() => null);
+      const keys = await readKeys(project.id, env.id, kind).catch(unlessDpopChallenge(null));
       return { env, kind, keys };
     });
     const rows = kindsOf(project).flatMap((kind) =>
@@ -54,7 +55,7 @@ export const loadRecentChanges = createServerFn({ method: "POST" })
           ? api.secretsPointInTime.getSecretHistory(page)
           : api.environmentVariablesPointInTime.getEnvHistory(page);
       // Someone may be kept out of one environment, and the rest still counts.
-      const { pits } = await read.catch(() => ({ pits: [] }));
+      const { pits } = await read.catch(unlessDpopChallenge({ pits: [] }));
       return pits.map((pit) => ({
         id: pit.id,
         envId: env.id,

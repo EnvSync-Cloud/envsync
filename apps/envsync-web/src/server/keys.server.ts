@@ -1,6 +1,8 @@
 import "@tanstack/react-start/server-only";
 import type { Environment } from "@/data/session.functions";
 
+import { rethrowDpopChallenge } from "@/lib/app-error";
+
 import { api } from "./api.server";
 
 export type KeyKind = "variables" | "secrets";
@@ -30,7 +32,13 @@ export async function lastChange(
     const reads = [api.environmentVariablesPointInTime.getEnvHistory(where)];
     if (secrets) reads.push(api.secretsPointInTime.getSecretHistory(where));
     return reads.map(async (read) => {
-      const [pit] = (await read.catch(() => null))?.pits ?? [];
+      const [pit] =
+        (
+          await read.catch((error: unknown) => {
+            rethrowDpopChallenge(error);
+            return null;
+          })
+        )?.pits ?? [];
       if (!pit) return null;
       const { change_request_message: message, user_id: by, created_at: at } = pit;
       return { message, by, at, environment: env.name };

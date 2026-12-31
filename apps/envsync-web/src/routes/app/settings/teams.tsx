@@ -12,6 +12,7 @@ import { Page } from "@/components/ui/page";
 import { Empty } from "@/components/ui/states";
 import { deleteTeam, loadStaff, loadTeamProjects, type Staff } from "@/data/people.functions";
 import { accessOf } from "@/lib/access";
+import { unlessDpopChallenge } from "@/lib/app-error";
 import { count } from "@/lib/format";
 import { leavesNoAdmin, NO_ADMIN, type Team } from "@/lib/roles";
 import { useAccess, useAct, useShell } from "@/lib/use-shell";
@@ -34,7 +35,7 @@ export const Route = createFileRoute("/_app/settings/teams")({
     }));
     // Reads what every project and environment is shared with, so the page doesn't wait for it.
     const projects: TeamProjects = can.projects
-      ? loadTeamProjects({ data: places }).catch(() => null)
+      ? loadTeamProjects({ data: places }).catch(unlessDpopChallenge(null))
       : Promise.resolve(null);
     return { projects, staff: await loadStaff() };
   },
