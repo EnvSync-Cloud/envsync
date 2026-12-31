@@ -50,10 +50,19 @@ export const acceptOrgInviteRequestBodySchema = z
 	})
 	.openapi({ ref: "AcceptOrgInviteRequest" });
 
+const inviteHandoffFields = {
+	complete_url: z
+		.string()
+		.nullable()
+		.openapi({ example: "https://app.example.com/onboard/complete?sid=ob_example" }),
+	browser_nonce: z.string().nullable().openapi({ example: "one-time-browser-nonce" }),
+};
+
 export const acceptOrgInviteResponseSchema = z
 	.object({
 		message: z.string().openapi({ example: "Organization created successfully." }),
 		generated_certificate_bundle: generatedCertificateBundleSchema,
+		...inviteHandoffFields,
 	})
 	.openapi({ ref: "AcceptOrgInviteResponse" });
 
@@ -95,6 +104,7 @@ export const acceptUserInviteResponseSchema = z
 	.object({
 		message: z.string().openapi({ example: "User invite accepted successfully." }),
 		generated_certificate_bundle: generatedCertificateBundleSchema.nullable(),
+		...inviteHandoffFields,
 	})
 	.openapi({ ref: "AcceptUserInviteResponse" });
 
