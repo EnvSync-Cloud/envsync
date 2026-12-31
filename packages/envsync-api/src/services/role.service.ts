@@ -6,6 +6,7 @@ import { DB } from "@/libs/db";
 import { orNotFound, BusinessRuleError, ValidationError } from "@/libs/errors";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
 import { AuthorizationService } from "@/services/authorization.service";
+import { OrgAdminGuardService } from "@/services/org-admin-guard.service";
 
 function tokenVaultRoleGrants(role: { name: string; is_admin?: boolean | null; is_master?: boolean | null }) {
 	const admin = Boolean(role.is_admin || role.is_master);
@@ -270,16 +271,22 @@ export class RoleService {
 			throw new BusinessRuleError("is_master cannot be updated after creation");
 		}
 
-		await db
-			.updateTable("org_role")
-			.set({
-				...data,
-				updated_at: new Date(),
-			})
-			.where("id", "=", id)
-			.where("is_master", "=", false)
-			.where("org_id", "=", org_id)
-			.execute();
+		const write = (executor: typeof db) =>
+			executor
+				.updateTable("org_role")
+				.set({
+					...data,
+					updated_at: new Date(),
+				})
+				.where("id", "=", id)
+				.where("is_master", "=", false)
+				.where("org_id", "=", org_id)
+				.execute();
+		if (data.is_admin === false) {
+			await OrgAdminGuardService.writeKeepingAdmin(org_id, { type: "role_demoted", role_id: id }, write);
+		} else {
+			await write(db);
+		}
 
 		// Re-sync FGA tuples for all users with this role
 		await AuthorizationService.resyncAllUsersWithRole(id, org_id);
@@ -325,7 +332,23 @@ export class RoleService {
 			throw new BusinessRuleError("Cannot delete master role");
 		}
 
-		await db.deleteFrom("org_role").where("id", "=", id).executeTakeFirstOrThrow();
+		await db.transaction().execute(async trx => {
+			// The foreign key deletes everyone who holds the role along with it. The lock keeps the role
+			// from being given to someone between the check and the delete.
+			await trx.selectFrom("org_role").select("id").where("id", "=", id).forUpdate().execute();
+			const [user, team] = await Promise.all([
+				trx.selectFrom("users").select("id").where("role_id", "=", id).executeTakeFirst(),
+				trx.selectFrom("teams").select("id").where("role_id", "=", id).executeTakeFirst(),
+			]);
+			if (user || team) {
+				throw new BusinessRuleError(
+					"This role is still assigned. Give its people and teams another role first.",
+					409,
+					"ROLE_IN_USE",
+				);
+			}
+			await trx.deleteFrom("org_role").where("id", "=", id).executeTakeFirstOrThrow();
+		});
 
 		await invalidateCache(CacheKeys.role(id), CacheKeys.rolesByOrg(org_id));
 	};

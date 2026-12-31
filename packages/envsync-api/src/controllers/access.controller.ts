@@ -20,21 +20,21 @@ import {
 	verifyDpopProof,
 } from "@/helpers/dpop";
 import {
-	clearSocialPinCookie,
 	clearWebAuthCookies,
 	readAccessToken,
 	readIdToken,
 	readLoginState,
 	readRefreshToken,
-	readSocialPinCookie,
 	setActiveMembershipCookie,
 	setLoginStateCookie,
 	setWebAuthCookies,
 } from "@/helpers/web-auth";
 import {
-	consumeSocialSelectionPin,
+	bindSocialSelectionToOAuthState,
 	consumeStateSelection,
-	pinSelectionToState,
+	oauthStateRequiresSelection,
+	requireSocialSelectionPin,
+	SOCIAL_PIN_INVALID_MESSAGE,
 } from "@/helpers/social-selection";
 import { MissingDirectoryMembershipError, UserService } from "@/services/user.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
@@ -190,19 +190,15 @@ export class AccessController {
 
 	public static readonly createWebLogin = async (c: Context) => {
 		const { ATRIUM_WEB_CLIENT_ID, ATRIUM_WEB_CALLBACK_URL } = config;
-		const state = crypto.randomUUID();
-
-		// If POST /api/auth/social/select ran for this browser, it set an
-		// HttpOnly pin cookie referencing a server-side `{sub, user_id}` record.
-		// Consume it atomically and re-key the selection to the authorize state
-		// we are about to mint so the exchange cannot race another tab's state.
-		const pinId = readSocialPinCookie(c);
-		if (pinId) {
-			const pinClaims = await consumeSocialSelectionPin(pinId);
-			clearSocialPinCookie(c);
-			if (pinClaims) {
-				await pinSelectionToState(state, pinClaims);
-			}
+		// Ordinary sign-in omits the pin and may resolve through `last_login`.
+		// A presented pin is this tab's chooser handoff. Redeem it before
+		// minting `state`: a missing, expired, or already-consumed row must
+		// not start an authorize hop with no selection attached.
+		let state = crypto.randomUUID();
+		const presentedPin = c.req.query("social_pin");
+		if (presentedPin !== undefined) {
+			const pinClaims = await requireSocialSelectionPin(presentedPin);
+			state = await bindSocialSelectionToOAuthState(state, pinClaims);
 		}
 
 		setLoginStateCookie(c, state);
@@ -266,8 +262,20 @@ export class AccessController {
 
 		// Read-and-delete the social selection (if any) bound to this state by
 		// createWebLogin. The record is consumed before `bindBrowserSession` so
-		// any downstream failure still spends the pin — a replay can't reuse it.
-		const selection = (await consumeStateSelection(expectedState)) ?? undefined;
+		// any downstream failure still spends it — a replay can't reuse it.
+		// A chooser state with no row was a presented pin. Do not continue
+		// into `last_login`. States minted without a pin stay optional.
+		const selection = await consumeStateSelection(expectedState);
+		if (oauthStateRequiresSelection(expectedState) && !selection) {
+			clearWebAuthCookies(c);
+			return c.json(
+				{
+					error: SOCIAL_PIN_INVALID_MESSAGE,
+					code: "SOCIAL_SELECTION_INVALID",
+				},
+				401,
+			);
+		}
 
 		try {
 			const proof = c.req.header("DPoP") ?? "";
@@ -289,7 +297,7 @@ export class AccessController {
 				tokenData,
 				proofJkt,
 				deviceLabel(body?.device_label, "Browser"),
-				{ selection },
+				{ selection: selection ?? undefined },
 			);
 			return c.json({ message: "Web login completed.", ...session }, 200);
 		} catch (error) {

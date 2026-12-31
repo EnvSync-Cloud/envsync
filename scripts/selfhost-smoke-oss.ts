@@ -21,7 +21,7 @@ const stackPath = path.join(deployRoot, "docker-stack.yaml");
 const version = JSON.parse(fs.readFileSync(path.join(rootDir, "package.json"), "utf8")).version as string;
 const rootDomain = "127.0.0.1.sslip.io";
 const localApiImage = `envsync-oss-smoke-api:${runId}`;
-const localWebImage = `envsync-oss-smoke-web-static:${runId}`;
+const localWebImage = `envsync-oss-smoke-web:${runId}`;
 let publicHttpPort = 28080;
 let publicHttpsPort = 28443;
 
@@ -113,18 +113,13 @@ function ensureSwarmManager() {
 function buildLocalReleaseImages() {
 	run("docker", ["build", "-t", localApiImage, "packages/envsync-api"]);
 	run("bun", ["run", "--filter", "@envsync-cloud/envsync-ts-sdk", "build"]);
-	run("bun", ["run", "--filter", "envsync-web", "build:oss"], {
-		env: {
-			VITE_API_BASE_URL: "https://placeholder.invalid",
-			VITE_HYPERDX_DISABLED: "true",
-		},
-	});
+	run("bun", ["run", "--filter", "envsync-web", "build:oss"]);
 	run("docker", [
 		"build",
 		"-t",
 		localWebImage,
 		"-f",
-		"docker/frontend-static.Dockerfile",
+		"docker/web.Dockerfile",
 		"apps/envsync-web",
 	]);
 }
@@ -133,7 +128,6 @@ function writeConfig() {
 	ensureDir(etcRoot);
 	ensureDir(traefikStateRoot);
 	ensureDir(path.join(hostRoot, "backups"));
-	ensureDir(path.join(releasesRoot, "web", "current"));
 	const config = {
 		edition: "oss",
 		source: {

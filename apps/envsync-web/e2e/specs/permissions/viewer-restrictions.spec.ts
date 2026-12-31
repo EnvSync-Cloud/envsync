@@ -1,21 +1,25 @@
 import { expect, test } from "../../fixtures/test";
-import { expectLocatorMissing } from "../../helpers/permissions";
+import { seededProject } from "../../helpers/app-data";
+import { uiPaths } from "../../helpers/paths";
+import { visit } from "../../helpers/ui";
 
 test.describe("permissions: viewer restrictions", () => {
-	test("viewer cannot access management actions", async ({ roleFactory }) => {
+	test("a viewer sees people but can't change them", async ({ roleFactory }) => {
 		const context = await roleFactory("viewer");
 		const page = await context.newPage();
-	try {
-			await page.goto("/org/access/teams", { waitUntil: "domcontentloaded" });
-			await expect(page.getByRole("heading", { name: "Teams" }).first()).toBeVisible();
-			await expectLocatorMissing(page.getByTestId("teams-create"));
+		await visit(page, uiPaths.teams, "Teams");
+		await expect(page.getByRole("button", { name: "New team" })).toHaveCount(0);
+		await visit(page, uiPaths.users, "Users");
+		await expect(page.getByRole("button", { name: "Invite someone" })).toHaveCount(0);
+		await context.close();
+	});
 
-			await page.goto("/org/access/users", { waitUntil: "domcontentloaded" });
-			await expect(page.getByRole("heading", { name: "Users" }).first()).toBeVisible();
-			await expectLocatorMissing(page.getByTestId("users-invite-member"));
-
-		} finally {
-			await context.close();
-		}
+	test("a viewer can't add keys", async ({ roleFactory }) => {
+		const { id } = await seededProject();
+		const context = await roleFactory("viewer");
+		const page = await context.newPage();
+		await visit(page, uiPaths.variables(id), "Variables");
+		await expect(page.getByRole("button", { name: "Add variable" })).toHaveCount(0);
+		await context.close();
 	});
 });

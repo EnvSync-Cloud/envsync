@@ -14,7 +14,6 @@ import {
 } from "@/helpers/social-continue";
 import { issueSocialSelectionPin } from "@/helpers/social-selection";
 import { exchangeAtriumSocialTicket } from "@/helpers/atrium-social";
-import { setSocialPinCookie } from "@/helpers/web-auth";
 import { errorResponseSchema } from "@/validators/common";
 
 // Serializes concurrent /social/onboard calls for the same directory subject so
@@ -39,14 +38,14 @@ const SOCIAL_ONBOARD_LOCK_TTL_SECONDS = 30;
  *       - `login`: exactly one membership. Card calls `createWebLogin()`.
  *       - `choose`: multiple memberships. Card renders the list; on select,
  *         it `POST`s to `/api/auth/social/select`, which (after verifying
- *         ownership) consumes the continue token, stores `{sub, user_id}` on
- *         the server under an opaque pin id, and sets an HttpOnly
- *         `envsync_social_pin` cookie carrying only that id. The subsequent
- *         `createWebLogin` consumes the pin and binds the selection to the
- *         OAuth `state` it mints; `bindBrowserSession` resolves the selection
- *         from the state record, verifies the directory subject matches, and
- *         fails closed on tampering — no shared sort-key race, no fall-through
- *         to `users[0]`.
+ *         ownership) consumes the continue token and stores `{sub, user_id}`
+ *         under an opaque pin id. That id is returned in the JSON body for
+ *         this tab only. The tab passes it on its own `createWebLogin`
+ *         request. The server GETDELs the pin and binds the selection to the
+ *         OAuth `state` it mints. A missing pin fails that request closed.
+ *         `bindBrowserSession` resolves the selection from the state record,
+ *         verifies the directory subject matches, and fails closed on
+ *         tampering — no shared cookie, no fall-through to `users[0]`.
  *
  * The `continue_token` is AES-GCM encrypted `{auth_service_id, email, exp, jti}`
  * with a 10-minute TTL, keyed off `ATRIUM_WEB_CLIENT_SECRET`. Single-use is
@@ -102,6 +101,7 @@ const selectRequestSchema = z.object({
 
 const selectResponseSchema = z.object({
 	ready: z.literal(true),
+	pin: z.string(),
 });
 
 const app = new Hono();
@@ -298,7 +298,7 @@ app.post(
 		operationId: "socialSelectTenant",
 		summary: "Pin a chosen membership before the authorize hop",
 		description:
-			"Called when the landing card's chooser has more than one membership. Sets a short-lived HttpOnly cookie that `bindBrowserSession` reads to select the chosen membership for *this* browser, without mutating any shared sort key.",
+			"Called when the landing card's chooser has more than one membership. Returns an opaque pin id for this tab. The tab sends that id on its own createWebLogin request. The server binds the choice to that request's OAuth state. A second tab has its own pin and cannot overwrite this one.",
 		tags: ["Authentication"],
 		responses: {
 			200: {
@@ -350,16 +350,16 @@ app.post(
 			throw new AppError("Continue token is invalid or expired", 401, "SOCIAL_CONTINUE_INVALID");
 		}
 
-		// Pin the selection server-side keyed by an opaque id. The browser only
-		// receives that id in an HttpOnly cookie; the membership id itself and
-		// the directory subject never go on the wire. `createWebLogin` consumes
-		// the pin and re-binds `{sub, user_id}` to the just-minted OAuth state.
+		// Pin the selection server-side keyed by an opaque id. The id goes back
+		// in this response so the tab that chose the organization can present
+		// it on its own createWebLogin call. The membership id and the
+		// directory subject stay on the server. A browser-wide cookie is not
+		// used: two chooser tabs would overwrite one shared name.
 		const pinId = await issueSocialSelectionPin({
 			sub: claims.auth_service_id,
 			user_id: chosen.user_id,
 		});
-		setSocialPinCookie(c, pinId);
-		return c.json({ ready: true as const });
+		return c.json({ ready: true as const, pin: pinId });
 	},
 );
 

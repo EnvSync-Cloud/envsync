@@ -35,7 +35,34 @@ test("web login sends credentials so the browser can store envsync_login_state",
   expect(seen).toHaveLength(1);
   expect(seen[0]?.url).toContain("/api/access/web");
   expect(seen[0]?.url).not.toContain("/api/access/web/");
+  expect(seen[0]?.url).not.toContain("social_pin=");
   expect(seen[0]?.credentials).toBe("include");
+});
+
+test("createWebLogin sends this tab's social pin on the request, not in a cookie", async () => {
+  const seen: Array<{ url: string; credentials?: RequestCredentials; cookie?: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seen.push({
+      url: String(input),
+      credentials: init?.credentials,
+      cookie: headers.get("cookie") ?? undefined,
+    });
+    return new Response(
+      JSON.stringify({
+        loginUrl: "https://auth.example.test/oauth/authorize?state=tab-a",
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } },
+    );
+  }) as unknown as typeof fetch;
+
+  const loginUrl = await createWebLogin("pin-from-this-tab");
+  expect(loginUrl).toBe("https://auth.example.test/oauth/authorize?state=tab-a");
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.url).toContain("social_pin=pin-from-this-tab");
+  expect(seen[0]?.url).not.toContain("envsync_social_pin");
+  expect(seen[0]?.credentials).toBe("include");
+  expect(seen[0]?.cookie ?? "").not.toContain("pin-from-this-tab");
 });
 
 test("createWebLogin rejects a login URL the browser must not follow", async () => {
@@ -48,13 +75,9 @@ test("createWebLogin rejects a login URL the browser must not follow", async () 
   await expect(createWebLogin()).rejects.toThrow("couldn't start sign-in");
 });
 
-test("selectSocialTenant sends credentials so the pin cookie actually lands", async () => {
-  // The hosted landing is a different origin than the API; fetch defaults
-  // credentials to "same-origin" which drops cookies on cross-origin calls.
-  // The server responds with an HttpOnly envsync_social_pin cookie that
-  // createWebLogin reads on the next request — without credentials: "include"
-  // the browser ignores that Set-Cookie and the chooser silently lands in the
-  // last_login winner instead of the picked org (Grok PR 407 High A).
+test("selectSocialTenant returns this tab's pin from the body", async () => {
+  // The pin is per response, not a browser-wide cookie. Two tabs each keep
+  // the id they received and pass it to their own createWebLogin call.
   const seen: Array<{ url: string; credentials?: RequestCredentials; body?: string }> = [];
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     seen.push({
@@ -62,19 +85,35 @@ test("selectSocialTenant sends credentials so the pin cookie actually lands", as
       credentials: init?.credentials,
       body: typeof init?.body === "string" ? init.body : undefined,
     });
-    return new Response(JSON.stringify({ ready: true }), {
+    return new Response(JSON.stringify({ ready: true, pin: "opaque-pin-id" }), {
       status: 200,
-      headers: { "Content-Type": "application/json" },
+      headers: {
+        "Content-Type": "application/json",
+        "Set-Cookie": "envsync_social_pin=ignored; HttpOnly",
+      },
     });
   }) as unknown as typeof fetch;
 
-  await selectSocialTenant("continue-token-abc", "user-xyz");
+  const pin = await selectSocialTenant("continue-token-abc", "user-xyz");
 
+  expect(pin).toBe("opaque-pin-id");
   expect(seen).toHaveLength(1);
   expect(seen[0]?.url).toContain("/api/auth/social/select");
-  expect(seen[0]?.credentials).toBe("include");
+  expect(seen[0]?.credentials).toBeUndefined();
   expect(seen[0]?.body).toBe(
     JSON.stringify({ continue_token: "continue-token-abc", user_id: "user-xyz" }),
+  );
+});
+
+test("selectSocialTenant fails when the response has no pin", async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ ready: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
+
+  await expect(selectSocialTenant("continue-token-abc", "user-xyz")).rejects.toThrow(
+    "couldn't select that organization",
   );
 });
 
