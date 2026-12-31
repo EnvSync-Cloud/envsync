@@ -72,13 +72,29 @@ function collectStrings(input: unknown, values: string[] = []): string[] {
 	return values;
 }
 
+/**
+ * Mustache escapes the accept link (`/` → `&#x2F;`, `=` → `&#x3D;`). A browser
+ * decodes that inside `href`. The matcher looks for a raw `=`, so decode
+ * entities before wiping colors, which also start with `#`.
+ */
+function unescapeMail(value: string) {
+	const character = (codePoint: number) =>
+		Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+			? String.fromCodePoint(codePoint)
+			: "";
+	return value
+		.replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => character(Number.parseInt(hex, 16)))
+		.replace(/&#(\d+);/g, (_, dec: string) => character(Number.parseInt(dec, 10)))
+		.replace(/&quot;/g, '"')
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&apos;/g, "'")
+		.replace(/&amp;/g, "&");
+}
+
 /** Everything in the mail, with links that work. Colors go, because they look like codes. */
 function readable(message: Record<string, unknown>) {
-	return collectStrings(message)
-		.join("\n")
-		.replace(/&#x2F;/gi, "/")
-		.replace(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi, "")
-		.replace(/&amp;/g, "&");
+	return unescapeMail(collectStrings(message).join("\n")).replace(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi, "");
 }
 
 function recipientMatches(message: Record<string, unknown>, recipient: string) {
@@ -120,7 +136,7 @@ function firstMatch(haystack: string, patterns: readonly RegExp[]): string | nul
 	return null;
 }
 
-function extractInviteFromMessage(
+export function extractInviteFromMessage(
 	messageId: string,
 	recipient: string,
 	message: Record<string, unknown>,
