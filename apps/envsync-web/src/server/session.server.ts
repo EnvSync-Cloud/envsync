@@ -12,12 +12,11 @@ import { fetchWithBrowserProof, noteRotatedThumbprint } from "./dpop-attempt.ser
 import { serverEnv } from "./env.server";
 import type { SigningKey } from "./proof.server";
 import { newId } from "./seal.server";
+import { sessionAccessToken, tokenStillGood } from "./session-token";
 import { sealedStore } from "./store.server";
 
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const LOGIN_SECONDS = 10 * 60;
-/** A token this close to its end may run out before the API reads it. */
-const TOKEN_MARGIN_MS = 30_000;
 
 export type Session = {
   /** Missing for company sign-in, where the API signs its own cookie instead. */
@@ -82,19 +81,6 @@ export async function closeSession(id = sessionId()) {
   deleteCookie(name, { ...options, maxAge: 0 });
   clearHostToken("access_token");
   clearHostToken("refresh_token");
-}
-
-function expiresAt(token: string) {
-  try {
-    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
-    return typeof claims.exp === "number" ? claims.exp * 1000 : 0;
-  } catch {
-    return 0;
-  }
-}
-
-function tokenStillGood(token: string) {
-  return Boolean(token) && expiresAt(token) > Date.now() + TOKEN_MARGIN_MS;
 }
 
 /** Who is asking, for the API's own rate limits and device list. */
@@ -170,7 +156,9 @@ async function renew(refreshToken: string): Promise<boolean> {
 export async function currentSession(id: string): Promise<Session | null> {
   const session = await sessions.read(id);
   if (!session) return null;
-  const access = readHostToken("access_token") || session.accessToken || "";
+  // Company sign-in leaves the API token in the jar. Ignoring it looked like a dead session,
+  // and the next call cleared the cookie and sent the browser back to the sign-in card.
+  const access = sessionAccessToken(session, readHostToken("access_token"));
   if (tokenStillGood(access)) return session;
   const refresh = readHostToken("refresh_token") || session.jar.refresh_token || "";
   if (!refresh) return null;

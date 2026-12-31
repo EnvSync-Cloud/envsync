@@ -50,9 +50,11 @@ test.describe("organization addresses", () => {
 	});
 
 	test("an organization someone isn't in looks like one that doesn't exist", async ({ page }) => {
-		const response = await page.goto(`/not-an-organization${uiPaths.projects}`);
-		expect(response?.status()).toBe(404);
-		await page.locator("html[data-ready]").waitFor();
+		// The dashboard is drawn in the browser, so this document is not a 404.
+		// The missing organization shows up once that page has signed its calls.
+		await page.goto(`/not-an-organization${uiPaths.projects}`);
+		await ready(page);
+		await expect(page.getByText("There's nothing at this address").first()).toBeVisible();
 		await page.getByRole("button", { name: "Go to projects" }).click();
 		await expect(heading(page, "Projects")).toBeVisible();
 	});
@@ -122,7 +124,9 @@ test.describe("organization switcher", () => {
 			await dialog(page).getByRole("textbox", { name: "Slug" }).fill(slug);
 			await dialog(page).locator("footer").getByRole("button", { name: "Change" }).click();
 			await expect(page).toHaveURL(new RegExp(`/${slug}${uiPaths.organization}$`));
-			expect((await page.goto(secondPage))?.status()).toBe(404);
+			await page.goto(secondPage);
+			await ready(page);
+			await expect(page.getByText("There's nothing at this address").first()).toBeVisible();
 
 			// New sessions open in the organization used last, and the other tests expect this one.
 			await visit(page, firstPage, "Projects");
