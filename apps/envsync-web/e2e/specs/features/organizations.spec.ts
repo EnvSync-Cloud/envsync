@@ -1,7 +1,7 @@
 import { expect, test } from "../../fixtures/test";
 import { getUiHarnessConfig } from "../../helpers/config";
 import { uiPaths } from "../../helpers/paths";
-import { dialog, heading, row, submit, visit } from "../../helpers/ui";
+import { dialog, heading, ready, row, submit, visit } from "../../helpers/ui";
 
 type Page = import("@playwright/test").Page;
 
@@ -33,9 +33,10 @@ test.describe("organization addresses", () => {
 });
 
 test.describe("organization switcher", () => {
-	// Which organization is open belongs to a session, so this one isn't shared.
+	// Which organization is open belongs to a session. The admin's does, not the owner's: a new
+	// organization becomes the one a fresh session opens, and the other tests read the owner.
 	test("shows the current organization, and creates one only on hosted", async ({ credentialFactory, makeName }) => {
-		const context = await credentialFactory("organizations", getUiHarnessConfig().roleCredentials.master);
+		const context = await credentialFactory("organizations", getUiHarnessConfig().roleCredentials.admin);
 		const page = await context.newPage();
 		await visit(page, uiPaths.projects, "Projects");
 		const menu = page.getByRole("button", { name: /, organization menu$/ });
@@ -63,6 +64,7 @@ test.describe("organization switcher", () => {
 			await visit(page, secondPage, "Projects");
 			await expect(menu).toHaveAccessibleName(`${second}, organization menu`);
 			await page.goBack();
+			await ready(page);
 			await expect(menu).toHaveAccessibleName(`${first}, organization menu`);
 
 			// Another tab moved the session on. This one takes it back before anything is saved.

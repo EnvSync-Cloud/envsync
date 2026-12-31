@@ -1,9 +1,17 @@
 import { expect, type Locator, type Page } from "@playwright/test";
 
+/**
+ * React has attached its listeners. The server sends the page before that, and a click then does
+ * nothing. A new document, including one opened by saving, drops the flag until React is back.
+ */
+export function ready(page: Page) {
+	return page.locator("html[data-ready]").waitFor();
+}
+
 /** Opens a page and waits until it answers to clicks. The server sends it before React is ready. */
 export async function visit(page: Page, path: string, title?: string | RegExp) {
 	await page.goto(path);
-	await page.locator("html[data-ready]").waitFor();
+	await ready(page);
 	if (title) await expect(heading(page, title)).toBeVisible();
 }
 
@@ -41,6 +49,8 @@ export async function submit(page: Page, name: string | RegExp) {
 	const open = dialog(page);
 	await open.locator("footer").getByRole("button", { name }).click();
 	await expect(open).toBeHidden();
+	// Saving can replace the document. The next click has to wait until React is listening again.
+	await ready(page);
 }
 
 /** Types what a dangerous step asks for, then goes ahead. */
