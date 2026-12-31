@@ -7,6 +7,7 @@ import { orNotFound } from "@/libs/errors";
 import { runSaga } from "@/helpers/saga";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
 import { AuthorizationService } from "@/services/authorization.service";
+import { OrgAdminGuardService } from "@/services/org-admin-guard.service";
 
 export class TeamService {
 	public static createTeam = async ({
@@ -158,18 +159,17 @@ export class TeamService {
 
 		await runSaga("deleteTeam", {}, [
 			{
-				name: "fga-remove-members",
-				execute: async () => {
-					// Batch remove all member FGA tuples in parallel
-					await Promise.all(
-						members.map(m => AuthorizationService.removeTeamMember(id, m.user_id)),
-					);
-				},
-			},
-			{
 				name: "db-delete",
 				execute: async () => {
-					await db.deleteFrom("teams").where("id", "=", id).executeTakeFirstOrThrow();
+					await OrgAdminGuardService.writeKeepingAdmin(
+						team.org_id,
+						{ type: "team_role", team_id: id, role_id: null },
+						async trx => {
+							await trx.deleteFrom("teams").where("id", "=", id).executeTakeFirstOrThrow();
+							// Inside the transaction, so that the team is still there to delete again if this fails.
+							await Promise.all(members.map(m => AuthorizationService.removeTeamMember(id, m.user_id)));
+						},
+					);
 				},
 			},
 			{
@@ -267,12 +267,16 @@ export class TeamService {
 			{
 				name: "db-delete",
 				execute: async () => {
-					const db = await DB.getInstance();
-					await db
-						.deleteFrom("team_members")
-						.where("team_id", "=", team_id)
-						.where("user_id", "=", user_id)
-						.executeTakeFirstOrThrow();
+					await OrgAdminGuardService.writeKeepingAdmin(
+						team.org_id,
+						{ type: "team_member_removed", team_id, user_id },
+						trx =>
+							trx
+								.deleteFrom("team_members")
+								.where("team_id", "=", team_id)
+								.where("user_id", "=", user_id)
+								.executeTakeFirstOrThrow(),
+					);
 				},
 			},
 			{
@@ -291,6 +295,19 @@ export class TeamService {
 		]);
 	};
 
+	/** Comes before the change of permissions, because a refused change must leave them alone. */
+	private static writeRole = (team_id: string, org_id: string, role_id: string | null) =>
+		OrgAdminGuardService.writeKeepingAdmin(org_id, { type: "team_role", team_id, role_id }, trx =>
+			trx
+				.updateTable("teams")
+				.set({
+					role_id,
+					updated_at: new Date(),
+				})
+				.where("id", "=", team_id)
+				.execute(),
+		);
+
 	public static assignRole = async (team_id: string, role_id: string) => {
 		const db = await DB.getInstance();
 		const team = await this.getTeam(team_id);
@@ -304,17 +321,9 @@ export class TeamService {
 			throw new Error("Role does not belong to the same organization.");
 		}
 
+		await this.writeRole(team_id, team.org_id, role_id);
 		await AuthorizationService.removeTeamOrgPermissions(team_id, team.org_id);
 		await AuthorizationService.assignRoleToTeam(team_id, team.org_id, role_id);
-
-		await db
-			.updateTable("teams")
-			.set({
-				role_id,
-				updated_at: new Date(),
-			})
-			.where("id", "=", team_id)
-			.execute();
 
 		const members = await db
 			.selectFrom("team_members")
@@ -333,15 +342,8 @@ export class TeamService {
 		const db = await DB.getInstance();
 		const team = await this.getTeam(team_id);
 
+		await this.writeRole(team_id, team.org_id, null);
 		await AuthorizationService.removeTeamOrgPermissions(team_id, team.org_id);
-		await db
-			.updateTable("teams")
-			.set({
-				role_id: null,
-				updated_at: new Date(),
-			})
-			.where("id", "=", team_id)
-			.execute();
 
 		const members = await db
 			.selectFrom("team_members")

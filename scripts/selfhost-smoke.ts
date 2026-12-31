@@ -26,7 +26,7 @@ const rootDomain = "127.0.0.1.sslip.io";
 const enterpriseLicenseServerUrl = "https://license.envsync.cloud";
 const localApiImage = `envsync-selfhost-smoke-api:${runId}`;
 const localApiImageCanary = `envsync-selfhost-smoke-api:${runId}-canary`;
-const localWebImage = `envsync-selfhost-smoke-web-static:${runId}`;
+const localWebImage = `envsync-selfhost-smoke-web:${runId}`;
 const localLandingImage = `envsync-selfhost-smoke-landing-static:${runId}`;
 let publicHttpPort = 18080;
 let publicHttpsPort = 18443;
@@ -124,7 +124,6 @@ function writeConfig() {
 	ensureDir(etcRoot);
 	ensureDir(traefikStateRoot);
 	ensureDir(path.join(hostRoot, "backups"));
-	ensureDir(path.join(releasesRoot, "web", "current"));
 	ensureDir(path.join(releasesRoot, "landing", "current"));
 	const config = {
 		source: {
@@ -222,18 +221,13 @@ function buildLocalReleaseImages() {
 	run("docker", ["build", "-t", localApiImage, "packages/envsync-api"]);
 	run("docker", ["tag", localApiImage, localApiImageCanary]);
 	run("bun", ["run", "--filter", "@envsync-cloud/envsync-ts-sdk", "build"]);
-	run("bun", ["run", "--filter", "envsync-web", "build"], {
-		env: {
-			VITE_API_BASE_URL: "https://placeholder.invalid",
-			VITE_HYPERDX_DISABLED: "true",
-		},
-	});
+	run("bun", ["run", "--filter", "envsync-web", "build"]);
 	run("docker", [
 		"build",
 		"-t",
 		localWebImage,
 		"-f",
-		"docker/frontend-static.Dockerfile",
+		"docker/web.Dockerfile",
 		"apps/envsync-web",
 	]);
 	run("bun", ["run", "--filter", "envsync-landing", "build"], {
@@ -309,7 +303,6 @@ function assertBootstrapArtifacts(expectedOtelEndpoint: string) {
 	}>(internalConfigPath);
 	const traefikDynamic = fs.readFileSync(traefikDynamicPath, "utf8");
 	const stackFile = fs.readFileSync(stackPath, "utf8");
-	const webRuntime = readRuntimeConfig(path.join(releasesRoot, "web", "current", "runtime-config.js"));
 	const landingRuntime = readRuntimeConfig(path.join(releasesRoot, "landing", "current", "runtime-config.js"));
 	assert(/OPENFGA_STORE_ID=.+/.test(deployEnv), "deploy.env is missing OPENFGA_STORE_ID");
 	assert(/OPENFGA_MODEL_ID=.+/.test(deployEnv), "deploy.env is missing OPENFGA_MODEL_ID");
@@ -321,15 +314,15 @@ function assertBootstrapArtifacts(expectedOtelEndpoint: string) {
 	assert(traefikDynamic.includes("obs-ui-router"), "traefik-dynamic.yaml is missing obs-ui-router");
 	assert(traefikDynamic.includes("obs-api-router"), "traefik-dynamic.yaml is missing obs-api-router");
 	assert(traefikDynamic.includes("obs-otlp-router"), "traefik-dynamic.yaml is missing obs-otlp-router");
+	assert(stackFile.includes("envsync_web:"), "stack file is missing the dashboard server");
+	assert(stackFile.includes(`HYPERDX_URL=${expectedOtelEndpoint}`), "dashboard server has the wrong HyperDX URL");
+	assert(/HYPERDX_API_KEY=[^"]+"/.test(stackFile), "dashboard server is missing the HyperDX API key");
+	assert(stackFile.includes("HYPERDX_DISABLED=false"), "dashboard server unexpectedly disables HyperDX");
 	assert(stackFile.includes(`${stackName}-s3-router`), "stack file is missing explicit S3 router name");
 	assert(stackFile.includes(`${stackName}-s3-console-router`), "stack file is missing explicit S3 console router name");
-	assert(webRuntime.otelEndpoint === expectedOtelEndpoint, "web runtime-config has the wrong OTel endpoint");
 	assert(landingRuntime.otelEndpoint === expectedOtelEndpoint, "landing runtime-config has the wrong OTel endpoint");
-	assert(webRuntime.hyperdxUrl === expectedOtelEndpoint, "web runtime-config is missing HyperDX URL");
 	assert(landingRuntime.hyperdxUrl === expectedOtelEndpoint, "landing runtime-config is missing HyperDX URL");
-	assert(Boolean(webRuntime.hyperdxApiKey), "web runtime-config is missing HyperDX API key");
 	assert(Boolean(landingRuntime.hyperdxApiKey), "landing runtime-config is missing HyperDX API key");
-	assert(webRuntime.hyperdxDisabled === false, "web runtime-config unexpectedly disables HyperDX");
 	assert(landingRuntime.hyperdxDisabled === false, "landing runtime-config unexpectedly disables HyperDX");
 }
 

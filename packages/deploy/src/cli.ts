@@ -29,7 +29,6 @@ import {
 	type RollingDecision,
 	type RollingServiceName,
 } from "./rolling-update";
-import * as staticBundleHelpers from "./static-bundle";
 import * as orgSetup from "./org-setup";
 import { generateMinikmsGrpcTlsPemSet, PRIVATE_KEY_FILE_MODE, writePrivateKeyFile } from "./minikms-tls";
 import {
@@ -233,6 +232,7 @@ interface DeployGeneratedState {
 		minikms_session_signing_key: string;
 		minikms_db_password: string;
 		saml_session_secret: string;
+		web_session_secret: string;
 		flagsmith_db_password: string;
 		flagsmith_server_key_ref: string;
 		protected_secrets?: ProtectedSecretRef[];
@@ -250,6 +250,7 @@ interface InternalState {
 type ApiSlot = "blue" | "green";
 type ApiSlotState = {
 	api_image: string;
+	web_image?: string;
 	release_version: string;
 	deployed_at: string;
 };
@@ -295,7 +296,7 @@ const NETUTILS_EXPOSE_ALL_PORTS: readonly NetutilsExposeAllSpec[] = [
 	{ service: "otel-agent", service_port: 4318, protocol: "tcp" },
 	{ service: "traefik", service_port: 80, protocol: "tcp" },
 	{ service: "traefik", service_port: 443, protocol: "tcp" },
-	{ service: "web_nginx", service_port: 80, protocol: "tcp" },
+	{ service: "envsync_web", service_port: 8080, protocol: "tcp" },
 	{ service: "landing_nginx", service_port: 80, protocol: "tcp" },
 	{ service: "api_maintenance", service_port: 80, protocol: "tcp" },
 ] as const;
@@ -377,7 +378,6 @@ const BOOTSTRAP_STACK_FILE = path.join(DEPLOY_ROOT, "docker-stack.bootstrap.yaml
 const TRAEFIK_DYNAMIC_FILE = path.join(DEPLOY_ROOT, "traefik-dynamic.yaml");
 const ATRIUM_CONFIG_FILE = path.join(DEPLOY_ROOT, "atrium-config.yaml");
 const ATRIUM_CLIENTS_FILE = path.join(DEPLOY_ROOT, "atrium-clients.json");
-const NGINX_WEB_CONF = path.join(DEPLOY_ROOT, "nginx-web.conf");
 const NGINX_LANDING_CONF = path.join(DEPLOY_ROOT, "nginx-landing.conf");
 const NGINX_API_MAINTENANCE_CONF = path.join(DEPLOY_ROOT, "nginx-api-maintenance.conf");
 const NGINX_VPN_CONF = path.join(DEPLOY_ROOT, "nginx-vpn.conf");
@@ -410,7 +410,6 @@ const DEPLOY_RENDER_PATHS = {
 	clickstackClickhouseConf: CLICKSTACK_CLICKHOUSE_CONF,
 	otelAgentConf: OTEL_AGENT_CONF,
 	nginxLandingConf: NGINX_LANDING_CONF,
-	nginxWebConf: NGINX_WEB_CONF,
 	nginxApiMaintenanceConf: NGINX_API_MAINTENANCE_CONF,
 	nginxVpnConf: NGINX_VPN_CONF,
 } as const;
@@ -442,7 +441,6 @@ const REMOVE_TARGETS = [
 	TRAEFIK_DYNAMIC_FILE,
 	ATRIUM_CONFIG_FILE,
 	ATRIUM_CLIENTS_FILE,
-	NGINX_WEB_CONF,
 	NGINX_LANDING_CONF,
 	NGINX_API_MAINTENANCE_CONF,
 	OTEL_AGENT_CONF,
@@ -514,8 +512,11 @@ const MANAGED_VERSIONED_IMAGE_PREFIXES = {
 	api: "ghcr.io/envsync-cloud/envsync-api:",
 	api_enterprise: "ghcr.io/envsync-cloud/envsync-api-enterprise:",
 	atrium: "ghcr.io/envsync-cloud/atrium:",
-	web: "ghcr.io/envsync-cloud/envsync-web-static:",
-	web_oss: "ghcr.io/envsync-cloud/envsync-web-oss-static:",
+	web: "ghcr.io/envsync-cloud/envsync-web:",
+	web_oss: "ghcr.io/envsync-cloud/envsync-web-oss:",
+	// Files for nginx, from before the dashboard had a server. Replaced on upgrade.
+	web_static: "ghcr.io/envsync-cloud/envsync-web-static:",
+	web_oss_static: "ghcr.io/envsync-cloud/envsync-web-oss-static:",
 	landing: "ghcr.io/envsync-cloud/envsync-landing-static:",
 } as const;
 
@@ -1234,6 +1235,7 @@ function normalizeApiSlotState(raw?: Partial<ApiSlotState>): ApiSlotState {
 	const defaults = emptyApiSlotState();
 	return {
 		api_image: raw?.api_image ?? defaults.api_image,
+		web_image: raw?.web_image ?? "",
 		release_version: raw?.release_version ?? defaults.release_version,
 		deployed_at: raw?.deployed_at ?? defaults.deployed_at,
 	};
@@ -1476,7 +1478,7 @@ function buildOperatorOverview(): OperatorOverview {
 	const stackRunning = stackExists(config);
 	const bootstrapComplete = hasCompleteBootstrapState(generated) && generated.bootstrap.completed_at.length > 0;
 	const api = apiHealth(services, config.services.stack_name);
-	const web = serviceHealth(services, `${config.services.stack_name}_web_nginx`);
+	const web = serviceHealth(services, `${config.services.stack_name}_envsync_web`);
 
 	statusLines.push(`Configured: ${chalk.green("yes")}`);
 	statusLines.push(`Pinned release: ${chalk.cyan(config.release.version)}`);
@@ -1571,8 +1573,8 @@ function versionedImages(version: string, edition: "oss" | "enterprise" = "enter
 	assertSemverVersion(version);
 	const web =
 		edition === "oss"
-			? `ghcr.io/envsync-cloud/envsync-web-oss-static:${version}`
-			: `ghcr.io/envsync-cloud/envsync-web-static:${version}`;
+			? `ghcr.io/envsync-cloud/envsync-web-oss:${version}`
+			: `ghcr.io/envsync-cloud/envsync-web:${version}`;
 	// Enterprise API image bundles manage surface (/api/v1/manage); no second process.
 	const api =
 		edition === "oss"
@@ -1620,6 +1622,8 @@ function isManagedVersionedImage(
 		return (
 			image.startsWith(MANAGED_VERSIONED_IMAGE_PREFIXES.web)
 			|| image.startsWith(MANAGED_VERSIONED_IMAGE_PREFIXES.web_oss)
+			|| image.startsWith(MANAGED_VERSIONED_IMAGE_PREFIXES.web_static)
+			|| image.startsWith(MANAGED_VERSIONED_IMAGE_PREFIXES.web_oss_static)
 		);
 	}
 	return image.startsWith(MANAGED_VERSIONED_IMAGE_PREFIXES[key]);
@@ -1824,6 +1828,7 @@ function emptyGeneratedState(): DeployGeneratedState {
 			minikms_session_signing_key: "",
 			minikms_db_password: "",
 			saml_session_secret: "",
+			web_session_secret: "",
 			flagsmith_db_password: "",
 			flagsmith_server_key_ref: "",
 		},
@@ -1870,6 +1875,7 @@ function normalizeGeneratedState(raw?: Partial<DeployGeneratedState>): DeployGen
 				raw?.secrets?.minikms_session_signing_key ?? defaults.secrets.minikms_session_signing_key,
 			minikms_db_password: raw?.secrets?.minikms_db_password ?? defaults.secrets.minikms_db_password,
 			saml_session_secret: raw?.secrets?.saml_session_secret ?? defaults.secrets.saml_session_secret,
+			web_session_secret: raw?.secrets?.web_session_secret ?? defaults.secrets.web_session_secret,
 			...renderHelpers.flagsmithGeneratedSecretFields({
 				storedPassword: raw?.secrets?.flagsmith_db_password,
 				storedKeyRef: raw?.secrets?.flagsmith_server_key_ref,
@@ -1934,6 +1940,7 @@ function mergeGeneratedState(env: RuntimeEnv, generated?: Partial<DeployGenerate
 				env.MINIKMS_SESSION_SIGNING_KEY ?? normalized.secrets.minikms_session_signing_key,
 			minikms_db_password: env.MINIKMS_DB_PASSWORD ?? normalized.secrets.minikms_db_password,
 			saml_session_secret: env.SAML_SESSION_SECRET ?? normalized.secrets.saml_session_secret,
+			web_session_secret: env.WEB_SESSION_SECRET || normalized.secrets.web_session_secret,
 			...renderHelpers.flagsmithGeneratedSecretFields({
 				storedPassword: normalized.secrets.flagsmith_db_password,
 				storedKeyRef: normalized.secrets.flagsmith_server_key_ref,
@@ -2013,6 +2020,7 @@ function ensureGeneratedRuntimeState(config: DeployConfig, generated: DeployGene
 				generated.secrets.minikms_session_signing_key || generateMinikmsSessionSigningKey(),
 			minikms_db_password: generated.secrets.minikms_db_password || randomSecret(),
 			saml_session_secret: generated.secrets.saml_session_secret || randomBytes(32).toString("hex"),
+			web_session_secret: generated.secrets.web_session_secret || randomBytes(32).toString("hex"),
 			flagsmith_db_password: flagsmithSecrets.flagsmith_db_password || randomSecret(),
 			flagsmith_server_key_ref: flagsmithSecrets.flagsmith_server_key_ref,
 		},
@@ -2083,6 +2091,7 @@ function createSteadyApiDeploymentState(
 			...deployment.slots,
 			[activeSlot]: {
 				api_image: config.images.api,
+				web_image: config.images.web,
 				release_version: config.release.version,
 				deployed_at: deployment.slots[activeSlot].deployed_at,
 			},
@@ -2094,6 +2103,7 @@ function prepareApiSlotStateForTarget(state: ApiSlotState, config: DeployConfig)
 	return normalizeApiSlotState({
 		...state,
 		api_image: config.images.api,
+		web_image: config.images.web,
 		release_version: config.release.version,
 	});
 }
@@ -2102,6 +2112,7 @@ function stampApiSlotState(state: ApiSlotState, config: DeployConfig) {
 	return normalizeApiSlotState({
 		...state,
 		api_image: config.images.api,
+		web_image: config.images.web,
 		release_version: config.release.version,
 		deployed_at: new Date().toISOString(),
 	});
@@ -2291,7 +2302,6 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 	writeFileMaybe(BOOTSTRAP_BASE_STACK_FILE, renderHelpers.renderStack(config, runtimeEnv, generated, "base", DEPLOY_RENDER_PATHS), SECRET_FILE_MODE);
 	writeFileMaybe(BOOTSTRAP_STACK_FILE, renderHelpers.renderStack(config, runtimeEnv, generated, "bootstrap", DEPLOY_RENDER_PATHS), SECRET_FILE_MODE);
 	writeFileMaybe(STACK_FILE, renderHelpers.renderStack(config, runtimeEnv, generated, "full", DEPLOY_RENDER_PATHS), SECRET_FILE_MODE);
-	writeFileMaybe(NGINX_WEB_CONF, renderHelpers.renderNginxConf("web", config.domain.root_domain));
 	// Landing nginx config omitted on self-host (Phase 2).
 	writeFileMaybe(NGINX_API_MAINTENANCE_CONF, renderHelpers.renderApiMaintenanceConf());
 	const clickstackIngestKey = (runtimeEnv.CLICKSTACK_INGEST_KEY ?? "").trim();
@@ -2349,119 +2359,28 @@ function ensureRepoCheckout(config: DeployConfig) {
 	logSuccess(`Pinned repo checkout ready at ${config.source.ref}`);
 }
 
-function extractStaticBundle(kind: "web" | "landing", image: string, targetDir: string) {
-	logStep(`Extracting ${kind} static bundle from ${image}`);
+/** Fetches the dashboard image before anything changes, so a missing one stops the deploy early. */
+function pullWebImage(image: string) {
+	logStep(`Fetching the dashboard image ${image}`);
 	if (currentOptions.dryRun) {
-		logDryRun(`Would extract ${kind} bundle from ${image} into ${targetDir}`);
+		logDryRun(`Would fetch ${image}`);
 		return;
 	}
-	fs.rmSync(targetDir, { recursive: true, force: true });
-	ensureDir(targetDir);
-	const containerId = run("docker", ["create", image], { quiet: true }).trim();
-	try {
-		run("docker", ["cp", `${containerId}:/app/dist/.`, targetDir]);
-	} finally {
-		run("docker", ["rm", "-f", containerId], { quiet: true });
-	}
-	staticBundleHelpers.normalizeExtractedStaticBundle(kind, targetDir);
-	staticBundleHelpers.validateStaticBundle(kind, targetDir);
-	logSuccess(`${kind} static bundle extracted to ${targetDir}`);
+	const present = run("docker", ["images", "--quiet", image], { quiet: true }).trim();
+	if (!present) run("docker", ["pull", image]);
+	logSuccess("Dashboard image is ready");
 }
 
-function releaseAssetDir(kind: "web" | "landing", version: string) {
-	return path.join(RELEASES_ROOT, kind, version);
-}
-
-function currentReleaseDir(kind: "web" | "landing") {
-	return path.join(RELEASES_ROOT, kind, "current");
-}
-
-function stageFrontendRelease(kind: "web" | "landing", image: string, version: string) {
-	const targetDir = releaseAssetDir(kind, version);
-	extractStaticBundle(kind, image, targetDir);
-}
-
-function writeFrontendRuntimeConfig(targetDir: string, runtimeConfig: string) {
-	writeFile(path.join(targetDir, "runtime-config.js"), runtimeConfig);
-}
-
-function syncFrontendReleaseContents(sourceDir: string, targetDir: string) {
-	ensureDir(targetDir);
-	const deferredEntries = new Set(["index.html", "runtime-config.js"]);
-	const entries = fs.readdirSync(sourceDir, { withFileTypes: true });
-
-	for (const entry of entries) {
-		if (deferredEntries.has(entry.name)) {
-			continue;
-		}
-		fs.cpSync(path.join(sourceDir, entry.name), path.join(targetDir, entry.name), {
-			recursive: true,
-			force: true,
-		});
-	}
-
-	const stagedRuntimeConfig = path.join(sourceDir, "runtime-config.js");
-	if (exists(stagedRuntimeConfig)) {
-		fs.cpSync(stagedRuntimeConfig, path.join(targetDir, "runtime-config.js"), { force: true });
-	}
-
-	const stagedIndex = path.join(sourceDir, "index.html");
-	if (exists(stagedIndex)) {
-		fs.cpSync(stagedIndex, path.join(targetDir, "index.html"), { force: true });
-	}
-}
-
-function activateFrontendRelease(kind: "web" | "landing", version: string, runtimeConfig: string) {
-	const stagedDir = releaseAssetDir(kind, version);
-	const currentDir = currentReleaseDir(kind);
+/** `docker stack deploy` leaves a service behind once the stack no longer names it. */
+function removeRetiredWebService(config: DeployConfig) {
+	const name = `${config.services.stack_name}_web_nginx`;
 	if (currentOptions.dryRun) {
-		logDryRun(`Would activate ${kind} release ${version} into ${currentDir}`);
-		logDryRun(`Would write ${kind} runtime-config.js for release ${version}`);
+		logDryRun(`Would remove ${name} if it is still running`);
 		return;
 	}
-	if (!exists(stagedDir)) {
-		throw new Error(`Missing staged ${kind} release at ${stagedDir}`);
-	}
-	staticBundleHelpers.validateStaticBundle(kind, stagedDir);
-	writeFrontendRuntimeConfig(stagedDir, runtimeConfig);
-	ensureDir(currentDir);
-	syncFrontendReleaseContents(stagedDir, currentDir);
-	staticBundleHelpers.validateStaticBundle(kind, currentDir);
-}
-
-function normalizeExtractedStaticBundle(kind: "web" | "landing", targetDir: string) {
-	const directIndex = path.join(targetDir, "index.html");
-	if (exists(directIndex)) {
-		return;
-	}
-
-	const childDirs = fs
-		.readdirSync(targetDir, { withFileTypes: true })
-		.filter(entry => entry.isDirectory())
-		.map(entry => path.join(targetDir, entry.name));
-
-	const candidateRoots = childDirs.filter(dir => exists(path.join(dir, "index.html")));
-	if (candidateRoots.length !== 1) {
-		return;
-	}
-
-	const nestedRoot = candidateRoots[0];
-	logWarn(`Detected nested ${kind} static bundle root at ${nestedRoot}; flattening into ${targetDir}.`);
-	for (const entry of fs.readdirSync(nestedRoot)) {
-		fs.cpSync(path.join(nestedRoot, entry), path.join(targetDir, entry), { recursive: true });
-	}
-	fs.rmSync(nestedRoot, { recursive: true, force: true });
-}
-
-function validateStaticBundle(kind: "web" | "landing", targetDir: string) {
-	if (exists(path.join(targetDir, "index.html"))) {
-		return;
-	}
-
-	const entries = exists(targetDir) ? fs.readdirSync(targetDir).slice(0, 20).join(", ") : "";
-	throw new Error(
-		`Invalid ${kind} static bundle at ${targetDir}: missing index.html${entries ? `. Found: ${entries}` : ""}`,
-	);
+	if (serviceHealth(listStackServices(config), name) === "missing") return;
+	run("docker", ["service", "rm", name], { quiet: true });
+	logInfo(`Removed ${name}, which envsync_web replaces`);
 }
 
 async function maintainUpgradeSnapshots(config: DeployConfig) {
@@ -2556,12 +2475,6 @@ async function restoreApiDbUpgradeBackup(config: DeployConfig, backupPath: strin
 		if (tempPlain) fs.rmSync(tempPlain, { force: true });
 	}
 	logSuccess(`API DB upgrade snapshot restored from ${backupPath}`);
-}
-
-function activateFrontendReleaseForState(config: DeployConfig, state: DeployGeneratedState, fallbackVersion = config.release.version) {
-	const version = state.deployment.slots[state.deployment.active_slot].release_version || fallbackVersion;
-	activateFrontendRelease("web", version, renderHelpers.renderFrontendRuntimeConfig(config, state));
-	// Landing activation omitted on self-host (Phase 2).
 }
 
 function copyAtriumBranding(repoRoot = REPO_ROOT) {
@@ -2960,29 +2873,6 @@ function parseBootstrapInitJson(output: string) {
 		throw new Error(
 			`Bootstrap init returned non-JSON output.\nCaptured stdout:\n${trimmed}`,
 		);
-	}
-}
-
-function readRenderedRuntimeConfig(filePath: string) {
-	if (!exists(filePath)) return null;
-	const raw = fs.readFileSync(filePath, "utf8").trim();
-	const prefix = "window.__ENVSYNC_RUNTIME_CONFIG__ = ";
-	if (!raw.startsWith(prefix) || !raw.endsWith(";")) return null;
-	try {
-		return JSON.parse(raw.slice(prefix.length, -1)) as {
-			apiBaseUrl?: string;
-			appBaseUrl?: string;
-			authBaseUrl?: string;
-			apiDocsUrl?: string;
-			otelEndpoint?: string;
-			hyperdxApiKey?: string;
-			hyperdxUrl?: string;
-			hyperdxDisabled?: boolean;
-			releaseVersion?: string;
-			activeApiSlot?: ApiSlot;
-		};
-	} catch {
-		return null;
 	}
 }
 
@@ -3631,18 +3521,19 @@ function activeMcpImage(config: DeployConfig, deployment: DeployGeneratedState["
  * The rendered MCP service uses the active slot image. Promotion and rollback
  * rewrite that file, then this deploy makes the running service match it.
  */
-function deployActiveMcpImage(
+function deployActiveImages(
 	config: DeployConfig,
 	deployment: DeployGeneratedState["deployment"],
 	label: string,
 ) {
 	const image = activeMcpImage(config, deployment);
 	deployRenderedStack(config, label);
-	waitForMcpServiceImage(config, image);
+	waitForServiceImage(config, "envsync_mcp", image);
+	waitForServiceImage(config, "envsync_web", renderHelpers.activeWebImage(config, deployment));
 }
 
-function waitForMcpServiceImage(config: DeployConfig, image: string) {
-	const serviceName = `${config.services.stack_name}_envsync_mcp`;
+function waitForServiceImage(config: DeployConfig, service: "envsync_mcp" | "envsync_web", image: string) {
+	const serviceName = `${config.services.stack_name}_${service}`;
 	if (currentOptions.dryRun) {
 		logDryRun(`Would wait until ${serviceName} is running ${image}`);
 		return;
@@ -3658,13 +3549,13 @@ function waitForMcpServiceImage(config: DeployConfig, image: string) {
 			throw new Error(`${serviceName} update failed before reaching ${image}`);
 		}
 		if (imageOk && progress !== "in_progress") {
-			logSuccess(`MCP service is running ${image}`);
+			logSuccess(`${service} is running ${image}`);
 			return;
 		}
 		logInfo(last);
 		sleepSeconds(3);
 	}
-	throw new Error(`Timed out waiting for MCP service to run ${image}: ${last}`);
+	throw new Error(`Timed out waiting for ${service} to run ${image}: ${last}`);
 }
 
 function deployStackFile(config: DeployConfig, label: string, stackFile: string) {
@@ -3855,10 +3746,9 @@ function printHealthSummary(checks: {
 		obs_ui: { url: string; configured: boolean };
 		obs_api: { url: string; configured: boolean };
 		obs_otlp: { url: string; configured: boolean };
-		frontend_otel_endpoint: { web: string; landing: string };
+		frontend_otel_endpoint: { web: string };
 		browser_replay_runtime: {
 			web: { configured: boolean; hyperdx_url: string | null };
-			landing: { configured: boolean; hyperdx_url: string | null };
 		};
 		sessions_source: { configured: boolean };
 		saved_searches: { configured: boolean; missing: string[] };
@@ -3867,20 +3757,12 @@ function printHealthSummary(checks: {
 	public: Record<string, string>;
 	frontend_runtime: {
 		web: {
-			api_base_url: string | null;
-			app_base_url: string | null;
-			auth_base_url: string | null;
-			api_docs_url: string | null;
-			release_version: string | null;
-			active_api_slot: string | null;
-		};
-		landing: {
-			api_base_url: string | null;
-			app_base_url: string | null;
-			auth_base_url: string | null;
-			api_docs_url: string | null;
-			release_version: string | null;
-			active_api_slot: string | null;
+			image: string;
+			api_base_url: string;
+			app_base_url: string;
+			auth_base_url: string;
+			release_version: string;
+			active_api_slot: string;
 		};
 	};
 }) {
@@ -3942,32 +3824,18 @@ function printHealthSummary(checks: {
 		printHealthLine("Missing tags", chalk.yellow(checks.observability.tags.missing.join(", ")));
 	}
 	printHealthLine("Replay web", formatHealthStatus(checks.observability.browser_replay_runtime.web.configured));
-	printHealthLine("Replay landing", formatHealthStatus(checks.observability.browser_replay_runtime.landing.configured));
 	printHealthLine("Obs UI", checks.observability.obs_ui.url);
 	printHealthLine("Obs API", checks.observability.obs_api.url);
 	printHealthLine("Obs OTLP", checks.observability.obs_otlp.url);
 
 	printHealthSection("Frontend Runtime");
-	printHealthLine("Web API", checks.frontend_runtime.web.api_base_url ?? chalk.dim("missing"));
-	printHealthLine("Web App", checks.frontend_runtime.web.app_base_url ?? chalk.dim("missing"));
-	printHealthLine("Web Auth", checks.frontend_runtime.web.auth_base_url ?? chalk.dim("missing"));
-	printHealthLine("Web Docs", checks.frontend_runtime.web.api_docs_url ?? chalk.dim("missing"));
-	if (checks.frontend_runtime.web.release_version) {
-		printHealthLine("Web Release", `v${checks.frontend_runtime.web.release_version}`);
-	}
-	if (checks.frontend_runtime.web.active_api_slot) {
-		printHealthLine("Web Slot", checks.frontend_runtime.web.active_api_slot);
-	}
-	printHealthLine("Landing API", checks.frontend_runtime.landing.api_base_url ?? chalk.dim("missing"));
-	printHealthLine("Landing App", checks.frontend_runtime.landing.app_base_url ?? chalk.dim("missing"));
-	printHealthLine("Landing Auth", checks.frontend_runtime.landing.auth_base_url ?? chalk.dim("missing"));
-	printHealthLine("Landing Docs", checks.frontend_runtime.landing.api_docs_url ?? chalk.dim("missing"));
-	if (checks.frontend_runtime.landing.release_version) {
-		printHealthLine("Landing Release", `v${checks.frontend_runtime.landing.release_version}`);
-	}
-	if (checks.frontend_runtime.landing.active_api_slot) {
-		printHealthLine("Landing Slot", checks.frontend_runtime.landing.active_api_slot);
-	}
+	const { web } = checks.frontend_runtime;
+	printHealthLine("Web Image", web.image);
+	printHealthLine("Web API", web.api_base_url);
+	printHealthLine("Web App", web.app_base_url);
+	printHealthLine("Web Auth", web.auth_base_url);
+	printHealthLine("Web Release", `v${web.release_version}`);
+	printHealthLine("Web Slot", web.active_api_slot);
 
 	printHealthSection("Public URLs");
 	for (const [label, url] of Object.entries(checks.public)) {
@@ -4402,11 +4270,7 @@ async function cmdDeploy() {
 		logDryRun("Skipping runtime bootstrap service validation");
 	}
 	ensureRepoCheckout(config);
-	if (!currentOptions.dryRun) {
-		ensureDir(currentReleaseDir("web"));
-	}
-	stageFrontendRelease("web", config.images.web, config.release.version);
-	// Landing static release omitted on self-host (Phase 2).
+	pullWebImage(config.images.web);
 
 	const originalState = normalizeGeneratedState(generated);
 	let currentState = originalState;
@@ -4469,8 +4333,7 @@ async function cmdDeploy() {
 				},
 			});
 			writeDeployArtifacts(config, currentState);
-			deployActiveMcpImage(config, currentState.deployment, "promoted");
-			activateFrontendReleaseForState(config, currentState, config.release.version);
+			deployActiveImages(config, currentState.deployment, "promoted");
 			sleepSeconds(3);
 			promoted = true;
 			if (snapshotPath && !currentOptions.dryRun) {
@@ -4536,7 +4399,6 @@ async function cmdDeploy() {
 	});
 	writeDeployArtifacts(config, currentState);
 	if (!promoted) {
-		activateFrontendReleaseForState(config, currentState, config.release.version);
 		deployRenderedStack(config, "steady");
 		waitForDeployDataPlane(config, readinessEnv);
 		runMiniKmsMigrate(config, renderHelpers.buildRuntimeEnv(config, currentState));
@@ -4549,7 +4411,7 @@ async function cmdDeploy() {
 		{ label: "openfga", getHealth: services => serviceHealth(services, `${config.services.stack_name}_openfga`) },
 		{ label: "minikms", getHealth: services => serviceHealth(services, `${config.services.stack_name}_minikms`) },
 		{ label: "clickstack", getHealth: services => serviceHealth(services, `${config.services.stack_name}_clickstack`) },
-		{ label: "web", getHealth: services => serviceHealth(services, `${config.services.stack_name}_web_nginx`) },
+		{ label: "web", getHealth: services => serviceHealth(services, `${config.services.stack_name}_envsync_web`) },
 		{ label: "api", getHealth: services => apiHealth(services, config.services.stack_name) },
 	]);
 	waitForApiSlotHealthy(config, currentState.deployment.active_slot);
@@ -4558,6 +4420,7 @@ async function cmdDeploy() {
 		deployment: markActiveApiSlotDeployed(config, currentState.deployment),
 	});
 	persistGeneratedState(config, currentState);
+	removeRetiredWebService(config);
 	logInfo(`Active API slot: ${currentState.deployment.active_slot}`);
 	if (currentState.deployment.previous_slot) {
 		logInfo(`Rollback slot: ${currentState.deployment.previous_slot}`);
@@ -4592,12 +4455,7 @@ async function cmdPromote(target?: string) {
 		},
 	});
 	writeDeployArtifacts(config, promotedState);
-	deployActiveMcpImage(config, promotedState.deployment, "promoted");
-	if (exists(releaseAssetDir("web", promotedState.deployment.slots[targetSlot].release_version))) {
-		activateFrontendReleaseForState(config, promotedState);
-	} else {
-		logWarn(`Missing staged frontend assets for release ${promotedState.deployment.slots[targetSlot].release_version}; leaving current frontend assets unchanged.`);
-	}
+	deployActiveImages(config, promotedState.deployment, "promoted");
 	sleepSeconds(3);
 	waitForApiSlotHealthy(config, targetSlot);
 	const persistedState = normalizeGeneratedState({
@@ -4625,12 +4483,7 @@ async function cmdRollback() {
 		},
 	});
 	writeDeployArtifacts(config, rollbackState);
-	deployActiveMcpImage(config, rollbackState.deployment, "rollback");
-	if (exists(releaseAssetDir("web", rollbackState.deployment.slots[rollbackState.deployment.active_slot].release_version))) {
-		activateFrontendReleaseForState(config, rollbackState);
-	} else {
-		logWarn(`Missing staged frontend assets for release ${rollbackState.deployment.slots[rollbackState.deployment.active_slot].release_version}; leaving current frontend assets unchanged.`);
-	}
+	deployActiveImages(config, rollbackState.deployment, "rollback");
 	sleepSeconds(3);
 	waitForApiSlotHealthy(config, rollbackState.deployment.active_slot);
 	persistGeneratedState(config, normalizeGeneratedState({
@@ -4650,8 +4503,11 @@ async function cmdHealth(asJson: boolean) {
 	const services = listStackServices(config);
 	const stackName = config.services.stack_name;
 	const traefikDynamic = exists(TRAEFIK_DYNAMIC_FILE) ? fs.readFileSync(TRAEFIK_DYNAMIC_FILE, "utf8") : "";
-	const webRuntimeConfig = readRenderedRuntimeConfig(path.join(RELEASES_ROOT, "web", "current", "runtime-config.js"));
-	const landingRuntimeConfig = readRenderedRuntimeConfig(path.join(RELEASES_ROOT, "landing", "current", "runtime-config.js"));
+	const webEnv = renderHelpers.buildWebServiceEnvironment(
+		config,
+		generated,
+		renderHelpers.buildRuntimeEnv(config, generated),
+	);
 	const clickstackSearchState = getClickstackSearchState(config);
 	const sourceNames = new Set(clickstackSearchState?.sourceNames ?? []);
 	const savedSearchNames = new Set((clickstackSearchState?.savedSearches ?? []).map(search => search.name).filter(Boolean));
@@ -4723,7 +4579,7 @@ async function cmdHealth(asJson: boolean) {
 					active: generated.deployment.active_slot === "green",
 				},
 			},
-			web: serviceHealth(services, `${stackName}_web_nginx`),
+			web: serviceHealth(services, `${stackName}_envsync_web`),
 			landing: "omitted",
 		},
 		database: {
@@ -4745,16 +4601,11 @@ async function cmdHealth(asJson: boolean) {
 			},
 			frontend_otel_endpoint: {
 				web: publicHttpsUrl(config, hosts.obs),
-				landing: publicHttpsUrl(config, hosts.obs),
 			},
 			browser_replay_runtime: {
 				web: {
-					configured: Boolean(webRuntimeConfig?.hyperdxApiKey && webRuntimeConfig?.hyperdxUrl && !webRuntimeConfig?.hyperdxDisabled),
-					hyperdx_url: webRuntimeConfig?.hyperdxUrl ?? null,
-				},
-				landing: {
-					configured: Boolean(landingRuntimeConfig?.hyperdxApiKey && landingRuntimeConfig?.hyperdxUrl && !landingRuntimeConfig?.hyperdxDisabled),
-					hyperdx_url: landingRuntimeConfig?.hyperdxUrl ?? null,
+					configured: webEnv.HYPERDX_DISABLED !== "true",
+					hyperdx_url: webEnv.HYPERDX_URL,
 				},
 			},
 			sessions_source: {
@@ -4782,20 +4633,12 @@ async function cmdHealth(asJson: boolean) {
 		},
 		frontend_runtime: {
 			web: {
-				api_base_url: webRuntimeConfig?.apiBaseUrl ?? null,
-				app_base_url: webRuntimeConfig?.appBaseUrl ?? null,
-				auth_base_url: webRuntimeConfig?.authBaseUrl ?? null,
-				api_docs_url: webRuntimeConfig?.apiDocsUrl ?? null,
-				release_version: webRuntimeConfig?.releaseVersion ?? null,
-				active_api_slot: webRuntimeConfig?.activeApiSlot ?? null,
-			},
-			landing: {
-				api_base_url: landingRuntimeConfig?.apiBaseUrl ?? null,
-				app_base_url: landingRuntimeConfig?.appBaseUrl ?? null,
-				auth_base_url: landingRuntimeConfig?.authBaseUrl ?? null,
-				api_docs_url: landingRuntimeConfig?.apiDocsUrl ?? null,
-				release_version: landingRuntimeConfig?.releaseVersion ?? null,
-				active_api_slot: landingRuntimeConfig?.activeApiSlot ?? null,
+				image: renderHelpers.activeWebImage(config, generated.deployment),
+				api_base_url: webEnv.API_URL,
+				app_base_url: webEnv.DASHBOARD_URL,
+				auth_base_url: webEnv.ATRIUM_ISSUER,
+				release_version: webEnv.RELEASE_VERSION,
+				active_api_slot: generated.deployment.active_slot,
 			},
 		},
 	};

@@ -2,7 +2,6 @@ import { WebTracerProvider } from "@opentelemetry/sdk-trace-web";
 import { BatchSpanProcessor, SamplingDecision } from "@opentelemetry/sdk-trace-base";
 import { resourceFromAttributes } from "@opentelemetry/resources";
 import { ATTR_SERVICE_NAME } from "@opentelemetry/semantic-conventions";
-import { ZoneContextManager } from "@opentelemetry/context-zone";
 import { OTLPTraceExporter } from "@opentelemetry/exporter-trace-otlp-http";
 import { registerInstrumentations } from "@opentelemetry/instrumentation";
 import { DocumentLoadInstrumentation } from "@opentelemetry/instrumentation-document-load";
@@ -11,7 +10,6 @@ import { XMLHttpRequestInstrumentation } from "@opentelemetry/instrumentation-xm
 import { UserInteractionInstrumentation } from "@opentelemetry/instrumentation-user-interaction";
 import { trace } from "@opentelemetry/api";
 import type { TelemetryConfig } from "./config";
-import { runtimeConfig } from "@/utils/runtime-config";
 
 let provider: WebTracerProvider | null = null;
 
@@ -40,22 +38,15 @@ export function initTracing(config: TelemetryConfig): WebTracerProvider {
     },
   });
 
-  provider.register({
-    contextManager: new ZoneContextManager(),
-  });
-
-  const apiBaseUrl = runtimeConfig.apiBaseUrl;
+  // The zone context manager would replace the browser's Promise, and every server function call
+  // that carries data would then arrive empty.
+  provider.register();
 
   registerInstrumentations({
     instrumentations: [
       new DocumentLoadInstrumentation(),
-      new FetchInstrumentation({
-        propagateTraceHeaderCorsUrls: [new RegExp(apiBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))],
-        clearTimingResources: true,
-      }),
-      new XMLHttpRequestInstrumentation({
-        propagateTraceHeaderCorsUrls: [new RegExp(apiBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))],
-      }),
+      new FetchInstrumentation({ clearTimingResources: true }),
+      new XMLHttpRequestInstrumentation(),
       new UserInteractionInstrumentation(),
     ],
   });

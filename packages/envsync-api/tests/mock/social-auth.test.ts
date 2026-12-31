@@ -13,6 +13,7 @@ import {
 } from "@/helpers/social-continue";
 import { bindBrowserSession } from "@/helpers/web-session";
 import * as socialSelectionModule from "@/helpers/social-selection";
+import * as identityModule from "@/helpers/identity";
 import * as jwtModule from "@/helpers/jwt";
 import * as dpopModule from "@/helpers/dpop";
 import * as sessionDeviceModule from "@/services/session-device.service";
@@ -274,9 +275,12 @@ describe("POST /api/auth/social/select", () => {
 			body: { continue_token: token, user_id: "u2" },
 		});
 		expect(ok.status).toBe(200);
+		const body = await ok.json();
+		expect(body.ready).toBe(true);
+		expect(body.pin).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		expect(body.pin).not.toContain("u2");
 		const setCookie = ok.headers.get("set-cookie") ?? "";
-		expect(setCookie).toContain("envsync_social_pin=");
-		expect(setCookie.toLowerCase()).toContain("httponly");
+		expect(setCookie).not.toContain("envsync_social_pin");
 	});
 
 	test("binds the choice to a server-side pin, not a cross-tab shared value", async () => {
@@ -292,16 +296,15 @@ describe("POST /api/auth/social/select", () => {
 		});
 		expect(response.status).toBe(200);
 		const body = await response.json();
-		expect(body).toEqual({ ready: true });
-		// `last_login` is not moved by /select — this is why the browser needs a
-		// per-session pin instead of racing a shared sort key.
+		expect(body.ready).toBe(true);
+		expect(body.pin).toMatch(/^[A-Za-z0-9_-]{43}$/);
+		// `last_login` is not moved by /select. The pin id is the handoff.
+		// The membership id and the directory subject stay off the wire, and
+		// the response does not set a browser-wide pin cookie.
 		expect(touch).not.toHaveBeenCalled();
+		expect(body.pin).not.toContain("u2");
 		const setCookie = response.headers.get("set-cookie") ?? "";
-		// Only the opaque pin id is on the wire; the membership id and the
-		// directory subject never leave the API host.
-		expect(setCookie).toContain("envsync_social_pin=");
-		expect(setCookie).not.toContain("envsync_social_pin=u2");
-		expect(setCookie.toLowerCase()).toContain("httponly");
+		expect(setCookie).not.toContain("envsync_social_pin");
 	});
 
 	test("a continue token is single-use across select/select retries once ownership passes", async () => {
@@ -474,30 +477,24 @@ describe("bindBrowserSession selection enforcement", () => {
 		expect((UserService.resolveActiveMembershipByIdpId as any)).not.toHaveBeenCalled();
 	});
 
-	test("two concurrent tabs land in their own chosen org when state binds the selection", async () => {
-		// Two independent ticket exchanges → two /select calls → two pins. Each
-		// pin is consumed by its own createWebLogin, which re-keys the
-		// selection to a unique state. When the browser exchanges with that
-		// state, bind reads the state-scoped record and resolves to the right
-		// membership. A shared cross-tab cookie cannot overwrite either path.
+	test("bind uses the pinned membership and does not fall through to last_login", async () => {
 		(UserService.listUsersByIdpId as any).mockResolvedValue([
 			{ id: "u1", org_id: "org-u1", is_active: true } as any,
 			{ id: "u2", org_id: "org-u2", is_active: true } as any,
 		]);
-		const resolved: string[] = [];
-		(UserService.resolveActiveMembershipByIdpId as any).mockImplementation(
-			async (_sub: string, chosen?: string) => {
-				resolved.push(chosen ?? "<default>");
-				return { id: chosen ?? "u1", org_id: `org-${chosen ?? "u1"}` } as any;
-			},
-		);
-		(UserService.touchLastLogin as any).mockResolvedValue(undefined);
+		const touched: string[] = [];
+		(UserService.touchLastLogin as any).mockImplementation(async (id: string) => {
+			touched.push(id);
+		});
 
 		const tabA = await invokeBind({ selection: { sub: DIR_SUB, user_id: "u1" } });
 		const tabB = await invokeBind({ selection: { sub: DIR_SUB, user_id: "u2" } });
 		expect(tabA.ok).toBe(true);
 		expect(tabB.ok).toBe(true);
-		expect(resolved).toEqual(["u1", "u2"]);
+		expect(touched).toEqual(["u1", "u2"]);
+		// resolveActiveMembershipByIdpId falls through to users[0] when the
+		// requested id is missing. A presented selection must not call it.
+		expect(UserService.resolveActiveMembershipByIdpId as any).not.toHaveBeenCalled();
 	});
 
 	test("state binding round-trips through the helper", async () => {
@@ -511,5 +508,242 @@ describe("bindBrowserSession selection enforcement", () => {
 		expect(first).toEqual({ sub: DIR_SUB, user_id: "u2" });
 		const second = await socialSelectionModule.consumeStateSelection("state-xyz");
 		expect(second).toBeNull();
+	});
+});
+
+describe("social pin handoff", () => {
+	const PIN_ID = /^[A-Za-z0-9_-]{43}$/;
+
+	function stateFromLogin(body: { loginUrl?: string }): string {
+		const loginUrl = body.loginUrl ?? "";
+		const state = new URL(loginUrl).searchParams.get("state");
+		if (!state) {
+			throw new Error(`login response did not include a state: ${loginUrl}`);
+		}
+		return state;
+	}
+
+	async function selectPin(userId: string): Promise<{ pin: string; setCookie: string }> {
+		const token = issueSocialContinueToken({ auth_service_id: DIR_SUB, email: EMAIL });
+		const response = await testRequest("/api/auth/social/select", {
+			method: "POST",
+			body: { continue_token: token, user_id: userId },
+		});
+		expect(response.status).toBe(200);
+		const body = await response.json();
+		expect(body.pin).toMatch(PIN_ID);
+		const setCookie = response.headers.get("set-cookie") ?? "";
+		expect(setCookie).not.toContain("envsync_social_pin");
+		return { pin: body.pin as string, setCookie };
+	}
+
+	beforeEach(() => {
+		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([
+			membership("u1", "Alpha"),
+			membership("u2", "Beta"),
+		]);
+		(UserService.touchLastLogin as any).mockResolvedValue(undefined);
+	});
+
+	test("two tabs choosing different orgs do not overwrite each other", async () => {
+		const tabA = await selectPin("u1");
+		const tabB = await selectPin("u2");
+		expect(tabA.pin).not.toBe(tabB.pin);
+
+		// Each request also carries the other tab's pin in the retired cookie,
+		// which is what a shared browser jar used to do. The query pin is the
+		// handoff, so the cookie must not win.
+		const loginA = await testRequest("/api/access/web", {
+			query: { social_pin: tabA.pin },
+			headers: { Cookie: `envsync_social_pin=${tabB.pin}` },
+		});
+		expect(loginA.status).toBe(201);
+		const bodyA = await loginA.json();
+		const stateA = stateFromLogin(bodyA);
+		expect(bodyA.loginUrl).not.toContain(tabA.pin);
+		expect(bodyA.loginUrl).not.toContain(tabB.pin);
+		expect(socialSelectionModule.oauthStateRequiresSelection(stateA)).toBe(true);
+		expect(loginA.headers.get("set-cookie") ?? "").toContain(`envsync_login_state=${stateA}`);
+		expect(loginA.headers.get("set-cookie") ?? "").not.toContain("envsync_social_pin");
+
+		const loginB = await testRequest("/api/access/web", {
+			query: { social_pin: tabB.pin },
+			headers: { Cookie: `envsync_social_pin=${tabA.pin}` },
+		});
+		expect(loginB.status).toBe(201);
+		const bodyB = await loginB.json();
+		const stateB = stateFromLogin(bodyB);
+		expect(stateB).not.toBe(stateA);
+		expect(socialSelectionModule.oauthStateRequiresSelection(stateB)).toBe(true);
+
+		const claimsA = await socialSelectionModule.consumeStateSelection(stateA);
+		const claimsB = await socialSelectionModule.consumeStateSelection(stateB);
+		expect(claimsA).toEqual({ sub: DIR_SUB, user_id: "u1" });
+		expect(claimsB).toEqual({ sub: DIR_SUB, user_id: "u2" });
+
+		// Exchange each state with its own login-state cookie. Bind must land
+		// on the organization that tab picked, not users[0].
+		spyOn(jwtModule, "verifyJWTToken").mockResolvedValue({
+			sub: DIR_SUB,
+			cnf: { jkt: "stub-jkt" },
+		} as any);
+		spyOn(dpopModule, "confirmationThumbprint").mockReturnValue("stub-jkt");
+		spyOn(sessionDeviceModule.SessionDeviceService, "touch").mockResolvedValue("active" as any);
+		spyOn(UserService, "listUsersByIdpId").mockResolvedValue([
+			{ id: "u1", org_id: "org-u1", is_active: true } as any,
+			{ id: "u2", org_id: "org-u2", is_active: true } as any,
+		]);
+		const resolve = spyOn(UserService, "resolveActiveMembershipByIdpId").mockImplementation(
+			async () => {
+				throw new Error("last_login fallback must not run for a presented pin");
+			},
+		);
+		const touched: string[] = [];
+		(UserService.touchLastLogin as any).mockImplementation(async (id: string) => {
+			touched.push(id);
+		});
+
+		try {
+			const app = new Hono();
+			app.post("/bind", async (c) => {
+				const selection = (await c.req.json()) as { sub: string; user_id: string };
+				const result = await bindBrowserSession(
+					c,
+					{ access_token: "stub-access-token", expires_in: 900 } as any,
+					"stub-jkt",
+					"Browser",
+					{ selection },
+				);
+				return c.json(result, 200);
+			});
+			const boundA = await app.request("/bind", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(claimsA),
+			});
+			const boundB = await app.request("/bind", {
+				method: "POST",
+				headers: { "Content-Type": "application/json" },
+				body: JSON.stringify(claimsB),
+			});
+			expect(boundA.status).toBe(200);
+			expect(boundB.status).toBe(200);
+			expect(boundA.headers.get("set-cookie") ?? "").toContain("envsync_active_membership=u1");
+			expect(boundB.headers.get("set-cookie") ?? "").toContain("envsync_active_membership=u2");
+			expect(touched).toEqual(["u1", "u2"]);
+			expect(resolve).not.toHaveBeenCalled();
+		} finally {
+			(jwtModule.verifyJWTToken as any).mockRestore?.();
+			(dpopModule.confirmationThumbprint as any).mockRestore?.();
+			(sessionDeviceModule.SessionDeviceService.touch as any).mockRestore?.();
+			(UserService.listUsersByIdpId as any).mockRestore?.();
+			resolve.mockRestore();
+		}
+	});
+
+	test("a missing, expired, or already-consumed pin does not start an unselected authorize hop", async () => {
+		const resolve = spyOn(UserService, "resolveActiveMembershipByIdpId").mockImplementation(
+			async () => {
+				throw new Error("last_login fallback must not run when the pin is gone");
+			},
+		);
+		try {
+			const fresh = await selectPin("u1");
+			await socialSelectionModule.consumeSocialSelectionPin(fresh.pin);
+			const expired = await testRequest("/api/access/web", {
+				query: { social_pin: fresh.pin },
+			});
+			expect(expired.status).toBe(401);
+			const expiredBody = await expired.json();
+			expect(expiredBody.code).toBe("SOCIAL_PIN_INVALID");
+			expect(expiredBody.loginUrl).toBeUndefined();
+			expect(expired.headers.get("set-cookie") ?? "").not.toContain("envsync_login_state");
+
+			const unknown = await testRequest("/api/access/web", {
+				query: { social_pin: "a".repeat(43) },
+			});
+			expect(unknown.status).toBe(401);
+			expect((await unknown.json()).code).toBe("SOCIAL_PIN_INVALID");
+			expect(unknown.headers.get("set-cookie") ?? "").not.toContain("envsync_login_state");
+
+			const garbage = await testRequest("/api/access/web", {
+				query: { social_pin: "not-a-pin" },
+			});
+			expect(garbage.status).toBe(401);
+			expect((await garbage.json()).code).toBe("SOCIAL_PIN_INVALID");
+
+			const selected = await selectPin("u2");
+			const first = await testRequest("/api/access/web", {
+				query: { social_pin: selected.pin },
+			});
+			expect(first.status).toBe(201);
+			const firstBody = await first.json();
+			const state = stateFromLogin(firstBody);
+			expect(await socialSelectionModule.consumeStateSelection(state)).toEqual({
+				sub: DIR_SUB,
+				user_id: "u2",
+			});
+
+			const replay = await testRequest("/api/access/web", {
+				query: { social_pin: selected.pin },
+			});
+			expect(replay.status).toBe(401);
+			const replayBody = await replay.json();
+			expect(replayBody.code).toBe("SOCIAL_PIN_INVALID");
+			expect(replayBody.loginUrl).toBeUndefined();
+			expect(replay.headers.get("set-cookie") ?? "").not.toContain("envsync_login_state");
+			expect(resolve).not.toHaveBeenCalled();
+			expect(UserService.touchLastLogin as any).not.toHaveBeenCalled();
+		} finally {
+			resolve.mockRestore();
+		}
+	});
+
+	test("a chooser state whose selection row is already gone does not open last_login", async () => {
+		const selected = await selectPin("u2");
+		const login = await testRequest("/api/access/web", {
+			query: { social_pin: selected.pin },
+		});
+		expect(login.status).toBe(201);
+		const state = stateFromLogin(await login.json());
+		expect(await socialSelectionModule.consumeStateSelection(state)).toEqual({
+			sub: DIR_SUB,
+			user_id: "u2",
+		});
+
+		const resolve = spyOn(UserService, "resolveActiveMembershipByIdpId").mockImplementation(
+			async () => ({ id: "u1", org_id: "org-u1" }) as any,
+		);
+		const exchange = spyOn(identityModule, "exchangeAuthorizationCode").mockImplementation(
+			async () => {
+				throw new Error("authorization code must not be exchanged without a selection");
+			},
+		);
+		try {
+			const response = await testRequest("/api/access/web/exchange", {
+				method: "POST",
+				headers: { Cookie: `envsync_login_state=${state}` },
+				body: { code: "still-valid-code", state },
+			});
+			expect(response.status).toBe(401);
+			const body = await response.json();
+			expect(body.code).toBe("SOCIAL_SELECTION_INVALID");
+			expect(body.loginUrl).toBeUndefined();
+			expect(response.headers.get("set-cookie") ?? "").toContain("envsync_login_state=");
+			expect(resolve).not.toHaveBeenCalled();
+			expect(exchange).not.toHaveBeenCalled();
+			expect(UserService.touchLastLogin as any).not.toHaveBeenCalled();
+		} finally {
+			resolve.mockRestore();
+			exchange.mockRestore();
+		}
+	});
+
+	test("sign-in without a pin still mints an unselected authorize hop", async () => {
+		const response = await testRequest("/api/access/web");
+		expect(response.status).toBe(201);
+		const state = stateFromLogin(await response.json());
+		expect(socialSelectionModule.oauthStateRequiresSelection(state)).toBe(false);
+		expect(await socialSelectionModule.consumeStateSelection(state)).toBeNull();
 	});
 });

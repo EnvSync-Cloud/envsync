@@ -3,7 +3,7 @@ import { config } from "@/utils/env";
 export const MCP_PROVIDER_CREDENTIAL_FORBIDDEN_CODE = "MCP_PROVIDER_CREDENTIAL_FORBIDDEN";
 export const MCP_PROVIDER_CREDENTIAL_FORBIDDEN_MESSAGE =
 	"Provider credentials cannot be sent through MCP. Open the dashboard Integrations page.";
-export const PROVIDER_SETUP_PATH = "/organisation/integrations";
+export const PROVIDER_SETUP_PATH = "/settings/integrations";
 
 export type McpProviderSummary = { id: string; name: string };
 

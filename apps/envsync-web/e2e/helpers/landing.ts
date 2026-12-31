@@ -1,19 +1,15 @@
 import { expect, type Page } from "@playwright/test";
 
 import { getUiHarnessConfig } from "./config";
+import type { Person } from "./journey-data";
 
 export async function gotoLanding(page: Page, path = "/") {
 	const { landingUrl } = getUiHarnessConfig();
 	await page.goto(new URL(path, landingUrl).toString(), { waitUntil: "domcontentloaded" });
 }
 
-/**
- * Register path in the unified auth card: open `/auth`, press "Get started" to
- * create an onboard session, then submit the email on the next step so the
- * server sends the OTP. The old /onboarding form is gone (it redirects to
- * /auth), so the helper no longer waits for the "Welcome to EnvSync!" heading.
- */
-export async function submitLandingOrgInvite(page: Page, email: string) {
+/** Opens the auth card and asks for an email, which sends a code. */
+export async function askForOrganization(page: Page, email: string) {
 	await gotoLanding(page, "/auth");
 	await expect(page.getByRole("heading", { name: "Sign in to EnvSync" })).toBeVisible();
 	await page.getByTestId("auth-get-started").click();
@@ -23,63 +19,30 @@ export async function submitLandingOrgInvite(page: Page, email: string) {
 	await expect(page.getByRole("heading", { name: "Enter the code" })).toBeVisible();
 }
 
-export async function acceptOrgInvite(
-	page: Page,
-	inviteUrl: string,
-	input: {
-		orgName: string;
-		companySize: string;
-		website: string;
-		fullName: string;
-		password: string;
-	},
-) {
+export async function acceptOrgInvite(page: Page, inviteUrl: string, organization: string, person: Person) {
 	await page.goto(inviteUrl, { waitUntil: "domcontentloaded" });
-	// Unified card headings are sentence case now.
 	await expect(page.getByRole("heading", { name: "Complete organization setup" })).toBeVisible();
-	await page.locator("#orgName").fill(input.orgName);
-	await page.getByRole("combobox").first().click();
-	await page.getByRole("option", { name: input.companySize }).click();
-	await page.locator("#website").fill(input.website);
-	await page.locator("#fullName").fill(input.fullName);
-	await page.locator("#password").fill(input.password);
+	await page.locator("#orgName").fill(organization);
+	await page.locator("#companySize").click();
+	await page.getByRole("option").first().click();
+	await page.locator("#fullName").fill(person.fullName);
+	await page.locator("#password").fill(person.password);
 	await page.getByRole("button", { name: "Complete setup" }).click();
-	// The invite-done card titles "You're in" and forwards to the dashboard
-	// via createWebLogin(). The certificate copy text is lower case now.
-	await expect(page.getByRole("heading", { name: /You.?re in/i })).toBeVisible();
-	await expect(page.getByText(/system-generated certificates/i)).toBeVisible();
+	await expect(page.getByRole("heading", { name: /You.?re in/ })).toBeVisible();
 }
 
-export async function acceptUserInvite(
-	page: Page,
-	inviteUrl: string,
-	input: {
-		fullName: string;
-		password: string;
-	},
-) {
+/** A hosted invitation opens on the landing card. A self-hosted one opens in the dashboard. */
+export async function acceptUserInvite(page: Page, inviteUrl: string, person: Person) {
 	await page.goto(inviteUrl, { waitUntil: "domcontentloaded" });
-	await expect(page.getByRole("heading", { name: "Join the team" })).toBeVisible();
-	await page.locator("#fullName").fill(input.fullName);
-	await page.locator("#password").fill(input.password);
-	await page.getByRole("button", { name: "Join organization" }).click();
-	await expect(page.getByRole("heading", { name: /You.?re in/i })).toBeVisible();
-	await expect(page.getByText(/system-generated certificates/i)).toBeVisible();
-}
-
-export async function clickStartWorking(page: Page) {
-	const candidates = [
-		page.getByRole("button", { name: /Sign in to get started/i }),
-		page.getByRole("button", { name: /Opening dashboard/i }),
-		page.getByRole("button", { name: /Try sign-in again/i }),
-	];
-
-	for (const button of candidates) {
-		if (await button.isVisible().catch(() => false)) {
-			await button.click();
-			return;
-		}
-	}
-
-	throw new Error("Unable to find handoff button on invite-done screen");
+	const landing = page.getByRole("heading", { name: "Join the team" });
+	const dashboard = page.getByRole("heading", { name: "Join your team on EnvSync" });
+	await expect(landing.or(dashboard)).toBeVisible();
+	const landingName = page.locator("#fullName");
+	if (await landingName.isVisible()) await landingName.fill(person.fullName);
+	else await page.getByRole("textbox", { name: "Your name" }).fill(person.fullName);
+	const landingPassword = page.locator("#password");
+	if (await landingPassword.isVisible()) await landingPassword.fill(person.password);
+	else await page.getByRole("textbox", { name: "Password" }).fill(person.password);
+	await page.getByRole("button", { name: /^Join/ }).click();
+	await expect(page.getByRole("heading", { name: /You.?re in/ })).toBeVisible();
 }

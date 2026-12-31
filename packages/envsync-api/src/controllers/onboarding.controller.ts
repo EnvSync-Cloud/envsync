@@ -304,6 +304,7 @@ export class OnboardingController {
 
 	// update user invite
 	public static readonly updateUserInvite = async (c: Context) => {
+		const org_id = c.get("org_id");
 		const { invite_code } = c.req.param();
 
 		const { role_id } = await c.req.json();
@@ -314,7 +315,7 @@ export class OnboardingController {
 
 		const invite = await InviteService.getUserInviteByCode(invite_code);
 
-		if (!invite) {
+		if (!invite || invite.org_id !== org_id) {
 			return c.json({ error: "Invite not found." }, 404);
 		}
 
@@ -347,6 +348,9 @@ export class OnboardingController {
 		}
 
 		const invite = await InviteService.getUserInviteById(invite_id);
+		if (invite.org_id !== org_id) {
+			return c.json({ error: "Invite not found." }, 404);
+		}
 
 		await InviteService.deleteUserInvite(invite_id);
 

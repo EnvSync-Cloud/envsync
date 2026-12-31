@@ -47,6 +47,22 @@ export const rejectChangeRequestBodySchema = z
 	})
 	.openapi({ ref: "RejectChangeRequestBody" });
 
+const changeRequestItemSchema = z.object({
+	id: z.string(),
+	change_request_id: z.string(),
+	key: z.string(),
+	previous_value: z.string().nullable(),
+	proposed_value: z.string().nullable(),
+	operation: operationSchema,
+	created_at: z.string(),
+	updated_at: z.string(),
+});
+
+const changeRequestItemSummarySchema = changeRequestItemSchema.omit({
+	previous_value: true,
+	proposed_value: true,
+});
+
 export const changeRequestResponseSchema = z
 	.object({
 		id: z.string(),
@@ -67,33 +83,18 @@ export const changeRequestResponseSchema = z
 		updated_at: z.string(),
 		env_item_count: z.number(),
 		secret_item_count: z.number(),
-		env_items: z.array(
-			z.object({
-				id: z.string(),
-				change_request_id: z.string(),
-				key: z.string(),
-				previous_value: z.string().nullable(),
-				proposed_value: z.string().nullable(),
-				operation: operationSchema,
-				created_at: z.string(),
-				updated_at: z.string(),
-			}),
-		),
-		secret_items: z.array(
-			z.object({
-				id: z.string(),
-				change_request_id: z.string(),
-				key: z.string(),
-				previous_value: z.string().nullable(),
-				proposed_value: z.string().nullable(),
-				operation: operationSchema,
-				created_at: z.string(),
-				updated_at: z.string(),
-			}),
-		),
+		env_items: z.array(changeRequestItemSchema),
+		secret_items: z.array(changeRequestItemSchema),
 	})
 	.openapi({ ref: "ChangeRequestResponse" });
 
+export const changeRequestSummarySchema = changeRequestResponseSchema
+	.extend({
+		env_items: z.array(changeRequestItemSummarySchema),
+		secret_items: z.array(changeRequestItemSummarySchema),
+	})
+	.openapi({ ref: "ChangeRequestSummary" });
+
 export const changeRequestListResponseSchema = z
-	.array(changeRequestResponseSchema)
+	.array(changeRequestSummarySchema)
 	.openapi({ ref: "ChangeRequestListResponse" });

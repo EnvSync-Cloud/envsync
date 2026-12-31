@@ -338,6 +338,11 @@ if (!isE2E) {
 		await cleanupDB();
 		const { setAtriumOrgSyncPausedForTests } = await import("@/services/atrium-org-link.service");
 		setAtriumOrgSyncPausedForTests(true);
+
+		// The shared app used to boot on the first request. Tests run together and some of them
+		// switch the process to OSS before that request, which left enterprise routes unmounted
+		// and dropped https://envsync.cloud from the CORS allowlist for the rest of the suite.
+		await import("@/app");
 	})().catch(error => {
 		console.error(error instanceof Error ? error.message : String(error));
 		process.exit(1);

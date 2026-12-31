@@ -421,15 +421,15 @@ export function AuthCard({
       window.location.assign(loginUrl);
     });
 
-  // Social chooser: many-membership subject picks a tenant. The server sets a
-  // per-browser HttpOnly cookie carrying the chosen membership id; the next
-  // `bindBrowserSession` reads it and routes this browser into that
-  // membership. A second tab cannot flip our choice via a shared sort key.
+  // Social chooser: many-membership subject picks a tenant. The pin id stays
+  // in this tab and is sent on this tab's createWebLogin. The server binds it
+  // to that request's OAuth state. Another tab has its own pin, so it cannot
+  // replace this organization.
   const chooseSocialMembership = (membershipUserId: string) =>
     attempt(async () => {
-      await selectSocialTenant(socialContinueToken, membershipUserId);
+      const pin = await selectSocialTenant(socialContinueToken, membershipUserId);
       trackOnboarding("login_started", true, { method: "social_tenant_chooser" });
-      const loginUrl = await createWebLogin();
+      const loginUrl = await createWebLogin(pin);
       window.location.assign(loginUrl);
     });
 

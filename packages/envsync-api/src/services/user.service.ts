@@ -10,6 +10,7 @@ import { runSaga } from "@/helpers/saga";
 import { invalidateSessionToken } from "@/libs/kms/session-manager";
 import { ensureAtriumMemberForTenant, recordAtriumMemberRemoval } from "@/services/atrium-org-link.service";
 import { AuthorizationService } from "@/services/authorization.service";
+import { OrgAdminGuardService } from "@/services/org-admin-guard.service";
 import type { Database } from "@/types/db";
 
 type UserMembershipRecord = Selectable<Database["users"]>;
@@ -267,19 +268,26 @@ export class UserService {
 			id,
 		);
 
-		// If role_id is changing, re-sync FGA tuples
+		const write = (executor: typeof db) =>
+			executor
+				.updateTable("users")
+				.set({
+					...data,
+					updated_at: new Date(),
+				})
+				.where("id", "=", id)
+				.execute();
 		if (data.role_id) {
+			// The permissions follow the write, because a refused change must leave them alone.
+			await OrgAdminGuardService.writeKeepingAdmin(
+				user.org_id,
+				{ type: "user_role", user_id: id, role_id: data.role_id },
+				write,
+			);
 			await AuthorizationService.resyncUserRole(id, user.org_id, data.role_id);
+		} else {
+			await write(db);
 		}
-
-		await db
-			.updateTable("users")
-			.set({
-				...data,
-				updated_at: new Date(),
-			})
-			.where("id", "=", id)
-			.execute();
 
 		const keysToInvalidate = [CacheKeys.user(id), CacheKeys.usersByOrg(user.org_id)];
 		if (user.auth_service_id) keysToInvalidate.push(CacheKeys.userByIdp(user.auth_service_id));
@@ -290,7 +298,8 @@ export class UserService {
 		}
 	};
 
-	public static deleteUser = async (id: string) => {
+	/** `rollback` is for undoing the creation of an organization, whose only admin this may be. */
+	public static deleteUser = async (id: string, { rollback = false } = {}) => {
 		const db = await DB.getInstance();
 
 		const user = await orNotFound(
@@ -307,7 +316,17 @@ export class UserService {
 			{
 				name: "db-delete",
 				execute: async () => {
-					await db.deleteFrom("users").where("id", "=", id).executeTakeFirstOrThrow();
+					const write = (executor: typeof db) =>
+						executor.deleteFrom("users").where("id", "=", id).executeTakeFirstOrThrow();
+					if (rollback) {
+						await write(db);
+					} else {
+						await OrgAdminGuardService.writeKeepingAdmin(
+							user.org_id,
+							{ type: "user_removed", user_id: id },
+							write,
+						);
+					}
 				},
 			},
 			{

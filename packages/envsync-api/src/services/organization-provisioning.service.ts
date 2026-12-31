@@ -26,8 +26,7 @@ async function generateUniqueOrganizationSlug(name: string) {
 
 	for (let index = 1; index <= 20; index += 1) {
 		const slug = index === 1 ? root : `${root}-${index}`;
-		const exists = await OrgService.checkIfSlugExists(slug);
-		if (!exists) {
+		if (!(await OrgService.isSlugTaken(slug))) {
 			return slug;
 		}
 	}
@@ -107,7 +106,7 @@ export class OrganizationProvisioningService {
 					ctx.user_id = membership.id;
 				},
 				compensate: async (ctx) => {
-					await UserService.deleteUser(ctx.user_id);
+					await UserService.deleteUser(ctx.user_id, { rollback: true });
 				},
 			},
 			{
@@ -250,7 +249,9 @@ export class OrganizationProvisioningService {
 					ctx.user_id = membership.id;
 				},
 				compensate: async (ctx) => {
-					await UserService.deleteUser(ctx.user_id);
+					// This membership is the organization's only admin, so the last-admin
+					// guard would refuse a normal delete while the saga is rolling back.
+					await UserService.deleteUser(ctx.user_id, { rollback: true });
 				},
 			},
 			{

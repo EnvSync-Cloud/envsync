@@ -1,9 +1,9 @@
 import { afterEach, beforeAll, describe, expect, test } from "bun:test";
 
 import { testRequest } from "../helpers/request";
-import { cleanupDB, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
-import { resetFGA, setupUserOrgTuples } from "../helpers/fga";
-import { resetVaultStore } from "../helpers/kms";
+import { cleanupDB, seedApp, seedEnvType, seedOrg, seedUser, type SeedOrgResult } from "../helpers/db";
+import { MockFGAClient, resetFGA, setupUserOrgTuples } from "../helpers/fga";
+import { MockKMSClient, resetVaultStore } from "../helpers/kms";
 
 let seed: SeedOrgResult;
 let viewerToken: string;
@@ -40,6 +40,60 @@ describe("GET /api/app", () => {
 		expect(res.status).toBe(200);
 		const body = await res.json();
 		expect(body).toEqual([]);
+	});
+});
+
+describe("GET /api/app with projects that hold no keys", () => {
+	test("lists many empty projects without a vault call for each environment", async () => {
+		const big = await seedOrg();
+		setupUserOrgTuples(big.masterUser.id, big.org.id, { is_master: true, is_admin: true, can_view: true });
+		for (let index = 0; index < 40; index += 1) {
+			const app = await seedApp(big.org.id);
+			await MockFGAClient.writeTuples([{ user: `org:${big.org.id}`, relation: "org", object: `app:${app.id}` }]);
+			for (const name of ["development", "staging", "production"]) {
+				await seedEnvType(big.org.id, app.id, { name });
+			}
+		}
+
+		const original = MockKMSClient.vaultList;
+		let calls = 0;
+		MockKMSClient.vaultList = (async () => {
+			calls += 1;
+			throw new Error("8 RESOURCE_EXHAUSTED: rate limit exceeded");
+		}) as typeof original;
+		try {
+			const res = await testRequest("/api/app", { token: big.masterUser.token });
+			expect(calls).toBe(0);
+			expect(res.status).toBe(200);
+			const apps = await res.json<Array<{ envCount: number; secretCount: number }>>();
+			expect(apps).toHaveLength(40);
+			expect(apps.every(app => app.envCount === 0 && app.secretCount === 0)).toBe(true);
+		} finally {
+			MockKMSClient.vaultList = original;
+		}
+	});
+
+	test("still counts the keys of a project that has some", async () => {
+		const app = await testRequest("/api/app", {
+			method: "POST",
+			token: seed.masterUser.token,
+			body: { name: "Counted App", description: "Test" },
+		}).then(res => res.json<{ id: string }>());
+		const envType = await seedEnvType(seed.org.id, app.id, { name: "counted" });
+		await MockFGAClient.writeTuples([
+			{ user: `app:${app.id}`, relation: "app", object: `env_type:${envType.id}` },
+		]);
+		const created = await testRequest("/api/env/single", {
+			method: "PUT",
+			token: seed.masterUser.token,
+			body: { key: "COUNTED", value: "1", app_id: app.id, env_type_id: envType.id },
+		});
+		expect(created.status).toBe(201);
+
+		const apps = await testRequest("/api/app", { token: seed.masterUser.token }).then(res =>
+			res.json<Array<{ id: string; envCount: number; secretCount: number }>>(),
+		);
+		expect(apps.find(row => row.id === app.id)).toMatchObject({ envCount: 1, secretCount: 0 });
 	});
 });
 
