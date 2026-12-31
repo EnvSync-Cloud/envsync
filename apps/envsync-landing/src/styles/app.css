@@ -308,6 +308,33 @@
   transition: none !important;
 }
 
+/*
+ * High contrast on Windows drops every background and shadow. Without these a button reads as plain
+ * text, and nothing shows which tab, switch or choice is on.
+ */
+@media (forced-colors: active) {
+  button,
+  input,
+  select,
+  textarea,
+  a:where([class*="rounded-full"]),
+  :is([role="switch"], [role="checkbox"], [role="tab"], [role="combobox"]) {
+    border: 1px solid ButtonBorder;
+  }
+  [role="switch"] > span {
+    background: ButtonText;
+    forced-color-adjust: none;
+  }
+  :is([aria-selected="true"], [aria-pressed="true"], [aria-checked="true"], [aria-current="page"]) {
+    outline: 2px solid Highlight;
+    outline-offset: -2px;
+  }
+  :focus-visible {
+    outline: 3px solid CanvasText;
+    outline-offset: 2px;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   html {
     scroll-behavior: auto;

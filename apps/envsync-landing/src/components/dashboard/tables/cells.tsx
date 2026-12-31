@@ -26,7 +26,7 @@ export const Env = ({ name }: { name: EnvName }) => (
   </span>
 );
 
-export const Two = ({ title, small }: { title: string; small: string }) => (
+export const Two = ({ title, small }: { title: ReactNode; small: string }) => (
   <span className="grid min-w-0">
     <span className="truncate">{title}</span>
     <span className={`${SMALL} truncate`}>{small}</span>

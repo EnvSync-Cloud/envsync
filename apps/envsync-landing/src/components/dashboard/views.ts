@@ -130,19 +130,19 @@ export const VIEWS: Record<DashboardView, View> = {
     level: "organization",
     name: "Agent Access",
     icon: "agent",
-    actions: [{ name: "Connect an agent", icon: "link" }, add("Add agent", "C")],
+    actions: [add("Create Access Group", "C")],
   },
   gateway: {
     level: "organization",
-    name: "AI Gateway",
+    name: "AI Providers",
     icon: "gateway",
-    actions: [add("New gateway")],
+    actions: [add("Connect a provider")],
   },
   assistant: {
     level: "organization",
-    name: "Assistant",
+    name: "Threads",
     icon: "assistant",
-    actions: [{ name: "Models", icon: "settings" }, add("New chat")],
+    actions: [{ name: "Models", icon: "settings" }, add("New thread")],
   },
   workloads: {
     level: "settings",
@@ -159,15 +159,25 @@ export const PROJECT_LINKS: DashboardView[][] = [
   ["storefront-approvals", "storefront-recovery", "storefront-access", "storefront-settings"],
 ];
 
-export const ORGANIZATION_LINKS: { name?: string; views: DashboardView[] }[] = [
-  { views: ["projects", "requests", "activity"] },
-  { name: "Agents and AI", views: ["agents", "gateway", "assistant"] },
+/** A screen the product has and this sample only lists. */
+export interface Unopened {
+  name: string;
+  icon: DashIconName;
+  count?: number;
+}
+
+export const ORGANIZATION_LINKS: { name?: string; links: (DashboardView | Unopened)[] }[] = [
+  { links: ["projects", "requests", "activity"] },
+  {
+    name: "Agents",
+    links: ["agents", { name: "MCP Agents", icon: "link", count: 1 }, "assistant", "gateway"],
+  },
 ];
 
 /** Only sign-in without keys is part of the sample. The rest are listed, as in the product. */
 export const SETTINGS_LINKS: {
   name: string;
-  items: { name: string; icon: DashIconName; count?: number; view?: DashboardView }[];
+  items: (Unopened & { view?: DashboardView })[];
 }[] = [
   { name: "You", items: [{ name: "Account", icon: "person" }] },
   {

@@ -131,7 +131,7 @@ export function AgentAccess() {
       <DashboardSection
         start="agents"
         title="See every agent, and what it did"
-        text="Who’s on, what each may do, what they asked for and what they were refused."
+        text="Start with the groups, then open Requests to answer an agent, or Agent activity to see what was refused."
       />
     </>
   );

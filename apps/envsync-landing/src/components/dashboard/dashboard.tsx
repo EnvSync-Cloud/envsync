@@ -15,15 +15,16 @@ import { Btn, IconBtn } from "@/components/dashboard/parts/buttons";
 import { loadScreens, SCREENS } from "@/components/dashboard/screens";
 import { Sidebar } from "@/components/dashboard/sidebar";
 import { type DashboardView, requestsOf, VIEWS } from "@/components/dashboard/views";
-import { REQUESTS, type RequestStatus } from "@/content/dashboard";
+import { AGENT_ASKS, REQUESTS, type RequestStatus } from "@/content/dashboard";
 import { announce } from "@/lib/announce";
 import { cx } from "@/lib/cx";
 
 const TOAST_MS = 5000;
 const NARROW = 820;
-const UNTOUCHED: Record<string, RequestStatus> = Object.fromEntries(
-  REQUESTS.map(({ id, status }) => [id, status]),
-);
+const UNTOUCHED: Record<string, RequestStatus> = Object.fromEntries([
+  ...REQUESTS.map(({ id, status }) => [id, status]),
+  ...AGENT_ASKS.map(({ id }) => [id, "pending"]),
+]);
 
 /** These lay out their own scrolling inside the page. */
 const FILLS: DashboardView[] = ["storefront-approvals", "requests", "assistant"];
@@ -59,7 +60,7 @@ export function Dashboard({
   const counts = {
     "storefront-approvals": pendingIn("storefront"),
     requests: pendingIn(),
-    agents: 2,
+    agents: AGENT_ASKS.filter(({ id }) => statuses[id] === "pending").length,
   };
   const headed =
     view === "storefront-approvals"

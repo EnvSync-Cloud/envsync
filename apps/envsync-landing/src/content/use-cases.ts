@@ -88,8 +88,8 @@ export const USE_CASES: Record<UseCaseId, UseCase> = {
     ],
     screen: {
       start: "agents",
-      title: "Your agents, in one list",
-      text: "See which are on, what each may read, and shut one out.",
+      title: "What each group of agents can reach",
+      text: "Open a group for its connectors. Requests holds what agents wait for you to answer.",
     },
     know: [
       {
@@ -295,19 +295,19 @@ export const USE_CASES: Record<UseCaseId, UseCase> = {
         text: "By model, person or agent, project, and day.",
       },
       {
-        title: "What isn’t kept",
-        text: "Prompts and answers aren’t stored. Only the count and the cost are.",
+        title: "What’s kept",
+        text: "The count and the cost. Prompts and a summary of each answer are saved only if you turn that on, and they expire.",
       },
     ],
     screen: {
       start: "gateway",
       title: "What each model costs you",
-      text: "Open Usage to split the spending by model, agent or project.",
+      text: "Open Usage to split the spending by model, caller or project.",
     },
     know: [
       {
         title: "For your product’s backend",
-        text: "Answers arrive whole, not word by word, so it doesn’t suit a coding agent yet.",
+        text: "It takes calls in OpenAI’s or Anthropic’s format. Answers can arrive whole or word by word.",
       },
       {
         title: "The last call can go over",
