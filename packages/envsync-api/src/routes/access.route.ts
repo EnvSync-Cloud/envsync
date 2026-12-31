@@ -91,6 +91,21 @@ app.get(
 				description:
 					"Opaque per-tab pin from the social organization chooser. Omit for sign-in that did not go through the chooser.",
 			},
+			{
+				name: "code_challenge",
+				in: "query",
+				required: false,
+				schema: { type: "string" },
+				description: "PKCE S256 challenge. When set, the authorize URL includes code_challenge_method=S256.",
+			},
+			{
+				name: "redirect_uri",
+				in: "query",
+				required: false,
+				schema: { type: "string" },
+				description:
+					"Allowlisted redirect. Defaults to the dashboard callback. The landing card uses its own /auth URL so the code can be moved into the app fragment.",
+			},
 		],
 		responses: {
 			201: {
@@ -195,10 +210,12 @@ app.post(
 				"application/json": {
 					schema: {
 						type: "object",
-						required: ["code", "state"],
+						required: ["code"],
 						properties: {
 							code: { type: "string" },
 							state: { type: "string" },
+							code_verifier: { type: "string" },
+							redirect_uri: { type: "string" },
 							device_label: { type: "string" },
 						},
 					},
