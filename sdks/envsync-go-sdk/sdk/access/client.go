@@ -119,9 +119,10 @@ func (c *Client) RegisterCliSession(
 	return response, nil
 }
 
-// Generate authentication URL for web login
+// Generate an authentication URL for web login. Optional query social_pin is the opaque id returned by POST /api/auth/social/select for this tab. When it is present, the pin must still be in the selection store or the request fails closed and no authorize URL is issued.
 func (c *Client) CreateWebLogin(
 	ctx context.Context,
+	request *sdk.CreateWebLoginRequest,
 	opts ...option.RequestOption,
 ) (*sdk.LoginUrlResponse, error) {
 	options := core.NewRequestOptions(opts...)
@@ -131,13 +132,30 @@ func (c *Client) CreateWebLogin(
 		"http://api.lvh.me:4000",
 	)
 	endpointURL := baseURL + "/api/access/web"
+	queryParams, err := internal.QueryValues(request)
+	if err != nil {
+		return nil, err
+	}
+	if len(queryParams) > 0 {
+		endpointURL += "?" + queryParams.Encode()
+	}
 	headers := internal.MergeHeaders(
 		c.header.Clone(),
 		options.ToHeader(),
 	)
 	errorCodes := internal.ErrorCodes{
+		401: func(apiError *core.APIError) error {
+			return &sdk.UnauthorizedError{
+				APIError: apiError,
+			}
+		},
 		500: func(apiError *core.APIError) error {
 			return &sdk.InternalServerError{
+				APIError: apiError,
+			}
+		},
+		503: func(apiError *core.APIError) error {
+			return &sdk.ServiceUnavailableError{
 				APIError: apiError,
 			}
 		},

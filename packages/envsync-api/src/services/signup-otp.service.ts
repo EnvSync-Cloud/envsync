@@ -20,6 +20,17 @@ function sleep(ms: number) {
 	return new Promise(resolve => setTimeout(resolve, ms));
 }
 
+/**
+ * setTimeout can wake about 1ms early. Sleeping the remainder once can finish
+ * short of the minimum, so keep sleeping until the clock passes the deadline.
+ */
+async function padMinimumDuration(startedAt: number, minimumMs: number) {
+	const deadline = startedAt + minimumMs;
+	while (Date.now() < deadline) {
+		await sleep(Math.max(1, deadline - Date.now()));
+	}
+}
+
 export type OtpVerifyResult = "ok" | "invalid" | "locked";
 
 export class SignupOtpService {
@@ -82,10 +93,7 @@ export class SignupOtpService {
 
 			await onSignupOtp(input.emailNormalized, { code });
 		} finally {
-			const elapsed = Date.now() - started;
-			if (elapsed < OTP_MIN_SEND_MS) {
-				await sleep(OTP_MIN_SEND_MS - elapsed);
-			}
+			await padMinimumDuration(started, OTP_MIN_SEND_MS);
 		}
 	}
 

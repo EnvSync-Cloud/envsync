@@ -91,7 +91,7 @@ export class SamlSsoService {
     }
     /**
      * Bookmark SAML SSO start
-     * Success redirects to the IdP. Any error redirects to the dashboard login page.
+     * Success redirects to the IdP. Any error redirects to the unified landing /auth?sso=failed error state (hosted) or to the dashboard /auth/callback?sso=failed route (self-host) — on the public-auth allowlist, renders the failure sentence without looping back through operator OIDC.
      * @param orgSlug
      * @returns void
      * @throws ApiError
@@ -106,7 +106,7 @@ export class SamlSsoService {
                 'orgSlug': orgSlug,
             },
             errors: {
-                302: `Redirect to the IdP or /login?sso=failed`,
+                302: `Redirect to the IdP, or to /auth?sso=failed (hosted) / /auth/callback?sso=failed (self-host)`,
             },
         });
     }
