@@ -47,6 +47,14 @@ test.describe("feature: secrets", () => {
 				const batch = seen.slice(scanned);
 				scanned = seen.length;
 				for (const response of batch) {
+					const status = response.status();
+					if (status >= 300 && status < 400) {
+						expect(response.headers()["location"] ?? "", response.url()).not.toContain(value);
+						continue;
+					}
+					if (status === 204 || status === 304) {
+						continue;
+					}
 					const body = await response.text();
 					expect(body, response.url()).not.toContain(value);
 					bodies.push(body);
