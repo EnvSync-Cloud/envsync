@@ -152,6 +152,7 @@ export async function createApiApp(surface: ApiSurface) {
 				"X-EnvSync-Onboard-Nonce",
 				"X-EnvSync-Onboard-Poll",
 				"DPoP",
+				"DPoP-Bind",
 			],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
 			credentials: true,

@@ -5,14 +5,14 @@ import { getRequestHeader } from "@tanstack/react-start/server";
 import { AppError } from "@/lib/app-error";
 
 type Cached = { status: number; body: string; contentType: string | null; setCookie: string[] };
-type Slot = { next: number; done: Map<string, Cached> };
+type Slot = { next: number; done: Map<string, Cached>; commitJkt: string };
 
 const slots = new Map<string, Slot>();
 
 function slotFor(id: string) {
   let slot = slots.get(id);
   if (!slot) {
-    slot = { next: 0, done: new Map() };
+    slot = { next: 0, done: new Map(), commitJkt: "" };
     slots.set(id, slot);
     setTimeout(() => slots.delete(id), 60_000).unref?.();
   }
@@ -32,18 +32,31 @@ function attempt() {
   return { proofs, slot: slotFor(id) };
 }
 
-function challenge(input: { method: string; url: string; accessToken?: string }) {
+function challenge(input: { method: string; url: string; accessToken?: string; rotate?: boolean }) {
   const target = new URL(input.url);
   target.search = "";
   target.hash = "";
   const ath = input.accessToken
     ? createHash("sha256").update(input.accessToken).digest("base64url")
     : undefined;
-  throw new AppError(
-    JSON.stringify({ method: input.method.toUpperCase(), htu: target.toString(), ath }),
-    401,
-    "DPOP_CHALLENGE",
-  );
+  const current = attempt();
+  const commitJkt = current?.slot.commitJkt ?? "";
+  if (current) current.slot.commitJkt = "";
+  const payload: Record<string, unknown> = {
+    method: input.method.toUpperCase(),
+    htu: target.toString(),
+  };
+  if (ath) payload.ath = ath;
+  if (input.rotate) payload.rotate = true;
+  if (commitJkt) payload.commitJkt = commitJkt;
+  throw new AppError(JSON.stringify(payload), 401, "DPOP_CHALLENGE");
+}
+
+/** The thumbprint Atrium bound. The browser commits its new key only when this matches. */
+export function noteRotatedThumbprint(jkt: string) {
+  const current = attempt();
+  if (!current || !jkt) return;
+  current.slot.commitJkt = jkt;
 }
 
 /**
@@ -69,7 +82,7 @@ export function nextBrowserProof(input: { method: string; url: string; accessTok
 
 export async function fetchWithBrowserProof(
   url: string,
-  init: RequestInit & { accessToken?: string; htu: string },
+  init: RequestInit & { accessToken?: string; htu: string; rotateDpop?: boolean },
 ): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   const body = typeof init.body === "string" ? init.body : "";
@@ -83,14 +96,16 @@ export async function fetchWithBrowserProof(
     for (const line of cached.setCookie) headers.append("set-cookie", line);
     return new Response(cached.body, { status: cached.status, headers });
   }
-  if (current.proofs.length <= current.slot.next) {
-    challenge({ method, url: init.htu, accessToken: init.accessToken });
+  const bind = getRequestHeader("x-envsync-dpop-bind") ?? "";
+  if (current.proofs.length <= current.slot.next || (init.rotateDpop && !bind)) {
+    challenge({ method, url: init.htu, accessToken: init.accessToken, rotate: Boolean(init.rotateDpop) });
   }
   const proof = current.proofs[current.slot.next]!;
   current.slot.next += 1;
-  const { accessToken: _accessToken, htu: _htu, ...rest } = init;
+  const { accessToken: _accessToken, htu: _htu, rotateDpop: _rotateDpop, ...rest } = init;
   const headers = new Headers(rest.headers);
   headers.set("DPoP", proof);
+  if (init.rotateDpop && bind) headers.set("DPoP-Bind", bind);
   const response = await fetch(url, { ...rest, method, headers });
   const text = await response.text();
   current.slot.done.set(cacheKey, {
