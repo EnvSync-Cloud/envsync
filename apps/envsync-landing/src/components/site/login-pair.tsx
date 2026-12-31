@@ -1,12 +1,14 @@
 import { SiteLink } from "@/components/ui/site-link";
 import { LINKS } from "@/content/links";
+import { useDashboardLogin } from "@/lib/dashboard-login";
 
 /**
- * "Self-host" and "Start free" in one pill. `nav` is the header's version, which
+ * "Self-host" and "Log in" in one pill. `nav` is the header's version, which
  * loses its arrow and some padding when the header folds or the screen is narrow.
  */
-export function StartPair({ variant }: { variant: "nav" | "wide" }) {
+export function LoginPair({ variant }: { variant: "nav" | "wide" }) {
   const nav = variant === "nav";
+  const login = useDashboardLogin();
   const link =
     "flex items-center justify-center rounded-full no-underline focus-visible:-outline-offset-3";
   return (
@@ -28,18 +30,18 @@ export function StartPair({ variant }: { variant: "nav" | "wide" }) {
         Self-host
       </SiteLink>
       <SiteLink
-        href={LINKS.start}
-        className={`${link} group/start relative bg-accent text-on-accent after:absolute after:-inset-y-[5px] after:-right-[5px] after:left-0 after:content-[''] hover:bg-accent-press focus-visible:outline-on-accent active:transform-[scale(0.97)] ${
+        href={login}
+        className={`${link} group/login relative bg-accent text-on-accent after:absolute after:-inset-y-[5px] after:-right-[5px] after:left-0 after:content-[''] hover:bg-accent-press focus-visible:outline-on-accent active:transform-[scale(0.97)] ${
           nav
             ? "gap-2 px-4 [transition:padding_0.35s_var(--ease-quint),gap_0.35s_var(--ease-quint),background-color_0.15s,transform_0.16s_var(--ease-quint)] max-sm:gap-0 max-sm:px-3 lg:folded:gap-0 lg:folded:px-3"
             : "flex-1 gap-2 [transition:background-color_0.15s,transform_0.16s_var(--ease-quint)]"
         }`}
       >
-        Start free
+        Log in
         <svg
           viewBox="0 0 16 16"
           aria-hidden="true"
-          className={`size-4 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round] group-hover/start:transform-[translate(2px,-2px)] ${
+          className={`size-4 fill-none stroke-current stroke-2 [stroke-linecap:round] [stroke-linejoin:round] group-hover/login:transform-[translate(2px,-2px)] ${
             nav
               ? "[transition:width_0.35s_var(--ease-quint),opacity_0.2s,transform_0.19s_var(--ease-settle)] max-sm:hidden lg:folded:w-0 lg:folded:opacity-0"
               : "transition-[transform] duration-190 ease-settle"
