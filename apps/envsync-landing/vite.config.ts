@@ -28,6 +28,9 @@ function deployFiles(): Plugin {
   };
 }
 
+/** Runs after prerender so the auth shell's inline scripts can be hashed into CSP. */
+
+
 export default defineConfig({
   // One `.env` at the repo root serves every app.
   envDir: repoRoot,
