@@ -21,11 +21,15 @@ export class AtriumPasswordCodeUnsupported extends Error {
 
 export class PasswordCodeHTTPError extends Error {
 	readonly status: number;
+	readonly oauthError: string;
+	readonly description: string;
 
-	constructor(status: number) {
+	constructor(status: number, oauthError = "", description = "") {
 		super(`Atrium password code failed: ${status}`);
 		this.name = "PasswordCodeHTTPError";
 		this.status = status;
+		this.oauthError = oauthError;
+		this.description = description;
 	}
 }
 
@@ -62,7 +66,13 @@ export async function mintPasswordAuthorizationCode(input: {
 		throw new AtriumPasswordCodeUnsupported(endpoint);
 	}
 	const raw = await res.text();
-	type PasswordCodeBody = { code?: unknown; access_token?: unknown; refresh_token?: unknown };
+	type PasswordCodeBody = {
+		code?: unknown;
+		access_token?: unknown;
+		refresh_token?: unknown;
+		error?: unknown;
+		error_description?: unknown;
+	};
 	let body: PasswordCodeBody | null = null;
 	try {
 		body = raw ? (JSON.parse(raw) as PasswordCodeBody) : null;
@@ -73,7 +83,11 @@ export async function mintPasswordAuthorizationCode(input: {
 		throw new PasswordCodeHTTPError(res.status);
 	}
 	if (!res.ok || typeof body?.code !== "string" || !body.code) {
-		throw new PasswordCodeHTTPError(res.status);
+		throw new PasswordCodeHTTPError(
+			res.status,
+			typeof body?.error === "string" ? body.error : "",
+			typeof body?.error_description === "string" ? body.error_description : "",
+		);
 	}
 	return { code: body.code };
 }

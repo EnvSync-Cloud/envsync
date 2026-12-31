@@ -67,7 +67,7 @@ export class AccessService {
     }
     /**
      * Exchange Web Login Code
-     * Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.
+     * Exchange an authorization code and a DPoP proof for a browser session. PKCE password-code exchange sends code and code_verifier; state is optional. The browser state-cookie flow sends code and state. The access token is returned once. The refresh token is stored in an HttpOnly cookie.
      * @param requestBody
      * @returns WebSessionResponse Browser session created
      * @throws ApiError
@@ -75,7 +75,9 @@ export class AccessService {
     public exchangeWebLogin(
         requestBody: {
             code: string;
-            state: string;
+            state?: string;
+            code_verifier?: string;
+            redirect_uri?: string;
             device_label?: string;
         },
     ): CancelablePromise<WebSessionResponse> {
