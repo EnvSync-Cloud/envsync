@@ -4,6 +4,7 @@ import { v4 as uuidv4 } from "uuid";
 
 import { cacheAside, invalidateCache } from "@/helpers/cache";
 import { CacheKeys, CacheTTL } from "@/helpers/cache-keys";
+import { scheduleUsageWrite } from "@/helpers/usage-touch";
 import { DB, JsonValue } from "@/libs/db";
 import { BusinessRuleError, orNotFound, ValidationError } from "@/libs/errors";
 import type { ServiceTokenScope } from "@/types/db";
@@ -375,14 +376,19 @@ export class ServiceTokenService {
 		return record;
 	};
 
+	/**
+	 * Observational timestamp only. Expiry and deletion are checked on the auth read
+	 * and are not delayed by this debounce.
+	 */
 	public static registerUsage = async (id: string) => {
-		const db = await DB.getInstance();
-
-		await db
-			.updateTable("service_tokens")
-			.set({ last_used_at: new Date(), updated_at: new Date() })
-			.where("id", "=", id)
-			.execute();
+		scheduleUsageWrite("service_token", id, async () => {
+			const db = await DB.getInstance();
+			await db
+				.updateTable("service_tokens")
+				.set({ last_used_at: new Date(), updated_at: new Date() })
+				.where("id", "=", id)
+				.execute();
+		});
 	};
 
 	public static isScopedToApp = (token: { app_id: string | null }, appId: string): boolean => {

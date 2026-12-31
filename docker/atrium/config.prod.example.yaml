@@ -109,12 +109,15 @@ branding:
   text_color: "#f5f5f6"
   show_register: false
   show_forgot_password: true
-  support_url: "https://envsync.cloud/onboarding"
+  support_url: "https://envsync.cloud/auth"
   templates: /branding/templates
 
 # Callbacks: https://auth.example.com/login/social/github/callback
-# and https://auth.example.com/login/social/gitlab/callback
+# and https://auth.example.com/login/social/google/callback
 # Enable a provider only after both client_id and client_secret are set.
+# GitHub + Google are the only providers EnvSync ships with — do not add
+# GitLab or Microsoft back here; `renderAtriumSocial` and the landing card
+# both only emit these two.
 social:
   providers:
     - id: github
@@ -123,9 +126,9 @@ social:
       enabled: false
       client_id: ""
       client_secret: ""
-    - id: gitlab
-      type: gitlab
-      name: GitLab
+    - id: google
+      type: google
+      name: Google
       enabled: false
       client_id: ""
       client_secret: ""

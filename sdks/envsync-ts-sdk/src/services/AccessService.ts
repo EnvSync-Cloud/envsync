@@ -44,22 +44,30 @@ export class AccessService {
     }
     /**
      * Create Web Login URL
-     * Generate authentication URL for web login
+     * Generate an authentication URL for web login. Optional query social_pin is the opaque id returned by POST /api/auth/social/select for this tab. When it is present, the pin must still be in the selection store or the request fails closed and no authorize URL is issued.
+     * @param socialPin Opaque per-tab pin from the social organization chooser. Omit for sign-in that did not go through the chooser.
      * @returns LoginUrlResponse Web login URL created successfully
      * @throws ApiError
      */
-    public createWebLogin(): CancelablePromise<LoginUrlResponse> {
+    public createWebLogin(
+        socialPin?: string,
+    ): CancelablePromise<LoginUrlResponse> {
         return this.httpRequest.request({
             method: 'GET',
             url: '/api/access/web',
+            query: {
+                'social_pin': socialPin,
+            },
             errors: {
+                401: `Presented social pin is missing, expired, or already consumed`,
                 500: `Internal server error`,
+                503: `Selection store is temporarily unavailable`,
             },
         });
     }
     /**
      * Exchange Web Login Code
-     * Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.
+     * Exchange an authorization code and a DPoP proof for a browser session. PKCE password-code exchange sends code and code_verifier; state is optional. The browser state-cookie flow sends code and state. The access token is returned once. The refresh token is stored in an HttpOnly cookie.
      * @param requestBody
      * @returns WebSessionResponse Browser session created
      * @throws ApiError
@@ -67,7 +75,9 @@ export class AccessService {
     public exchangeWebLogin(
         requestBody: {
             code: string;
-            state: string;
+            state?: string;
+            code_verifier?: string;
+            redirect_uri?: string;
             device_label?: string;
         },
     ): CancelablePromise<WebSessionResponse> {

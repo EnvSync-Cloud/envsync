@@ -174,6 +174,45 @@ export interface VaultListEntry {
 	updatedAt: string;
 }
 
+export interface VaultBatchReadRequest {
+	orgId: string;
+	scopeId: string;
+	entryType: string;
+	envTypeId?: string;
+	keys: string[];
+	clientSideDecrypt?: boolean;
+}
+
+/**
+ * One result row for `vaultBatchRead`, order-aligned with the request's `keys`.
+ *
+ * Success: `result` is set and `errorCode` is empty.
+ * Per-key failure: `errorCode` is a stable domain code from miniKMS
+ *   (`not_found`, `failed_precondition`, `invalid_argument`, `internal`,
+ *   `permission_denied`, `unauthenticated`, `resource_exhausted`) and the
+ *   RPC itself still succeeded for the other keys. `errorMessage` is safe to
+ *   surface to the caller and never contains another tenant's data.
+ */
+export interface VaultBatchReadItemResult {
+	key: string;
+	result?: VaultReadResult;
+	errorCode?: string;
+	errorMessage?: string;
+}
+
+/**
+ * miniKMS Vault.BatchRead request cap (see minikms vault.proto). Chunk any
+ * larger request into sequential RPCs so we stay within server limits.
+ */
+export const VAULT_BATCH_READ_MAX_KEYS = 200;
+
+/**
+ * Bounded concurrency for the per-key fallback path. Matches the historic
+ * pLimit(10) in VaultEntryService.list so fallback latency is no worse than
+ * the pre-BatchRead shape, while keeping the shared HTTP/2 channel sane.
+ */
+export const VAULT_BATCH_READ_FALLBACK_CONCURRENCY = 10;
+
 export interface VaultVersionEntry {
 	version: number;
 	keyVersionId: string;
@@ -242,8 +281,58 @@ const PROTO_LOADER_OPTIONS: protoLoader.Options = {
 	oneofs: true,
 };
 
+/**
+ * One HTTP/2 connection per client. Keepalive stays at or above the default
+ * Go gRPC server MinTime (5 minutes) and does not ping idle channels, so a
+ * stock miniKMS does not answer with ENHANCE_YOUR_CALM.
+ */
+const MINIKMS_CHANNEL_OPTIONS: grpc.ChannelOptions = {
+	"grpc.keepalive_time_ms": 300_000,
+	"grpc.keepalive_timeout_ms": 20_000,
+	"grpc.keepalive_permit_without_calls": 0,
+	"grpc.http2.min_time_between_pings_ms": 300_000,
+};
+
 /** Type for service constructor extracted from a loaded proto definition */
-type GrpcServiceCtor = new (addr: string, creds: grpc.ChannelCredentials) => grpc.Client;
+type GrpcServiceCtor = new (
+	addr: string,
+	creds: grpc.ChannelCredentials,
+	options?: grpc.ChannelOptions & { channelOverride?: grpc.Channel },
+) => grpc.Client;
+
+type LoadedMinikmsServices = {
+	KMSService: GrpcServiceCtor;
+	HealthService: GrpcServiceCtor;
+	PKIService: GrpcServiceCtor;
+	VaultService: GrpcServiceCtor;
+	SessionService: GrpcServiceCtor;
+};
+
+let loadedMinikmsServices: LoadedMinikmsServices | undefined;
+let minikmsProtoLoads = 0;
+
+/** How many times proto-loader has parsed the miniKMS set in this process. */
+export function minikmsProtoLoadCount(): number {
+	return minikmsProtoLoads;
+}
+
+function loadMinikmsServices(): LoadedMinikmsServices {
+	if (loadedMinikmsServices) return loadedMinikmsServices;
+	minikmsProtoLoads += 1;
+	const packageDefinition = protoLoader.loadSync(
+		["kms.proto", "health.proto", "pki.proto", "vault.proto", "session.proto"].map(protoPath),
+		PROTO_LOADER_OPTIONS,
+	);
+	const root = grpc.loadPackageDefinition(packageDefinition) as unknown as NestedProto;
+	loadedMinikmsServices = {
+		KMSService: root.minikms.v1.KMSService,
+		HealthService: root.grpc.health.v1.Health,
+		PKIService: root.minikms.v1.PKIService,
+		VaultService: root.minikms.v1.VaultService,
+		SessionService: root.minikms.v1.SessionService,
+	};
+	return loadedMinikmsServices;
+}
 
 /** Helper to navigate nested proto package definitions by string keys */
 interface NestedProto { [key: string]: NestedProto & GrpcServiceCtor }
@@ -285,6 +374,14 @@ interface GrpcVaultReadResponse {
 interface GrpcVaultDeleteResponse { success: boolean }
 interface GrpcVaultDestroyResponse { success: boolean; destroyed_count: number }
 interface GrpcVaultListResponse { entries: Array<{ key: string; latest_version: number; created_at: { seconds: string }; updated_at: { seconds: string } }> }
+interface GrpcVaultBatchReadResponse {
+	items: Array<{
+		key: string;
+		entry?: GrpcVaultReadResponse;
+		error_code: string;
+		error_message: string;
+	}>;
+}
 interface GrpcVaultHistoryResponse { versions: Array<{ version: number; key_version_id: string; created_at: { seconds: string }; created_by: string; deleted: boolean; destroyed: boolean }> }
 
 // Session gRPC response shapes
@@ -300,6 +397,43 @@ function isVaultEntryNotFound(error: unknown): error is grpc.ServiceError {
 			&& (error as grpc.ServiceError).code === grpc.status.INTERNAL
 			&& error.message.toLowerCase().includes("vault entry not found"),
 	);
+}
+
+function isGrpcNotFound(error: unknown): boolean {
+	return Boolean(
+		error instanceof Error
+			&& "code" in error
+			&& (error as grpc.ServiceError).code === grpc.status.NOT_FOUND,
+	);
+}
+
+/**
+ * Map an unexpected per-key `Read` or whole-chunk `BatchRead` failure to one
+ * of the seven error codes rc.23 would attach to a BatchRead item. Lets the
+ * caller apply the same per-key fallback whether miniKMS or this client
+ * synthesised the failure. Must not leak sidecar `error_message` here.
+ */
+function classifyBatchReadErrorCode(error: unknown): string {
+	if (!(error instanceof Error) || !("code" in error)) {
+		return "internal";
+	}
+	const code = (error as { code?: number }).code;
+	switch (code) {
+		case grpc.status.NOT_FOUND:
+			return "not_found";
+		case grpc.status.INVALID_ARGUMENT:
+			return "invalid_argument";
+		case grpc.status.FAILED_PRECONDITION:
+			return "failed_precondition";
+		case grpc.status.PERMISSION_DENIED:
+			return "permission_denied";
+		case grpc.status.UNAUTHENTICATED:
+			return "unauthenticated";
+		case grpc.status.RESOURCE_EXHAUSTED:
+			return "resource_exhausted";
+		default:
+			return "internal";
+	}
 }
 
 function isGrpcUnimplemented(error: unknown): boolean {
@@ -426,45 +560,27 @@ export class KMSClient {
 	private static instance: Promise<KMSClient> | undefined;
 	static #provider: TenantWrappingProvider | null = null;
 	private grpcAddr: string;
+	private channel: grpc.Channel;
 	private kmsStub: grpc.Client;
 	private healthStub: grpc.Client;
 	private pkiStub: grpc.Client;
 	private vaultStub: grpc.Client;
 	private sessionStub: grpc.Client;
+	/** Remember the first UNIMPLEMENTED so later batch reads skip the probe. */
+	private vaultBatchReadUnimplemented = false;
 
 	private constructor() {
 		this.grpcAddr = config.MINIKMS_GRPC_ADDR;
 		const credentials = loadMinikmsGrpcCredentials();
-
-		// Load KMS service proto
-		const kmsPackageDef = protoLoader.loadSync(protoPath("kms.proto"), PROTO_LOADER_OPTIONS);
-		const kmsProto = grpc.loadPackageDefinition(kmsPackageDef);
-		const KMSService = (kmsProto as unknown as NestedProto).minikms.v1.KMSService;
-		this.kmsStub = new KMSService(this.grpcAddr, credentials);
-
-		// Load gRPC health check proto
-		const healthPackageDef = protoLoader.loadSync(protoPath("health.proto"), PROTO_LOADER_OPTIONS);
-		const healthProto = grpc.loadPackageDefinition(healthPackageDef);
-		const HealthService = (healthProto as unknown as NestedProto).grpc.health.v1.Health;
-		this.healthStub = new HealthService(this.grpcAddr, credentials);
-
-		// Load PKI service proto
-		const pkiPackageDef = protoLoader.loadSync(protoPath("pki.proto"), PROTO_LOADER_OPTIONS);
-		const pkiProto = grpc.loadPackageDefinition(pkiPackageDef);
-		const PKIService = (pkiProto as unknown as NestedProto).minikms.v1.PKIService;
-		this.pkiStub = new PKIService(this.grpcAddr, credentials);
-
-		// Load Vault service proto
-		const vaultPackageDef = protoLoader.loadSync(protoPath("vault.proto"), PROTO_LOADER_OPTIONS);
-		const vaultProto = grpc.loadPackageDefinition(vaultPackageDef);
-		const VaultService = (vaultProto as unknown as NestedProto).minikms.v1.VaultService;
-		this.vaultStub = new VaultService(this.grpcAddr, credentials);
-
-		// Load Session service proto
-		const sessionPackageDef = protoLoader.loadSync(protoPath("session.proto"), PROTO_LOADER_OPTIONS);
-		const sessionProto = grpc.loadPackageDefinition(sessionPackageDef);
-		const SessionService = (sessionProto as unknown as NestedProto).minikms.v1.SessionService;
-		this.sessionStub = new SessionService(this.grpcAddr, credentials);
+		// Five service stubs share this channel, so the process pays for one TLS handshake.
+		this.channel = new grpc.Channel(this.grpcAddr, credentials, MINIKMS_CHANNEL_OPTIONS);
+		const services = loadMinikmsServices();
+		const clientOptions = { ...MINIKMS_CHANNEL_OPTIONS, channelOverride: this.channel };
+		this.kmsStub = new services.KMSService(this.grpcAddr, credentials, clientOptions);
+		this.healthStub = new services.HealthService(this.grpcAddr, credentials, clientOptions);
+		this.pkiStub = new services.PKIService(this.grpcAddr, credentials, clientOptions);
+		this.vaultStub = new services.VaultService(this.grpcAddr, credentials, clientOptions);
+		this.sessionStub = new services.SessionService(this.grpcAddr, credentials, clientOptions);
 	}
 
 	public static setTenantWrappingProvider(fn: TenantWrappingProvider | null) {
@@ -498,7 +614,19 @@ export class KMSClient {
 		return new KMSClient();
 	}
 
+	/** The single HTTP/2 channel used by every stub on this client. */
+	public sharedGrpcChannel(): grpc.Channel {
+		return this.channel;
+	}
+
+	public stubChannelsForTests(): grpc.Channel[] {
+		return [this.kmsStub, this.healthStub, this.pkiStub, this.vaultStub, this.sessionStub].map(
+			stub => stub.getChannel() as unknown as grpc.Channel,
+		);
+	}
+
 	public closeForTests(): void {
+		this.channel.close();
 		this.kmsStub.close();
 		this.healthStub.close();
 		this.pkiStub.close();
@@ -1123,6 +1251,91 @@ export class KMSClient {
 	}
 
 	/**
+	 * Read many vault entries in a single RPC. Result order matches `req.keys`.
+	 *
+	 * Chunks into batches of {@link VAULT_BATCH_READ_MAX_KEYS} per the miniKMS
+	 * server-side limit. Per-key failures return an item with `errorCode` set;
+	 * only transport/session errors reject the promise. When miniKMS answers
+	 * `UNIMPLEMENTED` (older builds without the BatchRead RPC), falls back to
+	 * concurrent per-key `Read` calls and remembers the capability for the
+	 * lifetime of this client so later calls go straight to the fallback path.
+	 */
+	public async vaultBatchRead(
+		req: VaultBatchReadRequest,
+		sessionToken: string,
+	): Promise<VaultBatchReadItemResult[]> {
+		if (req.keys.length === 0) {
+			return [];
+		}
+		await KMSClient.beforeTenantOp(req.orgId, req.scopeId);
+
+		const chunks: string[][] = [];
+		for (let i = 0; i < req.keys.length; i += VAULT_BATCH_READ_MAX_KEYS) {
+			chunks.push(req.keys.slice(i, i + VAULT_BATCH_READ_MAX_KEYS));
+		}
+
+		// Fallback path (first-call probe hit UNIMPLEMENTED, or this client
+		// already remembered that the sidecar lacks BatchRead).
+		if (this.vaultBatchReadUnimplemented) {
+			return this.vaultReadFallbackMany(req, sessionToken);
+		}
+
+		const aggregated: VaultBatchReadItemResult[] = [];
+		for (const chunk of chunks) {
+			try {
+				const response = await this.rpcCallWithAuth<GrpcVaultBatchReadResponse>(
+					this.vaultStub,
+					"BatchRead",
+					{
+						org_id: req.orgId,
+						scope_id: req.scopeId,
+						entry_type: req.entryType,
+						env_type_id: req.envTypeId || "",
+						keys: chunk,
+						client_side_decrypt: req.clientSideDecrypt ?? false,
+					},
+					sessionToken,
+				);
+				aggregated.push(...this.mapVaultBatchReadResponse(response, chunk));
+			} catch (error) {
+				// Any chunk failure — UNIMPLEMENTED, UNAVAILABLE, DEADLINE,
+				// PERMISSION_DENIED, INTERNAL, or an AppError produced by
+				// asMinikmsSessionError — must not discard the keys earlier
+				// chunks already resolved. Fall back to per-key Read for the
+				// unresolved tail; per-key errors surface as errorCode items.
+				// Only UNIMPLEMENTED latches the capability flag so later
+				// calls skip the probe; other errors (transient infra, bad
+				// session) are not sidecar-capability signals.
+				const resolved = aggregated.length;
+				if (isGrpcUnimplemented(error)) {
+					this.vaultBatchReadUnimplemented = true;
+					infoLogs(
+						"Vault BatchRead unsupported by miniKMS sidecar; falling back to per-key Read for the remaining keys.",
+						LogTypes.LOGS,
+						"KMSClient",
+					);
+				} else {
+					if (error instanceof Error) {
+						infoLogs(
+							`Vault BatchRead chunk failed (${resolved}/${req.keys.length} keys already resolved); falling back to per-key Read: ${error.message}`,
+							LogTypes.ERROR,
+							"KMSClient",
+						);
+					}
+				}
+				const remaining: VaultBatchReadRequest = {
+					...req,
+					keys: req.keys.slice(resolved),
+				};
+				const fallback = await this.vaultReadFallbackMany(remaining, sessionToken);
+				aggregated.push(...fallback);
+				return aggregated;
+			}
+		}
+		return aggregated;
+	}
+
+	/**
 	 * Soft-delete a vault entry.
 	 */
 	public async vaultDelete(
@@ -1646,6 +1859,110 @@ export class KMSClient {
 			},
 			SpanKind.CLIENT,
 		);
+	}
+
+	/**
+	 * Align the server's items with the request order. miniKMS already returns
+	 * items in request order, but we tolerate reordering by matching on `key`
+	 * when the lengths agree, and synthesise `internal` items for any missing
+	 * key so callers always see one row per input key.
+	 */
+	private mapVaultBatchReadResponse(
+		response: GrpcVaultBatchReadResponse,
+		requestedKeys: string[],
+	): VaultBatchReadItemResult[] {
+		const items = response.items ?? [];
+		const ordered =
+			items.length === requestedKeys.length
+			&& items.every((item, idx) => item.key === requestedKeys[idx])
+				? items
+				: this.reorderBatchItems(items, requestedKeys);
+		return ordered.map(item => {
+			if (item.error_code && item.error_code.length > 0) {
+				return {
+					key: item.key,
+					errorCode: item.error_code,
+					errorMessage: item.error_message || "",
+				};
+			}
+			return { key: item.key, result: this.mapVaultReadResponse(item.entry as GrpcVaultReadResponse) };
+		});
+	}
+
+	private reorderBatchItems(
+		items: GrpcVaultBatchReadResponse["items"],
+		requestedKeys: string[],
+	): GrpcVaultBatchReadResponse["items"] {
+		const byKey = new Map<string, GrpcVaultBatchReadResponse["items"][number]>();
+		for (const item of items) {
+			byKey.set(item.key, item);
+		}
+		return requestedKeys.map(key => byKey.get(key) ?? {
+			key,
+			error_code: "internal",
+			error_message: "miniKMS BatchRead omitted this key from the response",
+		});
+	}
+
+	/**
+	 * Per-key `Read` fallback for a BatchRead-shaped request. Used when the
+	 * sidecar answers UNIMPLEMENTED on BatchRead, or when a chunk fails with a
+	 * non-UNIMPLEMENTED error — in both cases we want the earlier successful
+	 * reads to survive instead of fanning the error across every key.
+	 *
+	 * Bounded concurrency keeps us from saturating the HTTP/2 channel when a
+	 * list contains hundreds of keys. Per-key errors surface as `errorCode`
+	 * items so the caller's env-redact / secret-PiT fallback keeps running
+	 * for the keys that failed, preserving every key that did read cleanly.
+	 */
+	private async vaultReadFallbackMany(
+		req: VaultBatchReadRequest,
+		sessionToken: string,
+	): Promise<VaultBatchReadItemResult[]> {
+		if (req.keys.length === 0) return [];
+		const concurrency = Math.min(VAULT_BATCH_READ_FALLBACK_CONCURRENCY, req.keys.length);
+		const results = new Array<VaultBatchReadItemResult>(req.keys.length);
+		let cursor = 0;
+		const worker = async () => {
+			while (true) {
+				const idx = cursor++;
+				if (idx >= req.keys.length) return;
+				const key = req.keys[idx];
+				try {
+					const result = await this.vaultRead(
+						{
+							orgId: req.orgId,
+							scopeId: req.scopeId,
+							entryType: req.entryType,
+							key,
+							envTypeId: req.envTypeId,
+							clientSideDecrypt: req.clientSideDecrypt,
+						},
+						sessionToken,
+					);
+					results[idx] = { key, result };
+				} catch (error) {
+					// vaultRead normalises miniKMS "vault entry not found"
+					// (INTERNAL + marker) to a real gRPC NOT_FOUND. A sidecar
+					// that answers NOT_FOUND directly follows the same path.
+					// Either way surface it as the "not_found" per-key code.
+					if (isVaultEntryNotFound(error) || isGrpcNotFound(error)) {
+						results[idx] = { key, errorCode: "not_found", errorMessage: "" };
+						continue;
+					}
+					// Any other error gets isolated to this key so already-
+					// succeeded reads in the same fallback survive. Caller
+					// applies its placeholder / PiT fallback per failed key.
+					results[idx] = {
+						key,
+						errorCode: classifyBatchReadErrorCode(error),
+						errorMessage: error instanceof Error ? error.message : "",
+					};
+				}
+			}
+		};
+		await Promise.all(Array.from({ length: concurrency }, worker));
+		return results;
 	}
 
 	private mapVaultReadResponse(response: GrpcVaultReadResponse): VaultReadResult {

@@ -33,7 +33,7 @@ const PORT = {
 	mcp: 14001,
 } as const;
 
-const ISSUER = `http://auth.lvh.me:${PORT.atrium}`;
+const ISSUER = `http://auth.localhost:${PORT.atrium}`;
 const ATRIUM_INTERNAL = `http://127.0.0.1:${PORT.atrium}`;
 const API = `http://127.0.0.1:${PORT.api}`;
 const MCP = `http://127.0.0.1:${PORT.mcp}`;
@@ -292,10 +292,10 @@ function writeOverlay() {
 		"",
 	].join("\n");
 	const next = source
-		.replaceAll("issuer: http://auth.lvh.me:8080", `issuer: http://auth.lvh.me:${PORT.atrium}`)
+		.replaceAll("issuer: http://auth.localhost:8080", `issuer: http://auth.localhost:${PORT.atrium}`)
 		.replace("org:\n  enabled: false", "org:\n  enabled: true")
 		.replace("    - token_vault\n\nsmtp:", `    - token_vault\n${optionalScopes}smtp:`);
-	if (!next.includes(`issuer: http://auth.lvh.me:${PORT.atrium}`)) throw new Error("issuer overlay missing");
+	if (!next.includes(`issuer: http://auth.localhost:${PORT.atrium}`)) throw new Error("issuer overlay missing");
 	if (!/org:\n  enabled: true/.test(next)) throw new Error("org overlay missing");
 	if (!next.includes("optional_scopes:")) throw new Error("optional scope overlay missing");
 	writeFileSync(`${STATE}/atrium-config.yaml`, next, { mode: 0o600 });

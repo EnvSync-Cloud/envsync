@@ -6,25 +6,23 @@ import {
 } from "@envsync-cloud/envsync-ts-sdk";
 
 import { AppError } from "@/lib/app-error";
+import { sessionEnded } from "@/lib/session-end";
 
 import { cookieHeader } from "./cookies.server";
+import { fetchWithBrowserProof } from "./dpop-attempt.server";
 import { serverEnv } from "./env.server";
-import { signProof } from "./proof.server";
 import { forgetAfter } from "./remembered.server";
 import {
   closeSession,
   currentSession,
   keepCookies,
+  readHostToken,
   SessionEnded,
   sessionId,
   visitorHeaders,
 } from "./session.server";
 
 type RequestOptions = Parameters<BaseHttpRequest["request"]>[0];
-
-const ENDED = /^(DPOP_|AUTH_MISSING$|AUTH_INVALID$|AUTH_RELOGIN_REQUIRED$)/;
-/** The API couldn't check the request. The session itself is fine. */
-const UNCHECKED = "DPOP_REPLAY_UNAVAILABLE";
 
 /** One request to the API as the signed-in person. The only place the app makes one. */
 export async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
@@ -38,14 +36,21 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   const method = init.method ?? "GET";
   const headers = new Headers({ ...visitorHeaders(), Cookie: cookieHeader(session.jar) });
   for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
-  if (session.key && session.accessToken) {
-    const { key, accessToken } = session;
+  const accessToken = readHostToken("access_token") || session.accessToken;
+  if (accessToken) {
     headers.set("Authorization", `DPoP ${accessToken}`);
-    headers.set("DPoP", signProof({ key, method, url: `${apiUrl}${path}`, accessToken }));
   } else if (session.jar.envsync_csrf) {
     headers.set("X-CSRF-Token", decodeURIComponent(session.jar.envsync_csrf));
   }
-  const response = await fetch(`${apiInternalUrl}${path}`, { ...init, method, headers });
+  const response = accessToken
+    ? await fetchWithBrowserProof(`${apiInternalUrl}${path}`, {
+        ...init,
+        method,
+        headers,
+        accessToken,
+        htu: `${apiUrl}${path.split("?")[0]}`,
+      })
+    : await fetch(`${apiInternalUrl}${path}`, { ...init, method, headers });
   forgetAfter(id, method, path);
   if (response.status !== 401) await keepCookies(id, response.headers.getSetCookie());
   return response;
@@ -67,7 +72,7 @@ export function reasonFrom(body: Failure | null) {
 async function failure(response: Response) {
   const body = (await response.json().catch(() => null)) as Failure | null;
   const code = typeof body?.code === "string" ? body.code : "";
-  if (response.status === 401 && ENDED.test(code) && code !== UNCHECKED) {
+  if (response.status === 401 && sessionEnded(code)) {
     await closeSession();
     return new SessionEnded();
   }

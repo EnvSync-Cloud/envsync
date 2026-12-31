@@ -2,7 +2,16 @@ import NodeCache from "node-cache";
 import { SpanKind } from "@opentelemetry/api";
 import * as redis from "redis";
 
-import infoLogs, { LogTypes } from "@/libs/logger";
+import {
+	invalidateSharedL1Key,
+	invalidateSharedL1Pattern,
+	isSharedAuthCacheKey,
+	l1TtlSeconds,
+	recordCacheTierHit,
+	sharedL1,
+} from "@/libs/cache/l1";
+import { redactCacheKeyForLog } from "@/libs/cache/redact-key";
+import infoLogs, { debugLogs, LogTypes } from "@/libs/logger";
 import { withSpan } from "@/libs/telemetry";
 import { cacheOperations } from "@/libs/telemetry/metrics";
 import { config } from "@/utils/env";
@@ -228,7 +237,7 @@ export class CacheClient {
 		return withSpan("cache SET", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "SET",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -247,7 +256,30 @@ export class CacheClient {
 			} else {
 				this._nodeClient.set(key, value, ttl ?? 0);
 			}
+			if (isSharedAuthCacheKey(key)) {
+				sharedL1().delete(key);
+			} else {
+				sharedL1().set(key, value, ttl ?? 0);
+			}
 		}, isRedis ? SpanKind.CLIENT : SpanKind.INTERNAL);
+	}
+
+	/** Seconds the L2 entry still has to live. A missing key returns 0 so L1 is not filled. */
+	private static async remainingTtlSeconds(key: string): Promise<number> {
+		try {
+			if (this._clientMode === "production") {
+				const ttl = await (await this.requireRedis()).ttl(key);
+				if (ttl === -2) return 0;
+				if (ttl < 0) return l1TtlSeconds(key, 0);
+				return ttl;
+			}
+			const expiresAt = this._nodeClient.getTtl(key);
+			if (typeof expiresAt !== "number" || expiresAt <= 0) return l1TtlSeconds(key, 0);
+			const remaining = Math.ceil((expiresAt - Date.now()) / 1000);
+			return remaining > 0 ? remaining : 0;
+		} catch {
+			return l1TtlSeconds(key, 0);
+		}
 	}
 
 	/**
@@ -257,12 +289,24 @@ export class CacheClient {
 	 */
 	static async get(key: string): Promise<string | null> {
 		this.ensureInitialized();
+		const loggedKey = redactCacheKeyForLog(key);
+		if (isSharedAuthCacheKey(key)) {
+			sharedL1().delete(key);
+		} else {
+			const local = sharedL1().get(key);
+			if (local !== undefined) {
+				recordCacheTierHit("l1");
+				cacheOperations.add(1, { "db.operation.name": "GET", "cache.tier": "l1" });
+				debugLogs(`Cache GET tier=l1 key=${loggedKey} cache_hit=true`, "CACHE:GET");
+				return local;
+			}
+		}
 		const redisUrl = config.REDIS_URL ? new URL(config.REDIS_URL) : undefined;
 		const isRedis = this._clientMode === "production";
 		return withSpan("cache GET", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "GET",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -274,11 +318,17 @@ export class CacheClient {
 			const value = this._clientMode === "production"
 				? await (await this.requireRedis()).get(key)
 				: (this._nodeClient.get(key) as string) || null;
-			infoLogs(
-				`Cache GET key=${key} cache_hit=${value !== null}`,
-				LogTypes.LOGS,
+			debugLogs(
+				`Cache GET tier=l2 key=${loggedKey} cache_hit=${value !== null}`,
 				"CACHE:GET",
 			);
+			if (value !== null) {
+				recordCacheTierHit("l2");
+				if (!isSharedAuthCacheKey(key)) {
+					const remaining = await this.remainingTtlSeconds(key);
+					if (remaining > 0) sharedL1().set(key, value, remaining);
+				}
+			}
 			return value;
 		}, isRedis ? SpanKind.CLIENT : SpanKind.INTERNAL);
 	}
@@ -293,7 +343,7 @@ export class CacheClient {
 		return withSpan("cache GETDEL", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "GETDEL",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -302,6 +352,7 @@ export class CacheClient {
 			} : {}),
 		}, async () => {
 			cacheOperations.add(1, { "db.operation.name": "GETDEL" });
+			invalidateSharedL1Key(key);
 			if (this._clientMode === "production") {
 				const client = await this.requireRedis();
 				return await client.getDel(key);
@@ -325,7 +376,7 @@ export class CacheClient {
 		return withSpan("cache DEL", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "DEL",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -334,6 +385,7 @@ export class CacheClient {
 			} : {}),
 		}, async () => {
 			cacheOperations.add(1, { "db.operation.name": "DEL" });
+			invalidateSharedL1Key(key);
 			if (this._clientMode === "production") {
 				const client = await this.requireRedis();
 				await client.del(key);
@@ -354,7 +406,7 @@ export class CacheClient {
 		return withSpan("cache DEL_PATTERN", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "DEL_PATTERN",
-			"cache.key": pattern,
+			"cache.key": redactCacheKeyForLog(pattern),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -363,6 +415,7 @@ export class CacheClient {
 			} : {}),
 		}, async () => {
 			cacheOperations.add(1, { "db.operation.name": "DEL_PATTERN" });
+			invalidateSharedL1Pattern(pattern);
 			if (this._clientMode === "production") {
 				const client = await this.requireRedis();
 				let cursor = "0";
@@ -398,7 +451,7 @@ export class CacheClient {
 		return withSpan("cache MGET", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "MGET",
-			"cache.key": keys.join(","),
+			"cache.key": keys.map(redactCacheKeyForLog).join(","),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",
@@ -428,7 +481,7 @@ export class CacheClient {
 		return withSpan("cache EXISTS", {
 			"db.system": isRedis ? "redis" : "node-cache",
 			"db.operation.name": "EXISTS",
-			"cache.key": key,
+			"cache.key": redactCacheKeyForLog(key),
 			...(isRedis ? {
 				"peer.service": "redis",
 				"server.address": redisUrl?.hostname ?? "redis",

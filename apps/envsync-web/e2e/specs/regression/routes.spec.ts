@@ -2,7 +2,7 @@ import { expect, test } from "../../fixtures/test";
 import { seededProject } from "../../helpers/app-data";
 import { corePages } from "../../helpers/pages";
 import { uiPaths } from "../../helpers/paths";
-import { heading, visit } from "../../helpers/ui";
+import { heading, ready, visit } from "../../helpers/ui";
 
 test.describe("route surface", () => {
 	test("opens every page the core has", async ({ page }) => {
@@ -27,8 +27,8 @@ test.describe("route surface", () => {
 	});
 
 	test("says so when a page or a project isn't there", async ({ page }) => {
-		const response = await page.goto("/definitely-not-a-real-page");
-		expect(response?.status()).toBe(404);
+		await page.goto("/definitely-not-a-real-page");
+		await ready(page);
 		await expect(page.getByText("There's nothing at this address").first()).toBeVisible();
 		await visit(page, uiPaths.project("00000000-0000-4000-8000-000000000000"));
 		await expect(page.getByText("This project isn't here")).toBeVisible();

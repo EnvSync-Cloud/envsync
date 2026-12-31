@@ -3,7 +3,7 @@ import { type Context } from "hono";
 import { AppError, ForbiddenError, NotFoundError } from "envsync-api/ports/errors";
 import { issueSamlSessionToken, setActiveMembershipCookie, setWebAuthCookies } from "envsync-api/ports/helpers";
 import { SamlService } from "../services/saml.service";
-import { AuditLogService } from "envsync-api/ports/services";
+import { AuditLogService, EditionPolicyService } from "envsync-api/ports/services";
 import { config } from "envsync-api/ports/env";
 
 const SSO_NOT_AVAILABLE_BODY = {
@@ -22,6 +22,23 @@ function dashboardUrl() {
 		throw new AppError("DASHBOARD_URL must be a public origin in production.", 500, "DASHBOARD_URL_INVALID");
 	}
 	return url;
+}
+
+/**
+ * Failed-SSO destination. Hosted sends the browser to the landing auth card with
+ * `?sso=failed` so the surface that started the flow renders the error. Self-host
+ * has no landing site deployed, so the dashboard's /auth/callback route is used:
+ * it is on the public-auth allowlist (no redirect loop to the operator IdP), and
+ * it renders the SSO failure sentence when `?sso=failed` is present. Do NOT use
+ * the dashboard root here — the SPA bootstrap would immediately hop to the
+ * operator OIDC URL and drop the flag, hiding the error from the user.
+ */
+function samlFailureRedirectUrl() {
+	if (EditionPolicyService.isSelfhosted()) {
+		return `${dashboardUrl()}/auth/callback?sso=failed`;
+	}
+	const landing = (config.LANDING_PAGE_URL || "").replace(/\/$/, "") || dashboardUrl();
+	return `${landing}/auth?sso=failed`;
 }
 
 function isPublicSsoDeny(err: unknown): boolean {
@@ -190,7 +207,7 @@ export class SamlController {
 			const result = await SamlService.startByOrgSlug(orgSlug);
 			return c.redirect(result.redirectUrl, 302);
 		} catch {
-			return c.redirect(`${dashboardUrl()}/login?sso=failed`, 302);
+			return c.redirect(samlFailureRedirectUrl(), 302);
 		}
 	};
 

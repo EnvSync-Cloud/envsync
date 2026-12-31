@@ -65,6 +65,8 @@ export interface DeployConfig {
 		github_client_secret?: string;
 		gitlab_client_id?: string;
 		gitlab_client_secret?: string;
+		google_client_id?: string;
+		google_client_secret?: string;
 	};
 	observability: {
 		retention_days: number;
@@ -356,8 +358,8 @@ function publicHttpsUrlVariants(config: DeployConfig, host: string, urlPath = ""
 	return publicHttpsOriginVariants(config, host).map(origin => `${origin}${urlPath}`);
 }
 
-export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.29";
-export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.22";
+export const ATRIUM_IMAGE = "ghcr.io/envsync-cloud/atrium:0.2.0-rc.31";
+export const MINIKMS_IMAGE = "ghcr.io/envsync-cloud/minikms:0.2.0-rc.23";
 
 /** Official Atrium registry. Deploy keeps a persisted tag; upgrade refreshes via versionedImages. */
 export const MANAGED_ATRIUM_IMAGE_PREFIXES = [
@@ -669,8 +671,12 @@ export function buildRuntimeEnv(
 		ATRIUM_WEB_CALLBACK_URL: publicHttpsUrl(config, hosts.app, "/auth/callback"),
 		ATRIUM_API_REDIRECT_URI: publicHttpsUrl(config, hosts.api, "/api/access/api/callback"),
 		ATRIUM_IMAGE: config.images.atrium,
-		// Self-host: no landing; invite emails use dashboard accept routes (Phase 2).
-		LANDING_PAGE_URL: publicHttpsUrl(config, hosts.app),
+		// Hosted: the landing site serves `/auth`, so invite emails and bootstrap
+		// URLs must point at the marketing origin. Self-host has no landing, but
+		// `invite-links.ts` detects that and routes to `/accept-invite/:code` on
+		// the dashboard instead — so this value is harmless on self-host and is
+		// correct on hosted. See grok review (30 Dec 2026) finding #3.
+		LANDING_PAGE_URL: publicHttpsUrl(config, hosts.landing),
 		DASHBOARD_URL: publicHttpsUrl(config, hosts.app),
 		OPENFGA_API_URL: "http://openfga:8090",
 		OPENFGA_STORE_ID: generated.openfga.store_id,
@@ -894,7 +900,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		'  text_color: "#f5f5f6"',
 		"  show_register: false",
 		"  show_forgot_password: true",
-		`  support_url: ${yamlQuote(publicHttpsUrl(config, domainMap(config.domain.root_domain).landing, "/onboarding"))}`,
+		`  support_url: ${yamlQuote(publicHttpsUrl(config, domainMap(config.domain.root_domain).landing, "/auth"))}`,
 		"  templates: /branding/templates",
 		"",
 		...renderAtriumSocial(config),
@@ -903,10 +909,21 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 }
 
 function renderAtriumSocial(config: DeployConfig): string[] {
-	const lines = ["social:", "  providers:"];
+	const lines = ["social:"];
+	// Allowlist the landing /auth URL so Atrium will issue a headless ticket
+	// there instead of rendering its own HTML. The unified landing auth card
+	// is the only legitimate consumer today; expand this list deliberately
+	// per environment.
+	const hosts = domainMap(config.domain.root_domain);
+	const landingAuth = publicHttpsUrl(config, hosts.landing, "/auth");
+	lines.push("  return_allowlist:");
+	lines.push(`    - ${yamlQuote(landingAuth)}`);
+	lines.push("  providers:");
 	const github = socialProvider("github", "github", "GitHub", config.auth.github_client_id, config.auth.github_client_secret);
-	const gitlab = socialProvider("gitlab", "gitlab", "GitLab", config.auth.gitlab_client_id, config.auth.gitlab_client_secret);
-	lines.push(...github, ...gitlab);
+	// Microsoft is intentionally absent — product owner refused it. GitHub +
+	// Google are the only social providers the unified auth card offers.
+	const google = socialProvider("google", "google", "Google", config.auth.google_client_id, config.auth.google_client_secret);
+	lines.push(...github, ...google);
 	return lines;
 }
 
@@ -928,6 +945,7 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 		...publicHttpsUrlVariants(config, hosts.api, "/api/access/web/callback"),
 		...publicHttpsUrlVariants(config, hosts.app, "/auth/callback"),
 		...publicHttpsUrlVariants(config, hosts.app),
+		...publicHttpsUrlVariants(config, hosts.landing, "/auth"),
 	];
 	const postLogout = publicHttpsOriginVariants(config, hosts.app);
 	const apiRedirectUris = publicHttpsUrlVariants(config, hosts.api, "/api/access/api/callback");
@@ -1225,6 +1243,8 @@ export function buildWebServiceEnvironment(
 		API_INTERNAL_URL: maintenance_mode ? "http://api_maintenance:8080" : `http://${slotServiceName(active_slot)}:4000`,
 		ATRIUM_ISSUER: runtimeEnv.ATRIUM_ISSUER,
 		DASHBOARD_URL: runtimeEnv.DASHBOARD_URL,
+		// Hosted sign-in and invite links leave the dashboard for this address.
+		LANDING_PAGE_URL: runtimeEnv.LANDING_PAGE_URL,
 		REDIS_URL: runtimeEnv.REDIS_URL,
 		WEB_SESSION_SECRET: runtimeEnv.WEB_SESSION_SECRET,
 		ENVSYNC_DEPLOYMENT_MODE: runtimeEnv.ENVSYNC_DEPLOYMENT_MODE,

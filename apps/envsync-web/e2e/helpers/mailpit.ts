@@ -27,11 +27,20 @@ export interface MailpitAdapter {
 	waitForSignupOtp(recipient: string): Promise<SignupOtpMail>;
 }
 
-const INVITE_PATTERNS = {
-	// Path is shared across landing (Hosted) and dashboard (self-host Phase 2).
-	org: /https?:\/\/[^\s"'<>]+\/onboarding\/accept-org-invite\/[A-Za-z0-9_-]+/i,
-	user: /https?:\/\/[^\s"'<>]+\/onboarding\/accept-user-invite\/[A-Za-z0-9_-]+/i,
+// Invite links the API emits (see packages/envsync-api/src/helpers/invite-links.ts):
+//   Hosted     → `${LANDING_PAGE_URL}/auth?invite_code=<code>` for org *and* user.
+//   Self-host  → `${DASHBOARD_URL}/accept-invite/<code>` for both.
+// We treat the two shapes as interchangeable per kind — a given deployment only
+// uses one at a time, and the mail body only ever contains one URL.
+const INVITE_PATTERN = {
+	hostedAny: /https?:\/\/[^\s"'<>]+\/auth\?[^\s"'<>]*invite_code=[A-Za-z0-9_-]+/i,
+	selfhostedAny: /https?:\/\/[^\s"'<>]+\/accept-invite\/[A-Za-z0-9_-]+/i,
 };
+
+const INVITE_PATTERNS = {
+	org: [INVITE_PATTERN.hostedAny, INVITE_PATTERN.selfhostedAny],
+	user: [INVITE_PATTERN.hostedAny, INVITE_PATTERN.selfhostedAny],
+} as const;
 
 function ensureArtifactDir() {
 	mkdirSync(getArtifactPath("mailpit"), { recursive: true });
@@ -63,13 +72,29 @@ function collectStrings(input: unknown, values: string[] = []): string[] {
 	return values;
 }
 
+/**
+ * Mustache escapes the accept link (`/` → `&#x2F;`, `=` → `&#x3D;`). A browser
+ * decodes that inside `href`. The matcher looks for a raw `=`, so decode
+ * entities before wiping colors, which also start with `#`.
+ */
+function unescapeMail(value: string) {
+	const character = (codePoint: number) =>
+		Number.isInteger(codePoint) && codePoint >= 0 && codePoint <= 0x10ffff
+			? String.fromCodePoint(codePoint)
+			: "";
+	return value
+		.replace(/&#x([0-9a-f]+);/gi, (_, hex: string) => character(Number.parseInt(hex, 16)))
+		.replace(/&#(\d+);/g, (_, dec: string) => character(Number.parseInt(dec, 10)))
+		.replace(/&quot;/g, '"')
+		.replace(/&lt;/g, "<")
+		.replace(/&gt;/g, ">")
+		.replace(/&apos;/g, "'")
+		.replace(/&amp;/g, "&");
+}
+
 /** Everything in the mail, with links that work. Colors go, because they look like codes. */
 function readable(message: Record<string, unknown>) {
-	return collectStrings(message)
-		.join("\n")
-		.replace(/&#x2F;/gi, "/")
-		.replace(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi, "")
-		.replace(/&amp;/g, "&");
+	return unescapeMail(collectStrings(message).join("\n")).replace(/#(?:[0-9a-f]{6}|[0-9a-f]{3})\b/gi, "");
 }
 
 function recipientMatches(message: Record<string, unknown>, recipient: string) {
@@ -103,7 +128,15 @@ async function fetchMessageDetail(messageId: string) {
 	throw new Error(`Unable to fetch Mailpit message detail for ${messageId}`);
 }
 
-function extractInviteFromMessage(
+function firstMatch(haystack: string, patterns: readonly RegExp[]): string | null {
+	for (const pattern of patterns) {
+		const match = haystack.match(pattern);
+		if (match) return match[0];
+	}
+	return null;
+}
+
+export function extractInviteFromMessage(
 	messageId: string,
 	recipient: string,
 	message: Record<string, unknown>,
@@ -112,15 +145,15 @@ function extractInviteFromMessage(
 	const haystack = readable(message);
 
 	if (kind) {
-		const match = haystack.match(INVITE_PATTERNS[kind]);
-		if (!match) return null;
-		return { url: match[0], kind, messageId, recipient };
+		const url = firstMatch(haystack, INVITE_PATTERNS[kind]);
+		if (!url) return null;
+		return { url, kind, messageId, recipient };
 	}
 
-	for (const [nextKind, pattern] of Object.entries(INVITE_PATTERNS) as Array<[InviteLink["kind"], RegExp]>) {
-		const match = haystack.match(pattern);
-		if (match) {
-			return { url: match[0], kind: nextKind, messageId, recipient };
+	for (const nextKind of Object.keys(INVITE_PATTERNS) as InviteLink["kind"][]) {
+		const url = firstMatch(haystack, INVITE_PATTERNS[nextKind]);
+		if (url) {
+			return { url, kind: nextKind, messageId, recipient };
 		}
 	}
 

@@ -1,25 +1,31 @@
 import "@tanstack/react-start/server-only";
-import { deleteCookie, getCookie, getRequestHeader, setCookie } from "@tanstack/react-start/server";
+import { deleteCookie, getCookie, getRequestHeader, setCookie, setResponseHeader } from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
+import { canLead } from "@/lib/org-address";
+
+import { createHash } from "node:crypto";
 
 import { applyChanges, cookieChanges, cookieHeader, type Jar } from "./cookies.server";
 import { deviceName } from "./device.server";
+import { atriumSupportsDpopRotation } from "./atrium-features.server";
+import { fetchWithBrowserProof, noteRotatedThumbprint } from "./dpop-attempt.server";
 import { serverEnv } from "./env.server";
-import { newSigningKey, signProof, type SigningKey } from "./proof.server";
+import type { SigningKey } from "./proof.server";
 import { newId } from "./seal.server";
+import { sessionAccessToken, tokenStillGood } from "./session-token";
 import { sealedStore } from "./store.server";
 
 const SESSION_SECONDS = 7 * 24 * 60 * 60;
 const LOGIN_SECONDS = 10 * 60;
-/** A token this close to its end may run out before the API reads it. */
-const TOKEN_MARGIN_MS = 30_000;
 
 export type Session = {
   /** Missing for company sign-in, where the API signs its own cookie instead. */
   key?: SigningKey;
   accessToken?: string;
   jar: Jar;
+  /** The organization the last signed call left this session in. */
+  orgSlug?: string;
 };
 type Login = { state: string; jar: Jar };
 
@@ -40,6 +46,28 @@ const loginCookie = () => cookie("envsync_login");
 
 export const sessionId = () => getCookie(sessionCookie().name);
 
+export function readHostToken(name: "access_token" | "refresh_token") {
+  return getCookie(`__Host-${name}`) || getCookie(name) || "";
+}
+
+function writeHostToken(name: "access_token" | "refresh_token", value: string, maxAge: number) {
+  const secure = serverEnv().appUrl.startsWith("https://");
+  setCookie(secure ? `__Host-${name}` : name, value, {
+    httpOnly: true,
+    secure,
+    sameSite: "lax",
+    path: "/",
+    maxAge,
+  });
+}
+
+function clearHostToken(name: "access_token" | "refresh_token") {
+  const secure = serverEnv().appUrl.startsWith("https://");
+  const options = { httpOnly: true, secure, sameSite: "lax" as const, path: "/", maxAge: 0 };
+  deleteCookie(secure ? `__Host-${name}` : name, options);
+  deleteCookie(name, options);
+}
+
 export async function openSession(session: Session) {
   // Always a new ID, so one planted before sign-in is worth nothing after it.
   const previous = sessionId();
@@ -53,25 +81,10 @@ export async function openSession(session: Session) {
 export async function closeSession(id = sessionId()) {
   if (id) await sessions.remove(id);
   const { name, options } = sessionCookie();
-  deleteCookie(name, options);
+  deleteCookie(name, { ...options, maxAge: 0 });
+  clearHostToken("access_token");
+  clearHostToken("refresh_token");
 }
-
-function expiresAt(token: string) {
-  try {
-    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
-    return typeof claims.exp === "number" ? claims.exp * 1000 : 0;
-  } catch {
-    return 0;
-  }
-}
-
-const fresh = (session: Session) =>
-  !session.key ||
-  (session.accessToken !== undefined &&
-    expiresAt(session.accessToken) > Date.now() + TOKEN_MARGIN_MS);
-
-export const tokenProof = (key: SigningKey) =>
-  signProof({ key, method: "POST", url: `${serverEnv().authUrl}/oauth/token` });
 
 /** Who is asking, for the API's own rate limits and device list. */
 export function visitorHeaders(): Record<string, string> {
@@ -89,43 +102,98 @@ export class SessionEnded extends AppError {
   }
 }
 
-async function renew(session: Session & { key: SigningKey }): Promise<Session | null> {
-  const response = await fetch(`${serverEnv().apiInternalUrl}/api/access/web/refresh`, {
+function confirmationJkt(token: string): string {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
+      cnf?: { jkt?: unknown };
+    };
+    return typeof claims.cnf?.jkt === "string" ? claims.cnf.jkt : "";
+  } catch {
+    return "";
+  }
+}
+
+async function renew(refreshToken: string): Promise<boolean> {
+  const { apiInternalUrl, authUrl } = serverEnv();
+  // rc.30 does not advertise password_code_endpoint. Skip DPoP-Bind so silent
+  // refresh stays a single proof signed by the key already in IndexedDB.
+  const rotate = await atriumSupportsDpopRotation();
+  const response = await fetchWithBrowserProof(`${apiInternalUrl}/api/access/web/refresh`, {
     method: "POST",
     headers: {
       ...visitorHeaders(),
       "Content-Type": "application/json",
-      Cookie: cookieHeader(session.jar),
-      DPoP: tokenProof(session.key),
+      Cookie: `refresh_token=${refreshToken}`,
     },
     body: JSON.stringify({ device_label: deviceName(getRequestHeader("user-agent")) }),
+    htu: `${authUrl}/oauth/token`,
+    rotateDpop: rotate,
   });
-  if (response.status === 401) return null;
-  const body = (await response.json().catch(() => null)) as { access_token?: string } | null;
-  // Anything else is the API having trouble, which must not sign anyone out.
+  if (response.status === 401) return false;
+  const body = (await response.json().catch(() => null)) as {
+    access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    refresh_expires_in?: number;
+  } | null;
   if (!response.ok || !body?.access_token) {
     throw new AppError("EnvSync isn't answering. Try again in a moment.", 503, "API_UNAVAILABLE");
   }
-  return {
-    ...session,
-    accessToken: body.access_token,
-    jar: applyChanges(session.jar, cookieChanges(response.headers.getSetCookie())),
-  };
+  if (rotate) {
+    const jkt = confirmationJkt(body.access_token);
+    if (jkt) {
+      noteRotatedThumbprint(jkt);
+      setResponseHeader("x-envsync-dpop-jkt", jkt);
+    }
+  }
+  writeHostToken("access_token", body.access_token, Math.max(body.expires_in ?? 900, 60));
+  const jar = applyChanges({}, cookieChanges(response.headers.getSetCookie()));
+  const rotated = jar.refresh_token || body.refresh_token;
+  if (rotated) {
+    writeHostToken("refresh_token", rotated, Math.max(body.refresh_expires_in ?? 7 * 24 * 60 * 60, 60));
+  }
+  return true;
 }
 
 /** The session with a token that still works, or null when the person has to sign in again. */
 export async function currentSession(id: string): Promise<Session | null> {
   const session = await sessions.read(id);
-  if (!session || fresh(session)) return session;
-  // A refresh token works once. Whoever waits here finds the new one already saved.
-  return sessions.locked(id, async () => {
+  if (!session) return null;
+  // Company sign-in leaves the API token in the jar. Ignoring it looked like a dead session,
+  // and the next call cleared the cookie and sent the browser back to the sign-in card.
+  const access = sessionAccessToken(session, readHostToken("access_token"));
+  if (tokenStillGood(access)) return session;
+  const refresh = readHostToken("refresh_token") || session.jar.refresh_token || "";
+  if (!refresh) return null;
+  const ok = await renew(refresh);
+  return ok ? session : null;
+}
+
+/** Changes the sealed session, or leaves it when `change` returns null. */
+async function changeSession(change: (session: Session) => Session | null) {
+  const id = sessionId();
+  if (!id) return;
+  await sessions.locked(id, async () => {
     const latest = await sessions.read(id);
-    if (!latest?.key || fresh(latest)) return latest;
-    const next = await renew({ ...latest, key: latest.key });
-    if (next) await sessions.replace(id, next, SESSION_SECONDS);
-    else await sessions.remove(id);
-    return next;
+    if (!latest) return;
+    const next = change(latest);
+    if (!next) return;
+    await sessions.replace(id, next, SESSION_SECONDS);
   });
+}
+
+/** Remembers which organization a signed call left the session in. No API call. */
+export function rememberOrganization(slug: string) {
+  if (!canLead(slug)) return;
+  return changeSession((session) => (session.orgSlug === slug ? null : { ...session, orgSlug: slug }));
+}
+
+/** The organization a signed call already established, when this request has a session. */
+export async function rememberedOrganization(): Promise<string | null> {
+  const id = sessionId();
+  if (!id) return null;
+  const slug = (await sessions.read(id))?.orgSlug;
+  return slug && canLead(slug) ? slug : null;
 }
 
 /** Keeps what the API changed in its cookies, such as the organization someone switched to. */
@@ -183,30 +251,49 @@ export const openOnboardedSession = (id: string, nonce: string) =>
     body: {},
   });
 
-/** Trades a one-time code for tokens tied to a new key, and opens a session with them. */
+/** Trades a one-time code for cookies. The browser signed the DPoP proof. This process does not. */
 async function openFrom(path: string, { headers, body }: { headers: Record<string, string>; body: object }) {
-  const key = newSigningKey();
-  const response = await fetch(`${serverEnv().apiInternalUrl}${path}`, {
+  const { apiInternalUrl, authUrl } = serverEnv();
+  const payload = JSON.stringify({ ...body, device_label: deviceName(getRequestHeader("user-agent")) });
+  const response = await fetchWithBrowserProof(`${apiInternalUrl}${path}`, {
     method: "POST",
     headers: {
       ...visitorHeaders(),
       ...headers,
       "Content-Type": "application/json",
-      DPoP: tokenProof(key),
     },
-    body: JSON.stringify({ ...body, device_label: deviceName(getRequestHeader("user-agent")) }),
+    body: payload,
+    htu: `${authUrl}/oauth/token`,
   });
   const answer = (await response.json().catch(() => null)) as {
     access_token?: string;
+    refresh_token?: string;
+    expires_in?: number;
+    refresh_expires_in?: number;
     error?: string;
     code?: string;
   } | null;
   if (!response.ok || !answer?.access_token) {
     throw new AppError(answer?.error || "Sign-in didn't finish.", response.status, answer?.code);
   }
-  await openSession({
-    key,
-    accessToken: answer.access_token,
-    jar: applyChanges({}, cookieChanges(response.headers.getSetCookie())),
+  writeHostToken("access_token", answer.access_token, Math.max(answer.expires_in ?? 900, 60));
+  const jar = applyChanges({}, cookieChanges(response.headers.getSetCookie()));
+  const refresh = jar.refresh_token || answer.refresh_token;
+  if (refresh) {
+    writeHostToken("refresh_token", refresh, Math.max(answer.refresh_expires_in ?? 7 * 24 * 60 * 60, 60));
+  }
+  delete jar.access_token;
+  delete jar.refresh_token;
+  await openSession({ jar });
+  return {
+    expiresIn: answer.expires_in ?? 900,
+    accessTokenHash: createHash("sha256").update(answer.access_token).digest("base64url"),
+  };
+}
+
+export async function completePkceLogin(code: string, codeVerifier: string, redirectUri: string) {
+  return openFrom("/api/access/web/exchange", {
+    headers: {},
+    body: { code, code_verifier: codeVerifier, redirect_uri: redirectUri },
   });
 }

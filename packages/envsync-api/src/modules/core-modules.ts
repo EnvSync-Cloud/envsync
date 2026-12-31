@@ -62,6 +62,19 @@ export const coreApiModules: ApiModule[] = [
 		name: "audit_log",
 		mountPath: "/audit_log",
 		createRouter: async () => (await import("@/routes/audit_log.route")).default,
+		registerBackgroundHandlers: async () => {
+			const { startAuditOutboxWorker } = await import("@/services/audit-outbox");
+			startAuditOutboxWorker();
+		},
+	},
+	{
+		// Social sign-in tail (unauthenticated). Mounted before the membership-
+		// bound `auth` router so `/api/auth/social/*` is not blocked by the
+		// authMiddleware. Routes: POST /social/continue, /social/onboard,
+		// /social/select — all driven by Atrium ticket + continue_token.
+		name: "auth_social",
+		mountPath: "/auth",
+		createRouter: async () => (await import("@/routes/social-auth.route")).default,
 	},
 	{
 		name: "auth",

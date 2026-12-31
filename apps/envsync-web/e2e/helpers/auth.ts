@@ -29,10 +29,11 @@ export async function waitForUiServices() {
 	await Promise.all([
 		waitForService(`${config.apiBaseUrl}/health`, "API"),
 		waitForService(`${config.baseUrl}/login`, "Web app"),
+		waitForService(`${config.landingUrl}/auth`, "Landing"),
 	]);
 }
 
-/** The dashboard sends someone without a session to `/login`, so asking for a page is the test. */
+/** The dashboard sends someone without a session to the landing auth card. */
 export async function isSignedIn(context: BrowserContext) {
 	const { baseUrl } = getUiHarnessConfig();
 	const response = await fetch(`${baseUrl}/projects`, {
@@ -41,10 +42,10 @@ export async function isSignedIn(context: BrowserContext) {
 	});
 	await response.body?.cancel();
 	if (response.status === 200) return true;
-	const location = response.headers.get("location");
-	if (location?.startsWith("/login")) return false;
+	const location = response.headers.get("location") ?? "";
+	if (location.includes("/login") || location.includes("/auth")) return false;
 	// Someone signed in goes on to the same page with their organization in front.
-	if (location?.endsWith("/projects")) return true;
+	if (location.endsWith("/projects")) return true;
 	throw new Error(`/projects answered ${response.status}, so it's unclear whether the session still works`);
 }
 
@@ -66,13 +67,12 @@ async function adoptDevSession(context: BrowserContext, credential: AuthCredenti
 	return isSignedIn(context);
 }
 
-/** Fills in the sign-in service's own pages. A headed run can also be finished by hand. */
+/** Continues from the landing auth card, then fills the sign-in service's own pages. */
 async function signInOnPage(page: Page, credential: AuthCredential) {
 	const config = getUiHarnessConfig();
-	await page.goto(`${config.baseUrl}/login`);
-	await page.getByRole("textbox", { name: "Email" }).fill(credential.email);
-	await page.getByRole("button", { name: "Continue", exact: true }).click();
+	await page.goto(new URL("/auth", config.landingUrl).toString());
 	const done = page.waitForURL(/\/projects$/, { timeout: config.loginTimeoutMs });
+	await page.getByTestId("auth-continue").click();
 	if (config.allowLocalAutologin) {
 		const submit = page.locator("button.primary");
 		const username = page.locator("#username");

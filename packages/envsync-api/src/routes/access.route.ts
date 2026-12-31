@@ -79,14 +79,56 @@ app.get(
 	describeRoute({
 		operationId: "createWebLogin",
 		summary: "Create Web Login URL",
-		description: "Generate authentication URL for web login",
+		description:
+			"Generate an authentication URL for web login. Optional query social_pin is the opaque id returned by POST /api/auth/social/select for this tab. When it is present, the pin must still be in the selection store or the request fails closed and no authorize URL is issued.",
 		tags: ["Access"],
+		parameters: [
+			{
+				name: "social_pin",
+				in: "query",
+				required: false,
+				schema: { type: "string" },
+				description:
+					"Opaque per-tab pin from the social organization chooser. Omit for sign-in that did not go through the chooser.",
+			},
+			{
+				name: "code_challenge",
+				in: "query",
+				required: false,
+				schema: { type: "string" },
+				description: "PKCE S256 challenge. When set, the authorize URL includes code_challenge_method=S256.",
+			},
+			{
+				name: "redirect_uri",
+				in: "query",
+				required: false,
+				schema: { type: "string" },
+				description:
+					"Allowlisted redirect. Defaults to the dashboard callback. The landing card uses its own /auth URL so the code can be moved into the app fragment.",
+			},
+		],
 		responses: {
 			201: {
 				description: "Web login URL created successfully",
 				content: {
 					"application/json": {
 						schema: resolver(loginUrlResponseSchema),
+					},
+				},
+			},
+			401: {
+				description: "Presented social pin is missing, expired, or already consumed",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
+					},
+				},
+			},
+			503: {
+				description: "Selection store is temporarily unavailable",
+				content: {
+					"application/json": {
+						schema: resolver(errorResponseSchema),
 					},
 				},
 			},
@@ -106,12 +148,12 @@ app.get(
 app.get("/web/dev-session", AccessController.createDevWebSession);
 
 app.post(
-	"/web/exchange",
+	"/web/password",
 	describeRoute({
-		operationId: "exchangeWebLogin",
-		summary: "Exchange Web Login Code",
+		operationId: "passwordWebLogin",
+		summary: "Mint a PKCE authorization code from email and password",
 		description:
-			"Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
+			"Confidential server-to-server call to Atrium. Returns one authorization code bound to the S256 code_challenge. Does not return access or refresh tokens. Atrium 0.2.0-rc.30 does not implement POST /oauth/password-code; that response is 501 ATRIUM_PASSWORD_CODE_UNSUPPORTED with no password-grant fallback.",
 		tags: ["Access"],
 		requestBody: {
 			required: true,
@@ -119,10 +161,65 @@ app.post(
 				"application/json": {
 					schema: {
 						type: "object",
-						required: ["code", "state"],
+						required: ["email", "password", "code_challenge", "code_challenge_method"],
+						properties: {
+							email: { type: "string" },
+							password: { type: "string" },
+							code_challenge: { type: "string" },
+							code_challenge_method: { type: "string", enum: ["S256"] },
+							redirect_uri: { type: "string" },
+						},
+					},
+				},
+			},
+		},
+		responses: {
+			200: {
+				description: "Authorization code minted",
+				content: {
+					"application/json": {
+						schema: {
+							type: "object",
+							required: ["code"],
+							properties: {
+								code: { type: "string" },
+								redirect_uri: { type: "string" },
+							},
+						},
+					},
+				},
+			},
+			401: { description: "Credentials rejected" },
+			403: {
+				description:
+					"Atrium refused the password code because the account needs MFA, a browser password migration, or another browser step",
+			},
+			501: { description: "Atrium password-code endpoint is not available" },
+		},
+	}),
+	AccessController.passwordWebLogin,
+);
+
+app.post(
+	"/web/exchange",
+	describeRoute({
+		operationId: "exchangeWebLogin",
+		summary: "Exchange Web Login Code",
+		description:
+			"Exchange an authorization code and a DPoP proof for a browser session. PKCE password-code exchange sends code and code_verifier; state is optional. The browser state-cookie flow sends code and state. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
+		tags: ["Access"],
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						required: ["code"],
 						properties: {
 							code: { type: "string" },
 							state: { type: "string" },
+							code_verifier: { type: "string" },
+							redirect_uri: { type: "string" },
 							device_label: { type: "string" },
 						},
 					},
@@ -165,7 +262,7 @@ app.post(
 		operationId: "refreshWebSession",
 		summary: "Refresh Web Session",
 		description:
-			"Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint. Optional JSON body may include device_label.",
+			"Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint. When Atrium discovery advertises password_code_endpoint, a DPoP-Bind proof rotates the device key. Atrium 0.2.0-rc.30 does not advertise that endpoint, so the header is not forwarded and the current key is kept. Optional JSON body may include device_label.",
 		tags: ["Access"],
 		responses: {
 			200: {

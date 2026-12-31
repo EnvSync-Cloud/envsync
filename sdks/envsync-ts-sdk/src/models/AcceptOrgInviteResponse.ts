@@ -11,5 +11,7 @@ export type AcceptOrgInviteResponse = {
         member_serial_hex: string;
         is_system_generated: boolean;
     };
+    complete_url: string | null;
+    browser_nonce: string | null;
 };
 

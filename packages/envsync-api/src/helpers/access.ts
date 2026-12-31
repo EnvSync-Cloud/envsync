@@ -2,6 +2,7 @@ import { ApiKeyService } from "@/services/api_key.service";
 import { OidcService } from "@/services/oidc.service";
 import { ServiceTokenService } from "@/services/service_token.service";
 import { UserService } from "@/services/user.service";
+import { DB } from "@/libs/db";
 import { AppError } from "@/libs/errors";
 import { verifyJWTToken } from "./jwt";
 import { verifyOidcToken, mightBeOidcToken } from "./oidc";
@@ -11,6 +12,21 @@ import { config } from "@/utils/env";
 export type AuthTokenType = "JWT" | "API_KEY" | "OIDC" | "SAML" | "SERVICE_TOKEN";
 
 const SAML_SESSION_TTL_SECONDS = 8 * 3600;
+
+/**
+ * Active-status gate for an API key. Independent of the last_used_at debounce:
+ * a recent usage claim must not let a missing or deactivated key through.
+ */
+export function assertApiKeyActive<T extends { is_active: boolean }>(
+	apiKey: T | null | undefined,
+): asserts apiKey is T & { is_active: true } {
+	if (!apiKey) {
+		throw new Error("Invalid API key");
+	}
+	if (!apiKey.is_active) {
+		throw new Error("API key is deactivated");
+	}
+}
 
 export function samlSessionSecret(): string {
 	const explicit = config.SAML_SESSION_SECRET || process.env.SAML_SESSION_SECRET;
@@ -23,6 +39,21 @@ export function samlSessionSecret(): string {
 		);
 	}
 	return `saml-session:${config.ATRIUM_WEB_CLIENT_SECRET}:envsync`;
+}
+
+/**
+ * API keys impersonate `api_keys.user_id`. Read `users.is_active` from the
+ * database, not the user cache: a cached active profile must not keep a
+ * deactivated member's key working. A missing row is inactive.
+ */
+async function apiKeyOwnerIsActive(userId: string): Promise<boolean> {
+	const db = await DB.getInstance();
+	const owner = await db
+		.selectFrom("users")
+		.select("is_active")
+		.where("id", "=", userId)
+		.executeTakeFirst();
+	return owner?.is_active === true;
 }
 
 export const validateAccess = async ({
@@ -111,12 +142,10 @@ export const validateAccess = async ({
 		} else if (type === "API_KEY") {
 			const apiKey = await ApiKeyService.getKeyByCreds(token);
 
-			if (!apiKey) {
-				throw new Error("Invalid API key");
-			}
+			assertApiKeyActive(apiKey);
 
-			if (!apiKey.is_active) {
-				throw new Error("API key is deactivated");
+			if (!(await apiKeyOwnerIsActive(apiKey.user_id))) {
+				throw new Error("API key user is inactive");
 			}
 
 			await ApiKeyService.registerKeyUsage(apiKey.id);

@@ -111,7 +111,7 @@ func (f *fakeOnboardService) CreateSession(ctx context.Context, email string) (r
 		SessionID:  "ob_1",
 		PollSecret: "poll",
 		UserCode:   "WDJB-MJHT",
-		BrowserURL: "http://localhost:8002/onboard?sid=ob_1",
+		BrowserURL: "http://localhost:8002/auth?sid=ob_1",
 		PollURL:    "http://localhost:4000/api/onboard/sessions/ob_1",
 		StatusURL:  "http://localhost:4000/api/onboard/sessions/ob_1/status",
 		ExpiresIn:  900,
@@ -291,7 +291,7 @@ func TestJSONWaitPrintsSessionStartedNDJSONOnStderrBeforePoll(t *testing.T) {
 	if event["session_id"] != "ob_1" {
 		t.Fatalf("session_id = %q", event["session_id"])
 	}
-	if event["browser_url"] != "http://localhost:8002/onboard?sid=ob_1" {
+	if event["browser_url"] != "http://localhost:8002/auth?sid=ob_1" {
 		t.Fatalf("browser_url = %q", event["browser_url"])
 	}
 	if event["user_code"] != "WDJB-MJHT" {

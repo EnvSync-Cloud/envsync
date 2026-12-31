@@ -325,6 +325,9 @@ jobs:
 
       - name: Prepare E2E environment
         run: |
+          if ! grep -q 'app.localhost' /etc/hosts; then
+            printf '127.0.0.1 app.localhost api.localhost auth.localhost\n' | sudo tee -a /etc/hosts >/dev/null
+          fi
           cp .env.example .env
           bun run e2e-setup reset
 
@@ -352,8 +355,8 @@ jobs:
       - name: Wait for app services
         run: |
           for url in \
-            "http://api.lvh.me:4000/health" \
-            "http://app.lvh.me:8001" \
+            "http://api.localhost:4000/health" \
+            "http://app.localhost:8001" \
             "http://localhost:8002" \
             "http://localhost:8025"
           do

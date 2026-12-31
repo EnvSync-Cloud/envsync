@@ -1,8 +1,9 @@
 import type { GetUserInviteByTokenResponse } from "@envsync-cloud/envsync-ts-sdk";
 import { createServerFn } from "@tanstack/react-start";
 
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
+import { inviteAcceptUrl } from "@/lib/auth-entry";
 import type { Ability, Team } from "@/lib/roles";
-import { AppError } from "@/lib/app-error";
 import { api, apiJson } from "@/server/api.server";
 import { publicConfig, serverEnv } from "@/server/env.server";
 import { eachOf } from "@/server/keys.server";
@@ -54,8 +55,12 @@ export const loadInviteLink = createServerFn({ method: "POST" })
   .validator((id: string) => id)
   .handler(async ({ data }) => {
     const { appUrl } = serverEnv();
-    const site = (publicConfig().hosted && process.env.LANDING_PAGE_URL?.trim()) || appUrl;
-    return `${site.replace(/\/+$/, "")}/onboarding/accept-user-invite/${await tokenOf(data)}`;
+    return inviteAcceptUrl({
+      hosted: publicConfig().hosted,
+      token: await tokenOf(data),
+      dashboardUrl: appUrl,
+      landingPageUrl: process.env.LANDING_PAGE_URL,
+    });
   });
 
 export const deleteInvite = createServerFn({ method: "POST" })
@@ -129,6 +134,9 @@ export const saveTeam = createServerFn({ method: "POST" })
     try {
       await setTeamAccess(id, { roleId, members });
     } catch (error) {
+      // A proof challenge retries this whole call. Deleting first would remove
+      // the team the replayed create still points at.
+      rethrowDpopChallenge(error);
       // Half a team would be made again by the next try.
       await api.teams.deleteTeam(id);
       throw error;

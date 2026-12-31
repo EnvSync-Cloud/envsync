@@ -8,6 +8,10 @@ import (
 	internal "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/internal"
 )
 
+type ContinueSocialSignInRequest struct {
+	Ticket string `json:"ticket" url:"-"`
+}
+
 type CreateOrganizationRequest struct {
 	Name string `json:"name" url:"-"`
 }
@@ -15,6 +19,17 @@ type CreateOrganizationRequest struct {
 type LogoutCliRequest struct {
 	// Directory refresh token to revoke. Access token is taken from Authorization.
 	RefreshToken *string `json:"refresh_token,omitempty" url:"-"`
+}
+
+type SocialOnboardOrganizationRequest struct {
+	ContinueToken    string `json:"continue_token" url:"-"`
+	OrganizationName string `json:"organization_name" url:"-"`
+	FullName         string `json:"full_name" url:"-"`
+}
+
+type SocialSelectTenantRequest struct {
+	ContinueToken string `json:"continue_token" url:"-"`
+	UserId        string `json:"user_id" url:"-"`
 }
 
 type SwitchOrgRequest struct {
@@ -880,4 +895,368 @@ func (w *WhoAmIResponseUser) String() string {
 		return value
 	}
 	return fmt.Sprintf("%#v", w)
+}
+
+type ContinueSocialSignInResponse struct {
+	Status        ContinueSocialSignInResponseStatus             `json:"status" url:"status"`
+	Provider      *string                                        `json:"provider,omitempty" url:"provider,omitempty"`
+	UserId        *string                                        `json:"user_id,omitempty" url:"user_id,omitempty"`
+	Email         *string                                        `json:"email,omitempty" url:"email,omitempty"`
+	EmailVerified *bool                                          `json:"email_verified,omitempty" url:"email_verified,omitempty"`
+	GivenName     *string                                        `json:"given_name,omitempty" url:"given_name,omitempty"`
+	FamilyName    *string                                        `json:"family_name,omitempty" url:"family_name,omitempty"`
+	ErrorCode     *string                                        `json:"error_code,omitempty" url:"error_code,omitempty"`
+	Memberships   []*ContinueSocialSignInResponseMembershipsItem `json:"memberships,omitempty" url:"memberships,omitempty"`
+	ContinueToken *string                                        `json:"continue_token,omitempty" url:"continue_token,omitempty"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *ContinueSocialSignInResponse) GetStatus() ContinueSocialSignInResponseStatus {
+	if c == nil {
+		return ""
+	}
+	return c.Status
+}
+
+func (c *ContinueSocialSignInResponse) GetProvider() *string {
+	if c == nil {
+		return nil
+	}
+	return c.Provider
+}
+
+func (c *ContinueSocialSignInResponse) GetUserId() *string {
+	if c == nil {
+		return nil
+	}
+	return c.UserId
+}
+
+func (c *ContinueSocialSignInResponse) GetEmail() *string {
+	if c == nil {
+		return nil
+	}
+	return c.Email
+}
+
+func (c *ContinueSocialSignInResponse) GetEmailVerified() *bool {
+	if c == nil {
+		return nil
+	}
+	return c.EmailVerified
+}
+
+func (c *ContinueSocialSignInResponse) GetGivenName() *string {
+	if c == nil {
+		return nil
+	}
+	return c.GivenName
+}
+
+func (c *ContinueSocialSignInResponse) GetFamilyName() *string {
+	if c == nil {
+		return nil
+	}
+	return c.FamilyName
+}
+
+func (c *ContinueSocialSignInResponse) GetErrorCode() *string {
+	if c == nil {
+		return nil
+	}
+	return c.ErrorCode
+}
+
+func (c *ContinueSocialSignInResponse) GetMemberships() []*ContinueSocialSignInResponseMembershipsItem {
+	if c == nil {
+		return nil
+	}
+	return c.Memberships
+}
+
+func (c *ContinueSocialSignInResponse) GetContinueToken() *string {
+	if c == nil {
+		return nil
+	}
+	return c.ContinueToken
+}
+
+func (c *ContinueSocialSignInResponse) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *ContinueSocialSignInResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler ContinueSocialSignInResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = ContinueSocialSignInResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *ContinueSocialSignInResponse) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
+type ContinueSocialSignInResponseMembershipsItem struct {
+	UserId   string `json:"user_id" url:"user_id"`
+	OrgId    string `json:"org_id" url:"org_id"`
+	OrgName  string `json:"org_name" url:"org_name"`
+	OrgSlug  string `json:"org_slug" url:"org_slug"`
+	RoleId   string `json:"role_id" url:"role_id"`
+	RoleName string `json:"role_name" url:"role_name"`
+	IsAdmin  bool   `json:"is_admin" url:"is_admin"`
+	IsMaster bool   `json:"is_master" url:"is_master"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetUserId() string {
+	if c == nil {
+		return ""
+	}
+	return c.UserId
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetOrgId() string {
+	if c == nil {
+		return ""
+	}
+	return c.OrgId
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetOrgName() string {
+	if c == nil {
+		return ""
+	}
+	return c.OrgName
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetOrgSlug() string {
+	if c == nil {
+		return ""
+	}
+	return c.OrgSlug
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetRoleId() string {
+	if c == nil {
+		return ""
+	}
+	return c.RoleId
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetRoleName() string {
+	if c == nil {
+		return ""
+	}
+	return c.RoleName
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetIsAdmin() bool {
+	if c == nil {
+		return false
+	}
+	return c.IsAdmin
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetIsMaster() bool {
+	if c == nil {
+		return false
+	}
+	return c.IsMaster
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) UnmarshalJSON(data []byte) error {
+	type unmarshaler ContinueSocialSignInResponseMembershipsItem
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = ContinueSocialSignInResponseMembershipsItem(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *ContinueSocialSignInResponseMembershipsItem) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
+type ContinueSocialSignInResponseStatus string
+
+const (
+	ContinueSocialSignInResponseStatusError   ContinueSocialSignInResponseStatus = "error"
+	ContinueSocialSignInResponseStatusOnboard ContinueSocialSignInResponseStatus = "onboard"
+	ContinueSocialSignInResponseStatusLogin   ContinueSocialSignInResponseStatus = "login"
+	ContinueSocialSignInResponseStatusChoose  ContinueSocialSignInResponseStatus = "choose"
+)
+
+func NewContinueSocialSignInResponseStatusFromString(s string) (ContinueSocialSignInResponseStatus, error) {
+	switch s {
+	case "error":
+		return ContinueSocialSignInResponseStatusError, nil
+	case "onboard":
+		return ContinueSocialSignInResponseStatusOnboard, nil
+	case "login":
+		return ContinueSocialSignInResponseStatusLogin, nil
+	case "choose":
+		return ContinueSocialSignInResponseStatusChoose, nil
+	}
+	var t ContinueSocialSignInResponseStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c ContinueSocialSignInResponseStatus) Ptr() *ContinueSocialSignInResponseStatus {
+	return &c
+}
+
+type SocialOnboardOrganizationResponse struct {
+	Ready  bool   `json:"ready" url:"ready"`
+	OrgId  string `json:"org_id" url:"org_id"`
+	UserId string `json:"user_id" url:"user_id"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (s *SocialOnboardOrganizationResponse) GetReady() bool {
+	if s == nil {
+		return false
+	}
+	return s.Ready
+}
+
+func (s *SocialOnboardOrganizationResponse) GetOrgId() string {
+	if s == nil {
+		return ""
+	}
+	return s.OrgId
+}
+
+func (s *SocialOnboardOrganizationResponse) GetUserId() string {
+	if s == nil {
+		return ""
+	}
+	return s.UserId
+}
+
+func (s *SocialOnboardOrganizationResponse) GetExtraProperties() map[string]interface{} {
+	return s.extraProperties
+}
+
+func (s *SocialOnboardOrganizationResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler SocialOnboardOrganizationResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*s = SocialOnboardOrganizationResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *s)
+	if err != nil {
+		return err
+	}
+	s.extraProperties = extraProperties
+	s.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (s *SocialOnboardOrganizationResponse) String() string {
+	if len(s.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(s.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(s); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", s)
+}
+
+type SocialSelectTenantResponse struct {
+	Ready bool   `json:"ready" url:"ready"`
+	Pin   string `json:"pin" url:"pin"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (s *SocialSelectTenantResponse) GetReady() bool {
+	if s == nil {
+		return false
+	}
+	return s.Ready
+}
+
+func (s *SocialSelectTenantResponse) GetPin() string {
+	if s == nil {
+		return ""
+	}
+	return s.Pin
+}
+
+func (s *SocialSelectTenantResponse) GetExtraProperties() map[string]interface{} {
+	return s.extraProperties
+}
+
+func (s *SocialSelectTenantResponse) UnmarshalJSON(data []byte) error {
+	type unmarshaler SocialSelectTenantResponse
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*s = SocialSelectTenantResponse(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *s)
+	if err != nil {
+		return err
+	}
+	s.extraProperties = extraProperties
+	s.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (s *SocialSelectTenantResponse) String() string {
+	if len(s.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(s.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(s); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", s)
 }

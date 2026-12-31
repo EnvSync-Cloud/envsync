@@ -78,6 +78,7 @@ export function createRealKmsClientWithTransport(handler: TransportHandler): {
 	const calls: RecordedUnaryCall[] = [];
 	holder.kmsStub = patchStub(originals.kmsStub, handler, calls);
 	holder.sessionStub = patchStub(originals.sessionStub, handler, calls);
+	holder.vaultStub = patchStub(originals.vaultStub, handler, calls);
 	return {
 		client,
 		calls,

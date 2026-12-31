@@ -372,7 +372,12 @@ export class ChangeRequestService {
 		const envTypeIds = [...new Set(others.map(request => request.target_env_type_id))];
 		const viewable = await AuthorizationService.batchCheck(
 			user_id,
-			envTypeIds.map(objectId => ({ relation: "can_view", objectType: "env_type", objectId })),
+			envTypeIds.map(objectId => ({
+				relation: "can_view",
+				objectType: "env_type",
+				objectId,
+				orgId: org_id,
+			})),
 		);
 		return requests.filter(
 			request =>
@@ -747,10 +752,12 @@ export class ChangeRequestService {
 		verb: "approve" | "review" = "approve",
 	) {
 		if (request.requested_by_user_id === reviewer_user_id) {
-			const [isAdmin, isMaster] = await Promise.all([
-				AuthorizationService.check(reviewer_user_id, "admin", "org", request.org_id),
-				AuthorizationService.check(reviewer_user_id, "master", "org", request.org_id),
+			const results = await AuthorizationService.batchCheck(reviewer_user_id, [
+				{ relation: "admin", objectType: "org", objectId: request.org_id },
+				{ relation: "master", objectType: "org", objectId: request.org_id },
 			]);
+			const isAdmin = results.get(`admin:org:${request.org_id}`) === true;
+			const isMaster = results.get(`master:org:${request.org_id}`) === true;
 			if (!isAdmin && !isMaster) {
 				throw new BusinessRuleError(`Requesters cannot ${verb} their own change request.`, 403);
 			}
@@ -760,6 +767,7 @@ export class ChangeRequestService {
 			"can_manage_protected",
 			"env_type",
 			request.target_env_type_id,
+			request.org_id,
 		);
 		if (!canApprove) {
 			throw new BusinessRuleError(`You do not have permission to ${verb} this change request.`, 403);

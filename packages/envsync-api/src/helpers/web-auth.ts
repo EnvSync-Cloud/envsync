@@ -11,6 +11,11 @@ const LOGIN_STATE_COOKIE = "envsync_login_state";
 const ACTIVE_MEMBERSHIP_COOKIE = "envsync_active_membership";
 const DPOP_COOKIE = "envsync_dpop";
 const ONBOARD_COOKIE = "envsync_onboard";
+// Retired. The social chooser used to hand the pin id through this one
+// browser-wide cookie, so a second tab replaced the first tab's choice.
+// Selection now travels as a per-request pin id. Logout still drops a leftover
+// cookie from browsers that set it before this change.
+const SOCIAL_PIN_COOKIE = "envsync_social_pin";
 export const ONBOARD_NONCE_HEADER = "X-EnvSync-Onboard-Nonce";
 export const ONBOARD_POLL_HEADER = "X-EnvSync-Onboard-Poll";
 
@@ -115,6 +120,7 @@ export function clearWebAuthCookies(c: Context) {
 		LOGIN_STATE_COOKIE,
 		ACTIVE_MEMBERSHIP_COOKIE,
 		DPOP_COOKIE,
+		SOCIAL_PIN_COOKIE,
 	]) {
 		deleteAuthCookie(c, cookieName);
 	}

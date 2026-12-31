@@ -22,6 +22,7 @@ export function ensureE2EEnv(): void {
 	Object.assign(process.env, {
 		NODE_ENV: "development",
 		PORT: process.env.PORT ?? "0",
+		AUDIT_OUTBOX_MODE: process.env.AUDIT_OUTBOX_MODE ?? "sync",
 		DB_LOGGING: "false",
 		DB_AUTO_MIGRATE: "true",
 		DATABASE_SSL: "false",

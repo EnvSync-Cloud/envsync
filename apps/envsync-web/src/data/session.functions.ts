@@ -3,14 +3,15 @@ import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
 
 import type { RequestStatus } from "@/components/ui/marks";
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge, unlessDpopChallenge } from "@/lib/app-error";
+import { landingAuthUrl, locationFromUrl } from "@/lib/auth-entry";
 import { activeFeatures } from "@/lib/features";
 import { PREFERENCES_COOKIE, readPreferences } from "@/lib/preferences";
 import { api, apiFetch, apiJson } from "@/server/api.server";
-import { readProjects } from "@/server/projects.server";
 import { publicConfig, serverEnv } from "@/server/env.server";
+import { readProjects } from "@/server/projects.server";
 import { remembered } from "@/server/remembered.server";
-import { closeSession, sessionId } from "@/server/session.server";
+import { closeSession, rememberOrganization, sessionId } from "@/server/session.server";
 import { forgetWhoami, whoami } from "@/server/whoami.server";
 
 export const loadPage = createServerFn().handler(() => ({
@@ -63,6 +64,7 @@ async function requestBriefs(org: string) {
 
 /** A plan without change requests refuses to list them, and the sidebar has to work all the same. */
 function noRequests(error: unknown): RequestBrief[] {
+  rethrowDpopChallenge(error);
   if (!(error instanceof AppError) || error.status >= 500) console.error(error);
   return [];
 }
@@ -75,11 +77,15 @@ export const openOrganization = createServerFn({ method: "POST" })
   .validator((slug: string | null) => slug)
   .handler(async ({ data: slug }) => {
     const { org, memberships } = await whoami();
-    if (slug === null || slug === org.slug) return org.slug;
+    if (slug === null || slug === org.slug) {
+      await rememberOrganization(org.slug);
+      return org.slug;
+    }
     const wanted = memberships.find((one) => one.org_slug === slug);
     if (!wanted) return null;
     await api.authentication.switchOrg({ org_id: wanted.org_id });
     forgetWhoami();
+    await rememberOrganization(slug);
     return slug;
   });
 
@@ -89,9 +95,10 @@ export const loadShell = createServerFn().handler(async () => {
     whoami(),
     api.permissions.getMyPermissions(),
     readProjects(),
-    api.featureFlags.getFeatureFlags().catch(() => null),
+    api.featureFlags.getFeatureFlags().catch(unlessDpopChallenge(null)),
   ]);
   const edits = permissions.can_edit || permissions.is_admin || permissions.is_master;
+  await rememberOrganization(me.org.slug);
   return {
     me: {
       id: me.user.id,
@@ -139,20 +146,28 @@ export const createOrganization = createServerFn({ method: "POST" })
   .validator((name: string) => name)
   .handler(async ({ data }) => {
     const { org } = await api.authentication.createOrganization({ name: data });
+    await rememberOrganization(org.slug);
     return org.slug;
   });
 
 export const signOut = createServerFn({ method: "POST" }).handler(async () => {
-  let next = `${serverEnv().appUrl}/login`;
+  const { appUrl } = serverEnv();
+  // Hosted returns to the landing card. Self-host returns to the dashboard root,
+  // which starts the operator's sign-in. The API's own logout URL wins when it has one.
+  let next = publicConfig().hosted
+    ? landingAuthUrl(locationFromUrl(appUrl), process.env.LANDING_PAGE_URL)
+    : `${appUrl}/`;
   try {
     const response = await apiFetch("/api/access/web/logout", { method: "POST" });
     const body = (await response.json()) as { logoutUrl?: string };
     if (response.ok && body.logoutUrl) next = body.logoutUrl;
   } catch (error) {
+    // The browser has to sign this and retry. Closing the session first would
+    // drop the token the retry needs, and the proof would never be sent.
+    rethrowDpopChallenge(error);
     // Signing out here has to work even when the API can't be reached.
     console.error(error);
-  } finally {
-    await closeSession();
   }
+  await closeSession();
   return next;
 });

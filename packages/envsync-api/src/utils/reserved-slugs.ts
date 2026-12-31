@@ -4,6 +4,7 @@
  * today are checked by its `org-address.test.ts`; the rest are kept free for later.
  */
 export const RESERVED_SLUGS: ReadonlySet<string> = new Set([
+	"accept-invite",
 	"account",
 	"activity",
 	"admin",

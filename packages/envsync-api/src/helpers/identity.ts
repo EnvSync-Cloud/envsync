@@ -352,9 +352,14 @@ export class AtriumHTTPError extends Error {
 	}
 }
 
-async function tokenRequest(body: URLSearchParams, dpopProof?: string): Promise<IdentityTokenSet> {
+async function tokenRequest(
+	body: URLSearchParams,
+	dpopProof?: string,
+	dpopBind?: string,
+): Promise<IdentityTokenSet> {
 	const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
 	if (dpopProof) headers.DPoP = dpopProof;
+	if (dpopBind) headers["DPoP-Bind"] = dpopBind;
 	const res = await fetch(`${internalBase()}/oauth/token`, {
 		method: "POST",
 		headers,
@@ -373,14 +378,17 @@ export async function exchangeAuthorizationCode(
 	clientId: string,
 	clientSecret: string,
 	dpopProof?: string,
+	codeVerifier?: string,
 ): Promise<IdentityTokenSet> {
-	return tokenRequest(new URLSearchParams({
+	const body = new URLSearchParams({
 		grant_type: "authorization_code",
 		code,
 		redirect_uri: redirectUri,
 		client_id: clientId,
 		client_secret: clientSecret,
-	}), dpopProof);
+	});
+	if (codeVerifier) body.set("code_verifier", codeVerifier);
+	return tokenRequest(body, dpopProof);
 }
 
 export type DirectoryOAuthClient = {
@@ -419,13 +427,14 @@ export async function refreshDirectoryToken(
 	clientId: string,
 	clientSecret: string,
 	dpopProof?: string,
+	dpopBind?: string,
 ): Promise<IdentityTokenSet> {
 	return tokenRequest(new URLSearchParams({
 		grant_type: "refresh_token",
 		refresh_token: refreshToken,
 		client_id: clientId,
 		client_secret: clientSecret,
-	}), dpopProof);
+	}), dpopProof, dpopBind);
 }
 
 export async function passwordGrantLogin(

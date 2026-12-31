@@ -6,7 +6,7 @@ export function hostedRuntimeConfig(env: Record<string, string | undefined>) {
   const api = env.VITE_API_BASE_URL;
   if (!api || !URL.canParse(api)) return null;
   const { hostname, protocol } = new URL(api);
-  if (hostname === "localhost" || hostname.endsWith(".lvh.me")) return null;
+  if (hostname === "localhost" || hostname.endsWith(".localhost") || hostname.endsWith(".lvh.me")) return null;
 
   const root = hostname.replace(/^api\./, "");
   const track = `${protocol}//t.${root}`;

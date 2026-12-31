@@ -5,5 +5,7 @@
 export type AcceptUserInviteResponse = {
     message: string;
     generated_certificate_bundle: any | null;
+    complete_url: string | null;
+    browser_nonce: string | null;
 };
 

@@ -121,6 +121,7 @@ export class VaultEntryService {
 				envType.is_protected ? "can_manage_protected" : "can_edit",
 				"env_type",
 				env_type_id,
+				org_id,
 			));
 		if (!canEdit) {
 			throw new ForbiddenError("You do not have permission to perform this action.");
@@ -355,66 +356,87 @@ export class VaultEntryService {
 
 		const kms = await KMSClient.getInstance();
 		const sessionToken = await getVaultSessionToken(input.user_id, input.org_id, "vault:read");
-		const results = await Promise.all(
-			candidates.map(candidate =>
-				limit(async () => {
-					try {
-						const result = await kms.vaultRead(
-							{
-								orgId: input.org_id,
-								scopeId: input.app_id,
-								entryType,
-								key: candidate.key,
-								envTypeId: input.env_type_id,
-								clientSideDecrypt: false,
-							},
-							sessionToken,
-						);
-						return toRecord(
-							input.org_id,
-							input.app_id,
-							input.env_type_id,
-							candidate.key,
-							result.encryptedValue.toString("utf-8"),
-							result.createdAt,
-						);
-					} catch (error) {
-						if (isVaultNotFound(error)) {
-							infoLogs(
-								`Vault list mismatch for ${entryType} ${candidate.key} in ${input.app_id}/${input.env_type_id}; dropping stale PiT key`,
-								LogTypes.LOGS,
-								"VaultEntryService",
-							);
-							return null;
-						}
-						// Vault read failed (gRPC 13). Keep the key visible.
-						// Env history is not a plaintext fallback: show a placeholder.
-						// Secret history stores the same Layer 1 blob a successful read returns.
-						const message = error instanceof Error ? error.message : "unknown vault read error";
-						const fallbackValue = entryType === "env" ? REDACTED_ENV_PIT_VALUE : candidate.value;
-						infoLogs(
-							`Vault read failed for ${entryType} ${candidate.key} in ${input.app_id}/${input.env_type_id}: ${message}; returning ${entryType === "env" ? "redacted placeholder" : "point-in-time value"}`,
-							LogTypes.ERROR,
-							"VaultEntryService",
-						);
-						const updated = candidate.last_updated instanceof Date
-							? candidate.last_updated
-							: new Date(candidate.last_updated);
-						const seconds = Number.isNaN(updated.getTime())
-							? ""
-							: String(Math.floor(updated.getTime() / 1000));
-						return toRecord(
-							input.org_id,
-							input.app_id,
-							input.env_type_id,
-							candidate.key,
-							fallbackValue,
-							seconds,
-						);
-					}
-				}),
-			),
-		);
+
+		const candidateByKey = new Map<string, (typeof candidates)[number]>();
+		for (const candidate of candidates) {
+			candidateByKey.set(candidate.key, candidate);
+		}
+
+		type BatchItem = { key: string; errorCode?: string; errorMessage?: string; result?: Awaited<ReturnType<typeof kms.vaultRead>> };
+		let batch: BatchItem[];
+		try {
+			batch = await kms.vaultBatchRead(
+				{
+					orgId: input.org_id,
+					scopeId: input.app_id,
+					entryType,
+					envTypeId: input.env_type_id,
+					keys: candidates.map(candidate => candidate.key),
+					clientSideDecrypt: false,
+				},
+				sessionToken,
+			);
+		} catch (error) {
+			// Transport/session failure: one log line instead of N, and every
+			// candidate degrades to the same fallback the per-key path produced.
+			const message = error instanceof Error ? error.message : "unknown vault batch read error";
+			infoLogs(
+				`Vault BatchRead failed for ${entryType} in ${input.app_id}/${input.env_type_id}: ${message}; returning ${entryType === "env" ? "redacted placeholders" : "point-in-time values"}`,
+				LogTypes.ERROR,
+				"VaultEntryService",
+			);
+			batch = candidates.map(candidate => ({ key: candidate.key, errorCode: "internal", errorMessage: message }));
+		}
+
+		const results = batch.map(item => {
+			const candidate = candidateByKey.get(item.key);
+			if (!candidate) {
+				// Should not happen — BatchRead is answered for the keys we
+				// asked for. Drop defensively to avoid leaking an unknown key.
+				return null;
+			}
+			if (item.result) {
+				return toRecord(
+					input.org_id,
+					input.app_id,
+					input.env_type_id,
+					candidate.key,
+					item.result.encryptedValue.toString("utf-8"),
+					item.result.createdAt,
+				);
+			}
+			if (item.errorCode === "not_found") {
+				infoLogs(
+					`Vault list mismatch for ${entryType} ${candidate.key} in ${input.app_id}/${input.env_type_id}; dropping stale PiT key`,
+					LogTypes.LOGS,
+					"VaultEntryService",
+				);
+				return null;
+			}
+			// Per-key failure (invalid_argument, failed_precondition, internal,
+			// permission_denied, unauthenticated, resource_exhausted). Keep the
+			// key visible: env → placeholder, secret → PiT value.
+			const fallbackValue = entryType === "env" ? REDACTED_ENV_PIT_VALUE : candidate.value;
+			infoLogs(
+				`Vault BatchRead item failed for ${entryType} ${candidate.key} in ${input.app_id}/${input.env_type_id}: ${item.errorCode ?? "unknown"} ${item.errorMessage ?? ""}; returning ${entryType === "env" ? "redacted placeholder" : "point-in-time value"}`,
+				LogTypes.ERROR,
+				"VaultEntryService",
+			);
+			const updated = candidate.last_updated instanceof Date
+				? candidate.last_updated
+				: new Date(candidate.last_updated);
+			const seconds = Number.isNaN(updated.getTime())
+				? ""
+				: String(Math.floor(updated.getTime() / 1000));
+			return toRecord(
+				input.org_id,
+				input.app_id,
+				input.env_type_id,
+				candidate.key,
+				fallbackValue,
+				seconds,
+			);
+		});
 
 		return results
 			.filter((row): row is NonNullable<typeof row> => row !== null)

@@ -3,9 +3,12 @@ import { Hono } from "hono";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { cors } from "hono/cors";
 import { registerApiErrorHandler } from "@/app/error-handler";
-import { logger } from "hono/logger";
-import { poweredBy } from "hono/powered-by";
-import { prettyJSON } from "hono/pretty-json";
+import {
+	getMemoizedOpenApiDocument,
+	ifNoneMatchSatisfied,
+	openApiCacheKey,
+} from "@/app/openapi-cache";
+import { mountHotPathResponseMiddleware } from "@/app/response-middleware";
 import { generateSpecs, uniqueSymbol } from "hono-openapi";
 import {
 	disambiguateOpenApiOperationIds,
@@ -15,6 +18,7 @@ import {
 } from "@/libs/openapi-disambiguate";
 
 import { analyticsContextMiddleware } from "@/middlewares/analytics.middleware";
+import { compressJsonResponses } from "@/middlewares/compress.middleware";
 import { csrfMiddleware } from "@/middlewares/csrf.middleware";
 import { enterpriseLicenseLockMiddleware } from "@/middlewares/license-lock.middleware";
 import { httpTracingMiddleware } from "@/middlewares/tracing.middleware";
@@ -148,6 +152,7 @@ export async function createApiApp(surface: ApiSurface) {
 				"X-EnvSync-Onboard-Nonce",
 				"X-EnvSync-Onboard-Poll",
 				"DPoP",
+				"DPoP-Bind",
 			],
 			allowMethods: ["GET", "POST", "PUT", "DELETE", "PATCH", "OPTIONS"],
 			credentials: true,
@@ -199,9 +204,12 @@ export async function createApiApp(surface: ApiSurface) {
 		]),
 	);
 
-	app.use(logger());
-	app.use(prettyJSON());
-	app.use(poweredBy());
+	// Compression stays outside the hot-path logger/pretty middleware so it
+	// sees the final body. It only compresses public documents such as
+	// /openapi. No X-Powered-By. Production skips the stdout request logger,
+	// and compact JSON stays compact unless the caller passes ?pretty.
+	app.use(compressJsonResponses());
+	mountHotPathResponseMiddleware(app, config.NODE_ENV);
 
 	app.get("/health", async ctx => {
 		const decision = await evaluateReadiness();
@@ -296,15 +304,30 @@ export async function createApiApp(surface: ApiSurface) {
 	};
 
 	// generateSpecs + disambiguate so dual-mounted manage routes get unique operationIds for SDKs.
+	// The document is memoized per (surface, version, route set) for the life of the process.
 	app.get("/openapi", async c => {
-		const raw = (await generateSpecs(app, {
-			documentation: openApiDocumentation,
-		})) as OpenApiDocument;
-		return c.json(
-			includeUsedOpenApiTags(
-				requireDocumentedRequestBodies(disambiguateOpenApiOperationIds(raw)),
-			),
+		const entry = await getMemoizedOpenApiDocument(
+			openApiCacheKey(surface, version, app.routes),
+			async () => {
+				const raw = (await generateSpecs(app, {
+					documentation: openApiDocumentation,
+				})) as OpenApiDocument;
+				return includeUsedOpenApiTags(
+					requireDocumentedRequestBodies(disambiguateOpenApiOperationIds(raw)),
+				);
+			},
 		);
+		const headers = {
+			ETag: entry.etag,
+			"Cache-Control": "public, max-age=300",
+		};
+		if (ifNoneMatchSatisfied(c.req.header("If-None-Match"), entry.etag)) {
+			return new Response(null, { status: 304, headers });
+		}
+		return c.body(entry.body, 200, {
+			...headers,
+			"Content-Type": "application/json",
+		});
 	});
 
 	app.get(

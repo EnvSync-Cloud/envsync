@@ -63,6 +63,83 @@ export function auditWebhookBody(input: {
     };
 }
 
+const DEFAULT_WEBHOOK_FANOUT = 4;
+const DEFAULT_WEBHOOK_TIMEOUT_MS = 12_000;
+
+function readPositiveInt(value: string | undefined, fallback: number): number {
+    if (value == null || value.trim() === "") return fallback;
+    const parsed = Number(value);
+    if (!Number.isInteger(parsed) || parsed <= 0) return fallback;
+    return parsed;
+}
+
+/** Process-wide cap so customer URLs cannot occupy every API database connection. */
+export function webhookFanoutConcurrency(): number {
+    return readPositiveInt(process.env.WEBHOOK_FANOUT_CONCURRENCY, DEFAULT_WEBHOOK_FANOUT);
+}
+
+export function webhookDeliveryTimeoutMs(): number {
+    return readPositiveInt(process.env.WEBHOOK_DELIVERY_TIMEOUT_MS, DEFAULT_WEBHOOK_TIMEOUT_MS);
+}
+
+function createSlotLimiter(concurrency: number) {
+    let active = 0;
+    const queue: Array<() => void> = [];
+    const pump = () => {
+        while (active < concurrency && queue.length > 0) {
+            active += 1;
+            const run = queue.shift();
+            run?.();
+        }
+    };
+    return function limit<T>(task: () => Promise<T>): Promise<T> {
+        return new Promise<T>((resolve, reject) => {
+            queue.push(() => {
+                task().then(resolve, reject).finally(() => {
+                    active -= 1;
+                    pump();
+                });
+            });
+            pump();
+        });
+    };
+}
+
+let webhookSlotLimiter: { size: number; limit: ReturnType<typeof createSlotLimiter> } | null = null;
+
+function webhookSlots() {
+    const size = webhookFanoutConcurrency();
+    if (!webhookSlotLimiter || webhookSlotLimiter.size !== size) {
+        webhookSlotLimiter = { size, limit: createSlotLimiter(size) };
+    }
+    return webhookSlotLimiter.limit;
+}
+
+function withTimeout<T>(work: Promise<T>, timeoutMs: number): Promise<T> {
+    let timer: ReturnType<typeof setTimeout> | undefined;
+    const timeout = new Promise<never>((_, reject) => {
+        timer = setTimeout(() => {
+            reject(new Error(`webhook delivery timed out after ${timeoutMs}ms`));
+        }, timeoutMs);
+    });
+    return Promise.race([work, timeout]).finally(() => {
+        if (timer) clearTimeout(timer);
+    });
+}
+
+function deliverCustomerWebhook(
+    url: string,
+    body: Parameters<typeof WebhookHandler.triggerWebhook>[1],
+    webhookType: Parameters<typeof WebhookHandler.triggerWebhook>[2],
+): Promise<void> {
+    return withTimeout(WebhookHandler.triggerWebhook(url, body, webhookType), webhookDeliveryTimeoutMs());
+}
+
+async function mapWithConcurrency<T>(items: readonly T[], task: (item: T) => Promise<void>): Promise<void> {
+    const limit = webhookSlots();
+    await Promise.all(items.map(item => limit(() => task(item))));
+}
+
 export class WebhookService {
     public static createWebhook = async ({
         event_types,
@@ -325,7 +402,7 @@ export class WebhookService {
                 .where("id", "=", payload.user_id)
                 .executeTakeFirstOrThrow();
 
-            await Promise.all(webhooks.map(async (webhook) => {
+            await mapWithConcurrency(webhooks, async (webhook) => {
                 let url_for_entity_in_question = "";
 
                 switch (payload.event_type) {
@@ -440,14 +517,14 @@ export class WebhookService {
                 });
 
                 if(webhook.linked_to === "app" && app?.id === webhook.app_id) {
-                    await WebhookHandler.triggerWebhook(
+                    await deliverCustomerWebhook(
                         webhook.url,
                         body,
                         webhook.webhook_type
                     )
                 }
                 else if (webhook.linked_to === "org") {
-                    await WebhookHandler.triggerWebhook(
+                    await deliverCustomerWebhook(
                         webhook.url,
                         body,
                         webhook.webhook_type
@@ -461,7 +538,7 @@ export class WebhookService {
                     })
                     .where("id", "=", webhook.id)
                     .execute();
-            }));
+            });
         }
     };
 }

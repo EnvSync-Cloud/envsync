@@ -29,7 +29,7 @@ test.describe("feature flags are not a customer page", () => {
 	});
 
 	test("its address leads nowhere", async ({ page }) => {
-		const response = await page.goto("/settings/feature-flags");
-		expect(response?.status()).toBe(404);
+		await page.goto("/settings/feature-flags");
+		await expect(page.getByText("There's nothing at this address").first()).toBeVisible();
 	});
 });

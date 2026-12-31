@@ -1,0 +1,174 @@
+import { afterEach, expect, test } from "bun:test";
+
+import { api, webLoginApi } from "@/lib/api";
+import {
+  continueSocialSignIn,
+  createWebLogin,
+  selectSocialTenant,
+  submitPasswordSignIn,
+} from "@/lib/auth-api";
+
+const originalFetch = globalThis.fetch;
+
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+test("web login sends credentials so the browser can store envsync_login_state", async () => {
+  expect(webLoginApi.request.config.WITH_CREDENTIALS).toBe(true);
+  expect(webLoginApi.request.config.CREDENTIALS).toBe("include");
+  // Invite reads and accepts stay on the cookie-less client.
+  expect(api.request.config.WITH_CREDENTIALS).toBe(false);
+
+  const seen: Array<{ url: string; credentials?: RequestCredentials }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({ url: String(input), credentials: init?.credentials });
+    return new Response(
+      JSON.stringify({
+        loginUrl: "https://auth.example.test/oauth/authorize?state=abc",
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } },
+    );
+  }) as unknown as typeof fetch;
+
+  const loginUrl = await createWebLogin();
+  expect(loginUrl).toBe("https://auth.example.test/oauth/authorize?state=abc");
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.url).toContain("/api/access/web");
+  expect(seen[0]?.url).not.toContain("/api/access/web/");
+  expect(seen[0]?.url).not.toContain("social_pin=");
+  expect(seen[0]?.credentials).toBe("include");
+});
+
+test("createWebLogin sends this tab's social pin on the request, not in a cookie", async () => {
+  const seen: Array<{ url: string; credentials?: RequestCredentials; cookie?: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seen.push({
+      url: String(input),
+      credentials: init?.credentials,
+      cookie: headers.get("cookie") ?? undefined,
+    });
+    return new Response(
+      JSON.stringify({
+        loginUrl: "https://auth.example.test/oauth/authorize?state=tab-a",
+      }),
+      { status: 201, headers: { "Content-Type": "application/json" } },
+    );
+  }) as unknown as typeof fetch;
+
+  const loginUrl = await createWebLogin("pin-from-this-tab");
+  expect(loginUrl).toBe("https://auth.example.test/oauth/authorize?state=tab-a");
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.url).toContain("social_pin=pin-from-this-tab");
+  expect(seen[0]?.url).not.toContain("envsync_social_pin");
+  expect(seen[0]?.credentials).toBe("include");
+  expect(seen[0]?.cookie ?? "").not.toContain("pin-from-this-tab");
+});
+
+test("password sign-in surfaces an Atrium MFA refusal", async () => {
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        error: "Multi-factor authentication is required. Finish signing in in the browser.",
+        code: "MFA_REQUIRED",
+      }),
+      { status: 403, headers: { "Content-Type": "application/json" } },
+    )) as unknown as typeof fetch;
+  await expect(
+    submitPasswordSignIn({
+      email: "ada@example.com",
+      password: "secret",
+      codeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    }),
+  ).rejects.toThrow("Multi-factor authentication is required");
+});
+
+test("password sign-in refuses a body that contains tokens", async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ code: "abc", access_token: "nope" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
+  await expect(
+    submitPasswordSignIn({
+      email: "ada@example.com",
+      password: "secret",
+      codeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    }),
+  ).rejects.toThrow("must not hold");
+});
+
+test("createWebLogin rejects a login URL the browser must not follow", async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ loginUrl: "javascript:alert(1)" }), {
+      status: 201,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
+
+  await expect(createWebLogin()).rejects.toThrow("couldn't start sign-in");
+});
+
+test("selectSocialTenant returns this tab's pin from the body", async () => {
+  // The pin is per response, not a browser-wide cookie. Two tabs each keep
+  // the id they received and pass it to their own createWebLogin call.
+  const seen: Array<{ url: string; credentials?: RequestCredentials; body?: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({
+      url: String(input),
+      credentials: init?.credentials,
+      body: typeof init?.body === "string" ? init.body : undefined,
+    });
+    return new Response(JSON.stringify({ ready: true, pin: "opaque-pin-id" }), {
+      status: 200,
+      headers: {
+        "Content-Type": "application/json",
+        "Set-Cookie": "envsync_social_pin=ignored; HttpOnly",
+      },
+    });
+  }) as unknown as typeof fetch;
+
+  const pin = await selectSocialTenant("continue-token-abc", "user-xyz");
+
+  expect(pin).toBe("opaque-pin-id");
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.url).toContain("/api/auth/social/select");
+  expect(seen[0]?.credentials).toBeUndefined();
+  expect(seen[0]?.body).toBe(
+    JSON.stringify({ continue_token: "continue-token-abc", user_id: "user-xyz" }),
+  );
+});
+
+test("selectSocialTenant fails when the response has no pin", async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ ready: true }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
+
+  await expect(selectSocialTenant("continue-token-abc", "user-xyz")).rejects.toThrow(
+    "couldn't select that organization",
+  );
+});
+
+test("social continue posts the ticket without attaching cookies", async () => {
+  const seen: Array<{ url: string; credentials?: RequestCredentials; body?: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({
+      url: String(input),
+      credentials: init?.credentials,
+      body: typeof init?.body === "string" ? init.body : undefined,
+    });
+    return new Response(JSON.stringify({ status: "login", email: "ada@example.com" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+
+  const payload = await continueSocialSignIn("ticket-1");
+  expect(payload.status).toBe("login");
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.url).toContain("/api/auth/social/continue");
+  expect(seen[0]?.credentials).toBeUndefined();
+  expect(seen[0]?.body).toBe(JSON.stringify({ ticket: "ticket-1" }));
+});

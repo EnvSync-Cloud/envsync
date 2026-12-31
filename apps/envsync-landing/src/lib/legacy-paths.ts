@@ -16,7 +16,20 @@ export const LEGACY_PATHS: Record<string, string> = {
   "/companies/startups": "/pricing",
   "/companies/msme": "/pricing",
   "/companies/enterprise": "/pricing",
+  "/onboarding": "/auth",
+  "/onboard": "/auth",
 };
+
+/**
+ * Splat (prefix) redirects. The portion after the prefix becomes `:splat` and
+ * is substituted into the target. Preserves invite codes from legacy invite
+ * links so people with old emails or bookmarks land on the new auth card with
+ * their code intact.
+ */
+export const LEGACY_SPLATS: Array<{ from: string; to: string }> = [
+  { from: "/onboarding/accept-org-invite", to: "/auth?invite_code=:splat" },
+  { from: "/onboarding/accept-user-invite", to: "/auth?invite_code=:splat" },
+];
 
 /** Files from the previous site that other places may still link to. */
 const LEGACY_FILES: Record<string, string> = {
@@ -25,19 +38,27 @@ const LEGACY_FILES: Record<string, string> = {
 };
 
 /** Pages whose address holds a code, so no file can be built for them ahead of time. */
-export const SHELL_PATHS = [
-  "/onboarding/accept-org-invite/*",
-  "/onboarding/accept-user-invite/*",
-] as const;
+export const SHELL_PATHS = [] as const;
 
 export function legacyTarget(pathname: string): string | undefined {
-  return LEGACY_PATHS[pathname.replace(/\/+$/, "") || "/"];
+  const normalized = pathname.replace(/\/+$/, "") || "/";
+  if (LEGACY_PATHS[normalized]) return LEGACY_PATHS[normalized];
+  for (const { from, to } of LEGACY_SPLATS) {
+    if (normalized === from) return to.replace(":splat", "");
+    const prefix = `${from}/`;
+    if (normalized.startsWith(prefix)) {
+      const splat = normalized.slice(prefix.length);
+      return to.replace(":splat", encodeURIComponent(splat));
+    }
+  }
+  return undefined;
 }
 
 export function redirectsFile(shellPath: string): string {
   const moved = Object.entries({ ...LEGACY_PATHS, ...LEGACY_FILES }).map(
     ([from, to]) => `${from} ${to} 301`,
   );
+  const splats = LEGACY_SPLATS.map(({ from, to }) => `${from}/* ${to} 301`);
   const shells = SHELL_PATHS.map((from) => `${from} ${shellPath} 200`);
-  return [...moved, ...shells, ""].join("\n");
+  return [...moved, ...splats, ...shells, ""].join("\n");
 }

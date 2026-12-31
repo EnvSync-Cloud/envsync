@@ -6,6 +6,53 @@ import infoLogs, { LogTypes } from "@/libs/logger";
 import type { Database } from "@/types/db";
 import { config } from "@/utils/env";
 
+export type PostgresPoolConfig = {
+	max: number;
+	min: number;
+	application_name: string;
+	statement_timeout?: number;
+	idle_in_transaction_session_timeout?: number;
+};
+
+function readPositiveInt(value: string | undefined, fallback: number): number {
+	if (value == null || value.trim() === "") return fallback;
+	const parsed = Number(value);
+	if (!Number.isInteger(parsed) || parsed <= 0) return fallback;
+	return parsed;
+}
+
+function readNonNegativeInt(value: string | undefined, fallback: number): number {
+	if (value == null || value.trim() === "") return fallback;
+	const parsed = Number(value);
+	if (!Number.isInteger(parsed) || parsed < 0) return fallback;
+	return parsed;
+}
+
+function optionalProductionTimeout(env: NodeJS.ProcessEnv, name: string, productionFallback: number): number | undefined {
+	const value = env[name];
+	if (value != null && value.trim() !== "") return readPositiveInt(value, productionFallback);
+	if (env.NODE_ENV === "production") return productionFallback;
+	return undefined;
+}
+
+/**
+ * Single-pod defaults: keep the pool of 25, warm two connections in production,
+ * and stop a forgotten transaction or a runaway statement from holding a slot.
+ * Development and tests leave timeouts unset unless the operator sets them.
+ */
+export function resolvePostgresPoolConfig(env: NodeJS.ProcessEnv = process.env): PostgresPoolConfig {
+	const max = readPositiveInt(env.DB_POOL_MAX, 25);
+	const minFallback = env.NODE_ENV === "production" ? 2 : 0;
+	const min = Math.min(readNonNegativeInt(env.DB_POOL_MIN, minFallback), max);
+	return {
+		max,
+		min,
+		application_name: env.DB_APPLICATION_NAME?.trim() || "envsync-api",
+		statement_timeout: optionalProductionTimeout(env, "DB_STATEMENT_TIMEOUT_MS", 120_000),
+		idle_in_transaction_session_timeout: optionalProductionTimeout(env, "DB_IDLE_IN_TRANSACTION_TIMEOUT_MS", 60_000),
+	};
+}
+
 /**
  * Postgres DB class to get the database instance
  */
@@ -20,15 +67,22 @@ export class PostgresDB {
 			);
 		}
 		if (!this.postgres) {
+			const pool = resolvePostgresPoolConfig();
 			this.postgres = new Pool({
 				database: config.DATABASE_NAME,
 				host: config.DATABASE_HOST,
 				user: config.DATABASE_USER,
 				password: config.DATABASE_PASSWORD,
 				port: Number(config.DATABASE_PORT),
-				max: Number(process.env.DB_POOL_MAX ?? 25),
+				max: pool.max,
+				min: pool.min,
+				application_name: pool.application_name,
 				idleTimeoutMillis: 30_000,
 				connectionTimeoutMillis: 5_000,
+				...(pool.statement_timeout ? { statement_timeout: pool.statement_timeout } : {}),
+				...(pool.idle_in_transaction_session_timeout
+					? { idle_in_transaction_session_timeout: pool.idle_in_transaction_session_timeout }
+					: {}),
 				ssl: config.DATABASE_SSL === "true" ? { rejectUnauthorized: false } : false,
 			});
 			this.postgres.on("error", (err: Error) => {

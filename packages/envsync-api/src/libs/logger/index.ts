@@ -159,4 +159,11 @@ const infoLogs = (msg: unknown, logType: LogTypes, generated_by: string) => {
 	return logger.info(generated_by ? { generated_by, payload: safe } : { payload: safe });
 };
 
+/** Hidden unless the process log level is debug. Used for per-key cache hits. */
+export function debugLogs(msg: string, generatedBy: string): void {
+	const safe = redactLogPayload(msg);
+	const text = typeof safe === "string" ? safe : JSON.stringify(safe);
+	logger.debug(generatedBy ? `[${generatedBy}] ${text}` : text);
+}
+
 export default infoLogs;

@@ -6,7 +6,7 @@
   "type": "module",
   "scripts": {
     "dev": "bun --bun vite dev",
-    "build": "NODE_ENV=production bun --bun vite build",
+    "build": "NODE_ENV=production bun --bun vite build && bun scripts/auth-csp.ts",
     "preview": "bun --bun vite preview",
     "typecheck": "tsc --noEmit",
     "test": "bun test src",

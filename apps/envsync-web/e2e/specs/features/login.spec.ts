@@ -1,42 +1,68 @@
 import { expect, test } from "@playwright/test";
 
 import { getUiHarnessConfig } from "../../helpers/config";
-import { visit } from "../../helpers/ui";
+import { gotoLanding } from "../../helpers/landing";
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
-test.describe("sign-in page", () => {
-	test("is where someone without a session ends up, once", async ({ page }) => {
-		await visit(page, "/projects", "Sign in to EnvSync");
-		await expect(page).toHaveURL(/\/login$/);
-		await expect(page.getByRole("button", { name: "Use a passkey" })).toBeVisible();
+const SSO_ERROR = "We couldn't start SSO for that organization.";
+
+test.describe("landing auth card", () => {
+	test("is where someone without a session ends up", async ({ page }) => {
+		await page.goto("/projects");
+		await expect(page).toHaveURL(/\/auth\/?$/);
+		await expect(page.getByRole("heading", { name: "Sign in to EnvSync" })).toBeVisible();
+		await expect(page.getByRole("textbox", { name: "Email" })).toBeVisible();
+		await expect(page.getByLabel("Password")).toBeVisible();
+		await expect(page.getByTestId("auth-social-github").locator("svg")).toBeVisible();
+		await expect(page.getByTestId("auth-social-google").locator("svg")).toBeVisible();
+		await expect(page.getByTestId("auth-social-microsoft")).toHaveCount(0);
+		await expect(page.getByRole("button", { name: "Use a passkey" })).toHaveCount(0);
+		await expect(page.getByTestId("auth-pairing-code")).toHaveCount(0);
+		await expect(page.locator("#org-slug")).toHaveCount(0);
+		await expect(page.getByRole("banner")).toHaveCount(0);
+		await expect(page.getByRole("contentinfo")).toHaveCount(0);
 	});
 
-	test("hands an email address to the sign-in service", async ({ page }) => {
-		const email = "someone@envsync.local";
-		await visit(page, "/login");
-		await page.getByRole("textbox", { name: "Email" }).fill("not an address");
-		await page.getByRole("button", { name: "Continue", exact: true }).click();
-		await expect(page.getByText("That doesn't look like an email address.")).toBeVisible();
-
-		await page.getByRole("textbox", { name: "Email" }).fill(email);
-		const sent = page.waitForRequest((request) => request.url().startsWith(getUiHarnessConfig().authUrl));
-		await page.getByRole("button", { name: "Continue", exact: true }).click();
-		expect(new URL((await sent).url()).searchParams.get("login_hint")).toBe(email);
+	test("password sign-in posts a PKCE challenge and does not open the identity UI", async ({ page }) => {
+		await gotoLanding(page, "/auth");
+		let challenge = "";
+		await page.route("**/api/access/web/password", async (route) => {
+			const body = route.request().postDataJSON() as { code_challenge?: string; code_challenge_method?: string };
+			challenge = body.code_challenge ?? "";
+			expect(body.code_challenge_method).toBe("S256");
+			await route.fulfill({
+				status: 501,
+				contentType: "application/json",
+				body: JSON.stringify({ code: "ATRIUM_PASSWORD_CODE_UNSUPPORTED", error: "Sign-in needs an Atrium endpoint." }),
+			});
+		});
+		const atrium = page.waitForRequest((request) => request.url().startsWith(getUiHarnessConfig().authUrl), {
+			timeout: 1500,
+		}).then(() => true, () => false);
+		await page.getByRole("textbox", { name: "Email" }).fill("ada@example.com");
+		await page.getByLabel("Password").fill("correct-horse");
+		await page.getByRole("button", { name: "Sign in" }).click();
+		await expect(page.getByRole("alert")).toBeVisible();
+		expect(challenge).toMatch(/^[A-Za-z0-9_-]{43,128}$/);
+		expect(await atrium).toBe(false);
+		await expect(page).toHaveURL(/\/auth\/?$/);
 	});
 
-	test("explains a company sign-in that failed", async ({ page }) => {
-		await visit(page, "/login?sso=failed", "Sign in with your company account");
-		await expect(page.getByText("Your company's sign-in page didn't let you in. Try again.")).toBeVisible();
+	test("SSO opens a slug step and a failed start stays on the auth card", async ({ page }) => {
+		await gotoLanding(page, "/auth");
+		await page.getByTestId("auth-sso").click();
+		await page.locator("#org-slug").fill("no-such-company");
+		await page.getByTestId("auth-sso-submit").click();
+		await expect(page.getByRole("alert").filter({ hasText: SSO_ERROR })).toBeVisible();
+		await page.getByTestId("auth-sso-back").click();
+		await expect(page.getByRole("heading", { name: "Sign in to EnvSync" })).toBeVisible();
+		await expect(page).toHaveURL(/\/auth\/?$/);
 	});
 
-	test("says when an organization has no company sign-in", async ({ page }) => {
-		await visit(page, "/login");
-		const button = page.getByRole("button", { name: "Use single sign-on" });
-		test.skip(!(await button.isVisible()), "The open source edition has no single sign-on");
-		await button.click();
-		await page.getByRole("textbox", { name: "Organization slug" }).fill("no-such-company");
-		await page.getByRole("button", { name: "Continue with SSO" }).click();
-		await expect(page.getByText("No organization called no-such-company uses single sign-on.")).toBeVisible();
+	test("the dashboard /login address is not a separate sign-in form", async ({ page }) => {
+		await page.goto("/login");
+		await expect(page).toHaveURL(/\/auth\/?$/);
+		await expect(page.getByRole("heading", { name: "Sign in to EnvSync" })).toBeVisible();
 	});
 });

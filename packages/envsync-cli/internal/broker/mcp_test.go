@@ -568,6 +568,9 @@ func TestChildEnvSetsLoopbackNoProxyWhenProxyIsOn(t *testing.T) {
 	if !strings.Contains(joined, "no_proxy=127.0.0.1,localhost,::1") {
 		t.Fatal("missing loopback no_proxy")
 	}
+	if strings.Contains(joined, "FIRECRAWL_API_KEY") || strings.Contains(joined, "fc-api") {
+		t.Fatal("proxy mode put the access-tree secret in the child")
+	}
 }
 
 func TestBrokerSessionMcpConfigFirecrawlEnvAndProxySkipSecrets(t *testing.T) {
@@ -619,8 +622,8 @@ func TestBrokerSessionMcpConfigFirecrawlEnvAndProxySkipSecrets(t *testing.T) {
 		t.Fatal(err)
 	}
 	text := string(raw)
-	if !strings.Contains(text, "FIRECRAWL_API_KEY="+apiSecret) {
-		t.Fatalf("missing Firecrawl env:\n%s", text)
+	if strings.Contains(text, "FIRECRAWL_API_KEY=") || strings.Contains(text, apiSecret) {
+		t.Fatalf("proxy mode put the access-tree secret in the child:\n%s", text)
 	}
 	if !strings.Contains(text, "ENVSYNC_MCP_CONFIG=") {
 		t.Fatalf("missing MCP config path:\n%s", text)

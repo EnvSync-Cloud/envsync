@@ -1,6 +1,11 @@
 import type { TupleKey } from "@openfga/sdk";
 
 import { FGAClient } from "@/libs/openfga";
+import {
+	invalidateOrgPermissions,
+	invalidatePermissionTuples,
+	invalidateSubjectPermissions,
+} from "@/libs/openfga/permission-cache";
 import { RoleService } from "@/services/role.service";
 
 /**
@@ -57,6 +62,16 @@ const ALL_ORG_RELATIONS = [
 	"have_audit_access",
 ] as const;
 
+function dropCachedPermissions(
+	orgId: string | undefined,
+	subjects: string[],
+	tuples: ReadonlyArray<{ user: string; relation: string; object: string }>,
+): void {
+	if (tuples.length > 0) invalidatePermissionTuples(tuples);
+	for (const subject of subjects) invalidateSubjectPermissions(subject);
+	if (orgId) invalidateOrgPermissions(orgId);
+}
+
 export class AuthorizationService {
 	private static async writeMissingTuples(tuples: TupleKey[]): Promise<void> {
 		const fga = await FGAClient.getInstance();
@@ -71,6 +86,7 @@ export class AuthorizationService {
 
 		if (missing.length > 0) {
 			await fga.writeTuples(missing);
+			dropCachedPermissions(undefined, missing.map(tuple => tuple.user), missing);
 		}
 	}
 
@@ -84,37 +100,46 @@ export class AuthorizationService {
 	 * @param objectType - The FGA object type (e.g. "org", "app", "env_type")
 	 * @param objectId - The EnvSync resource ID (without type prefix)
 	 */
-	static async check(userId: string, relation: string, objectType: string, objectId: string): Promise<boolean> {
+	static async check(
+		userId: string,
+		relation: string,
+		objectType: string,
+		objectId: string,
+		orgId?: string,
+	): Promise<boolean> {
 		const fga = await FGAClient.getInstance();
-		return fga.check(`user:${userId}`, relation, `${objectType}:${objectId}`);
+		return fga.check(
+			`user:${userId}`,
+			relation,
+			`${objectType}:${objectId}`,
+			orgId ?? (objectType === "org" ? objectId : undefined),
+		);
 	}
 
 	/**
 	 * Batch-check multiple permissions for a user.
-	 * Returns a map of "relation:objectType:objectId" → boolean.
+	 * Returns a map of "relation:object" → boolean.
 	 */
 	static async batchCheck(
 		userId: string,
-		checks: { relation: string; objectType: string; objectId: string }[],
+		checks: { relation: string; objectType: string; objectId: string; orgId?: string }[],
 	): Promise<Map<string, boolean>> {
-		const fga = await FGAClient.getInstance();
-		const fgaChecks = checks.map(c => ({
-			user: `user:${userId}`,
-			relation: c.relation,
-			object: `${c.objectType}:${c.objectId}`,
-		}));
-		return fga.batchCheck(fgaChecks);
+		return this.batchCheckForSubject(
+			`user:${userId}`,
+			checks,
+		);
 	}
 
 	static async batchCheckForSubject(
 		subject: string,
-		checks: { relation: string; objectType: string; objectId: string }[],
+		checks: { relation: string; objectType: string; objectId: string; orgId?: string }[],
 	): Promise<Map<string, boolean>> {
 		const fga = await FGAClient.getInstance();
 		const fgaChecks = checks.map(c => ({
 			user: subject,
 			relation: c.relation,
 			object: `${c.objectType}:${c.objectId}`,
+			orgId: c.orgId ?? (c.objectType === "org" ? c.objectId : undefined),
 		}));
 		return fga.batchCheck(fgaChecks);
 	}
@@ -136,6 +161,7 @@ export class AuthorizationService {
 		});
 		const fga = await FGAClient.getInstance();
 		await fga.writeTuples(tuples);
+		dropCachedPermissions(orgId, [`user:${userId}`], tuples);
 	}
 
 	/**
@@ -152,6 +178,7 @@ export class AuthorizationService {
 		if (existing.length > 0) {
 			await fga.deleteTuples(existing);
 		}
+		dropCachedPermissions(orgId, [user], existing);
 	}
 
 	/**
@@ -174,6 +201,7 @@ export class AuthorizationService {
 		});
 		const fga = await FGAClient.getInstance();
 		await fga.writeTuples(tuples);
+		dropCachedPermissions(orgId, [`team:${teamId}#member`], tuples);
 	}
 
 	static async removeTeamOrgPermissions(teamId: string, orgId: string): Promise<void> {
@@ -184,6 +212,7 @@ export class AuthorizationService {
 		if (existing.length > 0) {
 			await fga.deleteTuples(existing);
 		}
+		dropCachedPermissions(orgId, [user], existing);
 	}
 
 	/**
@@ -191,6 +220,7 @@ export class AuthorizationService {
 	 * Called when a role's boolean flags are updated.
 	 */
 	static async resyncAllUsersWithRole(roleId: string, orgId: string): Promise<void> {
+		invalidateOrgPermissions(orgId);
 		// Import lazily to avoid circular dependency
 		const { DB } = await import("@/libs/db");
 		const db = await DB.getInstance();
@@ -242,6 +272,7 @@ export class AuthorizationService {
 		const existing = await fga.readTuples({ object });
 		if (existing.length > 0) {
 			await fga.deleteTuples(existing);
+			dropCachedPermissions(undefined, existing.map(tuple => tuple.user), existing);
 		}
 	}
 
@@ -258,7 +289,9 @@ export class AuthorizationService {
 	): Promise<void> {
 		const fga = await FGAClient.getInstance();
 		const user = subjectType === "user" ? `user:${subjectId}` : `team:${subjectId}#member`;
-		await fga.writeTuples([{ user, relation, object: `app:${appId}` }]);
+		const tuple = { user, relation, object: `app:${appId}` };
+		await fga.writeTuples([tuple]);
+		dropCachedPermissions(undefined, [user], [tuple]);
 	}
 
 	/**
@@ -272,7 +305,9 @@ export class AuthorizationService {
 	): Promise<void> {
 		const fga = await FGAClient.getInstance();
 		const user = subjectType === "user" ? `user:${subjectId}` : `team:${subjectId}#member`;
-		await fga.deleteTuples([{ user, relation, object: `app:${appId}` }]);
+		const tuple = { user, relation, object: `app:${appId}` };
+		await fga.deleteTuples([tuple]);
+		dropCachedPermissions(undefined, [user], [tuple]);
 	}
 
 	/**
@@ -286,7 +321,9 @@ export class AuthorizationService {
 	): Promise<void> {
 		const fga = await FGAClient.getInstance();
 		const user = subjectType === "user" ? `user:${subjectId}` : `team:${subjectId}#member`;
-		await fga.writeTuples([{ user, relation, object: `env_type:${envTypeId}` }]);
+		const tuple = { user, relation, object: `env_type:${envTypeId}` };
+		await fga.writeTuples([tuple]);
+		dropCachedPermissions(undefined, [user], [tuple]);
 	}
 
 	/**
@@ -300,7 +337,9 @@ export class AuthorizationService {
 	): Promise<void> {
 		const fga = await FGAClient.getInstance();
 		const user = subjectType === "user" ? `user:${subjectId}` : `team:${subjectId}#member`;
-		await fga.deleteTuples([{ user, relation, object: `env_type:${envTypeId}` }]);
+		const tuple = { user, relation, object: `env_type:${envTypeId}` };
+		await fga.deleteTuples([tuple]);
+		dropCachedPermissions(undefined, [user], [tuple]);
 	}
 
 	// ─── Team membership ───────────────────────────────────────────────
@@ -310,7 +349,9 @@ export class AuthorizationService {
 	 */
 	static async addTeamMember(teamId: string, userId: string): Promise<void> {
 		const fga = await FGAClient.getInstance();
-		await fga.writeTuples([{ user: `user:${userId}`, relation: "member", object: `team:${teamId}` }]);
+		const tuple = { user: `user:${userId}`, relation: "member", object: `team:${teamId}` };
+		await fga.writeTuples([tuple]);
+		dropCachedPermissions(undefined, [tuple.user], [tuple]);
 	}
 
 	/**
@@ -318,7 +359,9 @@ export class AuthorizationService {
 	 */
 	static async removeTeamMember(teamId: string, userId: string): Promise<void> {
 		const fga = await FGAClient.getInstance();
-		await fga.deleteTuples([{ user: `user:${userId}`, relation: "member", object: `team:${teamId}` }]);
+		const tuple = { user: `user:${userId}`, relation: "member", object: `team:${teamId}` };
+		await fga.deleteTuples([tuple]);
+		dropCachedPermissions(undefined, [tuple.user], [tuple]);
 	}
 
 	/**
@@ -354,7 +397,9 @@ export class AuthorizationService {
 	): Promise<void> {
 		const fga = await FGAClient.getInstance();
 		const user = subjectType === "user" ? `user:${subjectId}` : `team:${subjectId}#member`;
-		await fga.writeTuples([{ user, relation, object: `gpg_key:${gpgKeyId}` }]);
+		const tuple = { user, relation, object: `gpg_key:${gpgKeyId}` };
+		await fga.writeTuples([tuple]);
+		dropCachedPermissions(undefined, [user], [tuple]);
 	}
 
 	/**
@@ -368,7 +413,9 @@ export class AuthorizationService {
 	): Promise<void> {
 		const fga = await FGAClient.getInstance();
 		const user = subjectType === "user" ? `user:${subjectId}` : `team:${subjectId}#member`;
-		await fga.deleteTuples([{ user, relation, object: `gpg_key:${gpgKeyId}` }]);
+		const tuple = { user, relation, object: `gpg_key:${gpgKeyId}` };
+		await fga.deleteTuples([tuple]);
+		dropCachedPermissions(undefined, [user], [tuple]);
 	}
 
 	// ─── Certificate relations ──────────────────────────────────────
@@ -395,7 +442,9 @@ export class AuthorizationService {
 	): Promise<void> {
 		const fga = await FGAClient.getInstance();
 		const user = subjectType === "user" ? `user:${subjectId}` : `team:${subjectId}#member`;
-		await fga.writeTuples([{ user, relation, object: `certificate:${certId}` }]);
+		const tuple = { user, relation, object: `certificate:${certId}` };
+		await fga.writeTuples([tuple]);
+		dropCachedPermissions(undefined, [user], [tuple]);
 	}
 
 	/**
@@ -409,7 +458,9 @@ export class AuthorizationService {
 	): Promise<void> {
 		const fga = await FGAClient.getInstance();
 		const user = subjectType === "user" ? `user:${subjectId}` : `team:${subjectId}#member`;
-		await fga.deleteTuples([{ user, relation, object: `certificate:${certId}` }]);
+		const tuple = { user, relation, object: `certificate:${certId}` };
+		await fga.deleteTuples([tuple]);
+		dropCachedPermissions(undefined, [user], [tuple]);
 	}
 
 	// ─── Introspection ─────────────────────────────────────────────────

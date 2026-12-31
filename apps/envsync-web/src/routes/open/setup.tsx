@@ -1,4 +1,4 @@
-import { createFileRoute, Link } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { useState } from "react";
 
 import { Gate, GateSteps } from "@/components/gate/gate";
@@ -37,12 +37,12 @@ function Setup() {
   const emailProblem = !isEmail(form.email) && "That doesn't look like an email address.";
   const weak = passwordProblem(form.password);
 
-  const signIn = async (email: string) => {
+  const signIn = async (email?: string) => {
     try {
-      await leave(await beginLogin({ data: { email } }));
-    } catch {
-      // The organization is there. They only have to press the button themselves.
-      await navigate({ to: "/login", replace: true });
+      await leave(await beginLogin({ data: email ? { email } : {} }));
+    } catch (error) {
+      // `/login` during a first visit comes back here, so a failed start stays on this page.
+      toast.error("Sign-in didn't start", { description: messageOf(error) });
     }
   };
   const finish = async () => {
@@ -91,7 +91,10 @@ function Setup() {
       foot={
         step === 0 ? (
           <>
-            Already set up? <Link to="/login">Sign in</Link>
+            Already set up?{" "}
+            <button type="button" disabled={busy} onClick={() => void run(() => signIn())}>
+              Sign in
+            </button>
           </>
         ) : (
           <button type="button" disabled={busy} onClick={() => go(0)}>

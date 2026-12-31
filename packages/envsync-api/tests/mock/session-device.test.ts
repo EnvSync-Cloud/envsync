@@ -11,6 +11,7 @@ import {
 	type JWTHeaderParameters,
 } from "jose";
 
+import { setAtriumPasswordCodeSupportForTests } from "@/helpers/atrium-features";
 import * as identity from "@/helpers/identity";
 import { DB } from "@/libs/db";
 import { AuditLogService } from "@/services/audit_log.service";
@@ -46,11 +47,13 @@ async function proof(input: {
 	method: string;
 	url: string;
 	accessToken?: string;
+	extra?: Record<string, unknown>;
 }) {
 	const claims: Record<string, unknown> = {
 		htm: input.method,
 		htu: input.url,
 		jti: crypto.randomUUID(),
+		...input.extra,
 	};
 	if (input.accessToken) {
 		const digest = await crypto.subtle.digest(
@@ -182,6 +185,7 @@ beforeEach(async () => {
 
 afterEach(() => {
 	config.ENFORCE_BETA_DEVICE = enforceBefore;
+	setAtriumPasswordCodeSupportForTests(null);
 	for (const spy of spies) spy.mockRestore();
 	spies.length = 0;
 });
@@ -296,6 +300,17 @@ describe("session device requests", () => {
 		expect(rows[0]?.revoked_at).not.toBeNull();
 	});
 
+	test("a web cookie without a DPoP proof is rejected", async () => {
+		const seed = await seedSessionOrg();
+		const session = await sessionMaterial(seed, config.ATRIUM_WEB_CLIENT_ID);
+		const res = await testRequest("/api/auth/me", {
+			headers: { Cookie: `access_token=${session.token}` },
+		});
+		const body = (await res.json()) as { code?: string };
+		expectStatus(401, res.status, body);
+		expect(body.code).toBe("DPOP_REQUIRED");
+	});
+
 	test("login inserts the row before the next request", async () => {
 		const seed = await seedSessionOrg();
 		const session = await sessionMaterial(seed, config.ATRIUM_WEB_CLIENT_ID);
@@ -369,6 +384,86 @@ describe("session device requests", () => {
 
 		const { res, body } = await requestSession(session.token, session);
 		expectStatus(200, res.status, body);
+	});
+
+	test("DPoP-Bind is ignored when Atrium does not advertise password-code", async () => {
+		setAtriumPasswordCodeSupportForTests(false);
+		const seed = await seedSessionOrg();
+		const session = await sessionMaterial(seed, config.ATRIUM_WEB_CLIENT_ID);
+		const refreshProof = await proof({
+			key: session.privateKey,
+			jwk: session.jwk,
+			method: "POST",
+			url: identity.publicTokenEndpoint(),
+		});
+		const refresh = track(spyOn(identity, "refreshDirectoryToken")).mockResolvedValue({
+			access_token: session.token,
+			refresh_token: "refresh-token",
+			expires_in: 900,
+			refresh_expires_in: 86_400,
+			token_type: "DPoP",
+		});
+		const response = await testRequest("/api/access/web/refresh", {
+			method: "POST",
+			headers: {
+				Cookie: "refresh_token=refresh-token",
+				DPoP: refreshProof,
+				"DPoP-Bind": "not-forwarded",
+			},
+			body: { device_label: "Browser" },
+		});
+		const body = (await response.json()) as { code?: string };
+		expectStatus(200, response.status, body);
+		expect(refresh.mock.calls[0]?.[4]).toBeUndefined();
+		expect(await deviceRows(session.jkt)).toHaveLength(1);
+	});
+
+	test("DPoP-Bind rotation stores the new key when Atrium returns it", async () => {
+		setAtriumPasswordCodeSupportForTests(true);
+		const seed = await seedSessionOrg();
+		const session = await sessionMaterial(seed, config.ATRIUM_WEB_CLIENT_ID);
+		const next = await deviceKey();
+		const refreshProof = await proof({
+			key: session.privateKey,
+			jwk: session.jwk,
+			method: "POST",
+			url: identity.publicTokenEndpoint(),
+			extra: { dpop_jkt: next.jkt },
+		});
+		const bindProof = await proof({
+			key: next.privateKey,
+			jwk: next.jwk,
+			method: "POST",
+			url: identity.publicTokenEndpoint(),
+			extra: { prev_jkt: session.jkt },
+		});
+		const rotated = await accessToken({
+			key: next.privateKey,
+			jkt: next.jkt,
+			sub: seed.masterUser.authServiceId,
+			clientId: config.ATRIUM_WEB_CLIENT_ID,
+		});
+		const refresh = track(spyOn(identity, "refreshDirectoryToken")).mockResolvedValue({
+			access_token: rotated,
+			refresh_token: "refresh-token",
+			expires_in: 900,
+			refresh_expires_in: 86_400,
+			token_type: "DPoP",
+		});
+		const response = await testRequest("/api/access/web/refresh", {
+			method: "POST",
+			headers: {
+				Cookie: "refresh_token=refresh-token",
+				DPoP: refreshProof,
+				"DPoP-Bind": bindProof,
+			},
+			body: { device_label: "Browser" },
+		});
+		const body = (await response.json()) as { code?: string };
+		expectStatus(200, response.status, body);
+		expect(refresh.mock.calls[0]?.[3]).toBe(refreshProof);
+		expect(refresh.mock.calls[0]?.[4]).toBe(bindProof);
+		expect(await deviceRows(next.jkt)).toHaveLength(1);
 	});
 
 	test("cli session registration inserts the row before the next request", async () => {

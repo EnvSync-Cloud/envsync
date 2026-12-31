@@ -20,6 +20,8 @@ import type {
 	VaultReadResult,
 	VaultListEntry,
 	VaultVersionEntry,
+	VaultBatchReadRequest,
+	VaultBatchReadItemResult,
 	CreateSessionManagedRequest,
 	CreateSessionByCertRequest,
 	CreateSessionResult,
@@ -611,6 +613,47 @@ export const MockKMSClient = {
 			keyVersionId: "mock-kv", version: entry.version,
 			createdAt: String(Math.floor(entry.createdAt / 1000)), createdBy: entry.createdBy,
 		};
+	},
+
+	async vaultBatchRead(
+		req: VaultBatchReadRequest,
+		sessionToken: string,
+	): Promise<VaultBatchReadItemResult[]> {
+		await beforeTenantOp(req.orgId, req.scopeId);
+		// Honour the sidecar's 200-key hard cap in tests so chunking logic in
+		// callers is exercised without needing a real gRPC stub.
+		if (req.keys.length > 200) {
+			const err = new Error("BatchRead keys exceeds 200") as any;
+			err.code = 3; // gRPC INVALID_ARGUMENT
+			throw err;
+		}
+		// Delegate to `this.vaultRead` so tests that patch `vaultRead`
+		// (e.g. to poison ciphertext or to inject per-key failures) see the
+		// same codepath exercised by the batch hot path in production.
+		const results: VaultBatchReadItemResult[] = [];
+		for (const key of req.keys) {
+			try {
+				const result = await this.vaultRead(
+					{
+						orgId: req.orgId,
+						scopeId: req.scopeId,
+						entryType: req.entryType,
+						key,
+						envTypeId: req.envTypeId,
+						clientSideDecrypt: req.clientSideDecrypt,
+					},
+					sessionToken,
+				);
+				results.push({ key, result });
+			} catch (err) {
+				if (err instanceof Error && "code" in err && (err as { code?: number }).code === 5) {
+					results.push({ key, errorCode: "not_found", errorMessage: "" });
+					continue;
+				}
+				throw err;
+			}
+		}
+		return results;
 	},
 
 	async vaultDelete(

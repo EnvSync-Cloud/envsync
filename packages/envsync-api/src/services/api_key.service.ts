@@ -5,7 +5,9 @@ import { v4 as uuidv4 } from "uuid";
 
 import { cacheAside, invalidateCache } from "@/helpers/cache";
 import { CacheKeys, CacheTTL } from "@/helpers/cache-keys";
+import { scheduleUsageWrite } from "@/helpers/usage-touch";
 import { CacheClient } from "@/libs/cache";
+import { singleflight } from "@/libs/cache/singleflight";
 import { DB } from "@/libs/db";
 import { orNotFound } from "@/libs/errors";
 import { PlanLimitService } from "@/services/plan_limit.service";
@@ -107,12 +109,21 @@ async function readAuthCache(digest: string): Promise<CachedApiKeyAuth | null> {
 	}
 }
 
+function apiKeyMissKey(digest: string): string {
+	return `es:apikey:miss:${digest}`;
+}
+
 async function writeAuthCache(record: CachedApiKeyAuth): Promise<void> {
 	try {
+		await CacheClient.del(apiKeyMissKey(record.key_hash));
 		await CacheClient.set(CacheKeys.apiKeyByHash(record.key_hash), JSON.stringify(record), CacheTTL.SHORT);
 	} catch {
 		// Authentication must succeed even when the cache is down. Do not log the credential.
 	}
+}
+
+async function clearApiKeyMiss(digest: string): Promise<void> {
+	await invalidateCache(apiKeyMissKey(digest));
 }
 
 async function upgradeLegacyKey(presented: string, digest: string): Promise<ApiKeyAuthRecord | null> {
@@ -188,6 +199,7 @@ export class ApiKeyService {
 			.executeTakeFirstOrThrow();
 
 		await invalidateCache(CacheKeys.apiKeysByOrg(org_id), CacheKeys.apiKeysByUser(user_id));
+		await clearApiKeyMiss(generated.hash);
 
 		return toPublicApiKey(record, generated.raw);
 	};
@@ -295,6 +307,7 @@ export class ApiKeyService {
 
 		await invalidateApiKeyRecord(existing);
 		await invalidateCache(CacheKeys.apiKeyByHash(generated.hash));
+		await clearApiKeyMiss(generated.hash);
 
 		return { newKey: generated.raw, id };
 	};
@@ -320,6 +333,16 @@ export class ApiKeyService {
 		const cached = await readAuthCache(digest);
 		if (cached) return authOf(cached);
 
+		return singleflight(`es:apikey:load:${digest}`, () => ApiKeyService.loadKeyByDigest(apiKey, digest));
+	};
+
+	private static loadKeyByDigest = async (
+		apiKey: string,
+		digest: string,
+	): Promise<ApiKeyAuthRecord | null> => {
+		const cached = await readAuthCache(digest);
+		if (cached) return authOf(cached);
+
 		const db = await DB.getInstance();
 		const row = await db
 			.selectFrom("api_keys")
@@ -335,19 +358,26 @@ export class ApiKeyService {
 		}
 
 		void constantTimeEqual(DUMMY_API_KEY_HASH, digest);
+		// Do not cache the miss. A cached miss rejects a key created during that window.
 		return upgradeLegacyKey(apiKey, digest);
 	};
 
+	/**
+	 * Observational timestamp only. Do not read or write is_active here.
+	 * Revocation is the auth read plus invalidateApiKeyRecord, and it is not debounced.
+	 */
 	public static registerKeyUsage = async (id: string) => {
-		const db = await DB.getInstance();
-
-		await db
-			.updateTable("api_keys")
-			.set({
-				last_used_at: new Date(),
-				updated_at: new Date(),
-			})
-			.where("id", "=", id)
-			.execute();
+		scheduleUsageWrite("api_key", id, async () => {
+			const db = await DB.getInstance();
+			await db
+				.updateTable("api_keys")
+				.set({
+					last_used_at: new Date(),
+					updated_at: new Date(),
+				})
+				.where("id", "=", id)
+				.where("is_active", "=", true)
+				.execute();
+		});
 	};
 }

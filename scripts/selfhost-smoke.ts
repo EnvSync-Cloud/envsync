@@ -139,7 +139,7 @@ function writeConfig() {
 		},
 		images: {
 			api: localApiImage,
-			atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.29",
+			atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.31",
 			web: localWebImage,
 			landing: localLandingImage,
 			clickstack: "registry.envsync.cloud/clickhouse/clickstack-all-in-one:2.49.0",

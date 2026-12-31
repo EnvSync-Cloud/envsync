@@ -114,7 +114,7 @@ describe("OnboardingController org invite branches", () => {
 		expect(state.status).toBe(201);
 		const sent = mailCalls.find(call => call.fn === "onOrgOnboardingInvite");
 		expect(sent?.args[0]).toBe("founder@acme.test");
-		expect(String(sent?.args[1]?.accept_link)).toContain("accept-org-invite");
+		expect(String(sent?.args[1]?.accept_link)).toContain("/auth?invite_code=");
 	});
 
 	test("org invite lookup returns the pending invite", async () => {
@@ -268,7 +268,7 @@ describe("OnboardingController user invite branches", () => {
 
 		const sent = mailCalls.find(call => call.fn === "onUserOnboardingInvite");
 		expect(sent?.args[0]).toBe("joiner@x.y");
-		expect(String(sent?.args[1]?.accept_link)).toContain("accept-user-invite");
+		expect(String(sent?.args[1]?.accept_link)).toContain("/auth?invite_code=");
 
 		const db = await DB.getInstance();
 		const audit = await db
@@ -438,6 +438,8 @@ describe("OnboardingController user invite branches", () => {
 		expect(state.body).toEqual({
 			message: "User is already a member of this organization.",
 			generated_certificate_bundle: null,
+			complete_url: null,
+			browser_nonce: null,
 		});
 		const accepted = await InviteService.getUserInviteByCode(invite.invite_token);
 		expect(accepted.is_accepted).toBe(true);

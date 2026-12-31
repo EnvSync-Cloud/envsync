@@ -72,7 +72,7 @@ const config: DeployConfig = {
 	},
 	images: {
 		api: "ghcr.io/envsync-cloud/envsync-api:0.8.7",
-		atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.29",
+		atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.31",
 		web: "ghcr.io/envsync-cloud/envsync-web:0.8.7",
 		landing: "ghcr.io/envsync-cloud/envsync-landing-static:0.8.7",
 		clickstack: "ghcr.io/envsync-cloud/clickstack:0.8.7",
@@ -230,6 +230,10 @@ describe("buildRuntimeEnv", () => {
 		expect(runtimeEnv.ATRIUM_INTERNAL_URL).toBe("http://atrium:8080");
 		expect(runtimeEnv.OPENFGA_STORE_ID).toBe("store_123");
 		expect(runtimeEnv.DASHBOARD_URL).toBe("https://app.enterprise.example.com");
+		// Hosted invite emails use LANDING_PAGE_URL + /auth. Setting this to the
+		// app host would mean every emailed `/auth?invite_code=` 404s because the
+		// dashboard SPA does not register `/auth`. Landing serves that route.
+		expect(runtimeEnv.LANDING_PAGE_URL).toBe("https://enterprise.example.com");
 		expect(runtimeEnv.MANAGEMENT_API_URL).toBe("https://api.enterprise.example.com/api/v1/manage");
 		expect(runtimeEnv.ENVSYNC_LICENSE_SERVER_URL).toBe("https://license.envsync.cloud");
 		expect(runtimeEnv.ENVSYNC_LICENSE_KEY).toBe("envsync-enterprise-key");
@@ -416,7 +420,7 @@ describe("renderStack", () => {
 		expect(atriumYaml).toContain("dcr_redirect_allowlist: []");
 		expect(atriumYaml).toContain("dcr_rate_limit_max: 10");
 		expect(atriumYaml).toContain("dcr_rate_limit_window_ms: 60000");
-		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.22");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/minikms:0.2.0-rc.23");
 		expect(stackFull).toContain("MINIKMS_ROOT_KEY_FILE=/tmp/minikms-root-key");
 		expect(stackFull).toContain("MINIKMS_SESSION_SIGNING_KEY_FILE=/run/secrets/minikms-session-signing-key");
 		expect(stackFull).toContain("MINIKMS_ROOT_CA_CERT_FILE=/run/secrets/minikms-root-ca-cert");
@@ -447,7 +451,7 @@ describe("renderStack", () => {
 		expect(stackFull).not.toContain("/opt/envsync/releases/landing/current:/srv/landing:ro");
 		expect(stackFull).toContain("/opt/envsync/deploy/atrium-config.yaml");
 		expect(stackFull).toContain("name: envsync_atrium_config_0_8_7");
-		expect(stackFull).toContain("ghcr.io/envsync-cloud/atrium:0.2.0-rc.29");
+		expect(stackFull).toContain("ghcr.io/envsync-cloud/atrium:0.2.0-rc.31");
 		expect(stackFull).not.toContain("keycloak");
 		expect(stackFull).not.toContain("--override true");
 		expect(stackFull).toContain("https://s3.enterprise.example.com/envsync-bucket");
@@ -515,9 +519,9 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("identifier_first: true");
 		expect(configYaml).not.toContain("disable_passwords:");
 		expect(configYaml).not.toContain("passwordless_mode:");
-		expect(configYaml).toContain("support_url: \"https://enterprise.example.com/onboarding\"");
+		expect(configYaml).toContain("support_url: \"https://enterprise.example.com/auth\"");
 		expect(configYaml).toContain("id: github");
-		expect(configYaml).toContain("id: gitlab");
+		expect(configYaml).toContain("id: google");
 		expect(configYaml).toContain("issuer: EnvSync");
 		expect(configYaml).toContain('data_key: "MDEyMzQ1Njc4OWFiY2RlZjAxMjM0NTY3ODlhYmNkZWY="');
 		expect(configYaml).toContain("optional_scopes:");
@@ -557,6 +561,7 @@ describe("dashboard server", () => {
 			API_URL: "https://api.enterprise.example.com",
 			API_INTERNAL_URL: "http://envsync_api_blue:4000",
 			DASHBOARD_URL: "https://app.enterprise.example.com",
+			LANDING_PAGE_URL: "https://enterprise.example.com",
 			ENVSYNC_DEPLOYMENT_MODE: "selfhosted",
 			WEB_SESSION_SECRET: "b".repeat(64),
 			RELEASE_VERSION: "1.0.0",
@@ -656,6 +661,7 @@ describe("API runtime environment", () => {
 describe("render helpers for supporting artifacts", () => {
 	test("renderNginxConf serves the landing files", () => {
 		expect(renderNginxConf("landing")).toContain("root /srv/landing;");
+		expect(renderNginxConf("landing")).not.toContain("location = /login");
 	});
 
 	test("renderApiMaintenanceConf renders 503 error", () => {
@@ -937,8 +943,15 @@ describe("Atrium social provider configuration", () => {
 		const yaml = parse(renderAtriumConfig(configured, buildRuntimeEnv(configured, generated)));
 		expect(yaml.social.providers).toEqual([
 			{ id: "github", type: "github", name: "GitHub", enabled, client_id: id, client_secret: secret },
-			{ id: "gitlab", type: "gitlab", name: "GitLab", enabled: false, client_id: "", client_secret: "" },
+			{ id: "google", type: "google", name: "Google", enabled: false, client_id: "", client_secret: "" },
 		]);
+	});
+
+	test("includes return_allowlist with the landing /auth URL", () => {
+		const yaml = parse(renderAtriumConfig(config, buildRuntimeEnv(config, generated)));
+		expect(Array.isArray(yaml.social.return_allowlist)).toBe(true);
+		const expected = `https://${config.domain.root_domain}/auth`;
+		expect(yaml.social.return_allowlist).toContain(expected);
 	});
 });
 
@@ -1048,7 +1061,7 @@ function fullStack() {
 describe("fixture:minikms-ha-ac1", () => {
 	test("full stack gives miniKMS two replicas, start-first rollback, and a TCP healthcheck", () => {
 		const minikms = fullStack().services.minikms;
-		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.22");
+		expect(minikms.image).toBe("ghcr.io/envsync-cloud/minikms:0.2.0-rc.23");
 		expect(minikms.deploy.replicas).toBe(MINIKMS_REPLICAS);
 		expect(minikms.deploy.replicas).toBe(2);
 		expect(minikms.deploy.endpoint_mode).toBeUndefined();
