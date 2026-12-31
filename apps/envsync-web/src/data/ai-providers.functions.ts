@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
 import { worksInThreads } from "@/lib/ai-providers";
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
 import { apiFetch, apiJson } from "@/server/api.server";
 import { readRoles } from "@/server/people.server";
 
@@ -274,6 +274,7 @@ export const saveProvider = createServerFn({ method: "POST" })
       const key = input.key && worksInThreads(input.address) ? await checkKey(gateway.id) : null;
       return { id: gateway.id, key, blocked: false };
     } catch (error) {
+      rethrowDpopChallenge(error);
       if (error instanceof AppError && error.code === "ACCESS_URL_BLOCKED") return { id: "", key: null, blocked: true };
       throw error;
     }

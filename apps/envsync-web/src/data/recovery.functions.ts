@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
 import { changedKeys } from "@/components/recovery/changed-keys";
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
 import { DAY } from "@/lib/format";
 import { api } from "@/server/api.server";
 import type { KeyKind } from "@/server/keys.server";
@@ -51,6 +51,7 @@ export const loadHistory = createServerFn({ method: "POST" })
       ]);
       return { ...found, current: (newest ?? found).items[0] ?? null, denied: false };
     } catch (error) {
+      rethrowDpopChallenge(error);
       if (!(error instanceof AppError) || error.status !== 403) throw error;
       return { items: [] as Snapshot[], more: false, current: null, denied: true };
     }

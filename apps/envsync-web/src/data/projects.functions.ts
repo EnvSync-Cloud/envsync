@@ -2,6 +2,7 @@ import type { UserResponse } from "@envsync-cloud/envsync-ts-sdk";
 import { createServerFn } from "@tanstack/react-start";
 
 import type { IconName } from "@/components/ui/icon";
+import { rethrowDpopChallenge } from "@/lib/app-error";
 import { count, DAY, timeLeft } from "@/lib/format";
 import { projectPath } from "@/lib/nav";
 import { api } from "@/server/api.server";
@@ -135,7 +136,10 @@ type RemindersFor = { projects: ProjectBrief[]; tokens: boolean; certificates: b
 export const loadReminders = createServerFn({ method: "POST" })
   .validator((data: RemindersFor) => data)
   .handler(async ({ data }) => {
-    const none = () => [] as Reminder[];
+    const none = (error?: unknown): Reminder[] => {
+      rethrowDpopChallenge(error);
+      return [];
+    };
     const [tokens, certificates, gaps] = await Promise.all([
       data.tokens ? expiringTokens(data.projects).catch(none) : none(),
       data.certificates ? expiringCertificates().catch(none) : none(),
@@ -181,6 +185,7 @@ export const createProject = createServerFn({ method: "POST" })
       try {
         await api.environmentTypes.createEnvType({ ...environmentBody(environment), app_id: id });
       } catch (error) {
+        rethrowDpopChallenge(error);
         console.error(error);
         failed.push(environment.name);
       }
@@ -195,7 +200,10 @@ export const loadKeyCounts = createServerFn({ method: "POST" })
     const size = (envId: string, kind: "secrets" | "variables") =>
       readKeys(id, envId, kind).then(
         (keys) => keys.length,
-        () => null,
+        (error: unknown) => {
+          rethrowDpopChallenge(error);
+          return null;
+        },
       );
     const counts = await Promise.all(
       environments.map(async (env) => {

@@ -1,7 +1,7 @@
 import type { GetUserInviteByTokenResponse } from "@envsync-cloud/envsync-ts-sdk";
 import { createServerFn } from "@tanstack/react-start";
 
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
 import { inviteAcceptUrl } from "@/lib/auth-entry";
 import type { Ability, Team } from "@/lib/roles";
 import { api, apiJson } from "@/server/api.server";
@@ -134,6 +134,9 @@ export const saveTeam = createServerFn({ method: "POST" })
     try {
       await setTeamAccess(id, { roleId, members });
     } catch (error) {
+      // A proof challenge retries this whole call. Deleting first would remove
+      // the team the replayed create still points at.
+      rethrowDpopChallenge(error);
       // Half a team would be made again by the next try.
       await api.teams.deleteTeam(id);
       throw error;

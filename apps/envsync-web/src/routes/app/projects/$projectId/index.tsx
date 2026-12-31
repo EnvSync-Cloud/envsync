@@ -14,6 +14,7 @@ import {
   loadRecentChanges,
 } from "@/data/overview.functions";
 import { briefOf, loadPeople } from "@/data/projects.functions";
+import { unlessDpopChallenge } from "@/lib/app-error";
 import { count } from "@/lib/format";
 import { projectPath } from "@/lib/nav";
 import { useAccess, useProject } from "@/lib/use-shell";
@@ -24,9 +25,11 @@ export const Route = createFileRoute("/_app/projects/$projectId/")({
     const project = (await parentMatchPromise).loaderData!;
     const data = briefOf(project);
     // Each of these can be closed to someone. The rest of the page still works then.
-    const changes = loadRecentChanges({ data }).catch(() => []);
-    const tokens = loadEndingTokens({ data: project.id }).catch(() => []);
-    const access = loadAccessSummary({ data }).catch(() => ({ people: [], teams: 0, partial: 0 }));
+    const changes = loadRecentChanges({ data }).catch(unlessDpopChallenge([]));
+    const tokens = loadEndingTokens({ data: project.id }).catch(unlessDpopChallenge([]));
+    const access = loadAccessSummary({ data }).catch(
+      unlessDpopChallenge({ people: [] as string[], teams: 0, partial: 0 }),
+    );
     const [counts, people] = await Promise.all([loadEnvCounts({ data }), loadPeople()]);
     return { counts, people, changes, tokens, access };
   },

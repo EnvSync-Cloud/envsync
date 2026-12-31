@@ -2,6 +2,7 @@ import { X509Certificate } from "node:crypto";
 
 import { createServerFn } from "@tanstack/react-start";
 
+import { rethrowDpopChallenge } from "@/lib/app-error";
 import { chainOf, splitCertificates } from "@/lib/certificate-chain";
 import { api, apiJson } from "@/server/api.server";
 
@@ -143,7 +144,10 @@ export const issueCertificate = createServerFn({ method: "POST" })
     const waiting = !issued.serial_hex;
     // The key is already made and shown only now, so a failure here must not lose it.
     if (data.renews && !waiting) {
-      await send(`/${issued.id}/auto-renew`, { auto_renew: true }, "PATCH").catch(() => null);
+      await send(`/${issued.id}/auto-renew`, { auto_renew: true }, "PATCH").catch((error: unknown) => {
+        rethrowDpopChallenge(error);
+        return null;
+      });
     }
     return { subject: data.name, key: issued.key_pem ?? "", waiting };
   });

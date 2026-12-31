@@ -1,7 +1,7 @@
 import { createServerFn } from "@tanstack/react-start";
 
 import { foldGrants, type Grant, type Level, type Subject, whoGetsIn } from "@/components/access/grants";
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
 import { api, apiJson } from "@/server/api.server";
 import { readTeams } from "@/server/people.server";
 
@@ -34,6 +34,7 @@ export const loadAccess = createServerFn({ method: "POST" })
         reach: whoGetsIn(members, grants, teams),
       };
     } catch (error) {
+      rethrowDpopChallenge(error);
       if (error instanceof AppError && error.status === 403) return null;
       throw error;
     }
