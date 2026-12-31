@@ -35,10 +35,18 @@ export { SSO_START_ERROR };
 /**
  * Returning-user handoff. The credentialed client lets the browser store
  * `envsync_login_state` before it follows `loginUrl` to the dashboard callback.
+ *
+ * `socialPin` is the opaque id returned to this tab by `selectSocialTenant`.
+ * It is sent only on that tab's request. Omit it for sign-in that did not
+ * go through the organization chooser.
  */
-export async function createWebLogin(): Promise<string> {
-  const response = await webLoginApi.access.createWebLogin();
-  const loginUrl = (response as { loginUrl?: string }).loginUrl;
+export async function createWebLogin(socialPin?: string): Promise<string> {
+  const response = await webLoginApi.request.request<{ loginUrl?: string }>({
+    method: "GET",
+    url: "/api/access/web",
+    query: socialPin ? { social_pin: socialPin } : undefined,
+  });
+  const loginUrl = response.loginUrl;
   if (!loginUrl || !isSafeHttpRedirectUrl(loginUrl)) {
     throw new Error("We couldn't start sign-in. Please try again.");
   }
@@ -130,27 +138,27 @@ export async function onboardSocialOrganization(
 }
 
 /**
- * Pin a chosen membership before the authorize hop. Credentials are required:
- * the hosted landing calls a cross-origin API (`https://api.<root>` ≠ landing
- * origin) and the API responds with an HttpOnly `envsync_social_pin` cookie
- * carrying only an opaque server-minted pin id. Without `credentials: "include"`
- * the browser would drop that `Set-Cookie`, the next `createWebLogin` call
- * would have no selection to bind to the authorize state, and the exchange
- * would silently land in the `last_login` winner instead of the chosen org.
+ * Pin a chosen membership before the authorize hop. The opaque pin id comes
+ * back in the JSON body and stays in this tab's memory. The next
+ * `createWebLogin(pin)` sends it on that request. A shared cookie is not
+ * used, so another tab's select cannot replace this choice.
  */
 export async function selectSocialTenant(
   continueToken: string,
   userId: string,
-): Promise<void> {
+): Promise<string> {
   const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
   const response = await fetch(`${base}/api/auth/social/select`, {
     method: "POST",
-    credentials: "include",
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({ continue_token: continueToken, user_id: userId }),
   });
-  if (!response.ok) {
-    const body = (await response.json().catch(() => null)) as { error?: string } | null;
+  const body = (await response.json().catch(() => null)) as {
+    pin?: string;
+    error?: string;
+  } | null;
+  if (!response.ok || !body?.pin) {
     throw new Error(body?.error || "We couldn't select that organization. Try again.");
   }
+  return body.pin;
 }
