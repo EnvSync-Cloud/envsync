@@ -29,7 +29,7 @@ type RejectChangeRequestBody struct {
 	RejectionReason string `json:"rejection_reason" url:"-"`
 }
 
-type ChangeRequestListResponse = []*ChangeRequestResponse
+type ChangeRequestListResponse = []*ChangeRequestSummary
 
 type ChangeRequestResponse struct {
 	Id                string                                  `json:"id" url:"id"`
@@ -536,6 +536,482 @@ func NewChangeRequestResponseStatusFromString(s string) (ChangeRequestResponseSt
 }
 
 func (c ChangeRequestResponseStatus) Ptr() *ChangeRequestResponseStatus {
+	return &c
+}
+
+type ChangeRequestSummary struct {
+	Id                string                                 `json:"id" url:"id"`
+	OrgId             string                                 `json:"org_id" url:"org_id"`
+	AppId             string                                 `json:"app_id" url:"app_id"`
+	RequestKind       ChangeRequestSummaryRequestKind        `json:"request_kind" url:"request_kind"`
+	SourceEnvTypeId   *string                                `json:"source_env_type_id,omitempty" url:"source_env_type_id,omitempty"`
+	TargetEnvTypeId   string                                 `json:"target_env_type_id" url:"target_env_type_id"`
+	Status            ChangeRequestSummaryStatus             `json:"status" url:"status"`
+	Title             string                                 `json:"title" url:"title"`
+	Message           string                                 `json:"message" url:"message"`
+	RequestedByUserId string                                 `json:"requested_by_user_id" url:"requested_by_user_id"`
+	ReviewedByUserId  *string                                `json:"reviewed_by_user_id,omitempty" url:"reviewed_by_user_id,omitempty"`
+	ReviewedAt        *string                                `json:"reviewed_at,omitempty" url:"reviewed_at,omitempty"`
+	AppliedAt         *string                                `json:"applied_at,omitempty" url:"applied_at,omitempty"`
+	RejectionReason   *string                                `json:"rejection_reason,omitempty" url:"rejection_reason,omitempty"`
+	CreatedAt         string                                 `json:"created_at" url:"created_at"`
+	UpdatedAt         string                                 `json:"updated_at" url:"updated_at"`
+	EnvItemCount      float64                                `json:"env_item_count" url:"env_item_count"`
+	SecretItemCount   float64                                `json:"secret_item_count" url:"secret_item_count"`
+	EnvItems          []*ChangeRequestSummaryEnvItemsItem    `json:"env_items" url:"env_items"`
+	SecretItems       []*ChangeRequestSummarySecretItemsItem `json:"secret_items" url:"secret_items"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *ChangeRequestSummary) GetId() string {
+	if c == nil {
+		return ""
+	}
+	return c.Id
+}
+
+func (c *ChangeRequestSummary) GetOrgId() string {
+	if c == nil {
+		return ""
+	}
+	return c.OrgId
+}
+
+func (c *ChangeRequestSummary) GetAppId() string {
+	if c == nil {
+		return ""
+	}
+	return c.AppId
+}
+
+func (c *ChangeRequestSummary) GetRequestKind() ChangeRequestSummaryRequestKind {
+	if c == nil {
+		return ""
+	}
+	return c.RequestKind
+}
+
+func (c *ChangeRequestSummary) GetSourceEnvTypeId() *string {
+	if c == nil {
+		return nil
+	}
+	return c.SourceEnvTypeId
+}
+
+func (c *ChangeRequestSummary) GetTargetEnvTypeId() string {
+	if c == nil {
+		return ""
+	}
+	return c.TargetEnvTypeId
+}
+
+func (c *ChangeRequestSummary) GetStatus() ChangeRequestSummaryStatus {
+	if c == nil {
+		return ""
+	}
+	return c.Status
+}
+
+func (c *ChangeRequestSummary) GetTitle() string {
+	if c == nil {
+		return ""
+	}
+	return c.Title
+}
+
+func (c *ChangeRequestSummary) GetMessage() string {
+	if c == nil {
+		return ""
+	}
+	return c.Message
+}
+
+func (c *ChangeRequestSummary) GetRequestedByUserId() string {
+	if c == nil {
+		return ""
+	}
+	return c.RequestedByUserId
+}
+
+func (c *ChangeRequestSummary) GetReviewedByUserId() *string {
+	if c == nil {
+		return nil
+	}
+	return c.ReviewedByUserId
+}
+
+func (c *ChangeRequestSummary) GetReviewedAt() *string {
+	if c == nil {
+		return nil
+	}
+	return c.ReviewedAt
+}
+
+func (c *ChangeRequestSummary) GetAppliedAt() *string {
+	if c == nil {
+		return nil
+	}
+	return c.AppliedAt
+}
+
+func (c *ChangeRequestSummary) GetRejectionReason() *string {
+	if c == nil {
+		return nil
+	}
+	return c.RejectionReason
+}
+
+func (c *ChangeRequestSummary) GetCreatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.CreatedAt
+}
+
+func (c *ChangeRequestSummary) GetUpdatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.UpdatedAt
+}
+
+func (c *ChangeRequestSummary) GetEnvItemCount() float64 {
+	if c == nil {
+		return 0
+	}
+	return c.EnvItemCount
+}
+
+func (c *ChangeRequestSummary) GetSecretItemCount() float64 {
+	if c == nil {
+		return 0
+	}
+	return c.SecretItemCount
+}
+
+func (c *ChangeRequestSummary) GetEnvItems() []*ChangeRequestSummaryEnvItemsItem {
+	if c == nil {
+		return nil
+	}
+	return c.EnvItems
+}
+
+func (c *ChangeRequestSummary) GetSecretItems() []*ChangeRequestSummarySecretItemsItem {
+	if c == nil {
+		return nil
+	}
+	return c.SecretItems
+}
+
+func (c *ChangeRequestSummary) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *ChangeRequestSummary) UnmarshalJSON(data []byte) error {
+	type unmarshaler ChangeRequestSummary
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = ChangeRequestSummary(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *ChangeRequestSummary) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
+type ChangeRequestSummaryEnvItemsItem struct {
+	Id              string                                    `json:"id" url:"id"`
+	ChangeRequestId string                                    `json:"change_request_id" url:"change_request_id"`
+	Key             string                                    `json:"key" url:"key"`
+	Operation       ChangeRequestSummaryEnvItemsItemOperation `json:"operation" url:"operation"`
+	CreatedAt       string                                    `json:"created_at" url:"created_at"`
+	UpdatedAt       string                                    `json:"updated_at" url:"updated_at"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) GetId() string {
+	if c == nil {
+		return ""
+	}
+	return c.Id
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) GetChangeRequestId() string {
+	if c == nil {
+		return ""
+	}
+	return c.ChangeRequestId
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) GetKey() string {
+	if c == nil {
+		return ""
+	}
+	return c.Key
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) GetOperation() ChangeRequestSummaryEnvItemsItemOperation {
+	if c == nil {
+		return ""
+	}
+	return c.Operation
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) GetCreatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.CreatedAt
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) GetUpdatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.UpdatedAt
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) UnmarshalJSON(data []byte) error {
+	type unmarshaler ChangeRequestSummaryEnvItemsItem
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = ChangeRequestSummaryEnvItemsItem(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *ChangeRequestSummaryEnvItemsItem) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
+type ChangeRequestSummaryEnvItemsItemOperation string
+
+const (
+	ChangeRequestSummaryEnvItemsItemOperationCreate ChangeRequestSummaryEnvItemsItemOperation = "CREATE"
+	ChangeRequestSummaryEnvItemsItemOperationUpdate ChangeRequestSummaryEnvItemsItemOperation = "UPDATE"
+	ChangeRequestSummaryEnvItemsItemOperationDelete ChangeRequestSummaryEnvItemsItemOperation = "DELETE"
+)
+
+func NewChangeRequestSummaryEnvItemsItemOperationFromString(s string) (ChangeRequestSummaryEnvItemsItemOperation, error) {
+	switch s {
+	case "CREATE":
+		return ChangeRequestSummaryEnvItemsItemOperationCreate, nil
+	case "UPDATE":
+		return ChangeRequestSummaryEnvItemsItemOperationUpdate, nil
+	case "DELETE":
+		return ChangeRequestSummaryEnvItemsItemOperationDelete, nil
+	}
+	var t ChangeRequestSummaryEnvItemsItemOperation
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c ChangeRequestSummaryEnvItemsItemOperation) Ptr() *ChangeRequestSummaryEnvItemsItemOperation {
+	return &c
+}
+
+type ChangeRequestSummaryRequestKind string
+
+const (
+	ChangeRequestSummaryRequestKindDirect    ChangeRequestSummaryRequestKind = "direct"
+	ChangeRequestSummaryRequestKindPromotion ChangeRequestSummaryRequestKind = "promotion"
+)
+
+func NewChangeRequestSummaryRequestKindFromString(s string) (ChangeRequestSummaryRequestKind, error) {
+	switch s {
+	case "direct":
+		return ChangeRequestSummaryRequestKindDirect, nil
+	case "promotion":
+		return ChangeRequestSummaryRequestKindPromotion, nil
+	}
+	var t ChangeRequestSummaryRequestKind
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c ChangeRequestSummaryRequestKind) Ptr() *ChangeRequestSummaryRequestKind {
+	return &c
+}
+
+type ChangeRequestSummarySecretItemsItem struct {
+	Id              string                                       `json:"id" url:"id"`
+	ChangeRequestId string                                       `json:"change_request_id" url:"change_request_id"`
+	Key             string                                       `json:"key" url:"key"`
+	Operation       ChangeRequestSummarySecretItemsItemOperation `json:"operation" url:"operation"`
+	CreatedAt       string                                       `json:"created_at" url:"created_at"`
+	UpdatedAt       string                                       `json:"updated_at" url:"updated_at"`
+
+	extraProperties map[string]interface{}
+	rawJSON         json.RawMessage
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) GetId() string {
+	if c == nil {
+		return ""
+	}
+	return c.Id
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) GetChangeRequestId() string {
+	if c == nil {
+		return ""
+	}
+	return c.ChangeRequestId
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) GetKey() string {
+	if c == nil {
+		return ""
+	}
+	return c.Key
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) GetOperation() ChangeRequestSummarySecretItemsItemOperation {
+	if c == nil {
+		return ""
+	}
+	return c.Operation
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) GetCreatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.CreatedAt
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) GetUpdatedAt() string {
+	if c == nil {
+		return ""
+	}
+	return c.UpdatedAt
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) GetExtraProperties() map[string]interface{} {
+	return c.extraProperties
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) UnmarshalJSON(data []byte) error {
+	type unmarshaler ChangeRequestSummarySecretItemsItem
+	var value unmarshaler
+	if err := json.Unmarshal(data, &value); err != nil {
+		return err
+	}
+	*c = ChangeRequestSummarySecretItemsItem(value)
+	extraProperties, err := internal.ExtractExtraProperties(data, *c)
+	if err != nil {
+		return err
+	}
+	c.extraProperties = extraProperties
+	c.rawJSON = json.RawMessage(data)
+	return nil
+}
+
+func (c *ChangeRequestSummarySecretItemsItem) String() string {
+	if len(c.rawJSON) > 0 {
+		if value, err := internal.StringifyJSON(c.rawJSON); err == nil {
+			return value
+		}
+	}
+	if value, err := internal.StringifyJSON(c); err == nil {
+		return value
+	}
+	return fmt.Sprintf("%#v", c)
+}
+
+type ChangeRequestSummarySecretItemsItemOperation string
+
+const (
+	ChangeRequestSummarySecretItemsItemOperationCreate ChangeRequestSummarySecretItemsItemOperation = "CREATE"
+	ChangeRequestSummarySecretItemsItemOperationUpdate ChangeRequestSummarySecretItemsItemOperation = "UPDATE"
+	ChangeRequestSummarySecretItemsItemOperationDelete ChangeRequestSummarySecretItemsItemOperation = "DELETE"
+)
+
+func NewChangeRequestSummarySecretItemsItemOperationFromString(s string) (ChangeRequestSummarySecretItemsItemOperation, error) {
+	switch s {
+	case "CREATE":
+		return ChangeRequestSummarySecretItemsItemOperationCreate, nil
+	case "UPDATE":
+		return ChangeRequestSummarySecretItemsItemOperationUpdate, nil
+	case "DELETE":
+		return ChangeRequestSummarySecretItemsItemOperationDelete, nil
+	}
+	var t ChangeRequestSummarySecretItemsItemOperation
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c ChangeRequestSummarySecretItemsItemOperation) Ptr() *ChangeRequestSummarySecretItemsItemOperation {
+	return &c
+}
+
+type ChangeRequestSummaryStatus string
+
+const (
+	ChangeRequestSummaryStatusPending   ChangeRequestSummaryStatus = "pending"
+	ChangeRequestSummaryStatusApplying  ChangeRequestSummaryStatus = "applying"
+	ChangeRequestSummaryStatusApproved  ChangeRequestSummaryStatus = "approved"
+	ChangeRequestSummaryStatusRejected  ChangeRequestSummaryStatus = "rejected"
+	ChangeRequestSummaryStatusCancelled ChangeRequestSummaryStatus = "cancelled"
+	ChangeRequestSummaryStatusFailed    ChangeRequestSummaryStatus = "failed"
+)
+
+func NewChangeRequestSummaryStatusFromString(s string) (ChangeRequestSummaryStatus, error) {
+	switch s {
+	case "pending":
+		return ChangeRequestSummaryStatusPending, nil
+	case "applying":
+		return ChangeRequestSummaryStatusApplying, nil
+	case "approved":
+		return ChangeRequestSummaryStatusApproved, nil
+	case "rejected":
+		return ChangeRequestSummaryStatusRejected, nil
+	case "cancelled":
+		return ChangeRequestSummaryStatusCancelled, nil
+	case "failed":
+		return ChangeRequestSummaryStatusFailed, nil
+	}
+	var t ChangeRequestSummaryStatus
+	return "", fmt.Errorf("%s is not a valid %T", s, t)
+}
+
+func (c ChangeRequestSummaryStatus) Ptr() *ChangeRequestSummaryStatus {
 	return &c
 }
 

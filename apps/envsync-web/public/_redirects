@@ -1,3 +1,0 @@
-/onboarding/accept-org-invite/* https://envsync.cloud/auth?invite_code=:splat 301
-/onboarding/accept-user-invite/* https://envsync.cloud/auth?invite_code=:splat 301
-/login https://envsync.cloud/auth 301

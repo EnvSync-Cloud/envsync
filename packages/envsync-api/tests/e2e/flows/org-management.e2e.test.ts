@@ -69,6 +69,19 @@ describe("Org Management E2E", () => {
 		expect(body.exists).toBe(false);
 	});
 
+	test("a dashboard page's name can't become the slug", async () => {
+		const token = seed.masterUser.token;
+		const check = await testRequest("/api/org/check-slug", { token, query: { slug: "projects" } });
+		expect((await check.json<{ exists: boolean }>()).exists).toBe(true);
+
+		const update = await testRequest("/api/org", { method: "PATCH", token, body: { slug: "projects" } });
+		expect(update.status).toBe(422);
+		expect((await update.json<{ code: string }>()).code).toBe("ORG_SLUG_RESERVED");
+
+		const org = await testRequest("/api/org", { token });
+		expect((await org.json<{ slug: string }>()).slug).toBe(seed.org.slug);
+	});
+
 	test("master updates org", async () => {
 		const res = await testRequest("/api/org", {
 			method: "PATCH",

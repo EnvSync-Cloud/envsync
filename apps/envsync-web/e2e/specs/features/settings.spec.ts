@@ -1,18 +1,16 @@
 import { expect, test } from "../../fixtures/test";
+import { uiPaths } from "../../helpers/paths";
+import { visit } from "../../helpers/ui";
 
 test.describe("feature: settings", () => {
-	test("loads account and organization settings", async ({ page }) => {
-		await page.goto("/settings", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Account Settings" }).first()).toBeVisible();
-		await expect(page.getByTestId("my-certs-status-row")).toBeVisible();
-		await expect(page.getByTestId("my-certs-copy-bundle")).toBeVisible();
-		await expect(page.getByTestId("my-certs-download-bundle")).toBeVisible();
-		await expect(page.getByTestId("my-certs-section-root-ca")).toBeVisible();
-		await expect(page.getByTestId("my-certs-section-member-cert")).toBeVisible();
-		await expect(page.getByTestId("my-certs-section-private-key")).toHaveCount(0);
+	test("shows account and organization settings", async ({ page }) => {
+		await visit(page, uiPaths.account, "Account");
+		for (const name of ["Profile", "Signing in", "My certificates", "Appearance"]) {
+			await expect(page.getByRole("heading", { name, exact: true })).toBeVisible();
+		}
+		expect(await page.content()).not.toContain("PRIVATE KEY");
 
-		await page.goto("/org", { waitUntil: "domcontentloaded" });
-		await expect(page.getByTestId("org-settings-heading")).toBeVisible();
-		await expect(page.getByTestId("cli-device-approval-toggle")).toBeVisible();
+		await visit(page, uiPaths.organization, "Organization");
+		await expect(page.getByRole("heading", { name: "Command line", exact: true })).toBeVisible();
 	});
 });
