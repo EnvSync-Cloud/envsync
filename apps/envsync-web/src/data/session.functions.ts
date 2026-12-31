@@ -1,0 +1,139 @@
+import type { ChangeRequestResponse } from "@envsync-cloud/envsync-ts-sdk";
+import { createServerFn } from "@tanstack/react-start";
+import { getCookie } from "@tanstack/react-start/server";
+
+import type { RequestStatus } from "@/components/ui/marks";
+import { AppError } from "@/lib/app-error";
+import { activeFeatures } from "@/lib/features";
+import { PREFERENCES_COOKIE, readPreferences } from "@/lib/preferences";
+import { api, apiFetch, apiJson } from "@/server/api.server";
+import { readProjects } from "@/server/projects.server";
+import { publicConfig, serverEnv } from "@/server/env.server";
+import { remembered } from "@/server/remembered.server";
+import { closeSession, sessionId } from "@/server/session.server";
+
+export const loadPage = createServerFn().handler(() => ({
+  config: publicConfig(),
+  preferences: readPreferences(getCookie(PREFERENCES_COOKIE)),
+  consent: getCookie("envsync_consent") ?? "",
+}));
+
+/** A change request without its values, which stay on the server until someone opens it. */
+export type RequestBrief = {
+  id: string;
+  projectId: string;
+  title: string;
+  status: RequestStatus;
+  by: string;
+  at: string;
+};
+
+async function briefsWith(status: RequestStatus): Promise<RequestBrief[]> {
+  // The generated client has no way to pass the status.
+  const list = await apiJson<ChangeRequestResponse[]>(`/api/change_request?status=${status}`);
+  return list.map((request) => ({
+    id: request.id,
+    projectId: request.app_id,
+    title: request.title,
+    status: request.status,
+    by: request.requested_by_user_id,
+    at: request.reviewed_at ?? request.created_at,
+  }));
+}
+
+/**
+ * The API decrypts every value of the requests it lists, and this runs with every page. So the open
+ * ones are asked for each time, and the decided ones, which only grow, once in a while. A long list
+ * can be more than the API manages, and asking again on every page would slow down everyone. That is
+ * why no answer is kept as well, and why a saved change doesn't start it over.
+ */
+async function requestBriefs(org: string) {
+  const session = `${sessionId() ?? ""}/decided`;
+  const decided = (status: RequestStatus) =>
+    remembered(session, `${status}/${org}`, () => briefsWith(status).catch(noRequests));
+  const lists = await Promise.all([
+    briefsWith("pending").catch(noRequests),
+    briefsWith("failed").catch(noRequests),
+    decided("approved"),
+    decided("rejected"),
+  ]);
+  return lists.flat().sort((a, b) => b.at.localeCompare(a.at));
+}
+
+/** A plan without change requests refuses to list them, and the sidebar has to work all the same. */
+function noRequests(error: unknown): RequestBrief[] {
+  if (!(error instanceof AppError) || error.status >= 500) console.error(error);
+  return [];
+}
+
+/** Everything the frame around each page needs. */
+export const loadShell = createServerFn().handler(async () => {
+  const [me, permissions, projects, flags] = await Promise.all([
+    api.authentication.whoami(),
+    api.permissions.getMyPermissions(),
+    readProjects(),
+    api.featureFlags.getFeatureFlags().catch(() => null),
+  ]);
+  const edits = permissions.can_edit || permissions.is_admin || permissions.is_master;
+  return {
+    me: {
+      id: me.user.id,
+      name: me.user.full_name,
+      email: me.user.email,
+      picture: me.user.profile_picture_url,
+      authType: me.auth_type as string,
+    },
+    org: { id: me.org.id, name: me.org.name, slug: me.org.slug, logo: me.org.logo_url },
+    role: {
+      id: me.role.id,
+      name: me.role.name,
+      apiKeys: me.role.have_api_access,
+      billing: me.role.have_billing_options,
+      audit: me.role.have_audit_access,
+    },
+    permissions: { ...permissions },
+    organizations: me.memberships.map((one) => ({
+      id: one.org_id,
+      name: one.org_name,
+      role: one.role_name,
+      current: one.is_current,
+    })),
+    features: activeFeatures(me.features, flags),
+    plan: me.plan ?? null,
+    limits: (me.plan_limits ?? {}) as Record<string, number | boolean | string | null>,
+    usage: (me.plan_usage ?? {}) as Record<string, number>,
+    projects,
+    requests: edits ? await requestBriefs(me.org.id) : [],
+  };
+});
+
+export type Shell = Awaited<ReturnType<typeof loadShell>>;
+export type Project = Shell["projects"][number];
+export type Environment = Project["environments"][number];
+
+export const switchOrganization = createServerFn({ method: "POST" })
+  .validator((orgId: string) => orgId)
+  .handler(async ({ data }) => {
+    await api.authentication.switchOrg({ org_id: data });
+  });
+
+export const createOrganization = createServerFn({ method: "POST" })
+  .validator((name: string) => name)
+  .handler(async ({ data }) => {
+    await api.authentication.createOrganization({ name: data });
+  });
+
+export const signOut = createServerFn({ method: "POST" }).handler(async () => {
+  let next = `${serverEnv().appUrl}/login`;
+  try {
+    const response = await apiFetch("/api/access/web/logout", { method: "POST" });
+    const body = (await response.json()) as { logoutUrl?: string };
+    if (response.ok && body.logoutUrl) next = body.logoutUrl;
+  } catch (error) {
+    // Signing out here has to work even when the API can't be reached.
+    console.error(error);
+  } finally {
+    await closeSession();
+  }
+  return next;
+});

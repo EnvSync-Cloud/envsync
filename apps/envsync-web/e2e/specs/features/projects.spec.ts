@@ -1,16 +1,16 @@
 import { expect, test } from "../../fixtures/test";
-import { createProject, deleteProject, editProject } from "../../helpers/project-flows";
+import { uiPaths } from "../../helpers/paths";
+import { createProject, deleteProject, renameProject } from "../../helpers/project-flows";
+import { visit } from "../../helpers/ui";
 
 test.describe("feature: projects", () => {
-	test("creates, edits, and deletes a project", async ({ page, makeName }) => {
-		const projectName = makeName("UI_FEATURE_PROJECT");
-		const nextName = makeName("UI_FEATURE_PROJECT_EDITED");
-
-		await createProject(page, projectName);
-		await editProject(page, projectName, nextName);
-		await deleteProject(page, nextName);
-
-		await page.goto("/projects", { waitUntil: "domcontentloaded" });
-		await expect(page.getByText(nextName)).toHaveCount(0);
+	test("creates, renames and deletes a project", async ({ page, makeName }) => {
+		const { id } = await createProject(page, makeName("UI_FEATURE_PROJECT"));
+		const name = makeName("UI_FEATURE_RENAMED");
+		await renameProject(page, id, name);
+		await visit(page, uiPaths.projects, "Projects");
+		await expect(page.getByText(name).first()).toBeVisible();
+		await deleteProject(page, id, name);
+		await expect(page.getByText(name)).toHaveCount(0);
 	});
 });

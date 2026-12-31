@@ -31,7 +31,7 @@ React stays on `~19.2` while the repo pins Bun 1.3.9. That Bun cannot parse the 
 
 - `dist/index.html` and `dist/runtime-config.js` must exist. `scripts/selfhost-smoke.ts` parses the second, so keep its exact shape.
 - `src/telemetry/posthog.ts` is read as text by `packages/envsync-api/tests/mock/audit-metadata-fanout.test.ts`.
-- `apps/envsync-web/e2e/helpers/landing.ts` finds the sign-up and invite forms by id and heading. Change them together.
+- `apps/envsync-web/e2e/helpers/landing.ts` finds the sign-up and invite forms by label and heading. Change them together.
 
 ## Check
 

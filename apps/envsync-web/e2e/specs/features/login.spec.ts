@@ -1,75 +1,42 @@
-import { expect, test, type Page } from "@playwright/test";
+import { expect, test } from "@playwright/test";
+
+import { getUiHarnessConfig } from "../../helpers/config";
+import { visit } from "../../helpers/ui";
 
 test.use({ storageState: { cookies: [], origins: [] } });
 
-const SSO_ERROR = "We couldn't start SSO for that organization.";
-
-async function stubUnauthenticatedSession(page: Page) {
-	await page.route("**/api/auth/me", async route => {
-		await route.fulfill({
-			status: 401,
-			contentType: "application/json",
-			body: JSON.stringify({ error: "Authentication required", code: "AUTH_MISSING" }),
-		});
-	});
-}
-
-test.describe("login chooser", () => {
-	test("renders /login without a session and does not loop", async ({ page }) => {
-		await stubUnauthenticatedSession(page);
-		await page.goto("/login", { waitUntil: "domcontentloaded" });
-		await expect(page.getByTestId("login-continue")).toBeVisible();
-		await expect(page.getByTestId("login-passkey")).toBeVisible();
-		await expect(page).toHaveURL(/\/login\/?$/);
+test.describe("sign-in page", () => {
+	test("is where someone without a session ends up, once", async ({ page }) => {
+		await visit(page, "/projects", "Sign in to EnvSync");
+		await expect(page).toHaveURL(/\/login$/);
+		await expect(page.getByRole("button", { name: "Use a passkey" })).toBeVisible();
 	});
 
-	test("?sso=failed shows the generic SSO error when SSO is available", async ({ page }) => {
-		await stubUnauthenticatedSession(page);
-		await page.goto("/login?sso=failed", { waitUntil: "domcontentloaded" });
-		await expect(page.getByTestId("login-continue")).toBeVisible();
+	test("hands an email address to the sign-in service", async ({ page }) => {
+		const email = "someone@envsync.local";
+		await visit(page, "/login");
+		await page.getByRole("textbox", { name: "Email" }).fill("not an address");
+		await page.getByRole("button", { name: "Continue", exact: true }).click();
+		await expect(page.getByText("That doesn't look like an email address.")).toBeVisible();
 
-		const ssoError = page.getByTestId("login-sso-error");
-		if (await page.getByTestId("login-sso-slug").isVisible().catch(() => false)) {
-			await expect(ssoError).toHaveText(SSO_ERROR);
-		} else {
-			await expect(ssoError).toHaveCount(0);
-		}
+		await page.getByRole("textbox", { name: "Email" }).fill(email);
+		const sent = page.waitForRequest((request) => request.url().startsWith(getUiHarnessConfig().authUrl));
+		await page.getByRole("button", { name: "Continue", exact: true }).click();
+		expect(new URL((await sent).url()).searchParams.get("login_hint")).toBe(email);
 	});
 
-	test("Continue with SSO POSTs JSON then assigns redirect_url", async ({ page }) => {
-		const idpUrl = "https://idp.example.test/sso?SAMLRequest=abc";
-		await stubUnauthenticatedSession(page);
+	test("explains a company sign-in that failed", async ({ page }) => {
+		await visit(page, "/login?sso=failed", "Sign in with your company account");
+		await expect(page.getByText("Your company's sign-in page didn't let you in. Try again.")).toBeVisible();
+	});
 
-		const ssoRequests: Array<{ method: string; url: string }> = [];
-		await page.route("**/api/saml/sso/**", async route => {
-			const request = route.request();
-			ssoRequests.push({ method: request.method(), url: request.url() });
-			if (request.method() !== "POST") {
-				await route.fulfill({ status: 405, body: "method not allowed" });
-				return;
-			}
-			await route.fulfill({
-				status: 200,
-				contentType: "application/json",
-				body: JSON.stringify({ redirect_url: idpUrl, request_id: "req_1" }),
-			});
-		});
-		await page.route(idpUrl, async route => {
-			await route.fulfill({ status: 200, contentType: "text/plain", body: "idp" });
-		});
-
-		await page.goto("/login", { waitUntil: "domcontentloaded" });
-		const slugField = page.getByTestId("login-sso-slug");
-		test.skip(
-			!(await slugField.isVisible().catch(() => false)),
-			"SSO form hidden on OSS edition",
-		);
-
-		await slugField.fill("acme");
-		await page.getByTestId("login-sso-submit").click();
-		await page.waitForURL(idpUrl);
-		expect(ssoRequests).toHaveLength(1);
-		expect(ssoRequests[0].method).toBe("POST");
-		expect(ssoRequests[0].url).toContain("/api/saml/sso/acme");
+	test("says when an organization has no company sign-in", async ({ page }) => {
+		await visit(page, "/login");
+		const button = page.getByRole("button", { name: "Use single sign-on" });
+		test.skip(!(await button.isVisible()), "The open source edition has no single sign-on");
+		await button.click();
+		await page.getByRole("textbox", { name: "Organization slug" }).fill("no-such-company");
+		await page.getByRole("button", { name: "Continue with SSO" }).click();
+		await expect(page.getByText("No organization called no-such-company uses single sign-on.")).toBeVisible();
 	});
 });

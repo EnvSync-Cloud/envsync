@@ -133,6 +133,8 @@ export interface DeployConfig {
 export type ApiSlot = "blue" | "green";
 export type ApiSlotState = {
 	api_image: string;
+	/** Missing on a slot deployed before the dashboard had a server of its own. */
+	web_image?: string;
 	release_version: string;
 	deployed_at: string;
 };
@@ -167,6 +169,7 @@ export interface DeployGeneratedState {
 		minikms_session_signing_key: string;
 		minikms_db_password: string;
 		saml_session_secret: string;
+		web_session_secret: string;
 		/**
 		 * Flagsmith server key envelope (`enc:v1:<orgId>:<scopeId>:<keyVersionId>:<ciphertext>`),
 		 * sealed in miniKMS. The plaintext key is never rendered, stored or logged.
@@ -190,7 +193,6 @@ export interface DeployRenderPaths {
 	clickstackClickhouseConf: string;
 	otelAgentConf: string;
 	nginxLandingConf: string;
-	nginxWebConf: string;
 	nginxApiMaintenanceConf: string;
 	nginxVpnConf: string;
 }
@@ -569,7 +571,7 @@ function isOssConfig(config: DeployConfig) {
 	return config.edition === "oss";
 }
 
-function createSteadyApiDeploymentState(config: DeployConfig, generated: DeployGeneratedState) {
+function createSteadyApiDeploymentState(config: DeployConfig, generated: DeployGeneratedState): DeployGeneratedState["deployment"] {
 	const deployment = generated.deployment;
 	const activeSlot = deployment.active_slot;
 	const activeState = deployment.slots[activeSlot];
@@ -584,6 +586,7 @@ function createSteadyApiDeploymentState(config: DeployConfig, generated: DeployG
 			...deployment.slots,
 			[activeSlot]: {
 				api_image: config.images.api,
+				web_image: config.images.web,
 				release_version: config.release.version,
 				deployed_at: deployment.slots[activeSlot].deployed_at,
 			},
@@ -686,6 +689,7 @@ export function buildRuntimeEnv(
 		MCP_DCR_RATE_LIMIT_MAX: MCP_DCR_RATE_LIMIT_MAX_DEFAULT,
 		MCP_DCR_RATE_LIMIT_WINDOW_MS: MCP_DCR_RATE_LIMIT_WINDOW_MS_DEFAULT,
 		SAML_SESSION_SECRET: generated.secrets.saml_session_secret,
+		WEB_SESSION_SECRET: generated.secrets.web_session_secret,
 		MANAGEMENT_API_URL: oss ? "" : publicHttpsUrl(config, hosts.api, "/api/v1/manage"),
 		CLICKSTACK_OPERATOR_EMAIL: generated.clickstack.operator_email,
 		CLICKSTACK_OPERATOR_PASSWORD: generated.clickstack.operator_password,
@@ -1072,8 +1076,12 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 		] : []),
 		"    web:",
 		"      loadBalancer:",
+		"        healthCheck:",
+		"          path: /healthz",
+		"          interval: 5s",
+		"          timeout: 3s",
 		"        servers:",
-		"          - url: http://web_nginx:8080",
+		"          - url: http://envsync_web:8080",
 		"    clickstack-ui:",
 		"      loadBalancer:",
 		"        servers:",
@@ -1155,14 +1163,7 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 	].join("\n") + "\n";
 }
 
-export function renderNginxConf(kind: "web" | "landing", rootDomain?: string) {
-	const orgInviteRedirect = kind === "web" && rootDomain
-		? [
-			"  location /onboarding/accept-org-invite/ {",
-			`    return 301 https://${rootDomain}$request_uri;`,
-			"  }",
-		]
-		: [];
+export function renderNginxConf(kind: "landing") {
 	return [
 		"server {",
 		"  listen 8080;",
@@ -1181,7 +1182,6 @@ export function renderNginxConf(kind: "web" | "landing", rootDomain?: string) {
 		"    add_header Expires \"0\" always;",
 		"    try_files /index.html =404;",
 		"  }",
-		...orgInviteRedirect,
 		"  location / {",
 		"    try_files $uri $uri/ /index.html;",
 		"  }",
@@ -1203,44 +1203,40 @@ export function renderApiMaintenanceConf() {
 	].join("\n") + "\n";
 }
 
-export function renderFrontendRuntimeConfig(config: DeployConfig, generated: DeployGeneratedState) {
+/** The dashboard server follows the active API slot, like the MCP server does. */
+export function activeWebImage(config: DeployConfig, deployment: DeployGeneratedState["deployment"]) {
+	return deployment.slots[deployment.active_slot].web_image || config.images.web;
+}
+
+/** Only what the dashboard server reads. It holds no database, sign-in or miniKMS credentials. */
+export function buildWebServiceEnvironment(
+	config: DeployConfig,
+	generated: DeployGeneratedState,
+	runtimeEnv: RuntimeEnv,
+): RuntimeEnv {
 	const hosts = domainMap(config.domain.root_domain);
-	const otelEndpoint = publicHttpsUrl(config, hosts.track, "/obs");
-	const posthogProxy = publicHttpsUrl(config, hosts.track, "/ph");
-	const managementApiEnabled = !isOssConfig(config);
-	const activeReleaseVersion = generated.deployment.slots[generated.deployment.active_slot].release_version || config.release.version;
-	const apiBaseUrl = publicHttpsUrl(config, hosts.api);
-	// Recommended: manage routes live on the core API under /api/v1/manage/{module}/...
-	const managementApiUrl = managementApiEnabled ? `${apiBaseUrl.replace(/\/$/, "")}/api/v1/manage` : "";
-	const edition = isOssConfig(config) ? "oss" : "enterprise";
-	return `window.__ENVSYNC_RUNTIME_CONFIG__ = ${JSON.stringify({
-		apiBaseUrl,
-		appBaseUrl: publicHttpsUrl(config, hosts.app),
-		authBaseUrl: publicHttpsUrl(config, hosts.auth),
-		managementApiUrl,
-		webClientId: config.auth.web_client_id,
-		apiDocsUrl: "https://docs.envsync.cloud/api",
-		docsUrl: "https://docs.envsync.cloud",
-		contactHref: "mailto:team@envsync.cloud",
-		edition,
-		dashboardVariant: edition,
-		managementEnabled: managementApiEnabled,
-		// Self-host installs never offer dashboard org-create (program plan §1.1a).
-		deploymentMode: "selfhosted",
-		canCreateOrganization: false,
-		publicSignupEnabled: false,
-		maxOrgs: 1,
-		otelEndpoint,
-		hyperdxApiKey: generated.clickstack.browser_api_key || undefined,
-		hyperdxUrl: otelEndpoint,
-		hyperdxDisabled: generated.clickstack.browser_api_key.length === 0,
-		hyperdxAdvancedNetworkCapture: false,
-		posthogKey: config.analytics?.posthog_key || process.env.POSTHOG_KEY || undefined,
-		posthogHost: config.analytics?.posthog_host || process.env.POSTHOG_HOST || posthogProxy,
-		posthogDisabled: Boolean(config.analytics?.disabled) || process.env.ENVSYNC_POSTHOG_DISABLED === "true",
-		releaseVersion: activeReleaseVersion,
-		activeApiSlot: generated.deployment.active_slot,
-	}, null, 2)};\n`;
+	const { active_slot, maintenance_mode, slots } = generated.deployment;
+	const browserKey = generated.clickstack.browser_api_key;
+	return {
+		NODE_ENV: "production",
+		PORT: "8080",
+		API_URL: runtimeEnv.API_URL,
+		// This address skips Traefik, so it has to honor maintenance mode itself.
+		API_INTERNAL_URL: maintenance_mode ? "http://api_maintenance:8080" : `http://${slotServiceName(active_slot)}:4000`,
+		ATRIUM_ISSUER: runtimeEnv.ATRIUM_ISSUER,
+		DASHBOARD_URL: runtimeEnv.DASHBOARD_URL,
+		REDIS_URL: runtimeEnv.REDIS_URL,
+		WEB_SESSION_SECRET: runtimeEnv.WEB_SESSION_SECRET,
+		ENVSYNC_DEPLOYMENT_MODE: runtimeEnv.ENVSYNC_DEPLOYMENT_MODE,
+		RELEASE_VERSION: slots[active_slot].release_version || config.release.version,
+		HYPERDX_URL: publicHttpsUrl(config, hosts.track, "/obs"),
+		HYPERDX_API_KEY: browserKey,
+		HYPERDX_DISABLED: String(browserKey.length === 0),
+		POSTHOG_KEY: runtimeEnv.POSTHOG_KEY,
+		// Browsers go through this install's own address instead of PostHog's.
+		POSTHOG_HOST: config.analytics?.posthog_host || process.env.POSTHOG_HOST || publicHttpsUrl(config, hosts.track, "/ph"),
+		POSTHOG_DISABLED: runtimeEnv.ENVSYNC_POSTHOG_DISABLED,
+	};
 }
 
 function renderNetutilsService(config: DeployConfig) {
@@ -1538,8 +1534,9 @@ export function buildApiServiceEnvironment(
 	runtimeEnv: RuntimeEnv,
 	overrides: RuntimeEnv = {},
 ): RuntimeEnv {
+	const { WEB_SESSION_SECRET: _webOnly, ...apiEnv } = runtimeEnv;
 	return omitProtectedEnv({
-		...runtimeEnv,
+		...apiEnv,
 		OTEL_EXPORTER_OTLP_ENDPOINT: "http://otel-agent:4318",
 		ATRIUM_INTERNAL_URL: "http://atrium:8080",
 		OPENFGA_API_URL: "http://openfga:8090",
@@ -1946,15 +1943,14 @@ ${swarmLogging}
       - ${paths.releasesRoot}/landing/current:/srv/landing:ro
     networks: [envsync]` : ""}
 
-  web_nginx:
-    image: nginx:1.27-alpine
+  envsync_web:
+    image: ${activeWebImage(config, deployment)}
 ${swarmLogging}
-    configs:
-      - source: nginx_web_conf
-        target: /etc/nginx/conf.d/default.conf
-    volumes:
-      - ${paths.releasesRoot}/web/current:/srv/web:ro
+    environment:
+${renderEnvList(buildWebServiceEnvironment(config, { ...generated, deployment }, runtimeEnv))}
     networks: [envsync]
+    deploy:
+${renderStartFirstDeploy(1)}
 
   envsync_mcp:
     image: ${mcpImage}
@@ -2040,9 +2036,6 @@ ${landingEnabled ? `  nginx_landing_conf:
     name: ${configName("nginx_landing_conf", paths.nginxLandingConf)}
     file: ${paths.nginxLandingConf}
 ` : ""}
-  nginx_web_conf:
-    name: ${configName("nginx_web_conf", paths.nginxWebConf)}
-    file: ${paths.nginxWebConf}
   nginx_api_maintenance_conf:
     name: ${configName("nginx_api_maintenance_conf", paths.nginxApiMaintenanceConf)}
     file: ${paths.nginxApiMaintenanceConf}

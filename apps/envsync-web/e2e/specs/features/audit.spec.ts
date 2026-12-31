@@ -1,23 +1,22 @@
 import { expect, test } from "../../fixtures/test";
+import { uiPaths } from "../../helpers/paths";
+import { createTeam } from "../../helpers/project-flows";
+import { choose, visit } from "../../helpers/ui";
 
-test.describe("feature: audit", () => {
-	test("loads activity log and filters by search", async ({ page, makeName }) => {
-		await page.goto("/audit", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Activity" }).first()).toBeVisible();
+test.describe("feature: activity", () => {
+	test("shows what happened, and filters it", async ({ page, makeName }) => {
+		const team = makeName("UI_AUDIT_TEAM");
+		await createTeam(page, team);
+		await visit(page, uiPaths.activity, "Activity");
+		const main = page.getByRole("main");
+		const search = page.getByLabel("Search activity");
+		await search.fill(makeName("NOBODY_DID_THIS"));
+		await expect(main.getByText("Nothing matches these filters")).toBeVisible();
+		await search.fill(team);
+		await expect(main.getByText(team).first()).toBeVisible();
 
-		const searchInput = page.getByPlaceholder("Search audit logs...");
-		const needle = makeName("UI_AUDIT_SEARCH");
-		const requestPromise = page.waitForRequest((request) => {
-			if (!request.url().includes("/api/audit_log")) return false;
-			const url = new URL(request.url());
-			return url.searchParams.get("q") === needle;
-		});
-		await searchInput.fill(needle);
-		await expect(searchInput).toHaveValue(needle);
-		await requestPromise;
-
-		const filterCombo = page.getByRole("combobox").first();
-		await filterCombo.click();
-		await page.getByRole("option").first().click();
+		await choose(page, "Time", "Last 24 hours");
+		await expect(page).toHaveURL(/time=/);
+		await expect(main.getByText(team).first()).toBeVisible();
 	});
 });

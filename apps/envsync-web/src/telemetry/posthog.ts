@@ -2,7 +2,7 @@ import posthog from "posthog-js";
 import { POSTHOG_BROWSER_INIT, rewritePosthogRequestUrl } from "envsync-analytics";
 
 import { allowsProductAnalytics, readConsentChoice } from "@/components/consent/consent-cookie";
-import { runtimeConfig } from "@/utils/runtime-config";
+import type { PublicConfig } from "./config";
 import { redactOAuthCallbackHref } from "./redact-url";
 
 let active = false;
@@ -16,14 +16,8 @@ type PostHogIdentity = {
 /** Latest identify that arrived before this document was allowed to capture. */
 let pendingIdentity: PostHogIdentity | null = null;
 
-function projectToken(): string {
-  return (
-    runtimeConfig.posthogKey ||
-    import.meta.env.VITE_POSTHOG_KEY ||
-    import.meta.env.VITE_POSTHOG_PROJECT_TOKEN ||
-    ""
-  );
-}
+let page: PublicConfig | null = null;
+const projectToken = () => page?.posthog.key ?? "";
 
 /**
  * posthog-js stores an explicit denial as JSON 0 at `__ph_opt_in_out_<token>`
@@ -69,16 +63,15 @@ function flushPendingIdentity(): void {
 
 function finishInit(options: { pageview?: boolean } | undefined, wasCapturing: boolean): void {
   flushPendingIdentity();
-  // Startup initTelemetry runs before RouteChangeTracker and leaves capture_pageview off.
+  // The page that is open at startup is counted by trackPage.
   // Only Accept asks for the page that was open when the visitor consented.
   if (options?.pageview && !wasCapturing && isCapturing()) captureCurrentPageview();
 }
 
-export function initPostHog(options?: { pageview?: boolean }): void {
+export function initPostHog(config: PublicConfig, options?: { pageview?: boolean }): void {
   const wasCapturing = isCapturing();
-  const key = projectToken();
-  const host = runtimeConfig.posthogHost || import.meta.env.VITE_POSTHOG_HOST || "https://t.envsync.cloud/ph";
-  const disabled = runtimeConfig.posthogDisabled ?? import.meta.env.VITE_POSTHOG_DISABLED === "true";
+  page = config;
+  const { key, host, disabled } = config.posthog;
   if (!key || disabled) return;
   // Absent, reject, and any other value skip product analytics. Accept calls the existing init.
   if (!allowsProductAnalytics()) return;
@@ -96,18 +89,14 @@ export function initPostHog(options?: { pageview?: boolean }): void {
     disable_session_recording: true,
   });
   posthog.register({
-    edition: runtimeConfig.edition,
-    deployment_mode: runtimeConfig.deploymentMode ?? "unknown",
-    release_version: runtimeConfig.releaseVersion || "unknown",
+    edition: __ENTERPRISE__ ? "enterprise" : "oss",
+    deployment_mode: config.hosted ? "hosted" : "selfhosted",
+    release_version: config.release,
     product: "envsync-web",
   });
   active = true;
   resumeCapturing();
   finishInit(options, wasCapturing);
-}
-
-export function isPostHogActive(): boolean {
-  return active;
 }
 
 export function optOutPostHog(): void {
@@ -119,12 +108,6 @@ export function optOutPostHog(): void {
   persistCapturingOptOut(projectToken());
   if (!active) return;
   posthog.opt_out_capturing();
-}
-
-export function resetPostHogForTests(): void {
-  active = false;
-  optedOutThisPage = false;
-  pendingIdentity = null;
 }
 
 export function identifyPostHogUser(

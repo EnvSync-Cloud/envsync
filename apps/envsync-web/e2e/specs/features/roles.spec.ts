@@ -1,23 +1,17 @@
 import { expect, test } from "../../fixtures/test";
+import { uiPaths } from "../../helpers/paths";
+import { dialog, more, row, submit, visit } from "../../helpers/ui";
 
 test.describe("feature: roles", () => {
-	test("creates and deletes a custom role", async ({ page, makeName }) => {
-		const roleName = makeName("UI_ROLE");
-
-		await page.goto("/org/access/roles", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Roles", exact: true }).first()).toBeVisible();
-
-		await page.getByRole("button", { name: /Create Role|Create New Role/i }).first().click();
-		const dialog = page.getByRole("dialog");
-		await dialog.locator("#role-name").fill(roleName);
-		await dialog.getByRole("button", { name: /^Create$/i }).click();
-		await expect(page.locator("tr").filter({ hasText: roleName }).first()).toBeVisible();
-
-		const row = page.locator("tr").filter({ hasText: roleName }).first();
-		await row.getByRole("button").nth(1).click();
-		const deleteDialog = page.getByRole("dialog");
-		await expect(deleteDialog.getByText("Delete Role")).toBeVisible();
-		await deleteDialog.getByRole("button", { name: "Delete" }).click();
-		await expect(page.locator("tr").filter({ hasText: roleName })).toHaveCount(0);
+	test("creates and deletes a role", async ({ page, makeName }) => {
+		const name = makeName("UI_ROLE");
+		await visit(page, uiPaths.roles, "Roles");
+		await page.getByRole("button", { name: "New role" }).first().click();
+		await dialog(page).getByRole("textbox", { name: "Name" }).fill(name);
+		await submit(page, "Create role");
+		await expect(row(page, name)).toBeVisible();
+		await more(page, name, "Delete");
+		await submit(page, "Delete role");
+		await expect(row(page, name)).toHaveCount(0);
 	});
 });

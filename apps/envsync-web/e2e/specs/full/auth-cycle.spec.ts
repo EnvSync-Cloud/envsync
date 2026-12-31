@@ -1,41 +1,35 @@
-import { test, expect } from "../../fixtures/test";
-import { ensureRoleStorageState, createRoleContext } from "../../helpers/auth";
-import { getStorageStatePath } from "../../helpers/config";
+import { expect, test } from "../../fixtures/test";
+import { createRoleContext, isSignedIn } from "../../helpers/auth";
+import { getUiHarnessConfig } from "../../helpers/config";
+import { uiPaths } from "../../helpers/paths";
+import { heading, visit } from "../../helpers/ui";
 
 test.describe("full auth cycle", () => {
-	test("can logout and regenerate a master session", async ({ page, browser }) => {
-		await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-
-		await page.locator("header button").last().click();
-		await page.getByRole("menuitem", { name: "Logout" }).click();
-		if (await page.getByRole("button", { name: "Logout" }).isVisible().catch(() => false)) {
-			await page.getByRole("button", { name: "Logout" }).click();
-		}
-		await page.waitForLoadState("domcontentloaded");
-
+	// Its own session, because signing out ends it for every test that shares it.
+	test("signs out, and the old session is gone", async ({ browser, credentialFactory }) => {
 		process.env.ENVSYNC_UI_REQUIRE_FRESH_LOGIN = "1";
-		try {
-			await ensureRoleStorageState("master");
-		} finally {
-			delete process.env.ENVSYNC_UI_REQUIRE_FRESH_LOGIN;
-		}
+		const context = await credentialFactory("sign-out", getUiHarnessConfig().roleCredentials.master);
+		delete process.env.ENVSYNC_UI_REQUIRE_FRESH_LOGIN;
+		const page = await context.newPage();
+		const before = await context.storageState();
+		await visit(page, uiPaths.projects, "Projects");
+		await page.getByRole("button", { name: /, your menu$/ }).click();
+		await page.getByRole("menuitem", { name: "Sign out" }).click();
+		await page.waitForURL((url) => !url.pathname.startsWith("/projects"));
+		expect(await isSignedIn(context)).toBe(false);
 
-		const context = await createRoleContext(browser, "master");
-		const authedPage = await context.newPage();
-		await authedPage.goto("/dashboard", { waitUntil: "domcontentloaded" });
-		await expect(authedPage.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-		await expect.soft(getStorageStatePath("master")).toContain("master.json");
+		// The cookie alone is worth nothing once the server has forgotten the session.
+		const copy = await browser.newContext({ storageState: before });
+		expect(await isSignedIn(copy)).toBe(false);
+		await copy.close();
 		await context.close();
 	});
 
-	test("viewer session can authenticate and load basic routes", async ({ browser }) => {
+	test("a viewer signs in and sees the projects", async ({ browser }) => {
 		const context = await createRoleContext(browser, "viewer");
 		const page = await context.newPage();
-		await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-		await page.goto("/projects", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Projects" })).toBeVisible();
+		await visit(page, uiPaths.projects);
+		await expect(heading(page, "Projects")).toBeVisible();
 		await context.close();
 	});
 });
