@@ -1,51 +1,58 @@
 import { expect, test } from "../../fixtures/test";
-import { waitForTrackedResponse } from "../../helpers/network";
-import { createProject, setEnvironmentProtected, switchChangeRequestsTab } from "../../helpers/project-flows";
+import { environmentNamed, storedValue } from "../../helpers/app-data";
+import { uiPaths } from "../../helpers/paths";
+import { createProject, fillNewKey, setProtected } from "../../helpers/project-flows";
+import { dialog, submit, visit } from "../../helpers/ui";
+
+const TITLE = "Add ";
 
 test.describe("feature: change requests", () => {
-	test("creates and cancels a direct protected change request", async ({ page, makeName }) => {
-		const projectName = makeName("UI_FEATURE_CR_APP");
-		const project = await createProject(page, projectName);
-		await setEnvironmentProtected(page, project.appId, "Production", true);
+	test("a protected environment changes only after someone approves", async ({ page, makeName }) => {
+		const { id: projectId } = await createProject(page, makeName("UI_FEATURE_CR_APP"));
+		await setProtected(page, projectId, "Production");
+		const { id: envId } = await environmentNamed(projectId, "Production");
+		const ask = async (key: string) => {
+			await fillNewKey(page, { kind: "variables", projectId, env: "Production" }, key, "from a request");
+			await dialog(page).getByRole("textbox", { name: "Why is this needed?" }).fill("A browser test asks.");
+			await submit(page, "Request change");
+			expect(await storedValue("variables", projectId, envId, key)).toBeUndefined();
+			await visit(page, uiPaths.approvals(projectId), "Approvals");
+			await page.getByText(TITLE + key).first().click();
+			const request = page.getByRole("article", { name: TITLE + key });
+			await expect(request).toBeVisible();
+			return request;
+		};
 
-		const title = makeName("UI_FEATURE_CR");
-		const value = makeName("UI_FEATURE_CR_VALUE");
+		const wanted = makeName("UI_CR_WANTED");
+		await (await ask(wanted)).getByRole("button", { name: "Approve" }).click();
+		await expect.poll(() => storedValue("variables", projectId, envId, wanted)).toBe("from a request");
 
-		await page.goto("/org/change-requests", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "Change Requests" })).toBeVisible();
-		await switchChangeRequestsTab(page, "create");
+		const refused = makeName("UI_CR_REFUSED");
+		await (await ask(refused)).getByRole("button", { name: "Reject" }).click();
+		await dialog(page).getByRole("textbox", { name: "Reason" }).fill("Not now.");
+		await submit(page, "Reject");
 
-		await page.getByTestId("change-request-project-select").click();
-		await page.getByRole("option", { name: projectName }).first().click();
-		await page.getByTestId("change-request-target-env-select").click();
-		await page.getByRole("option", { name: /Production/i }).first().click();
+		const withdrawn = makeName("UI_CR_WITHDRAWN");
+		await (await ask(withdrawn)).getByRole("button", { name: "Cancel request" }).click();
+		await expect(page.getByRole("button", { name: "Cancel request" })).toHaveCount(0);
+		for (const key of [refused, withdrawn]) {
+			expect(await storedValue("variables", projectId, envId, key)).toBeUndefined();
+		}
+	});
 
-		await page.getByTestId("change-request-title-input").fill(title);
-		await page.getByTestId("change-request-message-input").fill("Protected env update through CR.");
-		await page.getByTestId("change-request-env-key-input").fill(makeName("UI_FEATURE_CR_KEY"));
-		await page.getByTestId("change-request-env-value-input").fill(value);
-
-		const createResponse =
-			waitForTrackedResponse(page, {
-				method: "POST",
-				pathFragment: "/api/change_request/direct",
-				expectedStatus: 201,
-				failOnUnexpectedStatus: true,
-			});
-		await page.getByRole("button", { name: "Submit request" }).click();
-		await createResponse;
-
-		await switchChangeRequestsTab(page, "list");
-		const row = page.locator("tr").filter({ hasText: title }).first();
-		await expect(row).toBeVisible();
-
-		const cancelResponse = waitForTrackedResponse(page, {
-			method: "POST",
-			pathFragment: "/api/change_request/",
-			expectedStatus: 200,
-			failOnUnexpectedStatus: true,
-		});
-		await row.getByRole("button", { name: /Cancel/i }).click();
-		await cancelResponse;
+	test("writes a request by hand", async ({ page, makeName }) => {
+		const { id: projectId } = await createProject(page, makeName("UI_FEATURE_CR_APP"));
+		await setProtected(page, projectId, "Production");
+		await visit(page, uiPaths.approvals(projectId), "Approvals");
+		await page.getByRole("button", { name: "Create request" }).first().click();
+		const form = dialog(page);
+		await form.getByRole("radio", { name: "Write the changes" }).click();
+		const title = makeName("UI_CR_BY_HAND");
+		await form.getByRole("textbox", { name: "Title" }).fill(title);
+		await form.getByRole("textbox", { name: "Why is this needed?" }).fill("A browser test asks.");
+		await form.getByRole("textbox", { name: "Key" }).fill(makeName("UI_CR_KEY"));
+		await form.getByRole("textbox", { name: "Value" }).fill("by hand");
+		await submit(page, "Create request");
+		await expect(page.getByText(title).first()).toBeVisible();
 	});
 });

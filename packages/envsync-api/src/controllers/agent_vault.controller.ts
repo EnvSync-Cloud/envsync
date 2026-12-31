@@ -157,7 +157,7 @@ async function stepUpResponse(c: Context, error: unknown): Promise<Response | nu
 		return stepUpDenied(error.message);
 	}
 	try {
-		const started = await StepUpService.begin(caller, "/org/agent-access");
+		const started = await StepUpService.begin(caller, "/agents");
 		return stepUpDenied(error.message, started.authorize_url);
 	} catch (beginError) {
 		infoLogs("step-up state could not be stored", LogTypes.ERROR, "AgentVaultController");

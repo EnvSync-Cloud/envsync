@@ -50,7 +50,7 @@ export class ChangeRequestsService {
     }
     /**
      * List Change Requests
-     * List change requests for the current organization. Pass app_id to limit the list to one project.
+     * List the change requests the caller can view, with the changed keys but not their values. Pass app_id to limit the list to one project.
      * @returns ChangeRequestListResponse Change requests listed
      * @throws ApiError
      */
@@ -75,6 +75,10 @@ export class ChangeRequestsService {
             url: '/api/change_request/{id}',
             path: {
                 'id': id,
+            },
+            errors: {
+                403: `Not allowed to view this change request`,
+                404: `Change request not found`,
             },
         });
     }

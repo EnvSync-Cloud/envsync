@@ -1,0 +1,39 @@
+@layer theme, components, utilities;
+@import "tailwindcss/theme.css" layer(theme);
+@import "tailwindcss/utilities.css" layer(utilities);
+@import "./design.css" layer(components);
+
+@layer components {
+  /* Popups sit in a positioned wrapper, which is what has to rise above the page. */
+  .layer {
+    z-index: 80;
+    outline: none;
+  }
+  .modal-body > .help {
+    display: grid;
+  }
+  .avatar img {
+    width: 100%;
+    height: 100%;
+    border-radius: inherit;
+    object-fit: cover;
+  }
+
+  .sheet,
+  .side-sheet {
+    translate: var(--drawer-swipe-movement-x, 0) var(--drawer-swipe-movement-y, 0);
+    transition: translate 0.3s var(--settle);
+  }
+  :is(.sheet, .side-sheet)[data-swiping] {
+    transition: none;
+  }
+  .sheet[data-side="right"]:is([data-starting-style], [data-ending-style]) {
+    translate: calc(100% + 16px) 0;
+  }
+  .side-sheet:is([data-starting-style], [data-ending-style]) {
+    translate: -100% 0;
+  }
+  .sheet[data-side="bottom"]:is([data-starting-style], [data-ending-style]) {
+    translate: 0 100%;
+  }
+}

@@ -95,6 +95,20 @@ describe("Change Request E2E", () => {
 		expect(created.status).toBe("pending");
 		expect(created.env_item_count).toBe(1);
 
+		const billingUser = await seedE2EUser(seed.org.id, seed.roles.admin.id);
+		await setupE2EUserPermissions(billingUser.id, seed.org.id, { have_billing_options: true });
+		const hiddenList = await testRequest("/api/change_request", { token: billingUser.token });
+		expect(hiddenList.status).toBe(200);
+		expect(await hiddenList.json<unknown[]>()).toEqual([]);
+		const hidden = await testRequest(`/api/change_request/${created.id}`, { token: billingUser.token });
+		expect(hidden.status).toBe(403);
+
+		const listRes = await testRequest("/api/change_request", { token: requesterUser.token });
+		expect(listRes.status).toBe(200);
+		const list = await listRes.json<Array<{ id: string; env_items: Array<{ key: string }> }>>();
+		expect(list.find(row => row.id === created.id)?.env_items[0]?.key).toBe("API_HOST");
+		expect(JSON.stringify(list)).not.toContain("https://prod.envsync.local");
+
 		const selfApproveRes = await testRequest(`/api/change_request/${created.id}/approve`, {
 			method: "POST",
 			token: requesterUser.token,

@@ -12,7 +12,9 @@ import {
 } from "@/services/atrium-org-link.service";
 import { AuthorizationService } from "@/services/authorization.service";
 import { UserService } from "@/services/user.service";
+import { ValidationError } from "@/libs/errors";
 import { config } from "@/utils/env";
+import { isReservedSlug } from "@/utils/reserved-slugs";
 
 export function orgMetadataEnabled(metadata: object | null | undefined, key: string) {
 	if (!metadata || Array.isArray(metadata)) return false;
@@ -46,6 +48,7 @@ export class OrgService {
 		website?: string | null;
 		metadata?: Record<string, unknown>;
 	}) => {
+		OrgService.assertSlugAllowed(data.slug);
 		const db = await DB.getInstance();
 
 		const { id } = await db
@@ -104,6 +107,17 @@ export class OrgService {
 			await ensureAtriumOrgForTenant(id);
 		}
 	};
+
+	/** Slugs the dashboard needs for its own pages. */
+	public static assertSlugAllowed = (slug: string) => {
+		if (isReservedSlug(slug)) {
+			throw new ValidationError("EnvSync uses this slug itself. Pick another.", "ORG_SLUG_RESERVED");
+		}
+	};
+
+	/** Whether nobody else can take this slug: an organization has it, or it is reserved. */
+	public static isSlugTaken = async (slug: string) =>
+		isReservedSlug(slug) || (await OrgService.checkIfSlugExists(slug));
 
 	public static checkIfSlugExists = async (slug: string) => {
 		const db = await DB.getInstance();

@@ -35,8 +35,8 @@ const deployConfigSchema = z.object({
 	}).default({}),
 	images: z.object({
 		api: z.string().default("ghcr.io/envsync-cloud/envsync-api:stable"),
-		web: z.string().default("ghcr.io/envsync-cloud/envsync-web-oss-static:stable"),
-		enterprise_web: z.string().default("ghcr.io/envsync-cloud/envsync-web-static:stable"),
+		web: z.string().default("ghcr.io/envsync-cloud/envsync-web-oss:stable"),
+		enterprise_web: z.string().default("ghcr.io/envsync-cloud/envsync-web:stable"),
 		landing: z.string().default("ghcr.io/envsync-cloud/envsync-landing-static:stable"),
 		atrium: z.string().default("ghcr.io/envsync-cloud/atrium:0.2.0-rc.29"),
 		clickstack: z.string().default("ghcr.io/envsync-cloud/clickstack:stable"),
@@ -287,7 +287,7 @@ function buildReleaseArtifacts(config: DeployConfig, edition: DeployEdition): Re
 				edition: "enterprise",
 			},
 			{
-				name: "envsync-web-static",
+				name: "envsync-web",
 				image: config.images.enterprise_web,
 				build_target: "apps/envsync-web#build:enterprise",
 				edition: "enterprise",
@@ -301,7 +301,7 @@ function buildReleaseArtifacts(config: DeployConfig, edition: DeployEdition): Re
 		);
 	} else {
 		container_images.push({
-			name: "envsync-web-oss-static",
+			name: "envsync-web-oss",
 			image: config.images.web,
 			build_target: "apps/envsync-web#build:oss",
 			edition: "oss",
