@@ -103,18 +103,23 @@ function useReveal() {
   }, [router]);
 }
 
+export function showsMarketingChrome(pathname: string) {
+  return pathname !== "/auth" && !pathname.startsWith("/auth/");
+}
+
 function Site() {
   useFocusHeading();
   useReveal();
   const { pathname } = useLocation();
+  const marketing = showsMarketingChrome(pathname);
   return (
     <>
-      <Header />
+      {marketing && <Header />}
       <div key={pathname} className="contents">
         <Outlet />
       </div>
-      <Footer />
-      <CookieConsent />
+      {marketing && <Footer />}
+      {marketing && <CookieConsent />}
       <div {...announcerProps} />
     </>
   );

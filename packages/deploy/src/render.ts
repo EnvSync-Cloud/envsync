@@ -945,6 +945,7 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 		...publicHttpsUrlVariants(config, hosts.api, "/api/access/web/callback"),
 		...publicHttpsUrlVariants(config, hosts.app, "/auth/callback"),
 		...publicHttpsUrlVariants(config, hosts.app),
+		...publicHttpsUrlVariants(config, hosts.landing, "/auth"),
 	];
 	const postLogout = publicHttpsOriginVariants(config, hosts.app);
 	const apiRedirectUris = publicHttpsUrlVariants(config, hosts.api, "/api/access/api/callback");
