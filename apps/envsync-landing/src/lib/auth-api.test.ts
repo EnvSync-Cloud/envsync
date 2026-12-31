@@ -66,6 +66,24 @@ test("createWebLogin sends this tab's social pin on the request, not in a cookie
   expect(seen[0]?.cookie ?? "").not.toContain("pin-from-this-tab");
 });
 
+test("password sign-in surfaces an Atrium MFA refusal", async () => {
+  globalThis.fetch = (async () =>
+    new Response(
+      JSON.stringify({
+        error: "Multi-factor authentication is required. Finish signing in in the browser.",
+        code: "MFA_REQUIRED",
+      }),
+      { status: 403, headers: { "Content-Type": "application/json" } },
+    )) as unknown as typeof fetch;
+  await expect(
+    submitPasswordSignIn({
+      email: "ada@example.com",
+      password: "secret",
+      codeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
+    }),
+  ).rejects.toThrow("Multi-factor authentication is required");
+});
+
 test("password sign-in refuses a body that contains tokens", async () => {
   globalThis.fetch = (async () =>
     new Response(JSON.stringify({ code: "abc", access_token: "nope" }), {

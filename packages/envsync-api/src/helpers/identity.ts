@@ -352,9 +352,14 @@ export class AtriumHTTPError extends Error {
 	}
 }
 
-async function tokenRequest(body: URLSearchParams, dpopProof?: string): Promise<IdentityTokenSet> {
+async function tokenRequest(
+	body: URLSearchParams,
+	dpopProof?: string,
+	dpopBind?: string,
+): Promise<IdentityTokenSet> {
 	const headers: Record<string, string> = { "Content-Type": "application/x-www-form-urlencoded" };
 	if (dpopProof) headers.DPoP = dpopProof;
+	if (dpopBind) headers["DPoP-Bind"] = dpopBind;
 	const res = await fetch(`${internalBase()}/oauth/token`, {
 		method: "POST",
 		headers,
@@ -422,13 +427,14 @@ export async function refreshDirectoryToken(
 	clientId: string,
 	clientSecret: string,
 	dpopProof?: string,
+	dpopBind?: string,
 ): Promise<IdentityTokenSet> {
 	return tokenRequest(new URLSearchParams({
 		grant_type: "refresh_token",
 		refresh_token: refreshToken,
 		client_id: clientId,
 		client_secret: clientSecret,
-	}), dpopProof);
+	}), dpopProof, dpopBind);
 }
 
 export async function passwordGrantLogin(

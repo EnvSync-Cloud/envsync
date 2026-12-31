@@ -11,6 +11,7 @@ import {
 	refreshDirectoryToken,
 	revokeDirectoryToken,
 } from "@/helpers/identity";
+import { atriumSupportsPasswordCode } from "@/helpers/atrium-features";
 import {
 	AtriumPasswordCodeUnsupported,
 	mintPasswordAuthorizationCode,
@@ -61,6 +62,58 @@ export function allowedWebRedirectUri(value: string): boolean {
 
 function landingAuthUrl() {
 	return `${config.LANDING_PAGE_URL.replace(/\/$/, "")}/auth`;
+}
+
+const PASSWORD_CODE_FORBIDDEN: Record<string, { error: string; code: string }> = {
+	mfa_required: {
+		error: "Multi-factor authentication is required. Finish signing in in the browser.",
+		code: "MFA_REQUIRED",
+	},
+	migration_required: {
+		error: "Set a password in the browser before signing in this way.",
+		code: "MIGRATION_REQUIRED",
+	},
+	interaction_required: {
+		error: "This sign-in needs another step in the browser. Continue there.",
+		code: "INTERACTION_REQUIRED",
+	},
+};
+
+function passwordCodeForbidden(oauthError: string) {
+	return PASSWORD_CODE_FORBIDDEN[oauthError] ?? null;
+}
+
+/**
+ * Forward DPoP-Bind only when this Atrium build advertises password-code
+ * (Atrium #115) and the two proofs name each other. Otherwise refresh with
+ * the current key. v0.2.0-rc.30 ignores the header; sending a pair it does
+ * not understand is avoided so CI against that tag stays on the same-key path.
+ */
+async function refreshRotation(proof: string, currentJkt: string, bindHeader: string) {
+	const bind = bindHeader.trim();
+	if (!bind || !(await atriumSupportsPasswordCode())) return { bind: undefined, nextJkt: "" };
+	try {
+		const nextJkt = await verifyDpopProof({
+			proof: bind,
+			method: "POST",
+			url: publicTokenEndpoint(),
+			accessToken: "",
+		});
+		const currentClaims = decodeJwt(proof) as Record<string, unknown>;
+		const nextClaims = decodeJwt(bind) as Record<string, unknown>;
+		if (
+			nextJkt &&
+			nextJkt !== currentJkt &&
+			currentClaims.dpop_jkt === nextJkt &&
+			nextClaims.prev_jkt === currentJkt
+		) {
+			return { bind, nextJkt };
+		}
+	} catch (error) {
+		const message = error instanceof Error ? error.message : "unknown";
+		infoLogs(message.slice(0, 300), LogTypes.ERROR, "AccessController");
+	}
+	return { bind: undefined, nextJkt: "" };
 }
 
 const clientMetadata: openid.ClientMetadata = {
@@ -231,6 +284,11 @@ export class AccessController {
 		const login = new URL(authorizeEndpoint());
 		login.searchParams.set("client_id", ATRIUM_WEB_CLIENT_ID);
 		login.searchParams.set("response_type", "code");
+		// v0.2.0-rc.30 ignores this on a code success and still returns the code
+		// in the query string (plus #_). It does not error. Atrium #115 puts
+		// code, state, and iss in the fragment. Landing keeps the query handoff
+		// until that build is what ATRIUM_INTERNAL_URL serves.
+		login.searchParams.set("response_mode", "fragment");
 		login.searchParams.set("scope", "openid email profile");
 		login.searchParams.set("redirect_uri", redirectUri);
 		login.searchParams.set("state", state);
@@ -290,6 +348,10 @@ export class AccessController {
 					},
 					501,
 				);
+			}
+			if (error instanceof PasswordCodeHTTPError && error.status === 403) {
+				const forbidden = passwordCodeForbidden(error.oauthError);
+				if (forbidden) return c.json(forbidden, 403);
 			}
 			if (error instanceof PasswordCodeHTTPError && (error.status === 400 || error.status === 401)) {
 				return c.json({ error: "Email or password is incorrect.", code: "INVALID_CREDENTIALS" }, 401);
@@ -440,16 +502,31 @@ export class AccessController {
 				url: publicTokenEndpoint(),
 				accessToken: "",
 			});
+			const rotation = await refreshRotation(proof, proofJkt, c.req.header("DPoP-Bind") ?? "");
 			const tokenData = await refreshDirectoryToken(
 				refreshToken,
 				config.ATRIUM_WEB_CLIENT_ID,
 				config.ATRIUM_WEB_CLIENT_SECRET,
 				proof,
+				rotation.bind,
 			);
+			const issuedJkt = confirmationThumbprint(
+				decodeJwt(tokenData.access_token) as Record<string, unknown>,
+			);
+			// rc.30 ignores DPoP-Bind and returns a token still bound to the
+			// current key. Keep that key. A rotated token's cnf.jkt is the new one.
+			let sessionJkt = proofJkt;
+			if (issuedJkt === rotation.nextJkt) sessionJkt = rotation.nextJkt;
+			else if (issuedJkt && issuedJkt !== proofJkt) {
+				return c.json(
+					{ error: "Session expired. Sign in again.", code: "AUTH_RELOGIN_REQUIRED" },
+					401,
+				);
+			}
 			const session = await bindBrowserSession(
 				c,
 				tokenData,
-				proofJkt,
+				sessionJkt,
 				deviceLabel(body?.device_label, "Browser"),
 			);
 			return c.json(session, 200);
