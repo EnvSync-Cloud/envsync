@@ -97,6 +97,36 @@ test("a refresh that stays on the current key does not replace IndexedDB", async
   }
 });
 
+test("a Seroval-encoded DPoP challenge is signed and retried", async () => {
+  useDeviceKeyStore(memoryStore());
+  await createDeviceKey();
+  const payload = JSON.stringify({
+    method: "POST",
+    htu: "https://auth.example.test/oauth/token",
+  });
+  // Start puts the AppError message through Seroval and then JSON, so the quotes are escaped twice.
+  const body = `{"t":10,"p":{"k":["error"],"v":[{"s":${JSON.stringify(JSON.stringify(payload))},"c":"$TSR/t/app-error"},{"s":"DPOP_CHALLENGE"}]}}`;
+  const seen: string[] = [];
+  const original = globalThis.fetch;
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    const proofs = JSON.parse(headers.get("x-envsync-dpop-proofs") ?? "[]") as string[];
+    if (proofs.length === 0) return new Response(body, { status: 200 });
+    seen.push(proofs[0] ?? "");
+    return new Response("ok", { status: 200 });
+  }) as typeof fetch;
+  try {
+    const response = await dpopFetch()("https://app.example.test/fn", { method: "POST" });
+    expect(response.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    const claims = jsonPart(seen[0]!.split(".")[1] ?? "");
+    expect(claims).toMatchObject({ htm: "POST", htu: "https://auth.example.test/oauth/token" });
+  } finally {
+    globalThis.fetch = original;
+    useDeviceKeyStore(null);
+  }
+});
+
 test("commitDeviceKey is what replaces the stored key", async () => {
   useDeviceKeyStore(memoryStore());
   const current = await createDeviceKey();
