@@ -317,7 +317,7 @@ async function init(): Promise<void> {
 	await waitForPostgres();
 	await waitForOpenFGA();
 	await waitForMailpit();
-	const atriumUrl = process.env.ATRIUM_INTERNAL_URL ?? "http://auth.lvh.me:8080";
+	const atriumUrl = process.env.ATRIUM_INTERNAL_URL ?? "http://auth.localhost:8080";
 	await waitForAtrium(atriumUrl);
 	waitForAtriumSeed();
 	await waitForMiniKMS();
@@ -363,15 +363,15 @@ async function init(): Promise<void> {
 		ATRIUM_CLI_CLIENT_ID: process.env.ATRIUM_CLI_CLIENT_ID ?? "envsync-cli",
 		ATRIUM_API_CLIENT_ID: process.env.ATRIUM_API_CLIENT_ID ?? "envsync-api",
 		ATRIUM_API_CLIENT_SECRET: process.env.ATRIUM_API_CLIENT_SECRET ?? "dev-api-secret",
-		ATRIUM_WEB_REDIRECT_URI: process.env.ATRIUM_WEB_REDIRECT_URI ?? "http://api.lvh.me:4000/api/access/web/callback",
-		ATRIUM_WEB_CALLBACK_URL: process.env.ATRIUM_WEB_CALLBACK_URL ?? "http://app.lvh.me:8001/auth/callback",
-		ATRIUM_API_REDIRECT_URI: process.env.ATRIUM_API_REDIRECT_URI ?? "http://api.lvh.me:4000/api/access/api/callback",
+		ATRIUM_WEB_REDIRECT_URI: process.env.ATRIUM_WEB_REDIRECT_URI ?? "http://api.localhost:4000/api/access/web/callback",
+		ATRIUM_WEB_CALLBACK_URL: process.env.ATRIUM_WEB_CALLBACK_URL ?? "http://app.localhost:8001/auth/callback",
+		ATRIUM_API_REDIRECT_URI: process.env.ATRIUM_API_REDIRECT_URI ?? "http://api.localhost:4000/api/access/api/callback",
 		ATRIUM_E2E_CLIENT_ID: atriumClient.clientId,
 		ATRIUM_E2E_CLIENT_SECRET: atriumClient.clientSecret,
 		LANDING_PAGE_URL: process.env.LANDING_PAGE_URL ?? "http://localhost:8002",
-		DASHBOARD_URL: process.env.DASHBOARD_URL ?? "http://app.lvh.me:8001",
+		DASHBOARD_URL: process.env.DASHBOARD_URL ?? "http://app.localhost:8001",
 		ENVSYNC_EDITION: process.env.ENVSYNC_EDITION ?? "enterprise",
-		API_URL: process.env.API_URL ?? "http://api.lvh.me:4000",
+		API_URL: process.env.API_URL ?? "http://api.localhost:4000",
 		OTEL_EXPORTER_OTLP_ENDPOINT:
 			process.env.OTEL_EXPORTER_OTLP_ENDPOINT ?? `http://localhost:${process.env.OTEL_AGENT_OTLP_HTTP_PORT ?? "14318"}`,
 		OTEL_SERVICE_NAME: "envsync-api",
