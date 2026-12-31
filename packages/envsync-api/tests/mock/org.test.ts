@@ -91,6 +91,44 @@ describe("PATCH /api/org", () => {
 	});
 });
 
+describe("reserved slugs", () => {
+	test("an organization can't take the name of a dashboard page", async () => {
+		for (const slug of ["projects", "Login", "_serverFn"]) {
+			const res = await testRequest("/api/org", {
+				method: "PATCH",
+				token: seed.masterUser.token,
+				body: { slug },
+			});
+			expect(res.status).toBe(422);
+			expect((await res.json<{ code: string }>()).code).toBe("ORG_SLUG_RESERVED");
+		}
+		expect((await OrgService.getOrg(seed.org.id)).slug).toBe(seed.org.slug);
+		await expect(OrgService.createOrg({ name: "Projects", slug: "projects" })).rejects.toThrow("uses this slug");
+	});
+
+	test("one that already has such a slug can still change its other details", async () => {
+		const { DB } = await import("@/libs/db");
+		const db = await DB.getInstance();
+		const other = await seedOrg();
+		setupUserOrgTuples(other.masterUser.id, other.org.id, { is_master: true, is_admin: true, can_view: true });
+		await db.updateTable("orgs").set({ slug: `_${other.org.slug}` }).where("id", "=", other.org.id).execute();
+		const res = await testRequest("/api/org", {
+			method: "PATCH",
+			token: other.masterUser.token,
+			body: { name: "Support Desk" },
+		});
+		expect(res.status).toBe(200);
+	});
+
+	test("check-slug calls them unavailable", async () => {
+		const res = await testRequest("/api/org/check-slug", {
+			token: seed.masterUser.token,
+			query: { slug: "settings" },
+		});
+		expect((await res.json<{ exists: boolean }>()).exists).toBe(true);
+	});
+});
+
 describe("GET /api/org/check-slug", () => {
 	test("returns availability for existing slug", async () => {
 		const res = await testRequest("/api/org/check-slug", {

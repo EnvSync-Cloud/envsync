@@ -59,7 +59,7 @@ app.get(
 	describeRoute({
 		operationId: "listChangeRequests",
 		summary: "List Change Requests",
-		description: "List change requests for the current organization. Pass app_id to limit the list to one project.",
+		description: "List the change requests the caller can view, with the changed keys but not their values. Pass app_id to limit the list to one project.",
 		tags: ["Change Requests"],
 		responses: {
 			200: {
@@ -83,6 +83,8 @@ app.get(
 				description: "Change request fetched",
 				content: { "application/json": { schema: resolver(changeRequestResponseSchema) } },
 			},
+			403: { description: "Not allowed to view this change request", content: { "application/json": { schema: resolver(errorResponseSchema) } } },
+			404: { description: "Change request not found", content: { "application/json": { schema: resolver(errorResponseSchema) } } },
 		},
 	}),
 	ChangeRequestController.get,

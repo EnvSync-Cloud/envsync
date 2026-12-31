@@ -1,78 +1,39 @@
 import { expect, type Page } from "@playwright/test";
 
 import { getUiHarnessConfig } from "./config";
+import type { Person } from "./journey-data";
 
 export async function gotoLanding(page: Page, path = "/") {
 	const { landingUrl } = getUiHarnessConfig();
-	await page.goto(new URL(path, landingUrl).toString(), { waitUntil: "domcontentloaded" });
+	await page.goto(new URL(path, landingUrl).toString(), { waitUntil: "networkidle" });
 }
 
-export async function submitLandingOrgInvite(page: Page, email: string) {
+export async function askForOrganization(page: Page, email: string) {
 	await gotoLanding(page, "/onboarding");
 	await expect(page.getByRole("heading", { name: "Start your EnvSync journey" })).toBeVisible();
-	await page.locator("#email").fill(email);
-	const formSubmit = page.locator("#onboarding-form").getByRole("button", { name: /Get Started/i });
-	if (await formSubmit.isVisible().catch(() => false)) {
-		await formSubmit.click();
-	} else {
-		await page.getByRole("button", { name: /Get Started/i }).last().click();
-	}
-	await expect(page.getByText("Welcome to EnvSync!")).toBeVisible();
+	const form = page.locator("#onboarding-form");
+	await form.getByLabel("Email").fill(email);
+	await form.getByRole("button", { name: "Get started" }).click();
+	await expect(form.getByRole("heading", { name: "Welcome to EnvSync!" })).toBeVisible();
 }
 
-export async function acceptOrgInvite(
-	page: Page,
-	inviteUrl: string,
-	input: {
-		orgName: string;
-		companySize: string;
-		website: string;
-		fullName: string;
-		password: string;
-	},
-) {
-	await page.goto(inviteUrl, { waitUntil: "domcontentloaded" });
-	await expect(page.getByRole("heading", { name: "Complete Organization Setup" })).toBeVisible();
-	await page.locator("#orgName").fill(input.orgName);
-	await page.getByRole("combobox").first().click();
-	await page.getByRole("option", { name: input.companySize }).click();
-	await page.locator("#website").fill(input.website);
-	await page.locator("#fullName").fill(input.fullName);
-	await page.locator("#password").fill(input.password);
-	await page.getByRole("button", { name: "Complete Setup" }).click();
-	await expect(page.getByText("Welcome to EnvSync!")).toBeVisible();
-	await expect(page.getByText("system-generated EnvSync certificates", { exact: false })).toBeVisible();
+export async function acceptOrgInvite(page: Page, inviteUrl: string, organization: string, person: Person) {
+	await page.goto(inviteUrl, { waitUntil: "networkidle" });
+	await expect(page.getByRole("heading", { name: "Complete organization setup" })).toBeVisible();
+	await page.getByLabel("Organization name").fill(organization);
+	await page.locator("#companySize").click();
+	await page.getByRole("option").first().click();
+	await page.getByLabel("Full name").fill(person.fullName);
+	await page.locator("input[type=password]").fill(person.password);
+	await page.getByRole("button", { name: "Complete setup" }).click();
+	await expect(page.getByRole("heading", { name: "Welcome to EnvSync!" })).toBeVisible();
 }
 
-export async function acceptUserInvite(
-	page: Page,
-	inviteUrl: string,
-	input: {
-		fullName: string;
-		password: string;
-	},
-) {
-	await page.goto(inviteUrl, { waitUntil: "domcontentloaded" });
-	await expect(page.getByRole("heading", { name: "Join the Team" })).toBeVisible();
-	await page.locator("#fullName").fill(input.fullName);
-	await page.locator("#password").fill(input.password);
-	await page.getByRole("button", { name: "Join Organization" }).click();
-	await expect(page.getByText("Welcome to the Team!")).toBeVisible();
-	await expect(page.getByText("system-generated EnvSync certificates", { exact: false })).toBeVisible();
-}
-
-export async function clickStartWorking(page: Page) {
-	const candidates = [
-		page.getByRole("button", { name: /Start Working/i }),
-		page.getByRole("button", { name: /Get Started/i }),
-	];
-
-	for (const button of candidates) {
-		if (await button.isVisible().catch(() => false)) {
-			await button.click();
-			return;
-		}
-	}
-
-	throw new Error("Unable to find start button on onboarding success screen");
+/** A hosted invitation opens on the landing site, a self-hosted one in the dashboard. */
+export async function acceptUserInvite(page: Page, inviteUrl: string, person: Person) {
+	await page.goto(inviteUrl, { waitUntil: "networkidle" });
+	await page.getByLabel("Full name").fill(person.fullName);
+	await page.locator("input[type=password]").fill(person.password);
+	await page.getByRole("button", { name: /^Join/ }).click();
+	await expect(page.getByRole("heading", { name: /Welcome to the team!|You’re in|You're in/ })).toBeVisible();
 }

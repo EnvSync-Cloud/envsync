@@ -52,7 +52,7 @@ describe("App Lifecycle E2E", () => {
 
 		const body = await res.json<any[]>();
 		expect(body).toBeArray();
-		expect(body.some((a: any) => a.id === appId)).toBe(true);
+		expect(body.find((a: any) => a.id === appId)).toMatchObject({ envCount: 0, secretCount: 0 });
 	});
 
 	test("get app by ID returns details", async () => {

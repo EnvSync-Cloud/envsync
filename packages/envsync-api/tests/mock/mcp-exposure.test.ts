@@ -3,7 +3,7 @@ import { readFileSync } from "node:fs";
 import { describe, expect, test } from "bun:test";
 
 import { sessionClientRequiresDpop } from "@/helpers/dpop";
-import { generateKeyPair } from "@/helpers/key-store";
+import { generateKeyPair, rsaLayerDecrypt } from "@/helpers/key-store";
 import { AgentClientService } from "@/services/mcp/agent-client.service";
 import { SecretStorePiTService } from "@/services/secret_store_pit.service";
 import {
@@ -92,14 +92,15 @@ async function insertProductSecret(
 	});
 }
 
-async function storedDigest(orgId: string, appId: string, envTypeId: string, key: string) {
+async function storedDigest(orgId: string, appId: string, envTypeId: string, key: string, privateKey?: string) {
 	const rows = await SecretStorePiTService.getCurrentSecretState({
 		org_id: orgId,
 		app_id: appId,
 		env_type_id: envTypeId,
 	});
 	const row = rows.find(item => item.key === key);
-	return row ? digestOf(row.value) : "";
+	if (!row) return "";
+	return digestOf(privateKey ? rsaLayerDecrypt(row.value, privateKey) : row.value);
 }
 
 function register(orgId: string, clientName: string, extra?: { token?: string; apiKey?: string }) {
@@ -642,7 +643,7 @@ describe("mcp exposure", () => {
 		expect(Object.prototype.hasOwnProperty.call(appliedBody, "proposed_value")).toBe(false);
 		expect(JSON.stringify(appliedBody).includes(raw)).toBe(false);
 		expect(await secretCount(seed.org.id)).toBe(0);
-		expect(await storedDigest(seed.org.id, app.id, envType.id, "API_TOKEN")).toBe(digestOf(raw));
+		expect(await storedDigest(seed.org.id, app.id, envType.id, "API_TOKEN", keys.privateKey)).toBe(digestOf(raw));
 
 		const listed = await callTool(agent.accessToken, "list_secrets", {
 			app_id: app.id,

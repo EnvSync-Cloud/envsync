@@ -77,6 +77,7 @@ export type { CertificateChainResponse } from './models/CertificateChainResponse
 export type { CertificateListResponse } from './models/CertificateListResponse';
 export type { ChangeRequestListResponse } from './models/ChangeRequestListResponse';
 export { ChangeRequestResponse } from './models/ChangeRequestResponse';
+export { ChangeRequestSummary } from './models/ChangeRequestSummary';
 export type { CheckSlugResponse } from './models/CheckSlugResponse';
 export type { CleanupResponse } from './models/CleanupResponse';
 export type { CliSessionResponse } from './models/CliSessionResponse';

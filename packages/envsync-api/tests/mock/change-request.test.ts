@@ -15,6 +15,7 @@ import {
 } from "../helpers/db";
 import { MockFGAClient, setupUserOrgTuples } from "../helpers/fga";
 import { resetVaultStore } from "../helpers/kms";
+import { testRequest } from "../helpers/request";
 
 let seed: SeedOrgResult;
 let requester: { id: string };
@@ -86,9 +87,92 @@ describe("change request list filter", () => {
 		]);
 		await createDirect("other-app", otherAppId, otherEnv.id);
 
-		const filtered = await ChangeRequestService.listChangeRequests(seed.org.id, undefined, appId);
+		const filtered = await ChangeRequestService.listChangeRequests({
+			org_id: seed.org.id,
+			user_id: seed.masterUser.id,
+			app_id: appId,
+		});
 		expect(filtered.every(row => row.app_id === appId)).toBe(true);
 		expect(filtered.some(row => row.id === thisApp.id)).toBe(true);
+	});
+});
+
+describe("change request read access", () => {
+	const listed = async (token: string, query = "") => {
+		const res = await testRequest(`/api/change_request${query}`, { token });
+		expect(res.status).toBe(200);
+		return res.json<Array<{ id: string; app_id: string; env_items: object[]; env_item_count: number }>>();
+	};
+
+	test("the list names the changed keys and leaves their values out", async () => {
+		const created = await createDirect("no-values");
+		const viewer = await seedUser(seed.org.id, seed.roles.viewer.id);
+		setupUserOrgTuples(viewer.id, seed.org.id, { can_view: true });
+
+		const rows = await listed(viewer.token);
+		const row = rows.find(item => item.id === created.id)!;
+		expect(row.env_item_count).toBe(1);
+		expect(row.env_items).toHaveLength(1);
+		expect(row.env_items[0]).toMatchObject({ key: "API_HOST_no-values", operation: "CREATE" });
+		expect(row.env_items[0]).not.toHaveProperty("proposed_value");
+		expect(row.env_items[0]).not.toHaveProperty("previous_value");
+		expect(JSON.stringify(rows)).not.toContain("https://example.test");
+
+		const single = await testRequest(`/api/change_request/${created.id}`, { token: viewer.token });
+		expect(single.status).toBe(200);
+		const body = await single.json<{ env_items: Array<{ proposed_value: string }> }>();
+		expect(body.env_items[0]?.proposed_value).toBe("https://example.test");
+	});
+
+	test("a member who cannot view projects sees no requests and cannot open one", async () => {
+		const created = await createDirect("no-access");
+		const billing = await seedUser(seed.org.id, seed.roles.admin.id);
+		setupUserOrgTuples(billing.id, seed.org.id, { have_billing_options: true });
+
+		expect(await listed(billing.token)).toEqual([]);
+		expect(await listed(billing.token, `?app_id=${appId}`)).toEqual([]);
+		const single = await testRequest(`/api/change_request/${created.id}`, { token: billing.token });
+		expect(single.status).toBe(403);
+		expect(await single.text()).not.toContain("https://example.test");
+	});
+
+	test("access to one project shows only its requests", async () => {
+		const mine = await createDirect("granted-app");
+		const otherEnv = await seedEnvType(seed.org.id, otherAppId, { name: "production-hidden", isProtected: true });
+		await MockFGAClient.writeTuples([
+			{ user: `app:${otherAppId}`, relation: "app", object: `env_type:${otherEnv.id}` },
+			{ user: `org:${seed.org.id}`, relation: "org", object: `env_type:${otherEnv.id}` },
+		]);
+		const hidden = await createDirect("hidden-app", otherAppId, otherEnv.id);
+		const member = await seedUser(seed.org.id, seed.roles.admin.id);
+		await MockFGAClient.writeTuples([{ user: `user:${member.id}`, relation: "viewer", object: `app:${appId}` }]);
+
+		const ids = (await listed(member.token)).map(row => row.id);
+		expect(ids).toContain(mine.id);
+		expect(ids).not.toContain(hidden.id);
+		expect((await testRequest(`/api/change_request/${mine.id}`, { token: member.token })).status).toBe(200);
+		expect((await testRequest(`/api/change_request/${hidden.id}`, { token: member.token })).status).toBe(403);
+	});
+
+	test("a requester keeps sight of their own request", async () => {
+		const editor = await seedUser(seed.org.id, seed.roles.admin.id);
+		setupUserOrgTuples(editor.id, seed.org.id, { can_view: true, can_edit: true });
+		const own = await ChangeRequestService.createDirect({
+			org_id: seed.org.id,
+			app_id: appId,
+			target_env_type_id: productionEnvTypeId,
+			requested_by_user_id: editor.id,
+			title: "own",
+			message: "own",
+			envs: [{ key: "OWN_KEY", operation: "CREATE", proposed_value: "own-value" }],
+		});
+		await MockFGAClient.deleteTuples([
+			{ user: `user:${editor.id}`, relation: "can_view", object: `org:${seed.org.id}` },
+			{ user: `user:${editor.id}`, relation: "can_edit", object: `org:${seed.org.id}` },
+		]);
+
+		expect((await listed(editor.token)).map(row => row.id)).toEqual([own.id]);
+		expect((await testRequest(`/api/change_request/${own.id}`, { token: editor.token })).status).toBe(200);
 	});
 });
 
