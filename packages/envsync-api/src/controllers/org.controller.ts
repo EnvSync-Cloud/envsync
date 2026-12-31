@@ -18,7 +18,7 @@ export class OrgController {
 			return c.json({ error: "Slug is required." }, 400);
 		}
 
-		const exists = await OrgService.checkIfSlugExists(slug);
+		const exists = await OrgService.isSlugTaken(slug);
 		return c.json({ exists });
 	};
 
@@ -47,6 +47,7 @@ export class OrgController {
 
 		// check if the slug already exists
 		if (slug) {
+			OrgService.assertSlugAllowed(slug);
 			const exists = await OrgService.checkIfSlugExists(slug);
 			if (exists) {
 				return c.json({ error: "Slug already exists." }, 400);

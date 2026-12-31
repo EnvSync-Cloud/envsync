@@ -1,13 +1,12 @@
 {
   "name": "envsync-enterprise-web",
-  "version": "0.28.0-rc.4",
-  "description": "Proprietary EnvSync enterprise dashboard modules (integrations, providers, sync, SSO)",
+  "version": "0.28.0-rc.6",
+  "description": "Proprietary EnvSync enterprise dashboard pages",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
   "private": true,
-  "module": "src/index.ts",
+  "module": "src/modules.ts",
   "exports": {
-    ".": "./src/index.ts",
     "./modules": "./src/modules.ts"
   },
   "files": [
@@ -20,16 +19,18 @@
   },
   "peerDependencies": {
     "@envsync-cloud/envsync-ts-sdk": "workspace:*",
-    "@tanstack/react-query": "^5.0.0",
-    "lucide-react": ">=0.400.0",
-    "react": "^18.0.0",
-    "react-dom": "^18.0.0",
-    "react-router-dom": "^6.0.0",
-    "sonner": ">=1.0.0"
+    "@tanstack/react-router": "^1.172.1",
+    "@tanstack/react-start": "^1.170.3",
+    "react": "~19.2.0",
+    "react-dom": "~19.2.0"
   },
   "devDependencies": {
-    "@types/react": "^18.3.23",
-    "@types/react-dom": "^18.3.7",
-    "typescript": "^5.8.3"
+    "@tanstack/react-router": "^1.172.1",
+    "@tanstack/react-start": "^1.170.3",
+    "react": "~19.2.0",
+    "react-dom": "~19.2.0",
+    "@types/react": "^19",
+    "@types/react-dom": "^19",
+    "typescript": "^5.8"
   }
 }

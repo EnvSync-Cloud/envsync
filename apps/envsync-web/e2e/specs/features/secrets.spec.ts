@@ -1,18 +1,31 @@
 import { expect, test } from "../../fixtures/test";
-import { createProject, createSecret, deleteSecret, updateSecret } from "../../helpers/project-flows";
+import { uiPaths } from "../../helpers/paths";
+import { createKey, createProject, deleteKey, updateKey } from "../../helpers/project-flows";
+import { row, visit } from "../../helpers/ui";
 
 test.describe("feature: secrets", () => {
-	test("runs secret create, update, and delete with contract assertions", async ({ page, makeName }) => {
-		const project = await createProject(page, makeName("UI_FEATURE_SECRET_APP"));
+	test("adds, changes and deletes a secret", async ({ page, makeName }) => {
+		const { id: projectId } = await createProject(page, makeName("UI_FEATURE_SECRET_APP"));
+		const place = { kind: "secrets", projectId, env: "Development" } as const;
 		const key = makeName("UI_FEATURE_SECRET");
-		const value = makeName("SECRET");
-		const nextValue = `${value}_UPDATED`;
+		await createKey(page, place, key, "first value");
+		await updateKey(page, place, key, "second value");
+		await deleteKey(page, place, key);
+	});
 
-		await page.goto(`/projects/${project.appId}/secrets`, { waitUntil: "domcontentloaded" });
-		const envTypeId = await createSecret(page, project.appId, "Development", key, value);
-		await updateSecret(page, project.appId, envTypeId, key, nextValue);
-		await deleteSecret(page, project.appId, envTypeId, key);
+	test("sends a value only when someone asks to see it", async ({ page, makeName }) => {
+		const { id: projectId } = await createProject(page, makeName("UI_FEATURE_HIDDEN_APP"));
+		const key = makeName("UI_FEATURE_HIDDEN");
+		const value = `hidden-${makeName("VALUE")}`;
+		const envId = await createKey(page, { kind: "secrets", projectId, env: "Development" }, key, value);
 
-		await expect(page.locator("tr").filter({ hasText: key })).toHaveCount(0);
+		const response = await page.request.get(uiPaths.secrets(projectId, envId));
+		expect(await response.text()).toContain(key);
+		expect(await response.text()).not.toContain(value);
+
+		await visit(page, uiPaths.secrets(projectId, envId), "Secrets");
+		await expect(page.getByText(value)).toHaveCount(0);
+		await row(page, key).getByRole("button", { name: `Show the value of ${key}` }).click();
+		await expect(row(page, key).getByText(value)).toBeVisible();
 	});
 });

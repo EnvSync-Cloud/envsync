@@ -1383,6 +1383,13 @@ if (cmd === "init") {
 	await backfillHostedPlans();
 } else if (cmd === "scrub-stored-plaintext") {
 	await scrubStoredPlaintext();
+} else if (cmd === "list-reserved-slugs") {
+	const { isReservedSlug } = await import("../src/utils/reserved-slugs");
+	const db = await DB.getInstance();
+	const orgs = await db.selectFrom("orgs").select(["id", "name", "slug"]).execute();
+	const reserved = orgs.filter((org) => isReservedSlug(org.slug));
+	for (const org of reserved) console.log(`${org.slug}\t${org.id}\t${org.name}`);
+	console.log(`${reserved.length} of ${orgs.length} organizations have a slug the dashboard needs for a page`);
 } else if (cmd === "bootstrap-org") {
 	const rawArgs = process.argv.slice(3);
 	const orgName = getFlagValue(rawArgs, "org-name") ?? DEV_ORG_NAME;
@@ -1398,7 +1405,7 @@ if (cmd === "init") {
 	console.log(`Bootstrap completed for org ${org.slug} (${org.id})`);
 } else {
 	console.log(
-		"Usage: bun run scripts/cli.ts <init|create-dev-user|bootstrap-ui-harness|bootstrap-org|grant-org-features|set-plan|backfill-hosted-plans|scrub-stored-plaintext>",
+		"Usage: bun run scripts/cli.ts <init|create-dev-user|bootstrap-ui-harness|bootstrap-org|grant-org-features|set-plan|backfill-hosted-plans|scrub-stored-plaintext|list-reserved-slugs>",
 	);
 	process.exit(cmd ? 1 : 0);
 }

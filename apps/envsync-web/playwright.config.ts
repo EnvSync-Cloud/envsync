@@ -17,6 +17,7 @@ export default defineConfig({
 	use: {
 		baseURL: uiConfig.baseUrl,
 		headless: uiConfig.headless,
+		launchOptions: { executablePath: uiConfig.browserPath, slowMo: uiConfig.slowMoMs },
 		trace: "retain-on-failure",
 		screenshot: "only-on-failure",
 		video: "retain-on-failure",

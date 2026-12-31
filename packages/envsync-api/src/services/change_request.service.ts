@@ -2,7 +2,7 @@ import { v4 as uuidv4 } from "uuid";
 
 import { smartEncrypt } from "@/helpers/key-store";
 import { DB } from "@/libs/db";
-import { BusinessRuleError, ValidationError, orNotFound } from "@/libs/errors";
+import { BusinessRuleError, ForbiddenError, ValidationError, orNotFound } from "@/libs/errors";
 import { AppService } from "@/services/app.service";
 import { AuthorizationService } from "@/services/authorization.service";
 import { applyChangeRequestItems } from "@/services/change_request_apply";
@@ -359,7 +359,40 @@ export class ChangeRequestService {
 		return this.getChangeRequest(changeRequestId, org_id);
 	};
 
-	public static listChangeRequests = async (org_id: string, status?: string, appId?: string) => {
+	/**
+	 * The requests this member may read. A route guard on the organization can't decide it: access may
+	 * be granted on one project or environment, and requesters keep sight of what they asked for.
+	 */
+	private static async readableBy<
+		T extends { requested_by_user_id: string; target_env_type_id: string },
+	>(user_id: string, org_id: string, requests: T[]): Promise<T[]> {
+		if (await AuthorizationService.check(user_id, "can_view", "org", org_id)) return requests;
+
+		const others = requests.filter(request => request.requested_by_user_id !== user_id);
+		const envTypeIds = [...new Set(others.map(request => request.target_env_type_id))];
+		const viewable = await AuthorizationService.batchCheck(
+			user_id,
+			envTypeIds.map(objectId => ({ relation: "can_view", objectType: "env_type", objectId })),
+		);
+		return requests.filter(
+			request =>
+				request.requested_by_user_id === user_id ||
+				viewable.get(`can_view:env_type:${request.target_env_type_id}`) === true,
+		);
+	}
+
+	/** Names what each request changes. The values are only in the answer for a single request. */
+	public static listChangeRequests = async ({
+		org_id,
+		user_id,
+		status,
+		app_id,
+	}: {
+		org_id: string;
+		user_id: string;
+		status?: string;
+		app_id?: string;
+	}) => {
 		const db = await DB.getInstance();
 		let query = db
 			.selectFrom("change_request")
@@ -370,12 +403,59 @@ export class ChangeRequestService {
 		if (status) {
 			query = query.where("status", "=", status as never);
 		}
-		if (appId) {
-			query = query.where("app_id", "=", appId);
+		if (app_id) {
+			query = query.where("app_id", "=", app_id);
 		}
 
-		const requests = await query.execute();
-		return Promise.all(requests.map((request) => this.getChangeRequest(request.id, org_id)));
+		const requests = await this.readableBy(user_id, org_id, await query.execute());
+		if (requests.length === 0) return [];
+
+		const ids = requests.map(request => request.id);
+		const itemsIn = (table: "change_request_env_item" | "change_request_secret_item") =>
+			db
+				.selectFrom(table)
+				.select(["id", "change_request_id", "key", "operation", "created_at", "updated_at"])
+				.where("change_request_id", "in", ids)
+				.orderBy("created_at", "asc")
+				.execute();
+		const [envItems, secretItems] = await Promise.all([
+			itemsIn("change_request_env_item"),
+			itemsIn("change_request_secret_item"),
+		]);
+		const envItemsOf = Map.groupBy(envItems, item => item.change_request_id);
+		const secretItemsOf = Map.groupBy(secretItems, item => item.change_request_id);
+
+		return requests.map(request => {
+			const env_items = envItemsOf.get(request.id) ?? [];
+			const secret_items = secretItemsOf.get(request.id) ?? [];
+			return {
+				...request,
+				env_items,
+				secret_items,
+				env_item_count: env_items.length,
+				secret_item_count: secret_items.length,
+			};
+		});
+	};
+
+	/** One request for a member who asked to read it. Checked before any value is decrypted. */
+	public static readChangeRequest = async (id: string, org_id: string, user_id: string) => {
+		const db = await DB.getInstance();
+		const request = await orNotFound(
+			db
+				.selectFrom("change_request")
+				.select(["requested_by_user_id", "target_env_type_id"])
+				.where("id", "=", id)
+				.where("org_id", "=", org_id)
+				.executeTakeFirstOrThrow(),
+			"Change request",
+			id,
+		);
+		const [readable] = await this.readableBy(user_id, org_id, [request]);
+		if (!readable) {
+			throw new ForbiddenError("You do not have permission to view this change request.");
+		}
+		return this.getChangeRequest(id, org_id);
 	};
 
 	public static getChangeRequest = async (id: string, org_id: string) => {

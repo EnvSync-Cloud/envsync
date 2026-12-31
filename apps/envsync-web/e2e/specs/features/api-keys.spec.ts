@@ -1,24 +1,24 @@
 import { expect, test } from "../../fixtures/test";
-import { waitForTrackedResponse } from "../../helpers/network";
+import { uiPaths } from "../../helpers/paths";
+import { dialog, more, row, submit, visit } from "../../helpers/ui";
 
 test.describe("feature: api keys", () => {
-	test("creates and closes API key dialog flow", async ({ page, makeName }) => {
-		await page.goto("/apikeys", { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("heading", { name: "API Keys" }).first()).toBeVisible();
+	test("creates a key, shows it once and deletes it", async ({ page, makeName }) => {
+		const name = makeName("UI_API_KEY");
+		await visit(page, uiPaths.apiKeys, "API Keys");
+		await page.getByRole("button", { name: "Create API key" }).first().click();
+		await dialog(page).getByRole("textbox", { name: "Name" }).fill(name);
+		await dialog(page).getByRole("button", { name: "Create key" }).click();
 
-		await page.getByRole("button", { name: "Create API Key" }).click();
-		await page.locator("#api-key-name").fill(makeName("UI_API_KEY"));
+		const shown = page.locator(".modal").filter({ hasText: "Copy your key now" });
+		const key = (await shown.locator("code.once").textContent())!;
+		expect(key.length).toBeGreaterThan(20);
+		await shown.getByRole("button", { name: "I've saved it" }).click();
+		await expect(row(page, name)).toBeVisible();
+		await expect(page.getByText(key)).toHaveCount(0);
 
-		const createResponse = waitForTrackedResponse(page, {
-			method: "POST",
-			pathFragment: "/api/api_key",
-			expectedStatus: 201,
-			failOnUnexpectedStatus: true,
-		});
-		await page.getByRole("button", { name: /Create|Creating/i }).last().click();
-		await createResponse;
-
-		await expect(page.getByRole("heading", { name: "API Key Created" }).first()).toBeVisible();
-		await page.getByRole("button", { name: "Close" }).first().click();
+		await more(page, name, "Delete");
+		await submit(page, "Delete key");
+		await expect(row(page, name)).toHaveCount(0);
 	});
 });

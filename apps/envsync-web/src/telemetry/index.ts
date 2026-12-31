@@ -1,30 +1,31 @@
-import { getTelemetryConfig } from "./config";
-import { initTracing, getTracerProvider } from "./tracing";
+import { type PublicConfig, telemetryConfig } from "./config";
+import { capturePostHogEvent, initPostHog } from "./posthog";
+import { redactOAuthCallbackHref, redactOAuthCallbackSearch } from "./redact-url";
+import { getTracer, initTracing, getTracerProvider } from "./tracing";
 import { initMetrics, getMeterProvider } from "./metrics";
 import { initLogs, getLoggerProvider } from "./logs";
 import { initErrorTracking } from "./error-tracking";
-import { initPostHog } from "./posthog";
 import { initSessionReplay } from "./session-replay";
 
 let initialized = false;
 
-export function initTelemetry(): void {
-  const config = getTelemetryConfig();
-
-  if (config.disabled || initialized) return;
+export function initTelemetry(page: PublicConfig): void {
+  if (initialized) return;
   initialized = true;
+  initPostHog(page);
+  if (page.telemetry.disabled) return;
+  const config = telemetryConfig(page);
 
   // HyperDX must init before custom OTel — it bundles its own
   // WebTracerProvider and rrweb recorder. If we register a provider
   // first, HyperDX's OTel layer fails and the recorder errors with
   // "RUM OTEL Web must be inited before recorder".
-  initSessionReplay();
-  initPostHog();
+  initSessionReplay(config, page);
 
   // Keep our own browser tracer active even when HyperDX session replay
   // is enabled. HyperDX gives us replay and browser UX tooling, but the
   // explicit OTel provider here guarantees envsync-web service spans and
-  // API trace propagation for service-map correlation.
+  // trace propagation for service-map correlation.
   initTracing(config);
   initMetrics(config);
   initLogs(config);
@@ -54,5 +55,20 @@ export function initTelemetry(): void {
   });
 }
 
-export { RouteChangeTracker } from "./route-instrumentation";
-export { identifyUser, trackAction } from "./session-replay";
+export function trackPage(to: string, from?: string): void {
+  if (from !== undefined) {
+    const attributes = {
+      "route.from": from,
+      "route.to": to,
+      "route.search": redactOAuthCallbackSearch(window.location.search),
+    };
+    getTracer().startSpan("route_change", { attributes }).end();
+  }
+  capturePostHogEvent("$pageview", {
+    $current_url: redactOAuthCallbackHref(window.location.href),
+    route_from: from,
+    route_to: to,
+  });
+}
+
+export { identifyUser } from "./session-replay";

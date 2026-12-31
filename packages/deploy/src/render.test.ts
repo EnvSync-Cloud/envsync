@@ -11,7 +11,7 @@ import {
 	buildRuntimeEnv,
 	renderApiMaintenanceConf,
 	renderClickstackClickHouseConfig,
-	renderFrontendRuntimeConfig,
+	buildWebServiceEnvironment,
 	renderAtriumClients,
 	renderAtriumConfig,
 	renderNginxConf,
@@ -73,7 +73,7 @@ const config: DeployConfig = {
 	images: {
 		api: "ghcr.io/envsync-cloud/envsync-api:0.8.7",
 		atrium: "ghcr.io/envsync-cloud/atrium:0.2.0-rc.29",
-		web: "ghcr.io/envsync-cloud/envsync-web-static:0.8.7",
+		web: "ghcr.io/envsync-cloud/envsync-web:0.8.7",
 		landing: "ghcr.io/envsync-cloud/envsync-landing-static:0.8.7",
 		clickstack: "ghcr.io/envsync-cloud/clickstack:0.8.7",
 		traefik: "traefik:v3.1",
@@ -199,6 +199,7 @@ const generated: DeployGeneratedState = {
 		minikms_session_signing_key: "SENTINEL_SESSION_SIGNING_KEY_DO_NOT_LEAK",
 		minikms_db_password: "minikms-db-pass",
 		saml_session_secret: "a".repeat(64),
+		web_session_secret: "b".repeat(64),
 		flagsmith_db_password: "flagsmith-db-pass",
 		// A sealed miniKMS envelope — ciphertext only, never the key itself.
 		flagsmith_server_key_ref: "enc:v1:org-1:scope-1:key-version-1:U0VOVElORUxfRU5WRUxPUEU=",
@@ -217,7 +218,6 @@ const paths = {
 	clickstackClickhouseConf: "/opt/envsync/deploy/clickhouse-listen.xml",
 	otelAgentConf: "/opt/envsync/deploy/otel-agent.yaml",
 	nginxLandingConf: "/opt/envsync/deploy/nginx-landing.conf",
-	nginxWebConf: "/opt/envsync/deploy/nginx-web.conf",
 	nginxApiMaintenanceConf: "/opt/envsync/deploy/nginx-api-maintenance.conf",
 	nginxVpnConf: "/opt/envsync/deploy/nginx-vpn.conf",
 } as const;
@@ -387,7 +387,7 @@ describe("renderStack", () => {
 		const stackFull = renderStack(configWithNetutils, runtimeEnv, generated, "full", paths);
 		// Phase 2: self-host omits landing service
 		expect(stackFull).not.toContain("landing_nginx");
-		expect(stackFull).toContain("web_nginx");
+		expect(stackFull).toContain("envsync_web:");
 		expect(stackFull).toContain("envsync_api_blue");
 		expect(stackFull).toContain("envsync_api_green");
 		expect(stackFull).toContain("envsync_mcp:");
@@ -447,7 +447,7 @@ describe("renderStack", () => {
 		expect(stackFull).not.toContain(sentinelSession);
 		expect(stackFull).not.toContain("envsync-management-api");
 		expect(stackFull).toContain("/etc/envsync/license:/etc/envsync/license:ro");
-		expect(stackFull).toContain("/opt/envsync/releases/web/current:/srv/web:ro");
+		expect(stackFull).not.toContain("/srv/web");
 		expect(stackFull).not.toContain("/opt/envsync/releases/landing/current:/srv/landing:ro");
 		expect(stackFull).toContain("/opt/envsync/deploy/atrium-config.yaml");
 		expect(stackFull).toContain("name: envsync_atrium_config_0_8_7");
@@ -540,23 +540,65 @@ describe("renderAtriumClients", () => {
 	});
 });
 
-describe("renderFrontendRuntimeConfig", () => {
-	test("sets correct runtime URLs and release metadata", () => {
-		const frontendRuntime = renderFrontendRuntimeConfig(config, generated);
-		expect(frontendRuntime).toContain("https://api.enterprise.example.com");
-		expect(frontendRuntime).toContain("\"managementApiUrl\": \"https://api.enterprise.example.com/api/v1/manage\"");
-		expect(frontendRuntime).toContain("\"activeApiSlot\": \"blue\"");
-		expect(frontendRuntime).toContain("\"releaseVersion\": \"0.8.7\"");
-		expect(frontendRuntime).toContain("\"deploymentMode\": \"selfhosted\"");
-		expect(frontendRuntime).toContain("\"canCreateOrganization\": false");
-		expect(frontendRuntime).toContain("\"publicSignupEnabled\": false");
-		expect(frontendRuntime).toContain("https://t.enterprise.example.com/ph");
-		expect(frontendRuntime).toContain("https://t.enterprise.example.com/obs");
-		expect(frontendRuntime).toContain("\"apiDocsUrl\": \"https://docs.envsync.cloud/api\"");
-		expect(frontendRuntime).toContain("\"docsUrl\": \"https://docs.envsync.cloud\"");
-		expect(frontendRuntime).toContain("\"contactHref\": \"mailto:team@envsync.cloud\"");
+describe("dashboard server", () => {
+	const runtimeEnv = buildRuntimeEnv(config, generated);
+	const slots = {
+		blue: { api_image: "api:1", web_image: "web:1", release_version: "1.0.0", deployed_at: "" },
+		green: { api_image: "api:2", web_image: "web:2", release_version: "2.0.0", deployed_at: "" },
+	};
+	const withDeployment = (change: Partial<DeployGeneratedState["deployment"]>) => ({
+		...generated,
+		deployment: { ...generated.deployment, slots, ...change },
+	});
+	const webService = (state: DeployGeneratedState) => {
+		const stack = renderStack(config, runtimeEnv, state, "full", paths);
+		return stack.slice(stack.indexOf("  envsync_web:"), stack.indexOf("  envsync_mcp:"));
+	};
+
+	test("gets its public addresses and nothing it doesn't need", () => {
+		const env = buildWebServiceEnvironment(config, withDeployment({}), runtimeEnv);
+		expect(env).toMatchObject({
+			API_URL: "https://api.enterprise.example.com",
+			API_INTERNAL_URL: "http://envsync_api_blue:4000",
+			DASHBOARD_URL: "https://app.enterprise.example.com",
+			LANDING_PAGE_URL: "https://enterprise.example.com",
+			ENVSYNC_DEPLOYMENT_MODE: "selfhosted",
+			WEB_SESSION_SECRET: "b".repeat(64),
+			RELEASE_VERSION: "1.0.0",
+			HYPERDX_URL: "https://t.enterprise.example.com/obs",
+		});
+		expect(env.POSTHOG_HOST).toBe("https://t.enterprise.example.com/ph");
+		const text = JSON.stringify(env);
+		for (const secret of [
+			generated.secrets.atrium_web_client_secret,
+			generated.secrets.saml_session_secret,
+			generated.secrets.s3_secret_key,
+			generated.secrets.minikms_root_key,
+		]) {
+			expect(text).not.toContain(secret);
+		}
 	});
 
+	test("keeps its session secret away from the API", () => {
+		expect(buildApiServiceEnvironment(runtimeEnv).WEB_SESSION_SECRET).toBeUndefined();
+	});
+
+	test("follows the active slot, and maintenance mode", () => {
+		expect(webService(withDeployment({}))).toContain("image: web:1");
+		const promoted = webService(withDeployment({ active_slot: "green", previous_slot: "blue" }));
+		expect(promoted).toContain("image: web:2");
+		expect(promoted).toContain("API_INTERNAL_URL=http://envsync_api_green:4000");
+		expect(webService(withDeployment({ maintenance_mode: true }))).toContain(
+			"API_INTERNAL_URL=http://api_maintenance:8080",
+		);
+	});
+
+	test("uses the configured image for a slot from before it was a server", () => {
+		expect(webService(generated)).toContain(`image: ${config.images.web}`);
+	});
+});
+
+describe("API runtime environment", () => {
 	test("emits public API_URL so SAML SP metadata is not localhost", () => {
 		const envFile = renderEnvFile(buildRuntimeEnv(config, generated));
 		expect(envFile).toContain("API_URL=https://api.enterprise.example.com");
@@ -617,20 +659,9 @@ describe("renderFrontendRuntimeConfig", () => {
 });
 
 describe("render helpers for supporting artifacts", () => {
-	test("renderNginxConf renders for both web and landing", () => {
-		expect(renderNginxConf("web")).toContain("root /srv/web;");
+	test("renderNginxConf serves the landing files", () => {
 		expect(renderNginxConf("landing")).toContain("root /srv/landing;");
-		const web = renderNginxConf("web", "envsync.cloud");
-		// Self-host (the only consumer today — landing router is disabled in the
-		// Traefik dynamic config) rewrites legacy invite links and /login into
-		// routes the dashboard SPA serves. Redirecting to `${rootDomain}/auth`
-		// would hit a host nothing is listening on.
-		expect(web).toContain("location ~ ^/onboarding/accept-(?:org|user)-invite/");
-		expect(web).toContain("return 301 /accept-invite/$_invite;");
-		expect(web).toContain("location = /login");
-		expect(web).toContain("return 301 /;");
-		expect(web).not.toContain("https://envsync.cloud/auth");
-		expect(renderNginxConf("landing", "envsync.cloud")).not.toContain("accept-");
+		expect(renderNginxConf("landing")).not.toContain("location = /login");
 	});
 
 	test("renderApiMaintenanceConf renders 503 error", () => {

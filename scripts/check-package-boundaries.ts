@@ -116,12 +116,12 @@ if (fs.existsSync(mergeScript)) {
 } else {
 	ok("merge-management-web-dist script is deleted");
 }
-const licensePage = path.join(root, "packages/envsync-enterprise-web/src/pages/LicenseSettings.tsx");
-const syncPage = path.join(root, "packages/envsync-enterprise-web/src/pages/SyncOperations.tsx");
+const licensePage = path.join(root, "packages/envsync-enterprise-web/src/routes/settings/plan.tsx");
+const syncPage = path.join(root, "packages/envsync-enterprise-web/src/routes/settings/sync-history.tsx");
 if (!fs.existsSync(licensePage) || !fs.existsSync(syncPage)) {
-	fail("enterprise-web must include LicenseSettings + SyncOperations pages");
+	fail("enterprise-web must include the plan and sync history pages");
 } else {
-	ok("enterprise-web has License + Sync ops pages (ex-management-web)");
+	ok("enterprise-web has the plan and sync history pages (ex-management-web)");
 }
 
 // 8) Phase 7: create-workspace route removed
@@ -148,16 +148,13 @@ if (/bun run --filter envsync-web build:oss/.test(deployFe)) {
 } else {
 	ok("deploy-fe Hosted web uses enterprise/hosted build + enterprise-web path filter");
 }
-const publicRuntimeConfig = fs.readFileSync(
-	path.join(root, "apps/envsync-web/public/runtime-config.js"),
-	"utf8",
-);
-if (publicRuntimeConfig.includes("lvh.me") || publicRuntimeConfig.includes("localhost:4318")) {
-	fail("public/runtime-config.js must not ship lvh.me or localhost:4318");
-} else if (!publicRuntimeConfig.includes("canCreateOrganization: false")) {
-	fail("public/runtime-config.js must default canCreateOrganization to false");
+const webEnv = fs.readFileSync(path.join(root, "apps/envsync-web/src/server/env.server.ts"), "utf8");
+if (webEnv.includes("lvh.me") || webEnv.includes("localhost:4318")) {
+	fail("the dashboard server must not fall back to lvh.me or localhost:4318");
+} else if (!webEnv.includes('hosted: mode === "hosted"')) {
+	fail("the dashboard must treat an unset deployment mode as self-hosted (no organization create)");
 } else {
-	ok("public runtime-config is selfhost-safe (no lvh.me, create-org false)");
+	ok("dashboard server settings are selfhost-safe (no lvh.me, create-org off by default)");
 }
 if (!deployFe.includes("VITE_ENVSYNC_DEPLOYMENT_MODE: hosted")) {
 	fail("deploy-fe.yaml must set VITE_ENVSYNC_DEPLOYMENT_MODE=hosted for Hosted web");

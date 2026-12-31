@@ -43,13 +43,13 @@ export async function bindBrowserSession(
 		);
 	}
 
-	// A selection record is present iff `/social/select` ran for this authorize
-	// state. Enforce subject match first so a pin captured against another
-	// user's state cannot attach to this exchange, then require the pinned id
-	// to still resolve to an active membership of that subject. Fail closed —
-	// otherwise a stale/forged selection would silently land the user in the
-	// `last_login` winner, which is the regression Grok's High A called out.
-	let selectedMembershipId: string | undefined;
+	// A selection record is present iff this authorize state was minted from a
+	// redeemed social pin. Enforce subject match first so a pin captured
+	// against another user's state cannot attach to this exchange, then use
+	// the pinned row itself. Do not call `resolveActiveMembershipByIdpId`:
+	// that helper falls through to the `last_login` winner when the requested
+	// id is gone, which is correct for a stale session cookie and wrong here.
+	let user: { id: string };
 	if (options?.selection) {
 		if (options.selection.sub !== directoryUserId) {
 			throw new AppError(
@@ -67,13 +67,10 @@ export async function bindBrowserSession(
 				"SOCIAL_SELECTION_INVALID",
 			);
 		}
-		selectedMembershipId = owned.id;
+		user = owned;
+	} else {
+		user = await UserService.resolveActiveMembershipByIdpId(directoryUserId);
 	}
-
-	const user = await UserService.resolveActiveMembershipByIdpId(
-		directoryUserId,
-		selectedMembershipId,
-	);
 	await SessionDeviceService.touch({
 		directoryUserId,
 		userId: user.id,

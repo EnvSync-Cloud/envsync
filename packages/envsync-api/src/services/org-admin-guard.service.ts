@@ -1,86 +1,86 @@
+import type { Transaction } from "kysely";
+
 import { DB } from "@/libs/db";
 import { BusinessRuleError } from "@/libs/errors";
+import type { Database } from "@/types/db";
+
+/** A change that may take admin away from someone. */
+type AdminChange =
+	| { type: "user_removed"; user_id: string }
+	| { type: "user_role"; user_id: string; role_id: string }
+	| { type: "team_member_removed"; team_id: string; user_id: string }
+	/** Null when the team loses its role, or is deleted. */
+	| { type: "team_role"; team_id: string; role_id: string | null }
+	| { type: "role_demoted"; role_id: string };
 
 export class OrgAdminGuardService {
-	private static async computeRemainingAdminCount(
+	/**
+	 * Writes a change, unless it would leave the organization without anyone who can administer it.
+	 * `write` must use the transaction it is given.
+	 */
+	public static async writeKeepingAdmin(
 		org_id: string,
-		options?: { exclude_user_id?: string; exclude_team_membership?: { team_id: string; user_id: string } },
+		change: AdminChange,
+		write: (trx: Transaction<Database>) => Promise<unknown>,
 	) {
 		const db = await DB.getInstance();
-		const [users, teamMemberships] = await Promise.all([
+		await db.transaction().execute(async trx => {
+			// One change at a time per organization. Otherwise two admins who demote each other at the
+			// same moment each still see the other one as the admin who remains.
+			await trx.selectFrom("orgs").select("id").where("id", "=", org_id).forNoKeyUpdate().execute();
+			await this.ensureOrgKeepsAdmin(trx, org_id, change);
+			await write(trx);
+		});
+	}
+
+	private static async ensureOrgKeepsAdmin(db: Transaction<Database>, org_id: string, change: AdminChange) {
+		const [roles, users, memberships] = await Promise.all([
+			db
+				.selectFrom("org_role")
+				.select(["id", "is_admin", "is_master"])
+				.where("org_id", "=", org_id)
+				.execute(),
 			db
 				.selectFrom("users")
-				.innerJoin("org_role as direct_role", "direct_role.id", "users.role_id")
-				.select([
-					"users.id as user_id",
-					"direct_role.is_admin as direct_is_admin",
-					"direct_role.is_master as direct_is_master",
-				])
-				.where("users.org_id", "=", org_id)
+				.select(["id", "role_id"])
+				.where("org_id", "=", org_id)
+				.where("is_active", "=", true)
 				.execute(),
 			db
 				.selectFrom("team_members")
 				.innerJoin("teams", "teams.id", "team_members.team_id")
-				.leftJoin("org_role as team_role", "team_role.id", "teams.role_id")
-				.select([
-					"team_members.user_id",
-					"team_members.team_id",
-					"team_role.is_admin as team_is_admin",
-					"team_role.is_master as team_is_master",
-				])
+				.select(["team_members.user_id", "team_members.team_id", "teams.role_id"])
 				.where("teams.org_id", "=", org_id)
 				.execute(),
 		]);
 
-		const adminCapableUsers = new Map<string, boolean>();
-		for (const user of users) {
-			if (options?.exclude_user_id === user.user_id) {
-				continue;
-			}
-			adminCapableUsers.set(user.user_id, Boolean(user.direct_is_admin || user.direct_is_master));
-		}
-
-		for (const membership of teamMemberships) {
-			if (options?.exclude_user_id === membership.user_id) {
-				continue;
-			}
-			if (
-				options?.exclude_team_membership
-				&& options.exclude_team_membership.team_id === membership.team_id
-				&& options.exclude_team_membership.user_id === membership.user_id
-			) {
-				continue;
-			}
-			if (membership.team_is_admin || membership.team_is_master) {
-				adminCapableUsers.set(membership.user_id, true);
-			}
-		}
-
-		return Array.from(adminCapableUsers.values()).filter(Boolean).length;
-	}
-
-	public static async ensureOrgHasAdminAfterUserDeletion(org_id: string, user_id: string) {
-		const remainingAdmins = await this.computeRemainingAdminCount(org_id, {
-			exclude_user_id: user_id,
+		const adminRoles = new Set(
+			roles
+				.filter(
+					role =>
+						role.is_master ||
+						(role.is_admin && !(change.type === "role_demoted" && change.role_id === role.id)),
+				)
+				.map(role => role.id),
+		);
+		const teamAdmins = new Set(
+			memberships
+				.filter(({ user_id, team_id, role_id: current }) => {
+					if (change.type === "team_member_removed" && change.team_id === team_id && change.user_id === user_id) {
+						return false;
+					}
+					const role_id = change.type === "team_role" && change.team_id === team_id ? change.role_id : current;
+					return Boolean(role_id && adminRoles.has(role_id));
+				})
+				.map(({ user_id }) => user_id),
+		);
+		const adminRemains = users.some(({ id, role_id: current }) => {
+			if (change.type === "user_removed" && change.user_id === id) return false;
+			const role_id = change.type === "user_role" && change.user_id === id ? change.role_id : current;
+			return adminRoles.has(role_id) || teamAdmins.has(id);
 		});
-		if (remainingAdmins === 0) {
-			throw new BusinessRuleError(
-				"At least one org admin must remain in the organization.",
-				409,
-				"LAST_ORG_ADMIN_REQUIRED",
-			);
-		}
-	}
 
-	public static async ensureOrgHasAdminAfterTeamMemberRemoval(
-		org_id: string,
-		team_id: string,
-		user_id: string,
-	) {
-		const remainingAdmins = await this.computeRemainingAdminCount(org_id, {
-			exclude_team_membership: { team_id, user_id },
-		});
-		if (remainingAdmins === 0) {
+		if (!adminRemains) {
 			throw new BusinessRuleError(
 				"At least one org admin must remain in the organization.",
 				409,
