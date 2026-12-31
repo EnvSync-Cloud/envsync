@@ -181,6 +181,8 @@ func (a *AcceptOrgInviteRequestUserData) String() string {
 type AcceptOrgInviteResponse struct {
 	Message                    string                                             `json:"message" url:"message"`
 	GeneratedCertificateBundle *AcceptOrgInviteResponseGeneratedCertificateBundle `json:"generated_certificate_bundle" url:"generated_certificate_bundle"`
+	CompleteUrl                *string                                            `json:"complete_url,omitempty" url:"complete_url,omitempty"`
+	BrowserNonce               *string                                            `json:"browser_nonce,omitempty" url:"browser_nonce,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -198,6 +200,20 @@ func (a *AcceptOrgInviteResponse) GetGeneratedCertificateBundle() *AcceptOrgInvi
 		return nil
 	}
 	return a.GeneratedCertificateBundle
+}
+
+func (a *AcceptOrgInviteResponse) GetCompleteUrl() *string {
+	if a == nil {
+		return nil
+	}
+	return a.CompleteUrl
+}
+
+func (a *AcceptOrgInviteResponse) GetBrowserNonce() *string {
+	if a == nil {
+		return nil
+	}
+	return a.BrowserNonce
 }
 
 func (a *AcceptOrgInviteResponse) GetExtraProperties() map[string]interface{} {
@@ -367,6 +383,8 @@ func (a *AcceptUserInviteRequest) String() string {
 type AcceptUserInviteResponse struct {
 	Message                    string                                              `json:"message" url:"message"`
 	GeneratedCertificateBundle *AcceptUserInviteResponseGeneratedCertificateBundle `json:"generated_certificate_bundle,omitempty" url:"generated_certificate_bundle,omitempty"`
+	CompleteUrl                *string                                             `json:"complete_url,omitempty" url:"complete_url,omitempty"`
+	BrowserNonce               *string                                             `json:"browser_nonce,omitempty" url:"browser_nonce,omitempty"`
 
 	extraProperties map[string]interface{}
 	rawJSON         json.RawMessage
@@ -384,6 +402,20 @@ func (a *AcceptUserInviteResponse) GetGeneratedCertificateBundle() *AcceptUserIn
 		return nil
 	}
 	return a.GeneratedCertificateBundle
+}
+
+func (a *AcceptUserInviteResponse) GetCompleteUrl() *string {
+	if a == nil {
+		return nil
+	}
+	return a.CompleteUrl
+}
+
+func (a *AcceptUserInviteResponse) GetBrowserNonce() *string {
+	if a == nil {
+		return nil
+	}
+	return a.BrowserNonce
 }
 
 func (a *AcceptUserInviteResponse) GetExtraProperties() map[string]interface{} {

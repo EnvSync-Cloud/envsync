@@ -19,6 +19,25 @@ async function sessionProjectsPath(page: Page) {
 	return new URL(location, baseUrl).pathname;
 }
 
+/**
+ * Catch-up reloads the tab from the focus handler. Waiting on the evaluate
+ * that dispatched the event is torn down by that navigation.
+ */
+async function focusTab(page: Page) {
+	await page.bringToFront();
+	const landed = page
+		.waitForEvent("framenavigated", { timeout: 2_000 })
+		.then(() => page.waitForLoadState("domcontentloaded", { timeout: 5_000 }))
+		.catch(() => undefined);
+	try {
+		await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+	} catch (error) {
+		const message = error instanceof Error ? error.message : String(error);
+		if (!message.includes("Execution context was destroyed")) throw error;
+	}
+	await landed;
+}
+
 test.describe("organization addresses", () => {
 	test("old links move to the address with the organization in front", async ({ page }) => {
 		await visit(page, `${uiPaths.users}?create=true`);
@@ -81,8 +100,7 @@ test.describe("organization switcher", () => {
 			await visit(other, secondPage, "Projects");
 			await expect.poll(() => sessionProjectsPath(page)).toBe(new URL(secondPage).pathname);
 			await expect.poll(async () => {
-				await page.bringToFront();
-				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+				await focusTab(page);
 				return sessionProjectsPath(page);
 			}).toBe(new URL(firstPage).pathname);
 			await other.close();

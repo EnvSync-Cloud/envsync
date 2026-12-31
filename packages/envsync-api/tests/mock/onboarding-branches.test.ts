@@ -438,6 +438,8 @@ describe("OnboardingController user invite branches", () => {
 		expect(state.body).toEqual({
 			message: "User is already a member of this organization.",
 			generated_certificate_bundle: null,
+			complete_url: null,
+			browser_nonce: null,
 		});
 		const accepted = await InviteService.getUserInviteByCode(invite.invite_token);
 		expect(accepted.is_accepted).toBe(true);

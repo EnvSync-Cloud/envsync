@@ -10,10 +10,28 @@ import { CertificateRoleMapper } from "@/services/certificate-role.mapper";
 import { CertificateService } from "@/services/certificate.service";
 import { orgInviteAcceptLink, userInviteAcceptLink } from "@/helpers/invite-links";
 import { EditionPolicyService } from "@/services/edition-policy.service";
+import { OnboardService } from "@/services/onboard.service";
 import { OrgProvisioningService } from "@/services/org-provisioning.service";
 import { OrgService } from "@/services/org.service";
 import { RoleService } from "@/services/role.service";
 import { UserService } from "@/services/user.service";
+
+const noInviteHandoff = { complete_url: null, browser_nonce: null };
+
+/**
+ * Only a password this request just set on this directory user can be stored.
+ * An existing identity did not prove a password, so there is no handoff —
+ * overwriting their password or skipping the grant would sign in the wrong person.
+ */
+async function handoffForNewPassword(input: {
+	email: string;
+	userId: string;
+	orgId: string;
+	password: string;
+}) {
+	if (!EditionPolicyService.isPublicOrgSignupEnabled()) return noInviteHandoff;
+	return OnboardService.createInviteHandoff(input);
+}
 
 export class OnboardingController {
 	public static readonly createOrgInvite = async (c: Context) => {
@@ -81,10 +99,18 @@ export class OnboardingController {
 			inviteId: invite_data.id,
 		});
 
+		const handoff = await handoffForNewPassword({
+			email: invite_data.email,
+			userId: provisioned.user_id,
+			orgId: provisioned.org_id,
+			password,
+		});
+
 		return c.json(
 			{
 				message: "Organization created successfully.",
 				generated_certificate_bundle: provisioned.generated_certificate_bundle,
+				...handoff,
 			},
 			200,
 		);
@@ -172,6 +198,7 @@ export class OnboardingController {
 				{
 					message: "User is already a member of this organization.",
 					generated_certificate_bundle: null,
+					...noInviteHandoff,
 				},
 				200,
 			);
@@ -179,6 +206,7 @@ export class OnboardingController {
 		const existingIdentity = existingUsers.find(user => Boolean(user.auth_service_id));
 
 		let user: { id: string };
+		let handoff: { complete_url: string | null; browser_nonce: string | null } = noInviteHandoff;
 		if (existingIdentity?.auth_service_id) {
 			user = await UserService.createMembershipForExistingIdentity({
 				email: InviteService.normalizeEmail(invite.email),
@@ -207,6 +235,12 @@ export class OnboardingController {
 				password,
 				org_id: invite.org_id,
 				role_id: invite.role_id,
+			});
+			handoff = await handoffForNewPassword({
+				email: invite.email,
+				userId: user.id,
+				orgId: invite.org_id,
+				password,
 			});
 		}
 
@@ -276,6 +310,7 @@ export class OnboardingController {
 			{
 				message: "User invite accepted successfully.",
 				generated_certificate_bundle: generatedCertificateBundle,
+				...handoff,
 			},
 			200,
 		);
