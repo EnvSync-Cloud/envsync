@@ -4,7 +4,6 @@ import type { Environment } from "@/data/session.functions";
 import { rethrowDpopChallenge } from "@/lib/app-error";
 
 import { api } from "./api.server";
-import { rememberSecretNames } from "./session.server";
 
 export type KeyKind = "variables" | "secrets";
 /** `value` is there for a variable only. A secret's value is asked for by itself, when someone opens it. */
@@ -15,10 +14,8 @@ export async function readKeys(projectId: string, envId: string, kind: KeyKind):
   if (kind === "secrets") {
     const secrets = await api.secrets.getSecrets(where);
     // The list the API returns can carry a ciphertext or, when the vault read
-    // misses, a point-in-time value. Neither belongs in the browser or the document.
-    const listed = secrets.map(({ key, updated_at }) => ({ key, at: updated_at }));
-    await rememberSecretNames(projectId, envId, listed.map(({ key }) => key));
-    return listed;
+    // misses, a point-in-time value. Neither belongs in the browser.
+    return secrets.map(({ key, updated_at }) => ({ key, at: updated_at }));
   }
   const variables = await api.environmentVariables.getEnvs(where);
   return variables.map(({ key, value, updated_at }) => ({ key, at: updated_at, value }));

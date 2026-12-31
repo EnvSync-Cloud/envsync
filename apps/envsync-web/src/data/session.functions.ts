@@ -11,20 +11,14 @@ import { api, apiFetch, apiJson } from "@/server/api.server";
 import { publicConfig, serverEnv } from "@/server/env.server";
 import { readProjects } from "@/server/projects.server";
 import { remembered } from "@/server/remembered.server";
-import { closeSession, rememberOrganization, secretNamesForDocument, sessionId } from "@/server/session.server";
+import { closeSession, rememberOrganization, sessionId } from "@/server/session.server";
 import { forgetWhoami, whoami } from "@/server/whoami.server";
 
-export const loadPage = createServerFn().handler(async () => {
-  // Names only, and only on a secrets document. The values stay on the server
-  // until someone asks to see one.
-  const secretNames = await secretNamesForDocument();
-  return {
-    config: publicConfig(),
-    preferences: readPreferences(getCookie(PREFERENCES_COOKIE)),
-    consent: getCookie("envsync_consent") ?? "",
-    ...(secretNames.length > 0 ? { secretNames } : {}),
-  };
-});
+export const loadPage = createServerFn().handler(() => ({
+  config: publicConfig(),
+  preferences: readPreferences(getCookie(PREFERENCES_COOKIE)),
+  consent: getCookie("envsync_consent") ?? "",
+}));
 
 /** A change request without its values, which stay on the server until someone opens it. */
 export type RequestBrief = {

@@ -1,8 +1,7 @@
 import "@tanstack/react-start/server-only";
-import { deleteCookie, getCookie, getRequest, getRequestHeader, setCookie, setResponseHeader } from "@tanstack/react-start/server";
+import { deleteCookie, getCookie, getRequestHeader, setCookie, setResponseHeader } from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
-import { nextSecretNames, secretNamesSlot, secretSlot } from "@/lib/keys";
 import { canLead } from "@/lib/org-address";
 
 import { createHash } from "node:crypto";
@@ -27,8 +26,6 @@ export type Session = {
   jar: Jar;
   /** The organization the last signed call left this session in. */
   orgSlug?: string;
-  /** Secret names already shown to this session, by project and environment. Never values. */
-  secretNames?: Record<string, string[]>;
 };
 type Login = { state: string; jar: Jar };
 
@@ -185,10 +182,6 @@ async function changeSession(change: (session: Session) => Session | null) {
   });
 }
 
-function sameNames(left: readonly string[], right: readonly string[]) {
-  return left.length === right.length && left.every((name, index) => name === right[index]);
-}
-
 /** Remembers which organization a signed call left the session in. No API call. */
 export function rememberOrganization(slug: string) {
   if (!canLead(slug)) return;
@@ -201,46 +194,6 @@ export async function rememberedOrganization(): Promise<string | null> {
   if (!id) return null;
   const slug = (await sessions.read(id))?.orgSlug;
   return slug && canLead(slug) ? slug : null;
-}
-
-/** Replaces the secret names a signed list returned. Values are not accepted here. */
-export function rememberSecretNames(projectId: string, envId: string, names: readonly string[]) {
-  const slot = secretSlot(projectId, envId);
-  const clean = [...new Set(names.filter(Boolean))].sort();
-  return changeSession((session) => {
-    const prev = session.secretNames?.[slot] ?? [];
-    if (sameNames(prev, clean)) return null;
-    return { ...session, secretNames: { ...session.secretNames, [slot]: clean } };
-  });
-}
-
-/** Folds creates and deletes into the names a signed write just changed. */
-export function adjustSecretNames(
-  projectId: string,
-  envId: string,
-  edits: readonly { key: string; operation: string }[],
-) {
-  const slot = secretSlot(projectId, envId);
-  return changeSession((session) => {
-    const prev = session.secretNames?.[slot] ?? [];
-    const clean = nextSecretNames(prev, edits);
-    if (sameNames(prev, clean)) return null;
-    return { ...session, secretNames: { ...session.secretNames, [slot]: clean } };
-  });
-}
-
-/**
- * Secret names for the document being served. A document request cannot sign a
- * proof, so this is only what an earlier signed call already showed. Empty
- * everywhere except a secrets page.
- */
-export async function secretNamesForDocument(): Promise<string[]> {
-  const id = sessionId();
-  if (!id) return [];
-  const url = new URL(getRequest().url);
-  const slot = secretNamesSlot(url.pathname, url.searchParams.get("env"));
-  if (!slot) return [];
-  return (await sessions.read(id))?.secretNames?.[slot] ?? [];
 }
 
 /** Keeps what the API changed in its cookies, such as the organization someone switched to. */

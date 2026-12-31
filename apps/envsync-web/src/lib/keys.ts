@@ -1,7 +1,6 @@
 import type { KeyKind } from "@/server/keys.server";
 
 import { count, formatNumber } from "./format";
-import { splitAddress } from "./org-address";
 import { texts } from "./search";
 
 export type { KeyKind };
@@ -103,35 +102,4 @@ export function keysSearch(search: Record<string, unknown>): KeysSearch {
     ...(search.create ? { create: true } : {}),
     ...(search.import ? { import: true } : {}),
   };
-}
-
-/** Session slot for one environment's secret names. The names are not values. */
-export const secretSlot = (projectId: string, envId: string) => `${projectId}\n${envId}`;
-
-/** The slot for a secrets document, or null when this address isn't one. */
-export function secretNamesSlot(pathname: string, env: string | null): string | null {
-  if (!env) return null;
-  const match = /^\/projects\/([^/]+)\/secrets$/.exec(splitAddress(pathname).path);
-  if (!match?.[1]) return null;
-  let projectId = match[1];
-  try {
-    projectId = decodeURIComponent(projectId);
-  } catch {
-    // Keep the raw segment when the encoding is broken.
-  }
-  return secretSlot(projectId, env);
-}
-
-/** Applies creates and deletes to secret names. Values never enter this list. */
-export function nextSecretNames(
-  current: readonly string[],
-  edits: readonly { key: string; operation: string }[],
-) {
-  const names = new Set(current);
-  for (const { key, operation } of edits) {
-    if (!key) continue;
-    if (operation === "DELETE") names.delete(key);
-    else names.add(key);
-  }
-  return [...names].sort();
 }

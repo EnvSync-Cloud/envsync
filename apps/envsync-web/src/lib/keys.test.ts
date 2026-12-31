@@ -1,15 +1,6 @@
 import { expect, test } from "bun:test";
 
-import {
-  cellInWords,
-  compareKeys,
-  keyProblem,
-  nextSecretNames,
-  rowInWords,
-  secretNamesSlot,
-  toKeyName,
-  valueProblem,
-} from "./keys";
+import { cellInWords, compareKeys, keyProblem, rowInWords, toKeyName, valueProblem } from "./keys";
 
 const [dev, staging, production] = ["Dev", "Staging", "Production"].map((name) => ({ id: name, name }));
 const keys = (values: Record<string, string | undefined>) =>
@@ -40,16 +31,6 @@ test("compareKeys claims nothing about values it wasn't given", () => {
   expect(row).toMatchObject({ distinct: 0, missing: [] });
   expect(row!.cells.every(({ group, joins }) => group === null && !joins)).toBe(true);
   expect(rowInWords(row!)).toBe("Set everywhere");
-});
-
-test("a secrets document is named by its project and environment, without values", () => {
-  expect(secretNamesSlot("/projects/p1/secrets", "dev")).toBe("p1\ndev");
-  expect(secretNamesSlot("/acme/projects/p1/secrets", "dev")).toBe("p1\ndev");
-  expect(secretNamesSlot("/projects/p1/variables", "dev")).toBeNull();
-  expect(secretNamesSlot("/projects/p1/secrets", null)).toBeNull();
-  expect(nextSecretNames(["A"], [{ key: "B", operation: "CREATE" }, { key: "A", operation: "DELETE" }])).toEqual([
-    "B",
-  ]);
 });
 
 test("key names and values are checked", () => {
