@@ -372,7 +372,12 @@ export class ChangeRequestService {
 		const envTypeIds = [...new Set(others.map(request => request.target_env_type_id))];
 		const viewable = await AuthorizationService.batchCheck(
 			user_id,
-			envTypeIds.map(objectId => ({ relation: "can_view", objectType: "env_type", objectId })),
+			envTypeIds.map(objectId => ({
+				relation: "can_view",
+				objectType: "env_type",
+				objectId,
+				orgId: org_id,
+			})),
 		);
 		return requests.filter(
 			request =>
