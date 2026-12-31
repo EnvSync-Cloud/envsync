@@ -15923,6 +15923,9 @@
         "401": {
           "description": "Credentials rejected"
         },
+        "403": {
+          "description": "Atrium refused the password code because the account needs MFA, a browser password migration, or another browser step"
+        },
         "501": {
           "description": "Atrium password-code endpoint is not available"
         }
@@ -16012,7 +16015,7 @@
         ],
         "parameters": [],
         "summary": "Exchange Web Login Code",
-        "description": "Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
+        "description": "Exchange an authorization code and a DPoP proof for a browser session. PKCE password-code exchange sends code and code_verifier; state is optional. The browser state-cookie flow sends code and state. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
         "requestBody": {
           "required": true,
           "content": {
@@ -16020,14 +16023,19 @@
               "schema": {
                 "type": "object",
                 "required": [
-                  "code",
-                  "state"
+                  "code"
                 ],
                 "properties": {
                   "code": {
                     "type": "string"
                   },
                   "state": {
+                    "type": "string"
+                  },
+                  "code_verifier": {
+                    "type": "string"
+                  },
+                  "redirect_uri": {
                     "type": "string"
                   },
                   "device_label": {
