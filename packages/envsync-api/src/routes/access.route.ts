@@ -190,6 +190,10 @@ app.post(
 				},
 			},
 			401: { description: "Credentials rejected" },
+			403: {
+				description:
+					"Atrium refused the password code because the account needs MFA, a browser password migration, or another browser step",
+			},
 			501: { description: "Atrium password-code endpoint is not available" },
 		},
 	}),
@@ -202,7 +206,7 @@ app.post(
 		operationId: "exchangeWebLogin",
 		summary: "Exchange Web Login Code",
 		description:
-			"Exchange an authorization code and a DPoP proof for a browser session. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
+			"Exchange an authorization code and a DPoP proof for a browser session. PKCE password-code exchange sends code and code_verifier; state is optional. The browser state-cookie flow sends code and state. The access token is returned once. The refresh token is stored in an HttpOnly cookie.",
 		tags: ["Access"],
 		requestBody: {
 			required: true,
@@ -258,7 +262,7 @@ app.post(
 		operationId: "refreshWebSession",
 		summary: "Refresh Web Session",
 		description:
-			"Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint. Optional JSON body may include device_label.",
+			"Rotate the browser refresh cookie and return a new DPoP-bound access token. The proof is signed for the identity token endpoint. When Atrium discovery advertises password_code_endpoint, a DPoP-Bind proof rotates the device key. Atrium 0.2.0-rc.30 does not advertise that endpoint, so the header is not forwarded and the current key is kept. Optional JSON body may include device_label.",
 		tags: ["Access"],
 		responses: {
 			200: {

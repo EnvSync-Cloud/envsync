@@ -13,5 +13,7 @@ test("the app handoff keeps the code in the fragment", () => {
   expect(url.origin).toBe("https://app.envsync.cloud");
   expect(url.pathname).toBe("/auth/callback");
   expect(url.search).toBe("");
-  expect(new URLSearchParams(url.hash.slice(1)).get("code")).toBe("one-time");
+  const hash = new URLSearchParams(url.hash.slice(1));
+  expect(hash.get("code")).toBe("one-time");
+  expect(hash.get("code_verifier")).toBe("verifier-value");
 });

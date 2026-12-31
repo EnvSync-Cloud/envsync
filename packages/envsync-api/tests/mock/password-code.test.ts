@@ -6,12 +6,24 @@ import {
 	AtriumPasswordCodeUnsupported,
 	mintPasswordAuthorizationCode,
 	PASSWORD_CODE_PATH,
+	PasswordCodeHTTPError,
 } from "@/helpers/password-code";
+import { discoveryAllowsDpopRotation } from "@/helpers/atrium-features";
 import { config } from "@/utils/env";
 
 import { testRequest } from "../helpers/request";
 
 const challenge = "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM";
+
+test("DPoP rotation follows password_code_endpoint and nothing older", () => {
+	expect(discoveryAllowsDpopRotation({ token_endpoint: "https://auth.example/oauth/token" })).toBe(false);
+	expect(discoveryAllowsDpopRotation(null)).toBe(false);
+	expect(
+		discoveryAllowsDpopRotation({
+			password_code_endpoint: "https://auth.example/oauth/password-code",
+		}),
+	).toBe(true);
+});
 
 test("password-code calls Atrium's confidential endpoint and refuses tokens", async () => {
 	const seen: Array<{ url: string; body: string; authorization: string }> = [];
@@ -77,6 +89,70 @@ test("POST /api/access/web/password returns only the authorization code", async 
 	expect(mint).toHaveBeenCalled();
 	expect(AccessController.passwordWebLogin).toBeTypeOf("function");
 	mint.mockRestore();
+});
+
+test("a 403 from Atrium keeps the oauth error for the caller", async () => {
+	const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => {
+		return new Response(
+			JSON.stringify({
+				error: "mfa_required",
+				error_description: "Multi-factor authentication is required. Complete sign-in in the browser.",
+			}),
+			{ status: 403, headers: { "Content-Type": "application/json" } },
+		);
+	});
+	try {
+		await mintPasswordAuthorizationCode({
+			username: "ada@example.com",
+			password: "correct-horse",
+			codeChallenge: challenge,
+			redirectUri: config.ATRIUM_WEB_CALLBACK_URL,
+		});
+		throw new Error("expected the mint to fail");
+	} catch (error) {
+		expect(error).toBeInstanceOf(PasswordCodeHTTPError);
+		expect((error as PasswordCodeHTTPError).status).toBe(403);
+		expect((error as PasswordCodeHTTPError).oauthError).toBe("mfa_required");
+	} finally {
+		fetchSpy.mockRestore();
+	}
+});
+
+test("POST /api/access/web/password returns structured 403s", async () => {
+	const cases = [
+		["mfa_required", "MFA_REQUIRED"],
+		["migration_required", "MIGRATION_REQUIRED"],
+		["interaction_required", "INTERACTION_REQUIRED"],
+	] as const;
+	for (const [oauthError, code] of cases) {
+		const mint = spyOn(passwordCode, "mintPasswordAuthorizationCode").mockRejectedValue(
+			new PasswordCodeHTTPError(403, oauthError, "browser step"),
+		);
+		const response = await testRequest("/api/access/web/password", {
+			method: "POST",
+			body: {
+				email: "ada@example.com",
+				password: "correct-horse",
+				code_challenge: challenge,
+				code_challenge_method: "S256",
+			},
+		});
+		expect(response.status).toBe(403);
+		expect(await response.json()).toMatchObject({ code });
+		mint.mockRestore();
+	}
+});
+
+test("web authorize asks for a fragment response without dropping the query fallback", async () => {
+	const response = await testRequest("/api/access/web", {
+		query: { code_challenge: challenge },
+	});
+	expect(response.status).toBe(201);
+	const body = (await response.json()) as { loginUrl?: string };
+	const login = new URL(body.loginUrl ?? "");
+	expect(login.searchParams.get("response_mode")).toBe("fragment");
+	expect(login.searchParams.get("response_type")).toBe("code");
+	expect(login.searchParams.get("code_challenge")).toBe(challenge);
 });
 
 test("POST /api/access/web/password reports the missing Atrium endpoint", async () => {

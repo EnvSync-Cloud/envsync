@@ -18,9 +18,16 @@ export const Route = createFileRoute("/auth")({
   component: Auth,
 });
 
+/** rc.30 puts the code in the query. Atrium #115, once deployed, puts it in the fragment. */
+function authorizeCode(): string {
+  const query = new URLSearchParams(window.location.search).get("code")?.trim() || "";
+  if (query) return query;
+  return new URLSearchParams(window.location.hash.replace(/^#/, "")).get("code")?.trim() || "";
+}
+
 function Auth() {
   const params = new URLSearchParams(window.location.search);
-  const code = params.get("code")?.trim() || "";
+  const code = authorizeCode();
   useEffect(() => {
     if (!code) return;
     const verifier = takeCodeVerifier();
