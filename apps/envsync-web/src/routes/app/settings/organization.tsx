@@ -23,6 +23,8 @@ import { accessOf } from "@/lib/access";
 import { copy } from "@/lib/copy";
 import { COMMAND_LINE_APPROVAL } from "@/lib/feature-switches";
 import { count, formatDay, useHydrated } from "@/lib/format";
+import { leave } from "@/lib/leave";
+import { isReserved, joinAddress } from "@/lib/org-address";
 import { planName } from "@/lib/plans";
 import { useAct, useShell } from "@/lib/use-shell";
 
@@ -138,7 +140,7 @@ function Organization({ email, website, createdAt, people, commandLineApproval }
         open={renaming}
         onClose={() => setRenaming(false)}
         title="Change the slug"
-        note="It is part of your addresses and what people type for single sign-on, so tell them the new one."
+        note="Links to this organization that people saved stop working, and everyone types the new slug for single sign-on. Tell them before you change it."
         submit="Change"
         start={() => ({ slug: org.slug })}
         fields={[
@@ -146,12 +148,19 @@ function Organization({ email, website, createdAt, people, commandLineApproval }
             id: "slug",
             label: "Slug",
             as: "code",
-            check: ({ slug }) => !SLUG.test(slug) && "Use small letters, numbers and single dashes.",
+            check: ({ slug }) => {
+              if (!SLUG.test(slug)) return "Use small letters, numbers and single dashes.";
+              return isReserved(slug) && "EnvSync uses this one for a page. Pick another.";
+            },
           },
         ]}
         onSave={async ({ slug }) =>
           // The API calls a slug taken even when this organization is the one that has it.
-          slug === org.slug || (await act(() => changeSlug({ data: slug }), { done: "Slug changed" })) !== false
+          slug === org.slug ||
+          (await act(async () => {
+            await changeSlug({ data: slug });
+            await leave(joinAddress({ slug, path: "/settings/organization" }));
+          })) !== false
         }
       />
     </Page>

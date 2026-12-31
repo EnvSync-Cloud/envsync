@@ -1,4 +1,4 @@
-import { Link, useLocation, useNavigate, useRouter } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import { useEffect, useRef, useState } from "react";
 
 import { Icon } from "@/components/ui/icon";
@@ -8,7 +8,9 @@ import { Avatar, Kernel } from "@/components/ui/marks";
 import { Menu, type MenuAct } from "@/components/ui/menu";
 import { required, QuickForm } from "@/components/ui/quick-form";
 import { createOrganization, signOut, switchOrganization } from "@/data/session.functions";
+import { leave } from "@/lib/leave";
 import { areaOf, type Nav, type NavGroup, settingsHome } from "@/lib/nav";
+import { joinAddress } from "@/lib/org-address";
 import { finder, mobileMenu, notifications, shortcuts, tour } from "@/lib/signals";
 import { useNarrow } from "@/lib/use-narrow";
 import { usePreferences } from "@/lib/use-preferences";
@@ -103,11 +105,12 @@ function Side({ nav }: { nav: Nav }) {
 /** The last page outside settings, so leaving settings goes back to it. */
 function useWayBack(path: string) {
   const [back, setBack] = useState("/projects");
+  const store = `envsync-back/${useShell().org.id}`;
   useEffect(() => {
-    const saved = sessionStorage.getItem("envsync-back");
-    if (!path.startsWith("/settings")) sessionStorage.setItem("envsync-back", path);
+    const saved = sessionStorage.getItem(store);
+    if (!path.startsWith("/settings")) sessionStorage.setItem(store, path);
     else if (saved) setBack(saved);
-  }, [path]);
+  }, [path, store]);
   return back;
 }
 
@@ -137,14 +140,11 @@ function OrganizationMenu() {
   const can = useAccess();
   const { hosted } = useConfig();
   const act = useAct();
-  const router = useRouter();
   const navigate = useNavigate();
   const { unread } = useNotices();
   const [creating, setCreating] = useState(false);
-  const goHome = async () => {
-    await navigate({ to: "/projects" });
-    await router.invalidate();
-  };
+  // A new document, so nothing that was loaded for one organization is left in another.
+  const enter = (slug: string) => leave(joinAddress({ slug, path: "/projects" }));
   return (
     <div className="side-top">
       <Menu
@@ -170,11 +170,13 @@ function OrganizationMenu() {
               line: index === 0,
               run: async () => {
                 if (one.current) return;
-                const done = await act(() => switchOrganization({ data: one.id }), {
-                  done: `You're in ${one.name}`,
-                  failed: `Couldn't switch to ${one.name}`,
-                });
-                if (done !== false) await goHome();
+                await act(
+                  async () => {
+                    await switchOrganization({ data: one.id });
+                    await enter(one.slug);
+                  },
+                  { failed: `Couldn't switch to ${one.name}` },
+                );
               },
             }),
           ),
@@ -200,13 +202,9 @@ function OrganizationMenu() {
         submit="Create organization"
         start={() => ({ name: "" })}
         fields={[{ id: "name", label: "Name", check: required("name", "Give it a name.") }]}
-        onSave={async ({ name }) => {
-          const done = await act(() => createOrganization({ data: name.trim() }), {
-            done: `You're in ${name.trim()}`,
-          });
-          if (done === false) return false;
-          await goHome();
-        }}
+        onSave={async ({ name }) =>
+          (await act(async () => enter(await createOrganization({ data: name.trim() })))) !== false
+        }
       />
     </div>
   );

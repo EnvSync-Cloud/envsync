@@ -26,8 +26,7 @@ async function generateUniqueOrganizationSlug(name: string) {
 
 	for (let index = 1; index <= 20; index += 1) {
 		const slug = index === 1 ? root : `${root}-${index}`;
-		const exists = await OrgService.checkIfSlugExists(slug);
-		if (!exists) {
+		if (!(await OrgService.isSlugTaken(slug))) {
 			return slug;
 		}
 	}

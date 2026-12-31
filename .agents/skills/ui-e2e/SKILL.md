@@ -33,6 +33,8 @@ In `apps/envsync-web`: `ui:smoke`, `ui:landing:smoke`, `ui:journey:onboarding`, 
 
 ## Rules
 
+- `uiPaths` leave out the organization's slug, and the dashboard adds it. Match the end of an address, not all of it.
+- A test that opens another organization goes back to the first one before it ends. New sessions open in the one used last.
 - Specs assert user-visible behavior (navigation, permissions, data lifecycle) — never source text or wiring.
 - Don't fall back to another account or skip a step when something is missing. The test then passes without testing anything.
 - Keep suites ordered by cost and don't run broader than needed: smoke → journeys → features/permissions → regression → full/nightly.

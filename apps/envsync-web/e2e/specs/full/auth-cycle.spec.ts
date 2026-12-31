@@ -15,7 +15,7 @@ test.describe("full auth cycle", () => {
 		await visit(page, uiPaths.projects, "Projects");
 		await page.getByRole("button", { name: /, your menu$/ }).click();
 		await page.getByRole("menuitem", { name: "Sign out" }).click();
-		await page.waitForURL((url) => !url.pathname.startsWith("/projects"));
+		await page.waitForURL((url) => !url.pathname.endsWith("/projects"));
 		expect(await isSignedIn(context)).toBe(false);
 
 		// The cookie alone is worth nothing once the server has forgotten the session.

@@ -2,6 +2,7 @@ import { useMatch, useNavigate, useRouter } from "@tanstack/react-router";
 
 import { Gate } from "@/components/gate/gate";
 import { AppError } from "@/lib/app-error";
+import { leave } from "@/lib/leave";
 import { useBusy } from "@/lib/use-busy";
 import { useHasShell } from "@/lib/use-shell";
 
@@ -66,7 +67,9 @@ export function PageMissing() {
   const navigate = useNavigate();
   const title = "There's nothing at this address";
   const reason = "The page may have moved, or the link may be incomplete.";
-  const back = <Button onClick={() => navigate({ to: "/projects" })}>Go to projects</Button>;
+  // Outside the frame the address may name an organization that isn't theirs, so it starts over.
+  const open = () => (inFrame ? navigate({ to: "/projects" }) : leave("/projects"));
+  const back = <Button onClick={open}>Go to projects</Button>;
   if (!inFrame) {
     return (
       <Gate title={title} note={reason}>

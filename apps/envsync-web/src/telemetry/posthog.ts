@@ -2,6 +2,7 @@ import posthog from "posthog-js";
 import { POSTHOG_BROWSER_INIT, rewritePosthogRequestUrl } from "envsync-analytics";
 
 import { allowsProductAnalytics, readConsentChoice } from "@/components/consent/consent-cookie";
+import { splitAddress } from "@/lib/org-address";
 import type { PublicConfig } from "./config";
 import { redactOAuthCallbackHref } from "./redact-url";
 
@@ -50,7 +51,7 @@ function captureCurrentPageview(): void {
   if (!location?.href || location.pathname == null) return;
   capturePostHogEvent("$pageview", {
     $current_url: redactOAuthCallbackHref(location.href),
-    route_to: location.pathname,
+    route_to: splitAddress(location.pathname).path,
   });
 }
 
