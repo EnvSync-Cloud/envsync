@@ -11,6 +11,11 @@ import {
 	refreshDirectoryToken,
 	revokeDirectoryToken,
 } from "@/helpers/identity";
+import {
+	AtriumPasswordCodeUnsupported,
+	mintPasswordAuthorizationCode,
+	PasswordCodeHTTPError,
+} from "@/helpers/password-code";
 import { detectAuthType } from "@/helpers/access";
 import {
 	confirmationThumbprint,
@@ -22,7 +27,6 @@ import {
 import {
 	clearWebAuthCookies,
 	readAccessToken,
-	readIdToken,
 	readLoginState,
 	readRefreshToken,
 	setActiveMembershipCookie,
@@ -47,6 +51,17 @@ import infoLogs, { LogTypes } from "@/libs/logger";
 
 const directoryDiscoveryUrl = () => `${getIdentityIssuer()}/.well-known/openid-configuration`;
 const authorizeEndpoint = () => `${getIdentityIssuer()}/oauth/authorize`;
+
+const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43,128}$/;
+
+export function allowedWebRedirectUri(value: string): boolean {
+	const landing = config.LANDING_PAGE_URL.replace(/\/$/, "");
+	return value === config.ATRIUM_WEB_CALLBACK_URL || value === `${landing}/auth`;
+}
+
+function landingAuthUrl() {
+	return `${config.LANDING_PAGE_URL.replace(/\/$/, "")}/auth`;
+}
 
 const clientMetadata: openid.ClientMetadata = {
 	client_id: config.ATRIUM_CLI_CLIENT_ID,
@@ -201,11 +216,88 @@ export class AccessController {
 			state = await bindSocialSelectionToOAuthState(state, pinClaims);
 		}
 
+		const requestedRedirect = c.req.query("redirect_uri");
+		const redirectUri = requestedRedirect || ATRIUM_WEB_CALLBACK_URL;
+		if (!allowedWebRedirectUri(redirectUri)) {
+			return c.json({ error: "Redirect is not allowed.", code: "REDIRECT_URI_INVALID" }, 400);
+		}
+		const codeChallenge = c.req.query("code_challenge") ?? "";
+		if (codeChallenge && !CODE_CHALLENGE.test(codeChallenge)) {
+			return c.json({ error: "PKCE S256 challenge is invalid.", code: "PKCE_INVALID" }, 400);
+		}
+
 		setLoginStateCookie(c, state);
 
-		const loginUrl = `${authorizeEndpoint()}?client_id=${ATRIUM_WEB_CLIENT_ID}&response_type=code&scope=openid%20email%20profile&redirect_uri=${encodeURIComponent(ATRIUM_WEB_CALLBACK_URL)}&state=${encodeURIComponent(state)}`;
+		const login = new URL(authorizeEndpoint());
+		login.searchParams.set("client_id", ATRIUM_WEB_CLIENT_ID);
+		login.searchParams.set("response_type", "code");
+		login.searchParams.set("scope", "openid email profile");
+		login.searchParams.set("redirect_uri", redirectUri);
+		login.searchParams.set("state", state);
+		if (codeChallenge) {
+			login.searchParams.set("code_challenge", codeChallenge);
+			login.searchParams.set("code_challenge_method", "S256");
+		}
 
-		return c.json({ message: "Web login created successfully.", loginUrl }, 201);
+		return c.json({ message: "Web login created successfully.", loginUrl: login.toString() }, 201);
+	};
+
+	/**
+	 * First-party email + password. The browser sends only a PKCE S256 challenge.
+	 * This process asks Atrium, as the confidential web client, for one authorization
+	 * code bound to that challenge. Tokens never enter this response.
+	 */
+	public static readonly passwordWebLogin = async (c: Context) => {
+		const body = (await c.req.json().catch(() => null)) as {
+			email?: unknown;
+			password?: unknown;
+			code_challenge?: unknown;
+			code_challenge_method?: unknown;
+			redirect_uri?: unknown;
+		} | null;
+		const email = typeof body?.email === "string" ? body.email.trim() : "";
+		const password = typeof body?.password === "string" ? body.password : "";
+		const codeChallenge = typeof body?.code_challenge === "string" ? body.code_challenge : "";
+		const method = typeof body?.code_challenge_method === "string" ? body.code_challenge_method : "";
+		const redirectUri =
+			typeof body?.redirect_uri === "string" && body.redirect_uri
+				? body.redirect_uri
+				: config.ATRIUM_WEB_CALLBACK_URL;
+		if (!email || !password) {
+			return c.json({ error: "Email and password are required.", code: "BAD_REQUEST" }, 400);
+		}
+		if (method !== "S256" || !CODE_CHALLENGE.test(codeChallenge)) {
+			return c.json({ error: "PKCE S256 challenge is required.", code: "PKCE_INVALID" }, 400);
+		}
+		if (!allowedWebRedirectUri(redirectUri)) {
+			return c.json({ error: "Redirect is not allowed.", code: "REDIRECT_URI_INVALID" }, 400);
+		}
+		try {
+			const minted = await mintPasswordAuthorizationCode({
+				username: email,
+				password,
+				codeChallenge,
+				redirectUri,
+			});
+			return c.json({ code: minted.code, redirect_uri: redirectUri }, 200);
+		} catch (error) {
+			if (error instanceof AtriumPasswordCodeUnsupported) {
+				return c.json(
+					{
+						error: "Sign-in needs an Atrium confidential password-code endpoint that this version does not provide.",
+						code: "ATRIUM_PASSWORD_CODE_UNSUPPORTED",
+						endpoint: "POST /oauth/password-code",
+					},
+					501,
+				);
+			}
+			if (error instanceof PasswordCodeHTTPError && (error.status === 400 || error.status === 401)) {
+				return c.json({ error: "Email or password is incorrect.", code: "INVALID_CREDENTIALS" }, 401);
+			}
+			if (error instanceof AppError) throw error;
+			this.logTokenFailure(error);
+			return c.json({ error: "Sign-in didn't finish. Try again.", code: "PASSWORD_CODE_FAILED" }, 502);
+		}
 	};
 
 	public static readonly createDevWebSession = async (c: Context) => {
@@ -247,15 +339,33 @@ export class AccessController {
 			code?: unknown;
 			state?: unknown;
 			device_label?: unknown;
+			code_verifier?: unknown;
+			redirect_uri?: unknown;
 		} | null;
 		const code = typeof body?.code === "string" ? body.code : "";
 		const state = typeof body?.state === "string" ? body.state : "";
-		if (!code || !state) {
+		const codeVerifier = typeof body?.code_verifier === "string" ? body.code_verifier : "";
+		const redirectUri =
+			typeof body?.redirect_uri === "string" && body.redirect_uri
+				? body.redirect_uri
+				: config.ATRIUM_WEB_CALLBACK_URL;
+		if (!code || (!state && !codeVerifier)) {
 			return c.json({ error: "Code and state are required.", code: "BAD_REQUEST" }, 400);
+		}
+		if (codeVerifier && (codeVerifier.length < 43 || codeVerifier.length > 128)) {
+			return c.json({ error: "PKCE verifier is invalid.", code: "PKCE_INVALID" }, 400);
+		}
+		if (!allowedWebRedirectUri(redirectUri)) {
+			return c.json({ error: "Redirect is not allowed.", code: "REDIRECT_URI_INVALID" }, 400);
 		}
 
 		const expectedState = readLoginState(c);
-		if (!expectedState || state !== expectedState) {
+		if (state) {
+			if (!expectedState || state !== expectedState) {
+				clearWebAuthCookies(c);
+				return c.json({ error: "Invalid login state.", code: "LOGIN_STATE_INVALID" }, 400);
+			}
+		} else if (expectedState) {
 			clearWebAuthCookies(c);
 			return c.json({ error: "Invalid login state.", code: "LOGIN_STATE_INVALID" }, 400);
 		}
@@ -265,8 +375,8 @@ export class AccessController {
 		// any downstream failure still spends it — a replay can't reuse it.
 		// A chooser state with no row was a presented pin. Do not continue
 		// into `last_login`. States minted without a pin stay optional.
-		const selection = await consumeStateSelection(expectedState);
-		if (oauthStateRequiresSelection(expectedState) && !selection) {
+		const selection = expectedState ? await consumeStateSelection(expectedState) : null;
+		if (expectedState && oauthStateRequiresSelection(expectedState) && !selection) {
 			clearWebAuthCookies(c);
 			return c.json(
 				{
@@ -287,10 +397,11 @@ export class AccessController {
 			});
 			const tokenData = await exchangeAuthorizationCode(
 				code,
-				config.ATRIUM_WEB_CALLBACK_URL,
+				redirectUri,
 				config.ATRIUM_WEB_CLIENT_ID,
 				config.ATRIUM_WEB_CLIENT_SECRET,
 				proof,
+				codeVerifier || undefined,
 			);
 			const session = await bindBrowserSession(
 				c,
@@ -358,7 +469,6 @@ export class AccessController {
 		const headerToken = authorization.replace(/^(?:Bearer|DPoP)\s+/i, "").trim();
 		const accessToken = headerToken || readAccessToken(c) || "";
 		const refreshToken = readRefreshToken(c) ?? "";
-		const idToken = readIdToken(c) ?? "";
 		const proof = c.req.header("DPoP") ?? "";
 		if (accessToken && proof) {
 			try {
@@ -412,18 +522,17 @@ export class AccessController {
 				: undefined,
 		]);
 
-		const logoutUrl = new URL(`${getIdentityIssuer()}/oauth/logout`);
-		logoutUrl.searchParams.set("client_id", config.ATRIUM_WEB_CLIENT_ID);
-		logoutUrl.searchParams.set("post_logout_redirect_uri", config.DASHBOARD_URL);
-		logoutUrl.searchParams.set("confirm", "yes");
-		if (idToken) {
-			logoutUrl.searchParams.set("id_token_hint", idToken);
-		}
-
+		// RFC 7009 revocation already ran. The browser goes back to the EnvSync
+		// card. The identity logout page, and any id_token in a query string, stay unused.
+		const dashboard = (config.DASHBOARD_URL || "http://localhost:8080").replace(/\/$/, "");
+		const landing = (config.LANDING_PAGE_URL || "").replace(/\/$/, "");
+		const logoutUrl = EditionPolicyService.isSelfhosted()
+			? `${dashboard}/`
+			: `${landing || dashboard}/auth`;
 		return c.json(
 			{
 				message: "Web logout prepared successfully.",
-				logoutUrl: logoutUrl.toString(),
+				logoutUrl,
 			},
 			200,
 		);

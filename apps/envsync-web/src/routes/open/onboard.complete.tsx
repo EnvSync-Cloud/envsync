@@ -4,6 +4,7 @@ import { Gate } from "@/components/gate/gate";
 import { finishOnboarding } from "@/data/entry.functions";
 
 export const Route = createFileRoute("/onboard/complete")({
+  ssr: false,
   staticData: { title: "Finishing setup" },
   validateSearch: (search: Record<string, unknown>): { sid?: string; n?: string } => ({
     ...(search.sid ? { sid: String(search.sid) } : {}),
