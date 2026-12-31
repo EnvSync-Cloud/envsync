@@ -372,7 +372,7 @@ describe.serial("mcp json-rpc contract", () => {
 		});
 		expect(listed.status).toBe(200);
 		expect(listed.text).toContain("skip_default");
-		expect(listed.text).toContain("/organisation/integrations");
+		expect(listed.text).toContain("/settings/integrations");
 		expect(listed.text).toContain("github");
 		expect(listed.text).not.toMatch(/doppler|infisical|hashicorp|1password|onepassword/i);
 		expect(listed.text).not.toMatch(/"token"\s*:/);

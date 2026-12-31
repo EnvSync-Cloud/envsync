@@ -67,7 +67,7 @@ describe("deploy package artifact (OSS)", () => {
 		expect(dist).toContain('ENVSYNC_DEPLOY_FORCE_EDITION = "oss"');
 		expect(dist).not.toContain("packages/deploy-cli");
 		expect(dist).not.toContain('spawnSync("bun"');
-		expect(cli).toContain("envsync-web-oss-static");
+		expect(cli).toContain("envsync-web-oss");
 		// Source of truth is packages/deploy/src/cli.ts, not deploy-cli
 		expect(fs.existsSync(path.join(packageDir, "src", "cli.ts"))).toBe(true);
 	});

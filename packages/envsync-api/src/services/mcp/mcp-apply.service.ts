@@ -1,5 +1,7 @@
+import { smartEncrypt } from "@/helpers/key-store";
 import { DB } from "@/libs/db";
 import { ConflictError, NotFoundError } from "@/libs/errors";
+import { AppService } from "@/services/app.service";
 import { SecretService } from "@/services/secret.service";
 import { SecretStorePiTService } from "@/services/secret_store_pit.service";
 
@@ -42,16 +44,19 @@ export async function applyMcpChange(input: {
 		return { ok: false, status: 400, error: "A reviewer is required.", code: "MCP_REVIEWER_REQUIRED" };
 	}
 
-	const payload = {
-		key: row.key,
-		value,
-		app_id: row.app_id,
-		org_id: row.org_id,
-		env_type_id: row.env_type_id,
-		user_id: input.reviewerUserId,
-	};
+	let encryptedValue: string;
 	const operation = row.operation === "UPDATE" ? ("UPDATE" as const) : ("CREATE" as const);
 	try {
+		const app = await AppService.getApp({ id: row.app_id });
+		encryptedValue = smartEncrypt(value, await AppService.ensureEncryptionKey(app));
+		const payload = {
+			key: row.key,
+			value: encryptedValue,
+			app_id: row.app_id,
+			org_id: row.org_id,
+			env_type_id: row.env_type_id,
+			user_id: input.reviewerUserId,
+		};
 		if (operation === "UPDATE") {
 			try {
 				await SecretService.updateSecret(payload, { allowProtected: true });
@@ -78,7 +83,7 @@ export async function applyMcpChange(input: {
 		env_type_id: row.env_type_id,
 		change_request_message: `MCP ${operation} ${row.key}`,
 		user_id: input.reviewerUserId,
-		envs: [{ key: row.key, value, operation }],
+		envs: [{ key: row.key, value: encryptedValue, operation }],
 	});
 
 	const now = new Date();

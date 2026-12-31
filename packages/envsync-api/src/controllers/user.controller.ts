@@ -21,7 +21,6 @@ import {
 import { composeProfileName, splitProfileName } from "@/helpers/profile-name";
 import { UserService } from "@/services/user.service";
 import { AuditLogService } from "@/services/audit_log.service";
-import { OrgAdminGuardService } from "@/services/org-admin-guard.service";
 import { config } from "@/utils/env";
 
 async function ownUser(c: Context) {
@@ -159,7 +158,6 @@ export class UserController {
 			return c.json({ error: "You do not have permission to delete this user." }, 403);
 		}
 
-		await OrgAdminGuardService.ensureOrgHasAdminAfterUserDeletion(org_id, id);
 		const deleteIdentity = user.auth_service_id
 			? !(await UserService.hasOtherMembershipsForAuthService(user.auth_service_id, id))
 			: false;

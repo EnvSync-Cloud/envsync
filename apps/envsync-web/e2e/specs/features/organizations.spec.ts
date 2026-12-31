@@ -1,52 +1,101 @@
-import { test, expect } from "../../fixtures/test";
+import { expect, test } from "../../fixtures/test";
 import { getUiHarnessConfig } from "../../helpers/config";
+import { uiPaths } from "../../helpers/paths";
+import { dialog, heading, ready, row, submit, visit } from "../../helpers/ui";
 
-async function getAuthSession(page: import("@playwright/test").Page) {
-  const { apiBaseUrl } = getUiHarnessConfig();
-  const response = await page.context().request.get(`${apiBaseUrl}/api/auth/me`);
-  if (!response.ok()) {
-    throw new Error(`Failed to load auth session: ${response.status()}`);
-  }
-  return await response.json() as {
-    org: { id: string; name: string; slug: string };
-    memberships: Array<{ org_id: string; org_name: string; org_slug: string }>;
-  };
+type Page = import("@playwright/test").Page;
+
+/** Asks for a fresh page, which says where the session is and not what this tab still shows. */
+async function isOrganizationOf(page: Page, name: string) {
+	const { baseUrl } = getUiHarnessConfig();
+	const answer = await page.context().request.get(`${baseUrl}/projects`);
+	return (await answer.text()).includes(`${name}, organization menu`);
 }
 
+test.describe("organization addresses", () => {
+	test("old links move to the address with the organization in front", async ({ page }) => {
+		await visit(page, `${uiPaths.users}?create=true`);
+		await expect(dialog(page)).toBeVisible();
+		await expect(page).toHaveURL(/\/[^/]+\/settings\/users(\?|$)/);
+		const [, slug] = new URL(page.url()).pathname.split("/");
+		await page.keyboard.press("Escape");
+		const link = page.getByRole("navigation").getByRole("link", { name: "Teams", exact: true });
+		await expect(link).toHaveAttribute("href", `/${slug}${uiPaths.teams}`);
+	});
+
+	test("an organization someone isn't in looks like one that doesn't exist", async ({ page }) => {
+		const response = await page.goto(`/not-an-organization${uiPaths.projects}`);
+		expect(response?.status()).toBe(404);
+		await page.locator("html[data-ready]").waitFor();
+		await page.getByRole("button", { name: "Go to projects" }).click();
+		await expect(heading(page, "Projects")).toBeVisible();
+	});
+});
+
 test.describe("organization switcher", () => {
-  test("lists the current organization and creates one only on hosted", async ({ page, makeName }) => {
-    await page.goto("/dashboard", { waitUntil: "domcontentloaded" });
-    const originalSession = await getAuthSession(page);
-    const organizationName = makeName("Org");
+	// Which organization is open belongs to a session. The admin's does, not the owner's: a new
+	// organization becomes the one a fresh session opens, and the other tests read the owner.
+	test("shows the current organization, and creates one only on hosted", async ({ credentialFactory, makeName }) => {
+		const context = await credentialFactory("organizations", getUiHarnessConfig().roleCredentials.admin);
+		const page = await context.newPage();
+		await visit(page, uiPaths.projects, "Projects");
+		const menu = page.getByRole("button", { name: /, organization menu$/ });
+		const first = (await menu.getAttribute("aria-label"))!.replace(/, organization menu$/, "");
+		const firstPage = page.url();
+		await menu.click();
+		await expect(page.getByRole("menuitemcheckbox", { name: first, exact: true })).toBeVisible();
 
-    await page.getByTestId("organization-switcher-trigger").click();
-    await expect(page.getByTestId(`organization-switcher-item-${originalSession.org.slug}`)).toBeVisible();
+		const create = page.getByRole("menuitem", { name: "Create organization" });
+		if (await create.isVisible()) {
+			const second = makeName("Org");
+			await create.click();
+			await dialog(page).getByRole("textbox", { name: "Name" }).fill(second);
+			await submit(page, "Create organization");
+			await expect(menu).toHaveAccessibleName(`${second}, organization menu`);
+			const secondPage = page.url();
+			expect(secondPage).not.toBe(firstPage);
 
-    const createAction = page.getByTestId("create-organization-action");
-    if (!(await createAction.isVisible().catch(() => false))) {
-      return;
-    }
+			await menu.click();
+			await page.getByRole("menuitemcheckbox", { name: `Switch to ${first}`, exact: true }).click();
+			await expect(menu).toHaveAccessibleName(`${first}, organization menu`);
+			await expect(page).toHaveURL(firstPage);
 
-    await createAction.click();
+			// The address alone is enough, and Back leads to the organization it was in.
+			await visit(page, secondPage, "Projects");
+			await expect(menu).toHaveAccessibleName(`${second}, organization menu`);
+			await page.goBack();
+			await ready(page);
+			await expect(menu).toHaveAccessibleName(`${first}, organization menu`);
 
-    await expect(page.getByTestId("create-organization-dialog")).toBeVisible();
-    await page.getByTestId("create-organization-name-input").fill(organizationName);
-    await page.getByTestId("create-organization-submit").click();
+			// Another tab moved the session on. This one takes it back before anything is saved.
+			const other = await context.newPage();
+			await visit(other, secondPage, "Projects");
+			await page.evaluate(() => window.dispatchEvent(new Event("focus")));
+			await expect.poll(() => isOrganizationOf(page, first)).toBe(true);
+			await other.close();
 
-    await page.waitForURL("**/dashboard");
-    await expect(page.getByRole("heading", { name: "Dashboard" })).toBeVisible();
-    await expect(page.getByTestId("organization-switcher-trigger")).toContainText(organizationName);
+			// A page further in reads its data from the organization in its own address.
+			const [, firstSlug] = new URL(firstPage).pathname.split("/");
+			const [, secondSlug] = new URL(secondPage).pathname.split("/");
+			await visit(page, `/${secondSlug}${uiPaths.users}`, "Users");
+			await expect(row(page, "@")).toHaveCount(1);
+			await visit(page, `/${firstSlug}${uiPaths.users}`, "Users");
+			await expect(row(page, "@").nth(1)).toBeVisible();
 
-    const createdSession = await getAuthSession(page);
-    expect(createdSession.org.name).toBe(organizationName);
-    expect(createdSession.memberships.length).toBeGreaterThanOrEqual(2);
+			await visit(page, `/${secondSlug}${uiPaths.organization}`, "Organization");
+			const slug = `${secondSlug}-new`;
+			await page.getByRole("button", { name: "Change the slug" }).click();
+			await dialog(page).getByRole("textbox", { name: "Slug" }).fill("projects");
+			await dialog(page).locator("footer").getByRole("button", { name: "Change" }).click();
+			await expect(dialog(page).getByText("EnvSync uses this one for a page")).toBeVisible();
+			await dialog(page).getByRole("textbox", { name: "Slug" }).fill(slug);
+			await dialog(page).locator("footer").getByRole("button", { name: "Change" }).click();
+			await expect(page).toHaveURL(new RegExp(`/${slug}${uiPaths.organization}$`));
+			expect((await page.goto(secondPage))?.status()).toBe(404);
 
-    await page.getByTestId("organization-switcher-trigger").click();
-    await expect(page.getByTestId(`organization-switcher-item-${originalSession.org.slug}`)).toBeVisible();
-    await expect(page.getByTestId(`organization-switcher-item-${createdSession.org.slug}`)).toBeVisible();
-
-    await page.getByTestId(`organization-switcher-item-${originalSession.org.slug}`).click();
-    await page.waitForURL("**/");
-    await expect(page.getByTestId("organization-switcher-trigger")).toContainText(originalSession.org.name);
-  });
+			// New sessions open in the organization used last, and the other tests expect this one.
+			await visit(page, firstPage, "Projects");
+		}
+		await context.close();
+	});
 });

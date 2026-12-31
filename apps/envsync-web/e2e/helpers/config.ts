@@ -3,9 +3,12 @@ import { fileURLToPath } from "node:url";
 
 export type UiRole = "master" | "admin" | "editor" | "viewer";
 
-export interface RoleCredential {
+export interface AuthCredential {
 	email: string;
 	password: string;
+}
+
+export interface RoleCredential extends AuthCredential {
 	fullName: string;
 	seedRole: string;
 }
@@ -23,6 +26,8 @@ export interface UiHarnessConfig {
 	mailpitPollIntervalMs: number;
 	headless: boolean;
 	slowMoMs: number;
+	/** A Chromium to use instead of the one Playwright installed. */
+	browserPath: string | undefined;
 	freshLogin: boolean;
 	keepOpen: boolean;
 	allowLocalAutologin: boolean;
@@ -54,6 +59,7 @@ export function getUiHarnessConfig(): UiHarnessConfig {
 		mailpitPollIntervalMs: Number(process.env.ENVSYNC_UI_MAILPIT_POLL_INTERVAL_MS ?? "1000"),
 		headless: process.env.ENVSYNC_UI_HEADLESS !== "0",
 		slowMoMs: Number(process.env.ENVSYNC_UI_SLOW_MO_MS ?? "0"),
+		browserPath: process.env.ENVSYNC_UI_BROWSER_PATH || undefined,
 		freshLogin: process.env.ENVSYNC_UI_REQUIRE_FRESH_LOGIN === "1",
 		keepOpen: process.env.ENVSYNC_UI_KEEP_OPEN === "1",
 		allowLocalAutologin: process.env.ENVSYNC_UI_ALLOW_LOCAL_AUTOLOGIN !== "0",

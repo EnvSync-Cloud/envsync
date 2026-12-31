@@ -1,68 +1,41 @@
 import HyperDX from "@hyperdx/browser";
-import { runtimeConfig } from "@/utils/runtime-config";
-import { capturePostHogEvent, identifyPostHogUser } from "./posthog";
 
-let hdxActive = false;
+import type { PublicConfig, TelemetryConfig } from "./config";
+import { identifyPostHogUser } from "./posthog";
 
-type SearchableValue = string | number | boolean | null | undefined;
+let active = false;
 
-function normalizeActionAttributes(attributes: Record<string, SearchableValue>) {
-  return Object.fromEntries(
-    Object.entries(attributes).filter(([, value]) => value !== undefined),
-  );
-}
-
-export function initSessionReplay(): void {
-  const apiKey = runtimeConfig.hyperdxApiKey || import.meta.env.VITE_HYPERDX_API_KEY;
-  const url = runtimeConfig.hyperdxUrl || runtimeConfig.otelEndpoint || import.meta.env.VITE_HYPERDX_URL;
-  const disabled = runtimeConfig.hyperdxDisabled === true
-    || import.meta.env.VITE_HYPERDX_DISABLED === "true"
-    || import.meta.env.VITE_OTEL_SDK_DISABLED === "true";
-  const apiBaseUrl = runtimeConfig.apiBaseUrl;
-  if (!apiKey || !url || disabled) return;
-
+export function initSessionReplay({ endpoint, apiKey, serviceName }: TelemetryConfig, page: PublicConfig) {
+  if (!apiKey) return;
   HyperDX.init({
     apiKey,
-    service: "envsync-web",
-    url,
+    service: serviceName,
+    url: endpoint,
     consoleCapture: true,
-    advancedNetworkCapture:
-      runtimeConfig.hyperdxAdvancedNetworkCapture === true ||
-      import.meta.env.VITE_HYPERDX_ADVANCED_NETWORK_CAPTURE === "true",
+    // Values someone asks to see arrive in the answers to this app's own requests.
+    advancedNetworkCapture: false,
     maskAllInputs: true,
     maskClass: "hdx-mask",
     blockClass: "hdx-block",
-    tracePropagationTargets: [new RegExp(apiBaseUrl.replace(/[.*+?^${}()|[\]\\]/g, "\\$&"))],
+    tracePropagationTargets: [new RegExp(`^${RegExp.escape(location.origin)}`)],
     otelResourceAttributes: {
       "deployment.environment": import.meta.env.MODE || "production",
-      "service.version": runtimeConfig.releaseVersion || "unknown",
+      "service.version": page.release,
     },
   });
-  hdxActive = true;
+  active = true;
 }
 
-/** True when HyperDX is active (it bundles its own OTel provider). */
-export function isHyperDXActive(): boolean {
-  return hdxActive;
-}
+export type Identity = { userId: string; name: string; email: string; orgId: string; org: string; roleName: string };
 
-export function identifyUser(
-  userId: string,
-  metadata?: Record<string, string | undefined>,
-): void {
-  identifyPostHogUser(userId, metadata);
-  if (!hdxActive) return;
+export function identifyUser({ userId, ...person }: Identity) {
+  identifyPostHogUser(userId, person);
+  if (!active) return;
   HyperDX.setGlobalAttributes({
     userId,
-    userName: metadata?.name,
+    userName: person.name,
     "envsync.user_id": userId,
-    "envsync.org_id": metadata?.orgId,
-    "envsync.role_name": metadata?.roleName,
+    "envsync.org_id": person.orgId,
+    "envsync.role_name": person.roleName,
   });
-}
-
-export function trackAction(name: string, attributes: Record<string, SearchableValue> = {}): void {
-  capturePostHogEvent(name, attributes);
-  if (!hdxActive) return;
-  HyperDX.addAction(name, normalizeActionAttributes(attributes));
 }

@@ -1,37 +1,26 @@
 import { expect, test } from "../../fixtures/test";
-import { compareFirstTwoPits, expectPitHistory, gotoPit, rollbackCurrentPit } from "../../helpers/pit";
-import {
-	createProject,
-	createSecret,
-	createVariable,
-	deleteSecret,
-	deleteVariable,
-	updateVariable,
-} from "../../helpers/project-flows";
+import { storedValue } from "../../helpers/app-data";
+import { createKey, createProject, deleteKey, updateKey } from "../../helpers/project-flows";
+import { compareSnapshots, openRecovery, rollBackToPrevious } from "../../helpers/recovery";
 
 test.describe("nightly: destructive recovery", () => {
-	test("applies mutations then verifies recovery workflows", async ({ page, makeName }) => {
-		const project = await createProject(page, makeName("UI_NIGHTLY_APP"));
-		const variableKey = makeName("UI_NIGHTLY_VAR");
-		const secretKey = makeName("UI_NIGHTLY_SECRET");
+	test("brings back a deleted variable", async ({ page, makeName }) => {
+		const { id: projectId } = await createProject(page, makeName("UI_NIGHTLY_APP"));
+		const variables = { kind: "variables", projectId, env: "Development" } as const;
+		const key = makeName("UI_NIGHTLY_VAR");
+		const envId = await createKey(page, variables, key, "VALUE_V1");
+		await updateKey(page, variables, key, "VALUE_V2");
+		await updateKey(page, variables, key, "VALUE_V3");
+		await deleteKey(page, variables, key);
 
-		await page.goto(`/projects/${project.appId}`, { waitUntil: "domcontentloaded" });
-		const envTypeId = await createVariable(page, project.appId, "Development", variableKey, "VALUE_V1");
-		await updateVariable(page, project.appId, envTypeId, variableKey, "VALUE_V2");
-		await updateVariable(page, project.appId, envTypeId, variableKey, "VALUE_V3");
-		await deleteVariable(page, project.appId, envTypeId, variableKey);
+		const secrets = { ...variables, kind: "secrets" } as const;
+		const secret = makeName("UI_NIGHTLY_SECRET");
+		await createKey(page, secrets, secret, "SECRET_V1");
+		await deleteKey(page, secrets, secret);
 
-		await page.goto(`/projects/${project.appId}/secrets`, { waitUntil: "domcontentloaded" });
-		const secretEnvTypeId = await createSecret(page, project.appId, "Development", secretKey, "SECRET_V1");
-		await deleteSecret(page, project.appId, secretEnvTypeId, secretKey);
-
-		await gotoPit(page, project.appId, "development");
-		await expectPitHistory(page);
-		await compareFirstTwoPits(page);
-		await rollbackCurrentPit(page);
-
-		await page.goto(`/projects/${project.appId}`, { waitUntil: "domcontentloaded" });
-		await expect(page.getByRole("link", { name: /UI_NIGHTLY_APP/i }).first()).toBeVisible();
+		await openRecovery(page, projectId, "Development", "variables");
+		await compareSnapshots(page);
+		await rollBackToPrevious(page, "Development");
+		expect(await storedValue("variables", projectId, envId, key)).toBe("VALUE_V3");
 	});
 });
-

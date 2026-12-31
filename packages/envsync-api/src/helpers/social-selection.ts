@@ -4,35 +4,38 @@ import { CacheClient } from "@/libs/cache";
 import { AppError } from "@/libs/errors";
 
 /**
- * Server-side binding for the "which organization did the user pick in the
- * social chooser?" signal. Replaces an older cross-tab cookie that carried the
- * membership id in clear and defaulted to `users[0]` on any tampering.
+ * Server-side binding for the organization picked in the social chooser.
  *
- * Two staged records, both Redis-backed with short TTLs:
+ * The browser never shares that choice through a cookie. `POST /social/select`
+ * returns an opaque pin id in the JSON body. The tab that picked the
+ * organization sends that id on its own `createWebLogin` request. Two tabs
+ * therefore cannot overwrite each other.
  *
  *   social:pin:<pin_id>   `{sub, user_id}`
- *     Minted by POST /api/auth/social/select after the ownership check.
- *     The `pin_id` is only ever referenced through an opaque, HttpOnly
- *     `envsync_social_pin` cookie on the API host. createWebLogin consumes
- *     it via GETDEL.
+ *     Minted by select after the ownership check. `createWebLogin` consumes
+ *     it with GETDEL. A presented pin whose row is missing, expired, already
+ *     consumed, or unreadable fails the request closed. No authorize URL is
+ *     minted, so the hop cannot fall through to the `last_login` winner.
  *
  *   social:state:<state>  `{sub, user_id}`
- *     Minted by createWebLogin after it consumed the pin. Keys the selection
- *     to the exact authorize `state` the browser will reflect back. bind
- *     reads it via GETDEL and enforces that `sub` matches the verified token
- *     subject and that `user_id` is still an active membership of that sub.
- *     A missing record is treated as "no selection presented" — not as a
- *     fail-closed error — because non-social sign-ins hit the same path.
+ *     Written only after a pin was consumed, under an OAuth `state` that
+ *     carries a chooser prefix. The exchange GETDELs it and requires the
+ *     directory subject and the membership. A chooser state with no row
+ *     fails closed. A state without the prefix and no row means this hop
+ *     never presented a pin (ordinary sign-in) and may use `last_login`.
  */
 
 const SOCIAL_PIN_PREFIX = "social:pin:";
 const SOCIAL_STATE_PREFIX = "social:state:";
-// Pin TTL is slightly longer than the state TTL so the operator can tolerate
-// one retry after tabbing away from the chooser without re-running the whole
-// ticket exchange. Both are tight enough that a stolen record expires with
-// the user's browsing session.
+const CHOOSER_STATE_PREFIX = "sel.";
+// 32 random bytes, base64url, no padding.
+const SOCIAL_PIN_ID_PATTERN = /^[A-Za-z0-9_-]{43}$/;
 const SOCIAL_PIN_TTL_SECONDS = 10 * 60;
 const SOCIAL_STATE_TTL_SECONDS = 10 * 60;
+
+export const SOCIAL_PIN_INVALID_CODE = "SOCIAL_PIN_INVALID";
+export const SOCIAL_PIN_INVALID_MESSAGE =
+	"Organization selection expired or was already used. Choose the organization again.";
 
 export interface SocialSelectionClaims {
 	sub: string;
@@ -65,6 +68,10 @@ function throwStoreUnavailable(): never {
 	);
 }
 
+function throwPinInvalid(): never {
+	throw new AppError(SOCIAL_PIN_INVALID_MESSAGE, 401, SOCIAL_PIN_INVALID_CODE);
+}
+
 /** Persist a pin record and return its opaque id. */
 export async function issueSocialSelectionPin(
 	claims: SocialSelectionClaims,
@@ -82,7 +89,7 @@ export async function issueSocialSelectionPin(
 	return pinId;
 }
 
-/** Atomically read + delete a pin record. */
+/** Atomically read + delete a pin record. Null means the row is unusable. */
 export async function consumeSocialSelectionPin(
 	pinId: string,
 ): Promise<SocialSelectionClaims | null> {
@@ -93,6 +100,42 @@ export async function consumeSocialSelectionPin(
 		throwStoreUnavailable();
 	}
 	return decodeClaims(raw);
+}
+
+/**
+ * Redeem a pin the client presented on this tab's login request.
+ * Missing, expired, replayed, and malformed pins fail closed.
+ */
+export async function requireSocialSelectionPin(
+	pinId: string,
+): Promise<SocialSelectionClaims> {
+	if (!SOCIAL_PIN_ID_PATTERN.test(pinId)) {
+		throwPinInvalid();
+	}
+	const claims = await consumeSocialSelectionPin(pinId);
+	if (!claims) {
+		throwPinInvalid();
+	}
+	return claims;
+}
+
+/** True when this authorize state was minted for a consumed social pin. */
+export function oauthStateRequiresSelection(state: string): boolean {
+	return state.startsWith(CHOOSER_STATE_PREFIX);
+}
+
+/**
+ * Bind a redeemed pin to a fresh authorize state. The returned state is what
+ * goes in the login-state cookie and the authorize URL. The prefix survives
+ * GETDEL, so a later exchange can tell "pin was presented" from "no chooser".
+ */
+export async function bindSocialSelectionToOAuthState(
+	baseState: string,
+	claims: SocialSelectionClaims,
+): Promise<string> {
+	const state = `${CHOOSER_STATE_PREFIX}${baseState}`;
+	await pinSelectionToState(state, claims);
+	return state;
 }
 
 /** Pin the selection to this authorize state, so bind can look it up later. */

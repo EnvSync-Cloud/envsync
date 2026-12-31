@@ -3,7 +3,7 @@
   "info": {
     "title": "EnvSync API",
     "description": "EnvSync API documentation.\n\nEnterprise manage routes are mounted at `/api/v1/manage/{module}/...` on this same process (one OpenAPI document, one API process). Tags marked *Only available in Enterprise deployment* require an Enterprise edition.\n\nBearer-token clients can optionally send the `X-EnvSync-Org-Id` header to select an active organization for that request. Cookie sessions continue to use `envsync_active_membership`, and API-key requests ignore this header.",
-    "version": "0.28.0-rc.4"
+    "version": "0.28.0-rc.6"
   },
   "tags": [
     {
@@ -7452,8 +7452,194 @@
       "ChangeRequestListResponse": {
         "type": "array",
         "items": {
-          "$ref": "#/components/schemas/ChangeRequestResponse"
+          "$ref": "#/components/schemas/ChangeRequestSummary"
         }
+      },
+      "ChangeRequestSummary": {
+        "type": "object",
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "org_id": {
+            "type": "string"
+          },
+          "app_id": {
+            "type": "string"
+          },
+          "request_kind": {
+            "type": "string",
+            "enum": [
+              "direct",
+              "promotion"
+            ]
+          },
+          "source_env_type_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "target_env_type_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "applying",
+              "approved",
+              "rejected",
+              "cancelled",
+              "failed"
+            ]
+          },
+          "title": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          },
+          "requested_by_user_id": {
+            "type": "string"
+          },
+          "reviewed_by_user_id": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "reviewed_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "applied_at": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "rejection_reason": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "created_at": {
+            "type": "string"
+          },
+          "updated_at": {
+            "type": "string"
+          },
+          "env_item_count": {
+            "type": "number"
+          },
+          "secret_item_count": {
+            "type": "number"
+          },
+          "env_items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "change_request_id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "operation": {
+                  "type": "string",
+                  "enum": [
+                    "CREATE",
+                    "UPDATE",
+                    "DELETE"
+                  ]
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "change_request_id",
+                "key",
+                "operation",
+                "created_at",
+                "updated_at"
+              ]
+            }
+          },
+          "secret_items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "change_request_id": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                },
+                "operation": {
+                  "type": "string",
+                  "enum": [
+                    "CREATE",
+                    "UPDATE",
+                    "DELETE"
+                  ]
+                },
+                "created_at": {
+                  "type": "string"
+                },
+                "updated_at": {
+                  "type": "string"
+                }
+              },
+              "required": [
+                "id",
+                "change_request_id",
+                "key",
+                "operation",
+                "created_at",
+                "updated_at"
+              ]
+            }
+          }
+        },
+        "required": [
+          "id",
+          "org_id",
+          "app_id",
+          "request_kind",
+          "source_env_type_id",
+          "target_env_type_id",
+          "status",
+          "title",
+          "message",
+          "requested_by_user_id",
+          "reviewed_by_user_id",
+          "reviewed_at",
+          "applied_at",
+          "rejection_reason",
+          "created_at",
+          "updated_at",
+          "env_item_count",
+          "secret_item_count",
+          "env_items",
+          "secret_items"
+        ]
       },
       "RejectChangeRequestBody": {
         "type": "object",
@@ -23181,7 +23367,7 @@
         ],
         "parameters": [],
         "summary": "List Change Requests",
-        "description": "List change requests for the current organization. Pass app_id to limit the list to one project."
+        "description": "List the change requests the caller can view, with the changed keys but not their values. Pass app_id to limit the list to one project."
       }
     },
     "/api/change_request/{id}": {
@@ -23193,6 +23379,26 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/ChangeRequestResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Not allowed to view this change request",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Change request not found",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
                 }
               }
             }
