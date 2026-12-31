@@ -1,0 +1,36 @@
+{
+  "$schema": "../../node_modules/wrangler/config-schema.json",
+  // Preview Worker only. This name must not match a production Worker.
+  "name": "envsync-web-preview",
+  "main": "src/server/cloudflare.entry.ts",
+  "compatibility_date": "2026-12-31",
+  "compatibility_flags": ["nodejs_compat"],
+  "upload_source_maps": true,
+  "observability": {
+    "enabled": true,
+    "head_sampling_rate": 1
+  },
+  // Public placeholders. Replace them before a preview can sign in.
+  // Do not put WEB_SESSION_SECRET or REDIS_URL here.
+  // REDIS_URL is left unset on purpose: Workers cannot use Bun's Redis client,
+  // so a preview keeps sealed sessions in isolate memory.
+  // Set the session secret with:
+  //   wrangler preview secret put WEB_SESSION_SECRET --name envsync-web-preview
+  "vars": {
+    "API_URL": "https://api.example.invalid",
+    "DASHBOARD_URL": "https://app.example.invalid",
+    "ATRIUM_ISSUER": "https://auth.example.invalid"
+  },
+  "secrets": {
+    "required": ["WEB_SESSION_SECRET"]
+  },
+  // Previews do not inherit top-level vars. Set WEB_SESSION_SECRET with
+  // `wrangler preview secret put WEB_SESSION_SECRET --name envsync-web-preview`.
+  "previews": {
+    "vars": {
+      "API_URL": "https://api.example.invalid",
+      "DASHBOARD_URL": "https://app.example.invalid",
+      "ATRIUM_ISSUER": "https://auth.example.invalid"
+    }
+  }
+}

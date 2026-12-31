@@ -26,7 +26,8 @@ export function serverEnv() {
     /** The sign-in service, as named in the tokens it issues. */
     authUrl: trimSlash(required("ATRIUM_ISSUER", process.env.ATRIUM_PUBLIC_URL)),
     appUrl: trimSlash(required("DASHBOARD_URL")),
-    redisUrl: required("REDIS_URL"),
+    /** Empty when a Worker preview has no Redis. The session store then stays in memory. */
+    redisUrl: process.env.REDIS_URL || "",
     secret,
   };
 }

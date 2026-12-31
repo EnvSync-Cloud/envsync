@@ -10,6 +10,9 @@
     "build:oss": "VITE_SERVER_LICENSE=oss bun run build",
     "build:enterprise": "VITE_SERVER_LICENSE=enterprise bun run build",
     "build:hosted": "VITE_SERVER_LICENSE=enterprise VITE_ENVSYNC_DEPLOYMENT_MODE=hosted bun run build",
+    "build:cf": "CLOUDFLARE_BUILD=1 NODE_ENV=production node \"$(bun pm bin)/vite\" build",
+    "cf:typegen": "wrangler types",
+    "deploy:preview": "bun run build:cf && wrangler preview --name envsync-web-preview",
     "start": "bun server.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",
@@ -60,6 +63,7 @@
     "web-vitals": "^5.1.0"
   },
   "devDependencies": {
+    "@cloudflare/vite-plugin": "1.72.4",
     "@eslint/js": "^9.31.0",
     "@playwright/test": "^1.54.2",
     "@tailwindcss/vite": "^4.3.5",
@@ -76,6 +80,7 @@
     "tailwindcss": "^4",
     "typescript": "^5.8",
     "typescript-eslint": "^8.38.0",
-    "vite": "^8"
+    "vite": "^8",
+    "wrangler": "4.177.0"
   }
 }
