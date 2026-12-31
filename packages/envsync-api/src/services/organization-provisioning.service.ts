@@ -107,7 +107,7 @@ export class OrganizationProvisioningService {
 					ctx.user_id = membership.id;
 				},
 				compensate: async (ctx) => {
-					await UserService.deleteUser(ctx.user_id);
+					await UserService.deleteUser(ctx.user_id, { rollback: true });
 				},
 			},
 			{

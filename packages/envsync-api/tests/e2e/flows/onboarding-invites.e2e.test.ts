@@ -141,6 +141,23 @@ describe("Onboarding Invites E2E", () => {
 		expect(res.status).toBe(200);
 	});
 
+	test("another organization cannot edit or delete the invite", async () => {
+		const other = await seedE2EOrg();
+		const edit = await testRequest(`/api/onboarding/user/${userInviteCode}`, {
+			method: "PATCH",
+			token: other.masterUser.token,
+			surface: "management",
+			body: { role_id: other.roles.viewer.id },
+		});
+		expect(edit.status).toBe(404);
+		const remove = await testRequest(`/api/onboarding/user/${userInviteId}`, {
+			method: "DELETE",
+			token: other.masterUser.token,
+			surface: "management",
+		});
+		expect(remove.status).toBe(404);
+	});
+
 	test("delete user invite", async () => {
 		const res = await testRequest(
 			`/api/onboarding/user/${userInviteId}`,

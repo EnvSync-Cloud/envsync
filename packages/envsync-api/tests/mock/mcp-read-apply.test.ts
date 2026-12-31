@@ -1,7 +1,7 @@
 import { randomUUID } from "node:crypto";
 import { afterEach, describe, expect, test } from "bun:test";
 
-import { generateKeyPair } from "@/helpers/key-store";
+import { generateKeyPair, rsaLayerDecrypt } from "@/helpers/key-store";
 import { applyMcpChange, type ApplyResult } from "@/services/mcp/mcp-apply.service";
 import { getSecretRef, listSecretRefs } from "@/services/mcp/mcp-read.service";
 import {
@@ -10,6 +10,8 @@ import {
 } from "@/services/mcp/mcp-secret-guardrail";
 import { stageMcpChange, type StageInput, type StageResult } from "@/services/mcp/mcp-stage.service";
 import { MCP_SECRET_STUB, maskedSecret } from "@/services/mcp/redaction";
+import { AppService } from "@/services/app.service";
+import { SecretService } from "@/services/secret.service";
 import { SecretStorePiTService } from "@/services/secret_store_pit.service";
 
 import { getDB, seedApp, seedEnvType, seedOrg } from "../helpers/db";
@@ -270,7 +272,7 @@ describe("mcp read/apply", () => {
 			app_id: app.id,
 			env_type_id: envType.id,
 		});
-		expect(pit.find(row => row.key === key)?.value).toBe("second-value");
+		expect(rsaLayerDecrypt(pit.find(row => row.key === key)!.value, keys.privateKey)).toBe("second-value");
 		expect(await secretRows(seed.org.id, app.id, envType.id, key)).toHaveLength(0);
 
 		for (const id of [empty.id, secondId]) {
@@ -287,7 +289,54 @@ describe("mcp read/apply", () => {
 			app_id: app.id,
 			env_type_id: envType.id,
 		});
-		expect(pit.find(row => row.key === key)?.value).toBe("second-value");
+		expect(rsaLayerDecrypt(pit.find(row => row.key === key)!.value, keys.privateKey)).toBe("second-value");
+	});
+
+	test("apply encrypts with the project key in the vault and in the history", async () => {
+		const seed = await seedOrg();
+		setupUserOrgTuples(seed.masterUser.id, seed.org.id, {
+			is_master: true,
+			is_admin: true,
+			can_view: true,
+			can_edit: true,
+		});
+		const agentClientId = await seedAgentClient(seed.org.id);
+		const keys = generateKeyPair();
+		const withKey = await seedApp(seed.org.id, {
+			enableSecrets: true,
+			isManagedSecret: true,
+			publicKey: keys.publicKey,
+			privateKey: keys.privateKey,
+		});
+		// Older projects have secrets turned on and no stored key.
+		const withoutKey = await seedApp(seed.org.id, { enableSecrets: true });
+
+		for (const app of [withKey, withoutKey]) {
+			const envType = await seedEnvType(seed.org.id, app.id);
+			await MockFGAClient.writeTuples([
+				{ user: `app:${app.id}`, relation: "app", object: `env_type:${envType.id}` },
+				{ user: `org:${seed.org.id}`, relation: "org", object: `env_type:${envType.id}` },
+				{ user: `org:${seed.org.id}`, relation: "org", object: `app:${app.id}` },
+			]);
+			const scope = { org_id: seed.org.id, app_id: app.id, env_type_id: envType.id };
+			const staged = await stageMcpChange(stageInput(seed.org.id, agentClientId, app.id, envType.id, "API_TOKEN", ""));
+			if (!staged.ok) throw new Error(staged.error);
+			const applied = await applyMcpChange({
+				id: staged.id,
+				orgId: seed.org.id,
+				reviewerUserId: seed.masterUser.id,
+				value: SENTINEL,
+			});
+			expect(applied.ok).toBe(true);
+
+			const stored = await SecretService.getSecret({ ...scope, key: "API_TOKEN", user_id: seed.masterUser.id });
+			const [history] = await SecretStorePiTService.getCurrentSecretState(scope);
+			expect(stored?.value).not.toContain(SENTINEL);
+			expect(history?.value).not.toContain(SENTINEL);
+			const privateKey = await AppService.getManagedAppPrivateKey(app.id);
+			expect(rsaLayerDecrypt(stored!.value, privateKey)).toBe(SENTINEL);
+			expect(rsaLayerDecrypt(history!.value, privateKey)).toBe(SENTINEL);
+		}
 	});
 
 	test("secret ref view omits the stored value", async () => {
