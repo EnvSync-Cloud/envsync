@@ -12,7 +12,7 @@
     "build:hosted": "VITE_SERVER_LICENSE=enterprise VITE_ENVSYNC_DEPLOYMENT_MODE=hosted bun run build",
     "build:cf": "CLOUDFLARE_BUILD=1 NODE_ENV=production node \"$(bun pm bin)/vite\" build",
     "cf:typegen": "wrangler types",
-    "deploy:preview": "bun run build:cf && wrangler preview --name envsync-web-preview",
+    "deploy:preview": "VITE_SERVER_LICENSE=enterprise VITE_ENVSYNC_DEPLOYMENT_MODE=hosted bun run build:cf && wrangler preview",
     "start": "bun server.ts",
     "typecheck": "tsc --noEmit",
     "lint": "eslint .",

@@ -1,36 +1,46 @@
 {
   "$schema": "../../node_modules/wrangler/config-schema.json",
-  // Preview Worker only. This name must not match a production Worker.
-  "name": "envsync-web-preview",
+  // Production Worker. `wrangler deploy` publishes this name.
+  // `wrangler preview` publishes a branch of it and does not inherit these vars.
+  // Confirm the name is free before ENVSYNC_WEB_WORKERS_DEPLOY is set to true.
+  "name": "envsync-web",
   "main": "src/server/cloudflare.entry.ts",
   "compatibility_date": "2026-12-31",
   "compatibility_flags": ["nodejs_compat"],
+  // workers.dev stays on so a deploy has an address before cutover.
+  // No routes: attaching app.envsync.cloud would take the hostname from the current host.
+  "workers_dev": true,
   "upload_source_maps": true,
   "observability": {
     "enabled": true,
     "head_sampling_rate": 1
   },
-  // Public placeholders. Replace them before a preview can sign in.
-  // Do not put WEB_SESSION_SECRET or REDIS_URL here.
-  // REDIS_URL is left unset on purpose: Workers cannot use Bun's Redis client,
-  // so a preview keeps sealed sessions in isolate memory.
-  // Set the session secret with:
-  //   wrangler preview secret put WEB_SESSION_SECRET --name envsync-web-preview
+  // Public runtime settings. Do not put WEB_SESSION_SECRET or REDIS_URL here.
+  // REDIS_URL is unset on purpose. Workers cannot open Bun's Redis socket, so a
+  // session stays in that isolate's memory. Setting REDIS_URL does not change that.
   "vars": {
-    "API_URL": "https://api.example.invalid",
-    "DASHBOARD_URL": "https://app.example.invalid",
-    "ATRIUM_ISSUER": "https://auth.example.invalid"
+    "API_URL": "https://api.envsync.cloud",
+    "DASHBOARD_URL": "https://app.envsync.cloud",
+    "ATRIUM_ISSUER": "https://auth.envsync.cloud",
+    "ENVSYNC_DEPLOYMENT_MODE": "hosted",
+    "LANDING_PAGE_URL": "https://envsync.cloud"
   },
   "secrets": {
     "required": ["WEB_SESSION_SECRET"]
   },
-  // Previews do not inherit top-level vars. Set WEB_SESSION_SECRET with
-  // `wrangler preview secret put WEB_SESSION_SECRET --name envsync-web-preview`.
+  // Previews do not inherit top-level vars. These placeholders boot /healthz and
+  // cannot sign in. DASHBOARD_URL has to be that preview's own origin, and the
+  // Atrium client has to allow it, before a preview can complete sign-in.
+  // Do not add secrets here. Wrangler 4.177 rejects that field inside previews.
+  // CI passes WEB_SESSION_SECRET with --secrets-file. Locally:
+  //   wrangler preview base-config secret put WEB_SESSION_SECRET
   "previews": {
     "vars": {
       "API_URL": "https://api.example.invalid",
       "DASHBOARD_URL": "https://app.example.invalid",
-      "ATRIUM_ISSUER": "https://auth.example.invalid"
+      "ATRIUM_ISSUER": "https://auth.example.invalid",
+      "ENVSYNC_DEPLOYMENT_MODE": "hosted",
+      "LANDING_PAGE_URL": "https://envsync.cloud"
     }
   }
 }

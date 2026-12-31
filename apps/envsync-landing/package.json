@@ -56,6 +56,6 @@
     "tailwindcss": "^4",
     "typescript": "^5.8",
     "vite": "^8",
-    "wrangler": "^4.66.0"
+    "wrangler": "4.177.0"
   }
 }

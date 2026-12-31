@@ -1,4 +1,6 @@
-# Dashboard server. Build context: apps/envsync-web, after one of its build scripts has run.
+# Dashboard server. Build context: apps/envsync-web, after build, build:oss,
+# build:enterprise, or build:hosted. Those are the Bun server. build:cf is the
+# Worker bundle and must not be copied into this image.
 # Vite bundles every package into dist, so the image needs no node_modules.
 FROM oven/bun:1.3.9-alpine
 
