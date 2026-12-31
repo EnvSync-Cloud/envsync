@@ -296,6 +296,17 @@ describe("session device requests", () => {
 		expect(rows[0]?.revoked_at).not.toBeNull();
 	});
 
+	test("a web cookie without a DPoP proof is rejected", async () => {
+		const seed = await seedSessionOrg();
+		const session = await sessionMaterial(seed, config.ATRIUM_WEB_CLIENT_ID);
+		const res = await testRequest("/api/auth/me", {
+			headers: { Cookie: `access_token=${session.token}` },
+		});
+		const body = (await res.json()) as { code?: string };
+		expectStatus(401, res.status, body);
+		expect(body.code).toBe("DPOP_REQUIRED");
+	});
+
 	test("login inserts the row before the next request", async () => {
 		const seed = await seedSessionOrg();
 		const session = await sessionMaterial(seed, config.ATRIUM_WEB_CLIENT_ID);

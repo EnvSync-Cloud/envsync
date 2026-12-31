@@ -2,7 +2,9 @@ import "@tanstack/react-start/server-only";
 import { AppError } from "@/lib/app-error";
 
 import { apiJson } from "./api.server";
-import { currentSession, sessionId, tokenProof } from "./session.server";
+import { nextBrowserProof } from "./dpop-attempt.server";
+import { serverEnv } from "./env.server";
+import { currentSession, sessionId } from "./session.server";
 
 export const isStepUpState = (state: string) => state.startsWith("su_");
 
@@ -13,12 +15,13 @@ export const safePath = (path: string) => (/^\/(?![/\\])[^\\\p{Cc}]{0,199}$/u.te
 export async function finishStepUp(code: string, state: string) {
   const id = sessionId();
   const session = id ? await currentSession(id) : null;
-  if (!session?.key) throw new AppError("Sign in again, then retry this step.", 401);
+  if (!session) throw new AppError("Sign in again, then retry this step.", 401);
+  const dpopProof = nextBrowserProof({ method: "POST", url: `${serverEnv().authUrl}/oauth/token` });
   // The generated client leaves out both paths, so these two calls are written by hand.
   const { return_path } = await apiJson<{ return_path: string }>("/api/machine_vault/step-up/exchange", {
     method: "POST",
     headers: { "Content-Type": "application/json" },
-    body: JSON.stringify({ code, state, dpop_proof: tokenProof(session.key) }),
+    body: JSON.stringify({ code, state, dpop_proof: dpopProof }),
   });
   return safePath(return_path);
 }
