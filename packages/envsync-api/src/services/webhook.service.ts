@@ -17,15 +17,15 @@ export type WebhookType = "DISCORD" | "SLACK" | "CUSTOM"
 
 const urlSetMap = {
     apps: config.DASHBOARD_URL + "/projects",
-    org: config.DASHBOARD_URL + "/org",
-    users: config.DASHBOARD_URL + "/org/access/users",
-    roles: config.DASHBOARD_URL + "/org/access/roles",
-    audit: config.DASHBOARD_URL + "/audit",
+    org: config.DASHBOARD_URL + "/settings/organization",
+    users: config.DASHBOARD_URL + "/settings/users",
+    roles: config.DASHBOARD_URL + "/settings/roles",
+    audit: config.DASHBOARD_URL + "/activity",
     env: (appId: string) => `${config.DASHBOARD_URL}/projects/${appId}`,
     secret: (appId: string) => `${config.DASHBOARD_URL}/projects/${appId}/secrets`,
-    env_manage: (appId: string) => `${config.DASHBOARD_URL}/projects/${appId}/manage-environments`,
-    api_keys: config.DASHBOARD_URL + "/apikeys",
-    certificates: config.DASHBOARD_URL + "/org/certificates",
+    env_manage: (appId: string) => `${config.DASHBOARD_URL}/projects/${appId}/environments`,
+    api_keys: config.DASHBOARD_URL + "/settings/api-keys",
+    certificates: config.DASHBOARD_URL + "/settings/certificates",
     base: config.DASHBOARD_URL,
 };
 
@@ -184,11 +184,14 @@ export class WebhookService {
         }
     ): Promise<void> => {
         const db = await DB.getInstance();
+        const { event_types, ...rest } = data;
 
         await db
             .updateTable("webhook_store")
             .set({
-                ...data,
+                ...rest,
+                // A plain array would reach the jsonb column as a Postgres array, which it refuses.
+                ...(event_types && { event_types: new JsonValue(event_types) }),
                 updated_at: new Date(),
             })
             .where("id", "=", id)

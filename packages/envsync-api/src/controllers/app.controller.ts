@@ -117,40 +117,13 @@ export class AppController {
 			org_id,
 		});
 
-		const user_id = c.get("user_id");
-		const appsWithCounts = await Promise.all(
-			apps.map(async app => {
-				const fastEnvCount = envCounts.get(app.id) ?? 0;
-				const fastSecretCount = secretCounts.get(app.id) ?? 0;
-
-				if (fastEnvCount > 0 || fastSecretCount > 0) {
-					return {
-						...app,
-						envCount: fastEnvCount,
-						secretCount: fastSecretCount,
-					};
-				}
-
-				const [envCount, secretCount] = await Promise.all([
-					AppService.getEnvCountByApp({
-						app_id: app.id,
-						org_id,
-						user_id,
-					}),
-					AppService.getSecretCountByApp({
-						app_id: app.id,
-						org_id,
-						user_id,
-					}),
-				]);
-
-				return {
-					...app,
-					envCount,
-					secretCount,
-				};
-			}),
-		);
+		// Projects without keys stay at zero. Asking the vault about each of their environments
+		// goes over its rate limit once there are a few dozen.
+		const appsWithCounts = apps.map(app => ({
+			...app,
+			envCount: envCounts.get(app.id) ?? 0,
+			secretCount: secretCounts.get(app.id) ?? 0,
+		}));
 
 		return c.json(appsWithCounts);
 	};

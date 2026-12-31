@@ -1,32 +1,32 @@
 ---
 name: web-modules
-description: Dashboard module system and build conventions for apps/envsync-web and injected EE pages. Use when adding pages, routes, nav items, settings tabs, forms, runtime config, EE module wiring, or choosing a build flavor.
+description: How dashboard pages, server functions, editions and settings fit together in apps/envsync-web and packages/envsync-enterprise-web. Use when adding a page, route, nav item, settings page, form or enterprise page, or when choosing a build or server setting.
 ---
 
-# Web Modules
+# Dashboard pages and editions
 
-Dashboard surfaces register as `WebModule[]` (`src/modules/types.ts`), never as ad-hoc router entries.
+The dashboard is a TanStack Start app that renders on a Bun server. Read `apps/envsync-web/AGENTS.md` first: it covers the server-only API rule, secret values, page states and the steps for adding a page.
 
-## Anatomy
+## Pages
 
-- `routes: WebRouteDefinition[]` — `id`, `layout` (`root` | `standalone`), `path`/`index`, `loadComponent`, `redirectTo`, `requiredFeature`
-- `navGroups: WebNavGroup[]` — items with `requiredPermission` (key of `EffectivePermissions`)
-- `SettingsSection` / `ProjectSettingsTab` — settings surfaces keyed by `scopeId`
-- `ScopeRule` — `(user: WhoAmIResponse) => boolean` for scope gating
+- Core pages: `apps/envsync-web/src/routes/app/**`. Pages outside the dashboard, such as sign-in: `src/routes/open/**`.
+- Enterprise pages: `packages/envsync-enterprise-web/src/routes/**`. `vite.config.ts` mounts them in the same tree, and an OSS build leaves the folder out.
+- Navigation: `src/lib/nav.ts` for core pages. Enterprise pages are listed in `packages/envsync-enterprise-web/src/modules.ts` (`extraPages`), with `first` or `after` for their place in the group.
+- Aliases: `@/` and `@shell/` are `apps/envsync-web/src`, and enterprise code uses `@shell/`. `@enterprise-modules` is the enterprise `modules.ts`, or `src/lib/enterprise-modules.stub.ts` in an OSS build.
 
-Composition (`src/modules/load-modules.ts`): `coreWebModules` + `enterpriseWebModules` (only when `isEnterpriseDashboard` from runtime config) + `externalWebModules`. Entitlement gating uses `hasEntitledFeature` via `requiredFeature` (`src/lib/entitlements`).
+## Who sees what
 
-## Injection & aliases
-
-- Vite `@enterprise-modules` → `packages/envsync-enterprise-web` (enterprise/hosted builds) or `enterprise-modules.stub.ts` (OSS).
-- `@shell` → `apps/envsync-web/src` — the only shell import surface for EE pages.
+- `accessOf` (`src/lib/access.ts`) turns the person's permissions and plan into `can.*`. Use `useAccess()` in a page and pass the answer to `Page` as `allowed`.
+- Plan features: `can.planned("<feature>")`. Plan limits: `usePlanLimit` and `PlanNote`.
+- Edition at build time: `__ENTERPRISE__`. Hosted or self-hosted at run time: `publicConfig().hosted`, where unset means self-hosted.
+- Look at a gated page both with and without the feature.
 
 ## Builds
 
-`build:oss` (stub) · `build:enterprise` · `build:hosted` (`VITE_ENVSYNC_DEPLOYMENT_MODE=hosted`). Hosted Cloudflare (`deploy-fe`) must use `build:hosted`; `build:oss` leaves EE modules empty.
+`build:oss` · `build:enterprise` · `build:hosted`. Each makes `dist/`, which `docker/web.Dockerfile` turns into an image: `envsync-web-oss` and `envsync-web` for a release, `envsync-web:hosted` from `deploy-fe.yaml`. A `build:oss` image has no enterprise pages, so never ship it to Hosted.
 
-## Data & config
+## Settings
 
-- API types/client: `@envsync-cloud/envsync-ts-sdk` only (`src/api/base.ts` `getSDK()`); React Query hooks per resource in `src/api/{resource}.api.ts`; client state in `src/contexts/`.
-- Runtime config: `window.__ENVSYNC_RUNTIME_CONFIG__` (`src/utils/runtime-config.ts`); only `VITE_*` reaches the client, `VITE_API_BASE_URL` is the fallback origin.
-- Verify feature-gated UI in both gate states. Styling: `design-tokens` skill. Tests: `ui-e2e` skill.
+The server reads them when it starts (`src/server/env.server.ts`), so one image fits every install. Only what `publicConfig()` returns reaches the browser.
+
+Styling: `design-tokens` skill. Browser tests: `ui-e2e` skill.

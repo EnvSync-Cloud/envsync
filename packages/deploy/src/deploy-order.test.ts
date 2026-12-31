@@ -36,11 +36,11 @@ describe("cmdDeploy rolling convergence placement", () => {
 		expect(snapshot).toBeGreaterThan(promoted);
 	});
 
-	test("promotion redeploys the stack so MCP follows the new active slot", () => {
+	test("promotion redeploys the stack so MCP and the dashboard follow the new active slot", () => {
 		const candidate = blockAfter(deploy, "try {");
 		const promote = candidate.indexOf("createPromotedApiDeploymentState(config, candidateState)");
 		const write = candidate.indexOf("writeDeployArtifacts(config, currentState)");
-		const redeploy = candidate.indexOf('deployActiveMcpImage(config, currentState.deployment, "promoted")');
+		const redeploy = candidate.indexOf('deployActiveImages(config, currentState.deployment, "promoted")');
 		const promoted = candidate.indexOf("promoted = true");
 		expect(write).toBeGreaterThan(promote);
 		expect(redeploy).toBeGreaterThan(write);

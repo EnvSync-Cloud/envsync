@@ -8,13 +8,13 @@ Bun 1.3+ workspaces + Turborepo monorepo with one Go package (`packages/envsync-
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------- |
 | `packages/envsync-api`   | Backend API — Hono on Bun; one process serves product `/api/*` and EE manage `/api/v1/manage/{module}/...` — has its own `packages/envsync-api/AGENTS.md` |
 | `packages/envsync-cli`   | Go CLI `envsync` — has its own `packages/envsync-cli/AGENTS.md`                                                                              |
-| `apps/envsync-web`       | Dashboard (React 18 + Vite 7, port 8001) — has its own `apps/envsync-web/AGENTS.md`                                                          |
+| `apps/envsync-web`       | Dashboard (TanStack Start on Bun, server-rendered, port 8001) — has its own `apps/envsync-web/AGENTS.md`                                                          |
 | `apps/envsync-landing`   | Marketing site, Hosted only (port 8002) — has its own `apps/envsync-landing/AGENTS.md`                                                       |
 | `packages/envsync-kernel` | Shared MIT kernel: HTTP errors, `ApiModule`/`ModuleRegistry`/`mountModules`                                                                  |
 | `packages/envsync-ui`    | Shared MIT design tokens, Tailwind preset, primitives (`Button`, `Badge`, `Card`, `Input`)                                                   |
 | `packages/envsync-analytics` | Shared MIT event names + audit→PostHog mapping (no PostHog runtime)                                                                       |
 | `packages/envsync-enterprise` | Proprietary: manage module registry, EE services/engines/migrations                                                                     |
-| `packages/envsync-enterprise-web` | Proprietary: dashboard `WebModule[]` + pages (Vite alias `@enterprise-modules`)                                                     |
+| `packages/envsync-enterprise-web` | Proprietary: enterprise dashboard pages (`src/routes`) + nav list (Vite alias `@enterprise-modules`)                                                     |
 | `packages/deploy`        | Public deploy CLI `@envsync-cloud/deploy` (bin `envsync-deploy`, Docker Swarm)                                                               |
 | `packages/deploy-cli`    | Proprietary thin EE entry `@envsync-cloud/deploy-enterprise`                                                                                 |
 | `packages/deploy-core`   | Shared deploy plan/schema primitives                                                                                                         |
@@ -41,14 +41,14 @@ bun run check:boundaries             # package boundary guards
 
 Every PR runs gitleaks, `bun run build`, the Go CLI build + `go vet`, mock tests (including `bun run check:boundaries` and release/deploy script tests), API E2E, and UI E2E (Playwright). `scan.yaml` runs SonarQube on `main`.
 
-Never hand-edit generated files: `sdks/envsync-ts-sdk/src/**`, `sdks/envsync-go-sdk/sdk/**`, `sdks/**/openapi.json`, and shadcn copies of `src/components/ui/*` in apps (source of truth is `packages/envsync-ui`).
+Never hand-edit generated files: `sdks/envsync-ts-sdk/src/**`, `sdks/envsync-go-sdk/sdk/**`, `sdks/**/openapi.json`.
 
 ## Conventions
 
 - **One API process** — manage mounts at `/api/v1/manage/{module}/...` on the core process when EE modules register. The separate `envsync-management-api` process and `sdks/envsync-management-*` packages are removed; do not reintroduce them. Org create is `POST /auth/create-organization` only.
 - **Licenses** — `envsync-kernel`, `envsync-api`, `envsync-ui`, `envsync-analytics`, `deploy*`, apps, and SDKs are MIT; `envsync-enterprise`, `envsync-enterprise-web`, `deploy-cli` are proprietary. No proprietary package may be a **production** dependency of an MIT package (`bun run check:boundaries`); `envsync-enterprise-web` is a devDependency of `envsync-web` only.
 - **Editions** — `ENVSYNC_EDITION` (`oss` | `enterprise`) is required with **no default**. `ENVSYNC_DEPLOYMENT_MODE` (`hosted` | `selfhosted`) defaults per edition in `EditionPolicyService`; self-host installs **must** set `selfhosted`. Deploy: [DEPLOY.md](./DEPLOY.md); self-host: [SELFHOSTING.md](./SELFHOSTING.md).
-- **SDKs** — web/dashboard code consumes only `@envsync-cloud/envsync-ts-sdk`; the CLI consumes only `sdks/envsync-go-sdk`. Both cover product + manage on one API origin.
+- **SDKs** — dashboard code consumes only `@envsync-cloud/envsync-ts-sdk`, and only on its own server, never in the browser; the CLI consumes only `sdks/envsync-go-sdk`. Both cover product + manage on one API origin.
 - **Env & config** — single root `.env` loaded via `load-root-env.ts`; new variables go through the Zod schema in `packages/envsync-api/src/utils/env.ts` (modules extend it via `extendEnvSchema`).
 - **Copy** — say **Organization** (workspace is deprecated). Self-host multi-org limits come from entitlement claims, not `ENVSYNC_MAX_ORGS`.
 - **Planning notes** — local `docs/` is gitignored; OSS clones don't need it.
@@ -63,7 +63,7 @@ Never hand-edit generated files: `sdks/envsync-ts-sdk/src/**`, `sdks/envsync-go-
 - `sdk-regeneration` — regenerating `envsync-ts-sdk` / `envsync-go-sdk` from the OpenAPI export
 - `package-boundaries` — dependency and license rules enforced by `check:boundaries`
 - `cli-commands` — Go CLI layers, telemetry, output and exit contracts
-- `web-modules` — dashboard module system, build flavors, runtime config
+- `web-modules` — dashboard pages, editions, build flavors, server settings
 - `ui-e2e` — Playwright harness, seeding, suite selection
 - `deploy-engine` — deploy/upgrade/backup commands, topology, key custody
 - `edition-policy` — edition, deployment mode, entitlements, org-create channels

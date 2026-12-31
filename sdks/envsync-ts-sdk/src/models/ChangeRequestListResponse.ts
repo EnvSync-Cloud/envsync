@@ -2,5 +2,5 @@
 /* istanbul ignore file */
 /* tslint:disable */
 /* eslint-disable */
-import type { ChangeRequestResponse } from './ChangeRequestResponse';
-export type ChangeRequestListResponse = Array<ChangeRequestResponse>;
+import type { ChangeRequestSummary } from './ChangeRequestSummary';
+export type ChangeRequestListResponse = Array<ChangeRequestSummary>;
