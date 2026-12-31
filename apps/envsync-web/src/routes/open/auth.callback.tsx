@@ -1,59 +1,66 @@
-import { createFileRoute, redirect } from "@tanstack/react-router";
+import { createFileRoute } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
+import { useEffect, useState } from "react";
 
 import { Gate } from "@/components/gate/gate";
 import { AppError } from "@/lib/app-error";
-import { finishLogin } from "@/server/session.server";
-import { finishStepUp, isStepUpState } from "@/server/step-up.server";
+import { rememberTokenHash } from "@/lib/dpop-proof";
+import { completePkceLogin } from "@/server/session.server";
+import { finishStepUp } from "@/server/step-up.server";
 
-/** A company's sign-in page can only lead back here, with cookies instead of a code. */
-const COMPANY = "/api/session/company";
+const finishPkce = createServerFn({ method: "POST" })
+  .validator((data: { code: string; codeVerifier: string; redirectUri: string }) => data)
+  .handler(async ({ data }) => completePkceLogin(data.code, data.codeVerifier, data.redirectUri));
 
-type Outcome = { to: string } | { title: string; problem: string };
-
-const complete = createServerFn({ method: "POST" })
-  .validator((data: { code: string; state: string; error: string }) => data)
-  .handler(async ({ data: { code, state, error } }): Promise<Outcome> => {
-    if (!code && !state && !error) return { to: COMPANY };
-    const confirming = isStepUpState(state);
-    const title = confirming ? "That wasn't confirmed" : "Sign-in didn't finish";
-    // The sign-in service sends someone who cancelled back without a code.
-    if (!code || !state) return { title, problem: "It was stopped before the end. You can try again." };
-    try {
-      if (confirming) return { to: await finishStepUp(code, state) };
-      await finishLogin(code, state);
-      // The session cookie was just set, so this request cannot read the organization yet.
-      // The next request's shell puts the slug in front: `/acme/projects`.
-      return { to: "/projects" };
-    } catch (cause) {
-      if (cause instanceof AppError) return { title, problem: cause.message };
-      throw cause;
-    }
-  });
+const finishConfirm = createServerFn({ method: "POST" })
+  .validator((data: { code: string; state: string }) => data)
+  .handler(async ({ data }) => finishStepUp(data.code, data.state));
 
 export const Route = createFileRoute("/auth/callback")({
+  ssr: false,
   staticData: { title: "Signing in" },
-  validateSearch: (search: Record<string, unknown>) => ({
-    code: String(search.code ?? ""),
-    state: String(search.state ?? ""),
-    error: String(search.error ?? ""),
-  }),
-  loaderDeps: ({ search }) => search,
-  loader: async ({ deps }) => {
-    const outcome = await complete({ data: deps });
-    if ("to" in outcome) throw redirect({ href: outcome.to, replace: true });
-    return outcome;
-  },
-  component: Failed,
+  component: Callback,
 });
 
-function Failed() {
-  const { title, problem } = Route.useLoaderData();
-  const confirming = Route.useSearch({ select: ({ state }) => state.startsWith("su_") });
+function Callback() {
+  const [problem, setProblem] = useState("");
+  useEffect(() => {
+    const query = new URLSearchParams(window.location.search);
+    const hash = new URLSearchParams(window.location.hash.slice(1));
+    window.history.replaceState({}, "", "/auth/callback");
+    if (query.get("code") || query.get("access_token") || query.get("refresh_token")) {
+      setProblem("That sign-in link put a credential in the query string. Start again.");
+      return;
+    }
+    const code = hash.get("code") ?? "";
+    const state = hash.get("state") ?? "";
+    if (!code) {
+      setProblem("It was stopped before the end. You can try again.");
+      return;
+    }
+    const run = state.startsWith("su_")
+      ? finishConfirm({ data: { code, state } }).then((path) => {
+          window.location.replace(path);
+        })
+      : finishPkce({
+          data: {
+            code,
+            codeVerifier: hash.get("code_verifier") ?? "",
+            redirectUri: hash.get("redirect_uri") ?? "",
+          },
+        }).then((done) => {
+          if (done?.accessTokenHash) rememberTokenHash(done.accessTokenHash);
+          window.location.replace("/projects");
+        });
+    run.catch((cause: unknown) => {
+      setProblem(cause instanceof AppError ? cause.message : "Sign-in didn't finish.");
+    });
+  }, []);
+  if (!problem) return <Gate title="Signing in" note="This only takes a moment." />;
   return (
-    <Gate title={title} note={problem}>
-      <a className="btn" data-look="main" href={confirming ? "/projects" : "/login"}>
-        {confirming ? "Back to the dashboard" : "Back to sign-in"}
+    <Gate title="Sign-in didn't finish" note={problem}>
+      <a className="btn" data-look="main" href="/login">
+        Back to sign-in
       </a>
     </Gate>
   );

@@ -3,26 +3,16 @@ import { createFileRoute, notFound, Outlet, redirect } from "@tanstack/react-rou
 import { Frame } from "@/components/shell/frame";
 import { useOneOrganization } from "@/components/shell/use-one-organization";
 import { loadShell, openOrganization } from "@/data/session.functions";
-import { canLead, isOpenPath, joinAddress, splitAddress } from "@/lib/org-address";
+import { canLead, joinAddress, splitAddress } from "@/lib/org-address";
 import { useShell } from "@/lib/use-shell";
 
-/** The organization this document came with. Undefined when it opened outside the dashboard. */
-const arrivedIn =
-  typeof window === "undefined" || isOpenPath(window.location.pathname)
-    ? undefined
-    : splitAddress(window.location.pathname).slug;
-
 export const Route = createFileRoute("/_app")({
-  // Loaders run side by side, so the organization has to be right before any of them starts.
+  // The device key lives in this browser. Loaders run here so each API call can be signed.
+  ssr: false,
   beforeLoad: async ({ location }) => {
     const [pathname = "/"] = location.publicHref.split(/[?#]/);
     const { slug, path } = splitAddress(pathname);
-    if (typeof window !== "undefined") {
-      if (slug === arrivedIn) return;
-      // What this tab has loaded belongs to the other organization. The server opens this one.
-      window.location.reload();
-      return new Promise<void>(() => {});
-    }
+    if (typeof window === "undefined") return;
     const current = await openOrganization({ data: slug });
     if (current === null) throw notFound();
     if (current === slug || !canLead(current)) return;

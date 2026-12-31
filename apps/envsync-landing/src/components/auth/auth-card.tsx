@@ -11,10 +11,14 @@ import {
   requestSsoRedirectUrl,
   selectSocialTenant,
   socialLoginUrl,
+  submitPasswordSignIn,
   SSO_START_ERROR,
   type SocialMembership,
   type SocialProviderId,
 } from "@/lib/auth-api";
+import { fragmentCallbackUrl, rememberCodeVerifier } from "@/lib/auth-handoff";
+import { codeChallengeS256, createCodeVerifier } from "@/lib/pkce";
+import { runtimeConfig } from "@/lib/runtime-config";
 import { api, errorMessage, failureReason } from "@/lib/api";
 import { downloadText } from "@/lib/download";
 import {
@@ -41,6 +45,7 @@ const COMPANY_SIZES = [
 
 type Step =
   | "home"
+  | "sso"
   | "email"
   | "otp"
   | "org"
@@ -213,11 +218,16 @@ export function AuthCard({
 
         if (payload.status === "login") {
           // Atrium's headless callback set a session for us before redirecting.
-          // createWebLogin() returns the `/oauth/authorize` URL, which Atrium
-          // immediately completes using that session — the browser never sees
-          // the Atrium login page.
+          // The authorize URL carries this tab's PKCE challenge. Atrium completes
+          // it from that session and sends the code back here, still without its login page.
           try {
-            const loginUrl = await createWebLogin();
+            const verifier = createCodeVerifier();
+            const challenge = await codeChallengeS256(verifier);
+            rememberCodeVerifier(verifier);
+            const loginUrl = await createWebLogin(undefined, {
+              codeChallenge: challenge,
+              redirectUri: `${window.location.origin}/auth`,
+            });
             if (gone) return;
             window.location.assign(loginUrl);
           } catch (reason) {
@@ -347,13 +357,44 @@ export function AuthCard({
     setStep("redirect");
   };
 
-  // Returning user: "Continue with EnvSync"
-  const continueWithEnvSync = () =>
-    attempt(async () => {
-      trackOnboarding("login_started", true, { method: "envsync" });
-      const loginUrl = await createWebLogin();
-      window.location.assign(loginUrl);
+  const handoffCode = (code: string, verifier: string, redirectUri: string) => {
+    const target = fragmentCallbackUrl(runtimeConfig.appBaseUrl, {
+      code,
+      codeVerifier: verifier,
+      redirectUri,
     });
+    window.location.assign(target);
+    setStep("redirect");
+  };
+
+  const pkceRedirectUri = () => `${window.location.origin}/auth`;
+
+  const beginPkceAuthorize = async (socialPin?: string) => {
+    const verifier = createCodeVerifier();
+    const challenge = await codeChallengeS256(verifier);
+    rememberCodeVerifier(verifier);
+    const loginUrl = await createWebLogin(socialPin, {
+      codeChallenge: challenge,
+      redirectUri: pkceRedirectUri(),
+    });
+    window.location.assign(loginUrl);
+  };
+
+  const signInWithPassword = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !email.trim() || !password) return;
+    void attempt(async () => {
+      trackOnboarding("login_started", true, { method: "password" });
+      const verifier = createCodeVerifier();
+      const challenge = await codeChallengeS256(verifier);
+      const minted = await submitPasswordSignIn({
+        email: email.trim(),
+        password,
+        codeChallenge: challenge,
+      });
+      handoffCode(minted.code, verifier, minted.redirect_uri || runtimeConfig.appBaseUrl);
+    });
+  };
 
   // Returning user: SSO by org slug
   const startSso = (event: FormEvent) => {
@@ -423,8 +464,7 @@ export function AuthCard({
     attempt(async () => {
       await onboardSocialOrganization(socialContinueToken, orgName.trim(), fullName.trim());
       trackOnboarding("register_org_created", true, { method: "social" });
-      const loginUrl = await createWebLogin();
-      window.location.assign(loginUrl);
+      await beginPkceAuthorize();
     });
 
   // Social chooser: many-membership subject picks a tenant. The pin id stays
@@ -435,8 +475,7 @@ export function AuthCard({
     attempt(async () => {
       const pin = await selectSocialTenant(socialContinueToken, membershipUserId);
       trackOnboarding("login_started", true, { method: "social_tenant_chooser" });
-      const loginUrl = await createWebLogin(pin);
-      window.location.assign(loginUrl);
+      await beginPkceAuthorize(pin);
     });
 
   // Accept stored a one-time bootstrap secret and returned its complete_url.
@@ -597,7 +636,7 @@ export function AuthCard({
           type="button"
           className={button("main", "lg", "w-full")}
           disabled={busy}
-          onClick={() => void continueWithEnvSync()}
+          onClick={() => void attempt(() => beginPkceAuthorize())}
         >
           {busy ? "Opening dashboard…" : error ? "Try sign-in again" : "Sign in to get started"}
         </button>
@@ -789,7 +828,7 @@ export function AuthCard({
   if (step === "email") {
     return (
       <CardPage title="Create your account" lead="We’ll email a 6-digit code.">
-        {bound.userCode && <PairingHint userCode={bound.userCode} />}
+        {initialSid && bound.userCode && <PairingHint userCode={bound.userCode} />}
         <form onSubmit={onFormSubmit(requestCode)} className="grid gap-5">
           <Field
             id="email"
@@ -828,7 +867,7 @@ export function AuthCard({
           </>
         }
       >
-        {bound.userCode && <PairingHint userCode={bound.userCode} />}
+        {initialSid && bound.userCode && <PairingHint userCode={bound.userCode} />}
         <form onSubmit={onFormSubmit(checkCode)} className="grid gap-5">
           <Field
             id="otp"
@@ -874,7 +913,7 @@ export function AuthCard({
   if (step === "org") {
     return (
       <CardPage title="Name your organization">
-        {bound.userCode && <PairingHint userCode={bound.userCode} />}
+        {initialSid && bound.userCode && <PairingHint userCode={bound.userCode} />}
         <form onSubmit={onFormSubmit(createOrg)} className="grid gap-5">
           <Field
             id="orgName"
@@ -906,53 +945,88 @@ export function AuthCard({
     );
   }
 
-  // Home (returning + register entry)
+  if (step === "sso") {
+    return (
+      <CardPage title="Continue with SSO" lead="Use your organization's sign-in.">
+        <form onSubmit={startSso} className="grid gap-4">
+          <Field
+            id="org-slug"
+            label="Organization slug"
+            autoComplete="organization"
+            placeholder="acme-corp"
+            autoFocus
+            value={slug}
+            disabled={busy}
+            onChange={setSlug}
+          />
+          {ssoError && <FormError>{ssoError}</FormError>}
+          <button
+            type="submit"
+            disabled={busy || !slug.trim()}
+            data-testid="auth-sso-submit"
+            className={button("main", "lg", "w-full")}
+          >
+            Continue
+          </button>
+          <button
+            type="button"
+            data-testid="auth-sso-back"
+            disabled={busy}
+            className={button("key", "lg", "w-full")}
+            onClick={() => {
+              setSsoError(null);
+              setStep("home");
+            }}
+          >
+            Back
+          </button>
+        </form>
+      </CardPage>
+    );
+  }
+
   return (
-    <CardPage
-      title="Sign in to EnvSync"
-      lead="Continue with your account, or create a new organization."
-    >
-      <button
-        type="button"
-        data-testid="auth-continue"
-        className={button("main", "lg", "w-full")}
-        disabled={busy}
-        onClick={() => void continueWithEnvSync()}
-      >
-        Continue with EnvSync
-      </button>
+    <CardPage title="Sign in to EnvSync" lead="Use your email and password, or another sign-in.">
+      <form onSubmit={signInWithPassword} className="grid gap-4">
+        <Field
+          id="email"
+          label="Email"
+          type="email"
+          autoComplete="username"
+          value={email}
+          disabled={busy}
+          onChange={setEmail}
+        />
+        <PasswordRow
+          value={password}
+          shown={passwordShown}
+          disabled={busy}
+          autoComplete="current-password"
+          onToggle={() => setPasswordShown((value) => !value)}
+          onChange={setPassword}
+        />
+        {error && <FormError>{error}</FormError>}
+        <Submit busy={busy} busyWords="Signing in…" disabled={!email.trim() || !password}>
+          Sign in
+        </Submit>
+      </form>
 
       <div className="grid gap-2">
         <SocialButton provider="github" label="Continue with GitHub" />
         <SocialButton provider="google" label="Continue with Google" />
-      </div>
-
-      <div className="flex items-center gap-3 text-[14px] text-muted">
-        <span className="h-px flex-1 bg-line" />
-        or
-        <span className="h-px flex-1 bg-line" />
-      </div>
-
-      <form onSubmit={startSso} className="grid gap-4">
-        <Field
-          id="org-slug"
-          label="Organization slug"
-          autoComplete="organization"
-          placeholder="acme-corp"
-          value={slug}
-          disabled={busy}
-          onChange={setSlug}
-        />
-        {ssoError && <FormError>{ssoError}</FormError>}
         <button
-          type="submit"
-          disabled={busy || !slug.trim()}
-          data-testid="auth-sso-submit"
+          type="button"
+          data-testid="auth-sso"
           className={button("key", "lg", "w-full")}
+          disabled={busy}
+          onClick={() => {
+            setError(null);
+            setStep("sso");
+          }}
         >
           Continue with SSO
         </button>
-      </form>
+      </div>
 
       <div className="flex items-center gap-3 text-[14px] text-muted">
         <span className="h-px flex-1 bg-line" />
@@ -960,7 +1034,6 @@ export function AuthCard({
         <span className="h-px flex-1 bg-line" />
       </div>
 
-      {error && <FormError>{error}</FormError>}
       <button
         type="button"
         data-testid="auth-get-started"
@@ -992,12 +1065,14 @@ function PasswordRow({
   value,
   shown,
   disabled,
+  autoComplete = "new-password",
   onToggle,
   onChange,
 }: {
   value: string;
   shown: boolean;
   disabled?: boolean;
+  autoComplete?: string;
   onToggle: () => void;
   onChange: (value: string) => void;
 }) {
@@ -1010,7 +1085,7 @@ function PasswordRow({
         <input
           id="password"
           type={shown ? "text" : "password"}
-          autoComplete="new-password"
+          autoComplete={autoComplete}
           required
           value={value}
           disabled={disabled}
@@ -1050,11 +1125,33 @@ function SocialButton({
     <button
       type="button"
       data-testid={`auth-social-${provider}`}
-      className={button("key", "lg", "w-full")}
+      className={button("key", "lg", "w-full gap-2")}
       onClick={start}
     >
+      <ProviderIcon provider={provider} />
       {label}
     </button>
+  );
+}
+
+function ProviderIcon({ provider }: { provider: SocialProviderId }) {
+  if (provider === "github") {
+    return (
+      <svg viewBox="0 0 16 16" className="size-4" aria-hidden="true">
+        <path
+          fill="currentColor"
+          d="M8 0C3.58 0 0 3.58 0 8c0 3.54 2.29 6.53 5.47 7.59.4.07.55-.17.55-.38 0-.19-.01-.82-.01-1.49-2.01.37-2.53-.49-2.69-.94-.09-.23-.48-.94-.82-1.13-.28-.15-.68-.52-.01-.53.63-.01 1.08.58 1.23.82.72 1.21 1.87.87 2.33.66.07-.52.28-.87.51-1.07-1.78-.2-3.64-.89-3.64-3.95 0-.87.31-1.59.82-2.15-.08-.2-.36-1.02.08-2.12 0 0 .67-.21 2.2.82.64-.18 1.32-.27 2-.27.68 0 1.36.09 2 .27 1.53-1.04 2.2-.82 2.2-.82.44 1.1.16 1.92.08 2.12.51.56.82 1.27.82 2.15 0 3.07-1.87 3.75-3.65 3.95.29.25.54.73.54 1.48 0 1.07-.01 1.93-.01 2.2 0 .21.15.46.55.38A8.013 8.013 0 0 0 16 8c0-4.42-3.58-8-8-8z"
+        />
+      </svg>
+    );
+  }
+  return (
+    <svg viewBox="0 0 48 48" className="size-4" aria-hidden="true">
+      <path fill="#FFC107" d="M43.6 20.5H42V20H24v8h11.3C33.7 32.7 29.3 36 24 36c-6.6 0-12-5.4-12-12s5.4-12 12-12c3.1 0 5.8 1.2 8 3.1l5.7-5.7C34.2 6.1 29.4 4 24 4 12.9 4 4 12.9 4 24s8.9 20 20 20 20-8.9 20-20c0-1.2-.1-2.3-.4-3.5z" />
+      <path fill="#FF3D00" d="M6.3 14.7l6.6 4.8C14.7 16 19 12 24 12c3.1 0 5.8 1.2 8 3.1l5.7-5.7C34.2 6.1 29.4 4 24 4 16.3 4 9.6 8.3 6.3 14.7z" />
+      <path fill="#4CAF50" d="M24 44c5.2 0 10-2 13.6-5.2l-6.3-5.3C29.3 35.1 26.8 36 24 36c-5.3 0-9.7-3.3-11.3-8l-6.5 5C9.5 39.6 16.2 44 24 44z" />
+      <path fill="#1976D2" d="M43.6 20.5H42V20H24v8h11.3c-1.1 3.2-3.5 5.7-6.6 7.2l.1.1 6.3 5.3C37.4 38.3 44 34 44 24c0-1.2-.1-2.3-.4-3.5z" />
+    </svg>
   );
 }
 

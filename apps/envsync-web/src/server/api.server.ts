@@ -8,13 +8,14 @@ import {
 import { AppError } from "@/lib/app-error";
 
 import { cookieHeader } from "./cookies.server";
+import { fetchWithBrowserProof } from "./dpop-attempt.server";
 import { serverEnv } from "./env.server";
-import { signProof } from "./proof.server";
 import { forgetAfter } from "./remembered.server";
 import {
   closeSession,
   currentSession,
   keepCookies,
+  readHostToken,
   SessionEnded,
   sessionId,
   visitorHeaders,
@@ -38,14 +39,21 @@ export async function apiFetch(path: string, init: RequestInit = {}): Promise<Re
   const method = init.method ?? "GET";
   const headers = new Headers({ ...visitorHeaders(), Cookie: cookieHeader(session.jar) });
   for (const [name, value] of new Headers(init.headers)) headers.set(name, value);
-  if (session.key && session.accessToken) {
-    const { key, accessToken } = session;
+  const accessToken = readHostToken("access_token") || session.accessToken;
+  if (accessToken) {
     headers.set("Authorization", `DPoP ${accessToken}`);
-    headers.set("DPoP", signProof({ key, method, url: `${apiUrl}${path}`, accessToken }));
   } else if (session.jar.envsync_csrf) {
     headers.set("X-CSRF-Token", decodeURIComponent(session.jar.envsync_csrf));
   }
-  const response = await fetch(`${apiInternalUrl}${path}`, { ...init, method, headers });
+  const response = accessToken
+    ? await fetchWithBrowserProof(`${apiInternalUrl}${path}`, {
+        ...init,
+        method,
+        headers,
+        accessToken,
+        htu: `${apiUrl}${path.split("?")[0]}`,
+      })
+    : await fetch(`${apiInternalUrl}${path}`, { ...init, method, headers });
   forgetAfter(id, method, path);
   if (response.status !== 401) await keepCookies(id, response.headers.getSetCookie());
   return response;

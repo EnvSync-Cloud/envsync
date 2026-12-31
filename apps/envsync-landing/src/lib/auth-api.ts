@@ -40,17 +40,67 @@ export { SSO_START_ERROR };
  * It is sent only on that tab's request. Omit it for sign-in that did not
  * go through the organization chooser.
  */
-export async function createWebLogin(socialPin?: string): Promise<string> {
+export async function createWebLogin(
+  socialPin?: string,
+  pkce?: { codeChallenge: string; redirectUri: string },
+): Promise<string> {
+  const query: Record<string, string> = {};
+  if (socialPin) query.social_pin = socialPin;
+  if (pkce) {
+    query.code_challenge = pkce.codeChallenge;
+    query.redirect_uri = pkce.redirectUri;
+  }
   const response = await webLoginApi.request.request<{ loginUrl?: string }>({
     method: "GET",
     url: "/api/access/web",
-    query: socialPin ? { social_pin: socialPin } : undefined,
+    query: Object.keys(query).length ? query : undefined,
   });
   const loginUrl = response.loginUrl;
   if (!loginUrl || !isSafeHttpRedirectUrl(loginUrl)) {
     throw new Error("We couldn't start sign-in. Please try again.");
   }
   return loginUrl;
+}
+
+export interface PasswordCodeResponse {
+  code: string;
+  redirect_uri: string;
+}
+
+/**
+ * Email and password stay on this page. The answer is an authorization code only.
+ * Access and refresh tokens are ignored if a server mistakenly sends them.
+ */
+export async function submitPasswordSignIn(input: {
+  email: string;
+  password: string;
+  codeChallenge: string;
+}): Promise<PasswordCodeResponse> {
+  const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
+  const response = await fetch(`${base}/api/access/web/password`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({
+      email: input.email,
+      password: input.password,
+      code_challenge: input.codeChallenge,
+      code_challenge_method: "S256",
+    }),
+  });
+  const body = (await response.json().catch(() => null)) as {
+    code?: string;
+    redirect_uri?: string;
+    access_token?: string;
+    refresh_token?: string;
+    error?: string;
+  } | null;
+  if (body?.access_token || body?.refresh_token) {
+    throw new Error("Sign-in returned credentials this page must not hold.");
+  }
+  if (!response.ok || !body?.code) {
+    throw new Error(body?.error || "Email or password is incorrect.");
+  }
+  return { code: body.code, redirect_uri: body.redirect_uri || "" };
 }
 
 export type SocialProviderId = "github" | "google";

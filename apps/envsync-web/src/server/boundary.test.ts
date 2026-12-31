@@ -41,8 +41,9 @@ test("the browser gets no address of the API", () => {
   expect(withText(paths)).toEqual([]);
 });
 
-test("the browser gets nothing that signs or keeps a session", () => {
-  expect(withText(/WEB_SESSION_SECRET|API_INTERNAL_URL|envsync_session|dpop\+jwt/)).toEqual([]);
+test("the browser gets no server secret and no session id", () => {
+  // The device proof (`dpop+jwt`) is signed in the browser. The private key stays in IndexedDB.
+  expect(withText(/WEB_SESSION_SECRET|API_INTERNAL_URL|envsync_session/)).toEqual([]);
 });
 
 test("zone.js stays out, because it replaces Promise and server functions then answer with nothing", () => {
@@ -54,7 +55,7 @@ test("pages ask the server, never another address", async () => {
   const asking: string[] = [];
   for (const root of roots) {
     for (const name of files("**/*.{ts,tsx}", root)) {
-      if (/(^|\/)(server|telemetry)\/|\.functions\.ts$|\.test\.tsx?$/.test(name)) continue;
+      if (/(^|\/)(server|telemetry)\/|\.functions\.ts$|\.test\.tsx?$|^lib\/dpop-channel\.ts$/.test(name)) continue;
       const text = await Bun.file(join(root, name)).text();
       if (/(?<![.\w])fetch\(|new (XMLHttpRequest|EventSource|WebSocket)\(|sendBeacon\(/.test(text)) {
         asking.push(name);

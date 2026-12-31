@@ -133,6 +133,55 @@ app.get(
 app.get("/web/dev-session", AccessController.createDevWebSession);
 
 app.post(
+	"/web/password",
+	describeRoute({
+		operationId: "passwordWebLogin",
+		summary: "Mint a PKCE authorization code from email and password",
+		description:
+			"Confidential server-to-server call to Atrium. Returns one authorization code bound to the S256 code_challenge. Does not return access or refresh tokens. Atrium 0.2.0-rc.30 does not implement POST /oauth/password-code; that response is 501 ATRIUM_PASSWORD_CODE_UNSUPPORTED with no password-grant fallback.",
+		tags: ["Access"],
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						required: ["email", "password", "code_challenge", "code_challenge_method"],
+						properties: {
+							email: { type: "string" },
+							password: { type: "string" },
+							code_challenge: { type: "string" },
+							code_challenge_method: { type: "string", enum: ["S256"] },
+							redirect_uri: { type: "string" },
+						},
+					},
+				},
+			},
+		},
+		responses: {
+			200: {
+				description: "Authorization code minted",
+				content: {
+					"application/json": {
+						schema: {
+							type: "object",
+							required: ["code"],
+							properties: {
+								code: { type: "string" },
+								redirect_uri: { type: "string" },
+							},
+						},
+					},
+				},
+			},
+			401: { description: "Credentials rejected" },
+			501: { description: "Atrium password-code endpoint is not available" },
+		},
+	}),
+	AccessController.passwordWebLogin,
+);
+
+app.post(
 	"/web/exchange",
 	describeRoute({
 		operationId: "exchangeWebLogin",
