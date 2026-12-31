@@ -2,7 +2,7 @@
  * Where the app origin finishes PKCE. The code rides in the fragment, never the query.
  *
  * The verifier travels in that same fragment. An HttpOnly cookie set from this
- * origin cannot replace it: local sign-in is localhost:8002 → app.lvh.me:8001,
+ * origin cannot replace it: local sign-in is localhost:8002 → app.localhost:8001,
  * a cross-site pair. Browsers store a cookie on that response only with
  * SameSite=None and Secure, and the local app is HTTP, so the cookie is
  * dropped. A Domain=envsync.cloud cookie cannot span localhost and lvh.me, and
