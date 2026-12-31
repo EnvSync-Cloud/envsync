@@ -58,16 +58,30 @@ export function useDeviceKeyStore(next: KeyStore | null) {
   store = next ?? indexedDbStore;
 }
 
-export async function createDeviceKey(): Promise<DeviceKeyRecord> {
+/** A new ES256 key that is not stored until the caller commits it. */
+export async function generateDeviceKey(): Promise<DeviceKeyRecord> {
   const pair = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, false, ["sign"]);
   if (pair.privateKey.extractable) {
     throw new Error("DPoP private key must not be extractable");
   }
   const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
   if (publicJwk.d) throw new Error("DPoP public JWK must not carry a private scalar");
-  const record = { privateKey: pair.privateKey, publicJwk };
+  return { privateKey: pair.privateKey, publicJwk };
+}
+
+export async function createDeviceKey(): Promise<DeviceKeyRecord> {
+  const record = await generateDeviceKey();
   await store.write(record);
   return record;
+}
+
+/** Replace the IndexedDB key only after Atrium has bound a token to it. */
+export async function commitDeviceKey(record: DeviceKeyRecord): Promise<void> {
+  if (record.privateKey.extractable) {
+    throw new Error("DPoP private key must not be extractable");
+  }
+  if (record.publicJwk.d) throw new Error("DPoP public JWK must not carry a private scalar");
+  await store.write(record);
 }
 
 export async function loadDeviceKey(): Promise<DeviceKeyRecord | null> {

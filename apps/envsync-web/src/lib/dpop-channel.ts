@@ -1,7 +1,9 @@
-import { loadOrCreateDeviceKey } from "@/lib/dpop-key";
-import { rememberTokenHash, signDpopProof } from "@/lib/dpop-proof";
+import { commitDeviceKey, generateDeviceKey, loadOrCreateDeviceKey, type DeviceKeyRecord } from "@/lib/dpop-key";
+import { publicJwkThumbprint, rememberTokenHash, signDpopProof } from "@/lib/dpop-proof";
 
-type Challenge = { method: string; htu: string; ath?: string };
+type Challenge = { method: string; htu: string; ath?: string; rotate?: boolean; commitJkt?: string };
+
+type PendingKey = { record: DeviceKeyRecord; jkt: string };
 
 function readChallenge(body: string): Challenge | null {
   if (!body.includes("DPOP_CHALLENGE")) return null;
@@ -21,15 +23,57 @@ function readChallenge(body: string): Challenge | null {
 /** Retries one same-origin server function until each DPoP proof it asked for is attached. */
 export function dpopFetch(attempt = crypto.randomUUID()): typeof fetch {
   const proofs: string[] = [];
-  const send: typeof fetch = async (input, init) => {
+  let bindProof = "";
+  let pending: PendingKey | null = null;
+  let spins = 0;
+
+  const acceptRotation = async (jkt: string) => {
+    if (!pending || !jkt || jkt !== pending.jkt) return;
+    await commitDeviceKey(pending.record);
+    pending = null;
+  };
+
+  const send = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
     const headers = new Headers(init?.headers);
     headers.set("x-envsync-dpop-attempt", attempt);
     headers.set("x-envsync-dpop-proofs", JSON.stringify(proofs));
+    if (bindProof) headers.set("x-envsync-dpop-bind", bindProof);
     const response = await fetch(input, { ...init, headers });
-    if (proofs.length >= 12) return response;
+    if (++spins >= 12) return response;
     const challenge = readChallenge(await response.clone().text());
-    if (!challenge) return response;
+    if (!challenge) {
+      await acceptRotation(response.headers.get("x-envsync-dpop-jkt") ?? "");
+      return response;
+    }
     if (challenge.ath) rememberTokenHash(challenge.ath);
+    await acceptRotation(challenge.commitJkt ?? "");
+    if (challenge.rotate) {
+      if (!pending) {
+        const current = await loadOrCreateDeviceKey();
+        const record = await generateDeviceKey();
+        const jkt = await publicJwkThumbprint(record.publicJwk);
+        const prevJkt = await publicJwkThumbprint(current.publicJwk);
+        pending = { record, jkt };
+        proofs.push(
+          await signDpopProof({
+            privateKey: current.privateKey,
+            publicJwk: current.publicJwk,
+            method: challenge.method,
+            url: challenge.htu,
+            accessTokenHash: challenge.ath,
+            dpopJkt: jkt,
+          }),
+        );
+        bindProof = await signDpopProof({
+          privateKey: record.privateKey,
+          publicJwk: record.publicJwk,
+          method: challenge.method,
+          url: challenge.htu,
+          prevJkt,
+        });
+      }
+      return send(input, init);
+    }
     const key = await loadOrCreateDeviceKey();
     proofs.push(
       await signDpopProof({
@@ -42,5 +86,5 @@ export function dpopFetch(attempt = crypto.randomUUID()): typeof fetch {
     );
     return send(input, init);
   };
-  return send;
+  return send as typeof fetch;
 }

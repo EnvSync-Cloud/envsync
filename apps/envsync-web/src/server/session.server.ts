@@ -1,5 +1,5 @@
 import "@tanstack/react-start/server-only";
-import { deleteCookie, getCookie, getRequestHeader, setCookie } from "@tanstack/react-start/server";
+import { deleteCookie, getCookie, getRequestHeader, setCookie, setResponseHeader } from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
 
@@ -7,7 +7,8 @@ import { createHash } from "node:crypto";
 
 import { applyChanges, cookieChanges, cookieHeader, type Jar } from "./cookies.server";
 import { deviceName } from "./device.server";
-import { fetchWithBrowserProof } from "./dpop-attempt.server";
+import { atriumSupportsDpopRotation } from "./atrium-features.server";
+import { fetchWithBrowserProof, noteRotatedThumbprint } from "./dpop-attempt.server";
 import { serverEnv } from "./env.server";
 import type { SigningKey } from "./proof.server";
 import { newId } from "./seal.server";
@@ -112,8 +113,22 @@ export class SessionEnded extends AppError {
   }
 }
 
+function confirmationJkt(token: string): string {
+  try {
+    const claims = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8")) as {
+      cnf?: { jkt?: unknown };
+    };
+    return typeof claims.cnf?.jkt === "string" ? claims.cnf.jkt : "";
+  } catch {
+    return "";
+  }
+}
+
 async function renew(refreshToken: string): Promise<boolean> {
   const { apiInternalUrl, authUrl } = serverEnv();
+  // rc.30 does not advertise password_code_endpoint. Skip DPoP-Bind so silent
+  // refresh stays a single proof signed by the key already in IndexedDB.
+  const rotate = await atriumSupportsDpopRotation();
   const response = await fetchWithBrowserProof(`${apiInternalUrl}/api/access/web/refresh`, {
     method: "POST",
     headers: {
@@ -123,6 +138,7 @@ async function renew(refreshToken: string): Promise<boolean> {
     },
     body: JSON.stringify({ device_label: deviceName(getRequestHeader("user-agent")) }),
     htu: `${authUrl}/oauth/token`,
+    rotateDpop: rotate,
   });
   if (response.status === 401) return false;
   const body = (await response.json().catch(() => null)) as {
@@ -133,6 +149,13 @@ async function renew(refreshToken: string): Promise<boolean> {
   } | null;
   if (!response.ok || !body?.access_token) {
     throw new AppError("EnvSync isn't answering. Try again in a moment.", 503, "API_UNAVAILABLE");
+  }
+  if (rotate) {
+    const jkt = confirmationJkt(body.access_token);
+    if (jkt) {
+      noteRotatedThumbprint(jkt);
+      setResponseHeader("x-envsync-dpop-jkt", jkt);
+    }
   }
   writeHostToken("access_token", body.access_token, Math.max(body.expires_in ?? 900, 60));
   const jar = applyChanges({}, cookieChanges(response.headers.getSetCookie()));

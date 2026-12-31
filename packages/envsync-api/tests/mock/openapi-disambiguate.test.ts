@@ -162,13 +162,12 @@ describe("OpenAPI operationId disambiguation", () => {
 			};
 		};
 		expect(exchange?.requestBody?.required).toBe(true);
-		expect(exchange?.requestBody?.content?.["application/json"]?.schema?.required).toEqual([
-			"code",
-			"state",
-		]);
-		expect(exchange?.requestBody?.content?.["application/json"]?.schema?.properties).toHaveProperty(
-			"device_label",
-		);
+		// PKCE password-code exchange sends code + code_verifier. state stays optional.
+		const exchangeSchema = exchange?.requestBody?.content?.["application/json"]?.schema;
+		expect(exchangeSchema?.required).toEqual(["code"]);
+		expect(exchangeSchema?.properties).toHaveProperty("state");
+		expect(exchangeSchema?.properties).toHaveProperty("code_verifier");
+		expect(exchangeSchema?.properties).toHaveProperty("device_label");
 
 		for (const [path, operationId] of [
 			["/api/user/me/password", "setOwnPassword"],

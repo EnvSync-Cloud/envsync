@@ -1,4 +1,15 @@
-/** Where the app origin finishes PKCE. The code rides in the fragment, never the query. */
+/**
+ * Where the app origin finishes PKCE. The code rides in the fragment, never the query.
+ *
+ * The verifier travels in that same fragment. An HttpOnly cookie set from this
+ * origin cannot replace it: local sign-in is localhost:8002 → app.lvh.me:8001,
+ * a cross-site pair. Browsers store a cookie on that response only with
+ * SameSite=None and Secure, and the local app is HTTP, so the cookie is
+ * dropped. A Domain=envsync.cloud cookie cannot span localhost and lvh.me, and
+ * in production it would be sent to every subdomain. /auth also sends
+ * form-action 'self', which blocks a cross-origin form POST. The fragment is
+ * not sent to servers. The callback drops it with replaceState.
+ */
 export function fragmentCallbackUrl(
   appBaseUrl: string,
   input: { code: string; codeVerifier: string; redirectUri: string },
