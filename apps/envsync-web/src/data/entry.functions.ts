@@ -1,7 +1,7 @@
 import { redirect } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
 
-import { AppError, isSignedOut } from "@/lib/app-error";
+import { AppError, isSignedOut, rethrowDpopChallenge } from "@/lib/app-error";
 import { decideAuthEntry, inviteAcceptUrl, locationFromUrl } from "@/lib/auth-entry";
 import { finishConnector } from "@/server/connector.server";
 import { publicConfig, serverEnv } from "@/server/env.server";
@@ -28,8 +28,16 @@ export const loadLogin = createServerFn()
     const id = sessionId();
     // An API that isn't answering shouldn't hide the sign-in page as well.
     const [session, first] = await Promise.all([
-      id ? currentSession(id).catch(() => null) : null,
-      firstVisit().catch(() => null),
+      id
+        ? currentSession(id).catch((error: unknown) => {
+            rethrowDpopChallenge(error);
+            return null;
+          })
+        : null,
+      firstVisit().catch((error: unknown) => {
+        rethrowDpopChallenge(error);
+        return null;
+      }),
     ]);
     let orgSlug: string | null = null;
     let hasSession = session !== null;
@@ -37,6 +45,7 @@ export const loadLogin = createServerFn()
       try {
         orgSlug = (await whoami()).org.slug || null;
       } catch (error) {
+        rethrowDpopChallenge(error);
         if (!isSignedOut(error)) throw error;
         hasSession = false;
       }
@@ -150,6 +159,7 @@ export const finishOnboarding = createServerFn({ method: "POST" })
     try {
       await openOnboardedSession(sid, nonce);
     } catch (error) {
+      rethrowDpopChallenge(error);
       if (error instanceof AppError) return { problem: error.message };
       throw error;
     }
@@ -165,6 +175,7 @@ export const finishConnectorLogin = createServerFn({ method: "POST" })
     try {
       ({ group } = await finishConnector(code, state));
     } catch (error) {
+      rethrowDpopChallenge(error);
       if (error instanceof AppError && error.code !== "AUTH_RELOGIN_REQUIRED") {
         return { problem: error.message };
       }
