@@ -4,6 +4,7 @@ import { getCookie } from "@tanstack/react-start/server";
 
 import type { RequestStatus } from "@/components/ui/marks";
 import { AppError } from "@/lib/app-error";
+import { proofChallenge } from "@/lib/session-end";
 import { landingAuthUrl, locationFromUrl } from "@/lib/auth-entry";
 import { activeFeatures } from "@/lib/features";
 import { PREFERENCES_COOKIE, readPreferences } from "@/lib/preferences";
@@ -155,10 +156,12 @@ export const signOut = createServerFn({ method: "POST" }).handler(async () => {
     const body = (await response.json()) as { logoutUrl?: string };
     if (response.ok && body.logoutUrl) next = body.logoutUrl;
   } catch (error) {
+    // The browser has to sign this and retry. Closing the session first would
+    // drop the token the retry needs, and the proof would never be sent.
+    if (error instanceof AppError && proofChallenge(error.code)) throw error;
     // Signing out here has to work even when the API can't be reached.
     console.error(error);
-  } finally {
-    await closeSession();
   }
+  await closeSession();
   return next;
 });
