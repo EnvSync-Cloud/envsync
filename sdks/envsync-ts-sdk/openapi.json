@@ -2881,11 +2881,27 @@
               "member_serial_hex",
               "is_system_generated"
             ]
+          },
+          "complete_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "https://app.example.com/onboard/complete?sid=ob_example"
+          },
+          "browser_nonce": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "one-time-browser-nonce"
           }
         },
         "required": [
           "message",
-          "generated_certificate_bundle"
+          "generated_certificate_bundle",
+          "complete_url",
+          "browser_nonce"
         ]
       },
       "AcceptOrgInviteRequest": {
@@ -3037,11 +3053,27 @@
               "member_serial_hex",
               "is_system_generated"
             ]
+          },
+          "complete_url": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "https://app.example.com/onboard/complete?sid=ob_example"
+          },
+          "browser_nonce": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "example": "one-time-browser-nonce"
           }
         },
         "required": [
           "message",
-          "generated_certificate_bundle"
+          "generated_certificate_bundle",
+          "complete_url",
+          "browser_nonce"
         ]
       },
       "AcceptUserInviteRequest": {
@@ -15814,8 +15846,28 @@
               }
             }
           },
+          "401": {
+            "description": "Presented social pin is missing, expired, or already consumed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
           "500": {
             "description": "Internal server error",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Selection store is temporarily unavailable",
             "content": {
               "application/json": {
                 "schema": {
@@ -15829,9 +15881,19 @@
         "tags": [
           "Access"
         ],
-        "parameters": [],
+        "parameters": [
+          {
+            "name": "social_pin",
+            "in": "query",
+            "required": false,
+            "schema": {
+              "type": "string"
+            },
+            "description": "Opaque per-tab pin from the social organization chooser. Omit for sign-in that did not go through the chooser."
+          }
+        ],
         "summary": "Create Web Login URL",
-        "description": "Generate authentication URL for web login"
+        "description": "Generate an authentication URL for web login. Optional query social_pin is the opaque id returned by POST /api/auth/social/select for this tab. When it is present, the pin must still be in the selection store or the request fails closed and no authorize URL is issued."
       }
     },
     "/api/access/web/exchange": {
@@ -16617,6 +16679,337 @@
         ],
         "summary": "Get Audit Logs",
         "description": "Retrieve audit logs for the organization with pagination"
+      }
+    },
+    "/api/auth/social/continue": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Continue payload for the landing card",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "enum": [
+                        "error",
+                        "onboard",
+                        "login",
+                        "choose"
+                      ]
+                    },
+                    "provider": {
+                      "type": "string"
+                    },
+                    "user_id": {
+                      "type": "string"
+                    },
+                    "email": {
+                      "type": "string"
+                    },
+                    "email_verified": {
+                      "type": "boolean"
+                    },
+                    "given_name": {
+                      "type": "string"
+                    },
+                    "family_name": {
+                      "type": "string"
+                    },
+                    "error_code": {
+                      "type": "string"
+                    },
+                    "memberships": {
+                      "type": "array",
+                      "items": {
+                        "type": "object",
+                        "properties": {
+                          "user_id": {
+                            "type": "string"
+                          },
+                          "org_id": {
+                            "type": "string"
+                          },
+                          "org_name": {
+                            "type": "string"
+                          },
+                          "org_slug": {
+                            "type": "string"
+                          },
+                          "role_id": {
+                            "type": "string"
+                          },
+                          "role_name": {
+                            "type": "string"
+                          },
+                          "is_admin": {
+                            "type": "boolean"
+                          },
+                          "is_master": {
+                            "type": "boolean"
+                          }
+                        },
+                        "required": [
+                          "user_id",
+                          "org_id",
+                          "org_name",
+                          "org_slug",
+                          "role_id",
+                          "role_name",
+                          "is_admin",
+                          "is_master"
+                        ]
+                      }
+                    },
+                    "continue_token": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "status"
+                  ]
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Ticket missing or malformed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Atrium ticket exchange failed",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "continueSocialSignIn",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [],
+        "summary": "Exchange an Atrium social ticket and resolve EnvSync memberships",
+        "description": "Server-side exchanges the Atrium ticket, returns the verified social profile alongside the directory subject's EnvSync memberships. Zero memberships yields an onboard token; one auto-signs-in; many triggers a chooser. Never mints a directory user.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "ticket": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 256
+                  }
+                },
+                "required": [
+                  "ticket"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/social/onboard": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Organization provisioned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ready": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "org_id": {
+                      "type": "string"
+                    },
+                    "user_id": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ready",
+                    "org_id",
+                    "user_id"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Continue token missing, expired, or tampered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "Another onboard is in progress or the subject already has a membership",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Single-use / onboard-lock store is temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "socialOnboardOrganization",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [],
+        "summary": "Create the first organization for a verified social identity",
+        "description": "Called after `continue` returned `status=onboard`. Creates the organization, default roles, system CA, and admin membership for the Atrium directory subject carried by the continue token. Never inserts a second directory user.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "continue_token": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "organization_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 120
+                  },
+                  "full_name": {
+                    "type": "string",
+                    "minLength": 1,
+                    "maxLength": 200
+                  }
+                },
+                "required": [
+                  "continue_token",
+                  "organization_name",
+                  "full_name"
+                ]
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/auth/social/select": {
+      "post": {
+        "responses": {
+          "200": {
+            "description": "Membership pinned",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "properties": {
+                    "ready": {
+                      "type": "boolean",
+                      "const": true
+                    },
+                    "pin": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "ready",
+                    "pin"
+                  ]
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Continue token missing, expired, replayed, or tampered",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "403": {
+            "description": "Chosen membership is not owned by the continue token subject",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Short-lived selection store is temporarily unavailable",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ErrorResponse"
+                }
+              }
+            }
+          }
+        },
+        "operationId": "socialSelectTenant",
+        "tags": [
+          "Authentication"
+        ],
+        "parameters": [],
+        "summary": "Pin a chosen membership before the authorize hop",
+        "description": "Called when the landing card's chooser has more than one membership. Returns an opaque pin id for this tab. The tab sends that id on its own createWebLogin request. The server binds the choice to that request's OAuth state. A second tab has its own pin and cannot overwrite this one.",
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "continue_token": {
+                    "type": "string",
+                    "minLength": 1
+                  },
+                  "user_id": {
+                    "type": "string",
+                    "minLength": 1
+                  }
+                },
+                "required": [
+                  "continue_token",
+                  "user_id"
+                ]
+              }
+            }
+          }
+        }
       }
     },
     "/api/auth/me": {
@@ -32550,7 +32943,7 @@
       "get": {
         "responses": {
           "302": {
-            "description": "Redirect to the IdP or /login?sso=failed"
+            "description": "Redirect to the IdP, or to /auth?sso=failed (hosted) / /auth/callback?sso=failed (self-host)"
           }
         },
         "operationId": "startPublicSamlSsoRedirect",
@@ -32568,7 +32961,7 @@
           }
         ],
         "summary": "Bookmark SAML SSO start",
-        "description": "Success redirects to the IdP. Any error redirects to the dashboard login page.",
+        "description": "Success redirects to the IdP. Any error redirects to the unified landing /auth?sso=failed error state (hosted) or to the dashboard /auth/callback?sso=failed route (self-host) — on the public-auth allowlist, renders the failure sentence without looping back through operator OIDC.",
         "security": []
       }
     },

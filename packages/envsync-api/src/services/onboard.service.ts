@@ -677,6 +677,89 @@ export class OnboardService {
 		};
 	}
 
+	/**
+	 * One-time dashboard handoff after an invite accept set this user's password.
+	 * The bootstrap secret is that same password, not a replacement: createWebSession
+	 * still password-grants it, so the check is not skipped and the session is this
+	 * directory user. There is no CLI device code — an invented user_code would make
+	 * device approval fail the browser handoff.
+	 */
+	public static async createInviteHandoff(input: {
+		email: string;
+		userId: string;
+		orgId: string;
+		password: string;
+	}): Promise<{ complete_url: string; browser_nonce: string }> {
+		const email = InviteService.normalizeEmail(input.email);
+		if (!input.password) {
+			throw new AppError("Password is required.", 400, "INVITE_HANDOFF_PASSWORD_REQUIRED");
+		}
+
+		const db = await DB.getInstance();
+		const user = await db
+			.selectFrom("users")
+			.select(["id", "email", "org_id", "auth_service_id"])
+			.where("id", "=", input.userId)
+			.executeTakeFirst();
+		if (
+			!user?.auth_service_id ||
+			!user.email ||
+			user.org_id !== input.orgId ||
+			InviteService.normalizeEmail(user.email) !== email
+		) {
+			throw new AppError(
+				"Invite handoff does not match this user.",
+				409,
+				"INVITE_HANDOFF_USER_MISMATCH",
+			);
+		}
+
+		const org = await db
+			.selectFrom("orgs")
+			.select("name")
+			.where("id", "=", user.org_id)
+			.executeTakeFirst();
+
+		const sessionId = generateOnboardId("ob_");
+		const nonce = generateBrowserNonce();
+		const now = new Date();
+		// createWebSession password-grants email_normalized. That has to be the
+		// directory username just created for this membership (users.email).
+		await db
+			.insertInto("onboard_sessions")
+			.values({
+				id: sessionId,
+				poll_secret_hash: hashOnboardSecret(generatePollSecret()),
+				browser_nonce_hash: hashOnboardSecret(nonce),
+				email: user.email,
+				email_normalized: user.email,
+				status: "pending_web_session",
+				user_code: "",
+				cli_device_code_hash: null,
+				cli_client_id: null,
+				cli_token_url: null,
+				org_id: user.org_id,
+				user_id: user.id,
+				atrium_user_id: user.auth_service_id,
+				org_name: org?.name ?? null,
+				bootstrap_secret_blob: encryptBootstrapSecret(input.password),
+				bootstrap_secret_expires_at: new Date(now.getTime() + BOOTSTRAP_TTL_MS),
+				ip_hash: null,
+				user_agent: "invite-accept",
+				expires_at: new Date(now.getTime() + ONBOARD_SESSION_TTL_MS),
+				completed_at: null,
+				last_poll_at: null,
+				created_at: now,
+				updated_at: now,
+			})
+			.execute();
+
+		return {
+			complete_url: `${dashboardOrigin()}/onboard/complete?sid=${encodeURIComponent(sessionId)}`,
+			browser_nonce: nonce,
+		};
+	}
+
 	public static async markCliReady(c: Context, sessionId: string) {
 		this.assertHosted();
 		const row = await expireIfNeeded(await this.requireSession(sessionId));

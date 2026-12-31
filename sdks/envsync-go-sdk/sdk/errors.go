@@ -7,7 +7,7 @@ import (
 	core "github.com/EnvSync-Cloud/envsync/sdks/envsync-go-sdk/sdk/core"
 )
 
-// Directory token revoke failed; device row may still be revoked
+// Atrium ticket exchange failed
 type BadGatewayError struct {
 	*core.APIError
 	Body interface{}
@@ -55,7 +55,7 @@ func (b *BadRequestError) Unwrap() error {
 	return b.APIError
 }
 
-// Organization slug conflict or org limit reached
+// Another onboard is in progress or the subject already has a membership
 type ConflictError struct {
 	*core.APIError
 	Body interface{}
@@ -79,7 +79,7 @@ func (c *ConflictError) Unwrap() error {
 	return c.APIError
 }
 
-// Not allowed on this deployment (e.g. self-host)
+// Chosen membership is not owned by the continue token subject
 type ForbiddenError struct {
 	*core.APIError
 	Body interface{}
@@ -151,7 +151,7 @@ func (n *NotFoundError) Unwrap() error {
 	return n.APIError
 }
 
-// CMK unavailable
+// Selection store is temporarily unavailable
 type ServiceUnavailableError struct {
 	*core.APIError
 	Body *ErrorResponse

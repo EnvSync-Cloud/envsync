@@ -126,7 +126,7 @@ func (c *Client) HandlePublicSamlAcs(
 	return nil
 }
 
-// Success redirects to the IdP. Any error redirects to the dashboard login page.
+// Success redirects to the IdP. Any error redirects to the unified landing /auth?sso=failed error state (hosted) or to the dashboard /auth/callback?sso=failed route (self-host) — on the public-auth allowlist, renders the failure sentence without looping back through operator OIDC.
 func (c *Client) StartPublicSamlSsoRedirect(
 	ctx context.Context,
 	orgSlug string,
