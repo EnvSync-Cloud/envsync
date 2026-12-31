@@ -27,9 +27,41 @@ test.describe("feature: secrets", () => {
 		expect(document.ok()).toBe(true);
 		expect(await document.text()).not.toContain(value);
 
-		const seen: Response[] = [];
+		// Start the read in the listener. Chromium drops a body that we ask for only after the
+		// next document has loaded, and it never stored one for a preflight or a static file.
+		const reads: Promise<{ url: string; body: string } | null>[] = [];
+		const redirects: { url: string; location: string }[] = [];
 		const collect = (response: Response) => {
-			seen.push(response);
+			if (response.request().method() === "OPTIONS") return;
+			const type = response.request().resourceType();
+			if (type !== "document" && type !== "fetch" && type !== "xhr") return;
+
+			const url = response.url();
+			const status = response.status();
+			if (status >= 300 && status < 400) {
+				redirects.push({ url, location: response.headers()["location"] ?? "" });
+				return;
+			}
+			if (status === 204 || status === 304) return;
+
+			const pending = response.text().then(
+				(body) => ({ url, body }),
+				(error: unknown) => {
+					// An aborted request from the page we just left has nothing to inspect.
+					// The secrets document and its server functions still have to be read.
+					if (droppedBody(error) && !holdsSecrets(url)) {
+						console.warn(`[secrets] skipped a body Chromium had already dropped: ${url}`);
+						return null;
+					}
+					if (droppedBody(error)) {
+						const message = error instanceof Error ? error.message : String(error);
+						throw new Error(`Could not read a secrets response (${url}): ${message}`, { cause: error });
+					}
+					throw error;
+				},
+			);
+			reads.push(pending);
+			void pending.catch(() => undefined);
 		};
 		page.on("response", collect);
 		try {
@@ -41,26 +73,18 @@ test.describe("feature: secrets", () => {
 			await expect(row(page, key)).toBeVisible();
 			await expect(page.getByText(value)).toHaveCount(0);
 
-			const bodies: string[] = [];
+			const bodies: { url: string; body: string }[] = [];
 			let scanned = 0;
-			while (scanned < seen.length) {
-				const batch = seen.slice(scanned);
-				scanned = seen.length;
-				for (const response of batch) {
-					const status = response.status();
-					if (status >= 300 && status < 400) {
-						expect(response.headers()["location"] ?? "", response.url()).not.toContain(value);
-						continue;
-					}
-					if (status === 204 || status === 304) {
-						continue;
-					}
-					const body = await response.text();
-					expect(body, response.url()).not.toContain(value);
-					bodies.push(body);
+			while (scanned < reads.length) {
+				const batch = reads.slice(scanned);
+				scanned = reads.length;
+				for (const captured of await Promise.all(batch)) {
+					if (captured) bodies.push(captured);
 				}
 			}
-			expect(bodies.some((body) => body.includes(key))).toBe(true);
+			for (const { url, location } of redirects) expect(location, url).not.toContain(value);
+			for (const { url, body } of bodies) expect(body, url).not.toContain(value);
+			expect(bodies.some(({ body }) => body.includes(key))).toBe(true);
 		} finally {
 			page.off("response", collect);
 		}
@@ -69,3 +93,23 @@ test.describe("feature: secrets", () => {
 		await expect(row(page, key).getByText(value)).toBeVisible();
 	});
 });
+
+/** Chromium says this when the body was a preflight, a redirect, or already discarded. */
+function droppedBody(error: unknown) {
+	const message = error instanceof Error ? error.message : String(error);
+	return (
+		message.includes("No data found for resource with given identifier") ||
+		message.includes("Response body is unavailable")
+	);
+}
+
+/** The secrets page and the server functions that fill it. Skipping these would hide a leak. */
+function holdsSecrets(url: string) {
+	let path = url;
+	try {
+		path = new URL(url).pathname;
+	} catch {
+		// A value that is not a URL is still judged from its text.
+	}
+	return path.includes("/_serverFn") || path.includes("/secrets");
+}
