@@ -5,11 +5,18 @@ import { dialog, heading, ready, row, submit, visit } from "../../helpers/ui";
 
 type Page = import("@playwright/test").Page;
 
-/** Asks for a fresh page, which says where the session is and not what this tab still shows. */
-async function isOrganizationOf(page: Page, name: string) {
+/**
+ * The path `/projects` redirects to the organization the session is in.
+ * Following that redirect opens the address, and the server moves the session
+ * there. The tab announces the move once, so a read that follows the redirect
+ * puts the session back and the tab never reloads again.
+ */
+async function sessionProjectsPath(page: Page) {
 	const { baseUrl } = getUiHarnessConfig();
-	const answer = await page.context().request.get(`${baseUrl}/projects`);
-	return (await answer.text()).includes(`${name}, organization menu`);
+	const answer = await page.context().request.get(`${baseUrl}/projects`, { maxRedirects: 0 });
+	const location = answer.headers()["location"];
+	if (!location || answer.status() < 300 || answer.status() >= 400) return "";
+	return new URL(location, baseUrl).pathname;
 }
 
 test.describe("organization addresses", () => {
@@ -67,17 +74,17 @@ test.describe("organization switcher", () => {
 			await ready(page);
 			await expect(menu).toHaveAccessibleName(`${first}, organization menu`);
 
-			// Another tab moved the session. This tab takes it back only after it has
-			// heard which organization that was, and only while this tab is visible.
-			// One synthetic focus misses both, and the session then stays put.
+			// Another tab moved the session. This tab takes it back when it is focused
+			// and it has heard which organization that was. Headless keeps every tab
+			// visible, so the focus event is what runs that catch-up.
 			const other = await context.newPage();
 			await visit(other, secondPage, "Projects");
-			await expect.poll(() => isOrganizationOf(page, second)).toBe(true);
+			await expect.poll(() => sessionProjectsPath(page)).toBe(new URL(secondPage).pathname);
 			await expect.poll(async () => {
 				await page.bringToFront();
 				await page.evaluate(() => window.dispatchEvent(new Event("focus")));
-				return isOrganizationOf(page, first);
-			}).toBe(true);
+				return sessionProjectsPath(page);
+			}).toBe(new URL(firstPage).pathname);
 			await other.close();
 
 			// A page further in reads its data from the organization in its own address.
