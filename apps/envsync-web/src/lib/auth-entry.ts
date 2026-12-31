@@ -18,7 +18,9 @@ const NO_ORGANIZATION = "This account isn't in an organization yet.";
 const isLocalHost = (hostname: string) =>
   hostname === "localhost" ||
   hostname === "127.0.0.1" ||
-  hostname.endsWith("lvh.me") ||
+  hostname.endsWith(".localhost") ||
+  hostname.endsWith(".lvh.me") ||
+  hostname === "lvh.me" ||
   hostname.endsWith(".local");
 
 export function locationFromUrl(value: string): AuthLocation {
@@ -39,7 +41,7 @@ export function withSearch(url: string, query: Record<string, string | undefined
 /**
  * The landing site's unified auth card.
  * A configured landing URL wins. Otherwise the dashboard host is rewritten:
- * local `app.lvh.me:8001` becomes `lvh.me:8002`, and production `app.` is stripped.
+ * local `app.localhost:8001` becomes `localhost:8002`, and production `app.` is stripped.
  */
 export function landingAuthUrl(location: AuthLocation, landingPageUrl?: string | null): string {
   const configured = landingPageUrl?.trim().replace(/\/+$/, "");

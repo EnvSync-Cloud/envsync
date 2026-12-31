@@ -1,6 +1,5 @@
 import { commitDeviceKey, generateDeviceKey, loadOrCreateDeviceKey, type DeviceKeyRecord } from "@/lib/dpop-key";
 import { publicJwkThumbprint, rememberTokenHash, signDpopProof } from "@/lib/dpop-proof";
-import { moveToSecureLoopback } from "@/lib/secure-loopback";
 
 type Challenge = { method: string; htu: string; ath?: string; rotate?: boolean; commitJkt?: string };
 
@@ -40,7 +39,6 @@ function createAttemptId(): string {
 
 /** Retries one same-origin server function until each DPoP proof it asked for is attached. */
 export function dpopFetch(attempt?: string): typeof fetch {
-  if (moveToSecureLoopback()) return (() => new Promise<Response>(() => {})) as unknown as typeof fetch;
   const id = attempt ?? createAttemptId();
   const proofs: string[] = [];
   let bindProof = "";

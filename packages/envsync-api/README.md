@@ -26,24 +26,19 @@ bun run clickstack:sync
 bun run dev
 ```
 
-If you previously attempted login on `localhost`, clear browser site data for both `localhost` and `*.lvh.me` before retrying the browser flow on `app.lvh.me`.
+Local browser origins use `*.localhost`. Browsers treat `http://localhost` and `http://*.localhost` as secure contexts, so the dashboard can sign a non-extractable DPoP key. `http://*.lvh.me` is not a secure context.
 
-`lvh.me` resolves to `127.0.0.1`, so `app.lvh.me`, `auth.lvh.me`, and `api.lvh.me` all point to your machine without editing `/etc/hosts`.
-
-Use these canonical local browser-facing URLs:
-- dashboard: `http://app.lvh.me:8001`
-- API: `http://api.lvh.me:4000`
-- Atrium: `http://auth.lvh.me:8080`
-
-Do not use `localhost` for browser login flows. Atrium issues the session cookie on the auth host, and a `localhost` login does not line up with `app.lvh.me`.
+Use these local URLs:
+- sign-in: `http://localhost:8002/auth`
+- dashboard: `http://app.localhost:8001`
+- API: `http://api.localhost:4000`
+- Atrium: `http://auth.localhost:8080`
 
 ## Atrium local env
 
-Canonical local auth config is the `ATRIUM_*` block in the repo root `.env.example`. The issuer is `http://auth.lvh.me:8080` with no realm path.
+Canonical local auth config is the `ATRIUM_*` block in the repo root `.env.example`. The issuer is `http://auth.localhost:8080` with no realm path.
 
-The web auth flow is intentionally API-first:
-- Atrium redirects to the API callback on `api.lvh.me:4000`
-- the API exchanges the code and redirects the browser to `app.lvh.me:8001/auth/callback#access_token=...`
+The web auth flow is API-first. The browser finishes on `http://app.localhost:8001/auth/callback`. That redirect URI is registered on the `envsync-web` client. The access token stays in an HttpOnly cookie on the dashboard host.
 
 ## Scripts
 
