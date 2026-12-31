@@ -1,4 +1,7 @@
 import "@tanstack/react-start/server-only";
+
+import { unlessDpopChallenge } from "@/lib/app-error";
+
 import { api } from "./api.server";
 
 type Stage = { name: string; isDefault: boolean; isProtected: boolean };
@@ -13,7 +16,7 @@ export async function readProjects() {
   const [apps, environments] = await Promise.all([
     api.applications.getApps(),
     // Someone without a view of the projects still gets the rest of the dashboard.
-    api.environmentTypes.getEnvTypes().catch(() => []),
+    api.environmentTypes.getEnvTypes().catch(unlessDpopChallenge([])),
   ]);
   return apps.map((app) => ({
     id: app.id,

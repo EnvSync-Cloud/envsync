@@ -1,5 +1,6 @@
 import { createServerFn } from "@tanstack/react-start";
 
+import { unlessDpopChallenge } from "@/lib/app-error";
 import { api, apiJson } from "@/server/api.server";
 import { eachOf } from "@/server/keys.server";
 
@@ -212,8 +213,8 @@ async function readAsks(): Promise<SecretAsk[]> {
     const [app_id = "", env_type_id = ""] = place.split(" ");
     const where = { app_id, env_type_id };
     const kinds = await Promise.all([
-      api.environmentVariables.getEnvs(where).catch(() => []),
-      api.secrets.getSecrets(where).catch(() => []),
+      api.environmentVariables.getEnvs(where).catch(unlessDpopChallenge([])),
+      api.secrets.getSecrets(where).catch(unlessDpopChallenge([])),
     ]);
     return [place, new Set(kinds.flat().map(({ key }) => key))] as const;
   });

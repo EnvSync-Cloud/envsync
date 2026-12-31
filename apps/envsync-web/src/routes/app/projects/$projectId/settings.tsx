@@ -6,7 +6,7 @@ import { ServiceTokens } from "@/components/project-settings/service-tokens";
 import { Values } from "@/components/project-settings/values";
 import { Page } from "@/components/ui/page";
 import { loadTokens } from "@/data/project-settings.functions";
-import { AppError } from "@/lib/app-error";
+import { AppError, rethrowDpopChallenge } from "@/lib/app-error";
 import { useAccess } from "@/lib/use-shell";
 
 export const Route = createFileRoute("/_app/projects/$projectId/settings")({
@@ -15,6 +15,7 @@ export const Route = createFileRoute("/_app/projects/$projectId/settings")({
     try {
       return { tokens: await loadTokens({ data: params.projectId }) };
     } catch (error) {
+      rethrowDpopChallenge(error);
       if (error instanceof AppError && error.status === 403) return { tokens: null };
       throw error;
     }

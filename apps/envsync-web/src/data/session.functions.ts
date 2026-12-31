@@ -3,8 +3,7 @@ import { createServerFn } from "@tanstack/react-start";
 import { getCookie } from "@tanstack/react-start/server";
 
 import type { RequestStatus } from "@/components/ui/marks";
-import { AppError } from "@/lib/app-error";
-import { proofChallenge } from "@/lib/session-end";
+import { AppError, rethrowDpopChallenge, unlessDpopChallenge } from "@/lib/app-error";
 import { landingAuthUrl, locationFromUrl } from "@/lib/auth-entry";
 import { activeFeatures } from "@/lib/features";
 import { PREFERENCES_COOKIE, readPreferences } from "@/lib/preferences";
@@ -65,6 +64,7 @@ async function requestBriefs(org: string) {
 
 /** A plan without change requests refuses to list them, and the sidebar has to work all the same. */
 function noRequests(error: unknown): RequestBrief[] {
+  rethrowDpopChallenge(error);
   if (!(error instanceof AppError) || error.status >= 500) console.error(error);
   return [];
 }
@@ -91,7 +91,7 @@ export const loadShell = createServerFn().handler(async () => {
     whoami(),
     api.permissions.getMyPermissions(),
     readProjects(),
-    api.featureFlags.getFeatureFlags().catch(() => null),
+    api.featureFlags.getFeatureFlags().catch(unlessDpopChallenge(null)),
   ]);
   const edits = permissions.can_edit || permissions.is_admin || permissions.is_master;
   return {
@@ -158,7 +158,7 @@ export const signOut = createServerFn({ method: "POST" }).handler(async () => {
   } catch (error) {
     // The browser has to sign this and retry. Closing the session first would
     // drop the token the retry needs, and the proof would never be sent.
-    if (error instanceof AppError && proofChallenge(error.code)) throw error;
+    rethrowDpopChallenge(error);
     // Signing out here has to work even when the API can't be reached.
     console.error(error);
   }

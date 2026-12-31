@@ -1,7 +1,8 @@
 import type { ApiKeyResponse, BaseCertificateResponse } from "@envsync-cloud/envsync-ts-sdk";
 import { createServerFn } from "@tanstack/react-start";
 
-import { AppError } from "@/lib/app-error";
+import { readSignIn, type AccountSecurity } from "@/data/sign-in";
+import { AppError, rethrowDpopChallenge, unlessDpopChallenge } from "@/lib/app-error";
 import { leavesNoAdmin } from "@/lib/roles";
 import { api, apiJson } from "@/server/api.server";
 import { readDevices } from "@/server/devices.server";
@@ -49,7 +50,7 @@ export const loadAccount = createServerFn({ method: "POST" })
       readDevices(),
       view ? readStaff() : null,
       // Some plans have no certificates, and the rest of the page works without them.
-      view ? ownCertificates(email).catch(() => []) : [],
+      view ? ownCertificates(email).catch(unlessDpopChallenge([])) : [],
       keys ? everyPage<ApiKeyResponse>("/api/api_key") : null,
     ]);
     return {
@@ -62,31 +63,10 @@ export const loadAccount = createServerFn({ method: "POST" })
     };
   });
 
-type AccountSecurity = {
-  has_password: boolean;
-  mfa_enabled: boolean;
-  passkeys: { id: string; name: string; created_at: string; last_used_at?: string | null }[];
-};
-
 /** Asks the sign-in service, which can be slow or away. Null when it doesn't answer. */
-export const loadSignIn = createServerFn().handler(async () => {
-  const security = await apiJson<AccountSecurity>("/api/user/me/security").catch((error) => {
-    console.error(error);
-    return null;
-  });
-  return (
-    security && {
-      password: security.has_password,
-      authenticator: security.mfa_enabled,
-      passkeys: security.passkeys.map((passkey) => ({
-        id: passkey.id,
-        name: passkey.name,
-        createdAt: passkey.created_at,
-        lastUsed: passkey.last_used_at ?? null,
-      })),
-    }
-  );
-});
+export const loadSignIn = createServerFn().handler(() =>
+  readSignIn(() => apiJson<AccountSecurity>("/api/user/me/security")),
+);
 export type SignIn = NonNullable<Awaited<ReturnType<typeof loadSignIn>>>;
 export type Passkey = SignIn["passkeys"][number];
 
@@ -177,6 +157,7 @@ export const leaveOrganization = createServerFn({ method: "POST" }).handler(asyn
   try {
     await api.users.deleteUser(id);
   } catch (error) {
+    rethrowDpopChallenge(error);
     // The API writes its audit entry for a person it has just deleted, so it fails after the work is done.
     const isGone = `(${id}) is not present in table "users"`;
     if (!(error instanceof AppError && error.message.includes(isGone))) throw error;
