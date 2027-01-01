@@ -27,6 +27,7 @@ jobs:
     runs-on: ubuntu-latest
     outputs:
       landing_only: ${{ steps.scope.outputs.landing_only }}
+      web_cf: ${{ steps.scope.outputs.web_cf }}
     steps:
       - uses: actions/checkout@v4
         with:
@@ -39,6 +40,7 @@ jobs:
           set -euo pipefail
           files="$(git diff --name-only "${BASE_SHA}" HEAD)"
           landing_only=true
+          web_cf=false
           if [ -z "${files}" ]; then
             landing_only=false
           fi
@@ -48,9 +50,15 @@ jobs:
               apps/envsync-landing/*) ;;
               *) landing_only=false ;;
             esac
+            case "${file}" in
+              apps/envsync-web/*|packages/envsync-enterprise-web/*|packages/envsync-analytics/*|sdks/envsync-ts-sdk/*|.github/workflows/ci.yaml)
+                web_cf=true
+                ;;
+            esac
           done < <(printf '%s\n' "${files}")
           echo "landing_only=${landing_only}" >> "${GITHUB_OUTPUT}"
-          echo "landing_only=${landing_only}"
+          echo "web_cf=${web_cf}" >> "${GITHUB_OUTPUT}"
+          echo "landing_only=${landing_only} web_cf=${web_cf}"
           printf '%s\n' "${files}"
 
   secret-scan:
@@ -78,6 +86,55 @@ jobs:
         uses: oven-sh/setup-bun@v2
       - run: bun i
       - run: bun run build
+
+  # The turbo build above is the Bun server. This job checks the Worker bundle
+  # only when the dashboard, or a package it bundles, changes.
+  web-cloudflare:
+    name: Cloudflare Workers dry run
+    needs: changes
+    if: github.event_name == 'pull_request' && needs.changes.outputs.web_cf == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.9"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build TypeScript SDK
+        run: bun run --filter @envsync-cloud/envsync-ts-sdk build
+
+      - name: Build hosted dashboard for Workers
+        working-directory: apps/envsync-web
+        run: bun run build:cf
+        env:
+          VITE_SERVER_LICENSE: enterprise
+          VITE_ENVSYNC_DEPLOYMENT_MODE: hosted
+          VITE_APP_VERSION: ${{ github.event.pull_request.head.ref || github.ref_name }}
+          VITE_OTEL_SERVICE_NAME: envsync-web
+
+      - name: Dry-run Wrangler deploy
+        working-directory: apps/envsync-web
+        run: |
+          set -euo pipefail
+          version="$(bunx wrangler --version)"
+          printf '%s\n' "$version"
+          case "$version" in
+            *4.177.0*) ;;
+            *)
+              echo "envsync-web dry run expected Wrangler 4.177.0, got ${version}" >&2
+              exit 1
+              ;;
+          esac
+          bunx wrangler deploy --dry-run
 
   build-cli:
     name: Build CLI (Go)

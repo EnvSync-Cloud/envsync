@@ -1,16 +1,36 @@
 import "@tanstack/react-start/server-only";
-import { RedisClient } from "bun";
+
+import { openBunRedis } from "bun-redis-runtime";
 
 import { serverEnv } from "./env.server";
+import { memoryRedis, RELEASE_LOCK } from "./memory-redis.server";
 import { newId, seal, storeKey, unseal } from "./seal.server";
+import type { SessionRedis } from "./session-redis";
 
 const LOCK_MS = 15_000;
 const LOCK_WAIT_MS = 50;
-const RELEASE =
-  "if redis.call('get', KEYS[1]) == ARGV[1] then return redis.call('del', KEYS[1]) end return 0";
+const RELEASE = RELEASE_LOCK;
 
-let client: RedisClient | undefined;
-const redis = () => (client ??= new RedisClient(serverEnv().redisUrl));
+let client: SessionRedis | undefined;
+
+const pause = (ms: number) =>
+  typeof Bun !== "undefined" ? Bun.sleep(ms) : new Promise<void>((resolve) => setTimeout(resolve, ms));
+
+/** Bun keeps using Redis. A Worker with no Redis client keeps the seal in this isolate's memory. */
+const redis = (): SessionRedis => {
+  if (client) return client;
+  const url = serverEnv().redisUrl;
+  if (url) {
+    const remote = openBunRedis(url);
+    if (remote) {
+      client = remote;
+      return client;
+    }
+    console.warn("REDIS_URL is set, but this runtime has no Redis client. Sessions stay in memory for this isolate.");
+  }
+  client = memoryRedis();
+  return client;
+};
 
 /** Sealed records in Redis, each named by an ID that only a cookie holds. */
 export function sealedStore<T>(prefix: string) {
@@ -43,7 +63,7 @@ export function sealedStore<T>(prefix: string) {
       const deadline = Date.now() + LOCK_MS;
       while (!(await redis().send("SET", [lock, mine, "PX", String(LOCK_MS), "NX"]))) {
         if (Date.now() > deadline) throw new Error("Timed out waiting for the session");
-        await Bun.sleep(LOCK_WAIT_MS);
+        await pause(LOCK_WAIT_MS);
       }
       try {
         return await run();

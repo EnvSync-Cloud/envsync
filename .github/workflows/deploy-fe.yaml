@@ -1,5 +1,18 @@
 name: Deploy Frontend Apps
 
+# Push to main and a dispatched release tag build the hosted Bun image and deploy
+# the landing site. Those two jobs are what production already runs.
+#
+# The dashboard Worker is separate. It stays off until the repository variables
+# below are the string true. A missing variable skips the job, so a release is
+# not blocked before the secrets in the audit exist.
+#   ENVSYNC_WEB_WORKERS_DEPLOY  — wrangler deploy of apps/envsync-web on main / dispatch
+#   ENVSYNC_WEB_WORKERS_PREVIEW — wrangler preview for a pull request from this repo
+#
+# The Worker does not attach app.envsync.cloud. Sessions on Workers stay in
+# isolate memory because this runtime has no Redis client. The Bun image remains
+# the hosted host (Dokploy) and the self-host images stay in release.yml.
+
 on:
   push:
     branches:
@@ -8,9 +21,25 @@ on:
       - "apps/envsync-web/**"
       - "apps/envsync-landing/**"
       - "packages/envsync-enterprise-web/**"
+      - "packages/envsync-analytics/**"
       - "sdks/**"
       - "docker/web.Dockerfile"
       - ".github/workflows/deploy-fe.yaml"
+      - ".github/scripts/write-web-worker-secrets.sh"
+      - ".github/scripts/wrangler-preview-url.py"
+  pull_request:
+    types: [opened, synchronize, reopened, closed]
+    branches:
+      - main
+      - dev
+    paths:
+      - "apps/envsync-web/**"
+      - "packages/envsync-enterprise-web/**"
+      - "packages/envsync-analytics/**"
+      - "sdks/envsync-ts-sdk/**"
+      - ".github/workflows/deploy-fe.yaml"
+      - ".github/scripts/write-web-worker-secrets.sh"
+      - ".github/scripts/wrangler-preview-url.py"
   workflow_dispatch:
 
 permissions:
@@ -19,9 +48,10 @@ permissions:
 jobs:
   # Builds the image only. The host pulls `envsync-web:hosted` and sets the server's settings
   # (API_URL, DASHBOARD_URL, ATRIUM_ISSUER, REDIS_URL, WEB_SESSION_SECRET), see
-  # apps/envsync-web/AGENTS.md.
+  # apps/envsync-web/AGENTS.md. Self-host images are release.yml, not this job.
   build-web:
     name: Build envsync-web image (Hosted)
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -67,8 +97,193 @@ jobs:
             ghcr.io/envsync-cloud/envsync-web:hosted
             ghcr.io/envsync-cloud/envsync-web:hosted-${{ github.sha }}
 
+  # Node, not Bun: build:cf loads @cloudflare/vite-plugin, which crashes under bun --bun.
+  deploy-web-workers:
+    name: Deploy envsync-web (Cloudflare Workers)
+    if: github.event_name != 'pull_request' && vars.ENVSYNC_WEB_WORKERS_DEPLOY == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: envsync-web-workers-production
+      cancel-in-progress: false
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.9"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build TypeScript SDK
+        run: bun run --filter @envsync-cloud/envsync-ts-sdk build
+
+      - name: Build hosted dashboard for Workers
+        working-directory: apps/envsync-web
+        run: bun run build:cf
+        env:
+          VITE_SERVER_LICENSE: enterprise
+          VITE_ENVSYNC_DEPLOYMENT_MODE: hosted
+          VITE_APP_VERSION: ${{ github.ref_name }}
+          VITE_OTEL_SERVICE_NAME: envsync-web
+          VITE_POSTHOG_UI_HOST: ${{ secrets.ENVSYNC_POSTHOG_UI_HOST }}
+
+      - name: Write Worker secrets
+        env:
+          ENVSYNC_WEB_SESSION_SECRET: ${{ secrets.ENVSYNC_WEB_SESSION_SECRET }}
+          ENVSYNC_POSTHOG_KEY: ${{ secrets.ENVSYNC_POSTHOG_KEY }}
+          ENVSYNC_HYPERDX_API_KEY: ${{ secrets.ENVSYNC_HYPERDX_API_KEY }}
+        run: bash .github/scripts/write-web-worker-secrets.sh "$RUNNER_TEMP/envsync-web-secrets.json"
+
+      - name: Deploy to Cloudflare Workers
+        working-directory: apps/envsync-web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          ENVSYNC_POSTHOG_HOST: ${{ secrets.ENVSYNC_POSTHOG_HOST }}
+          ENVSYNC_POSTHOG_DISABLED: ${{ secrets.ENVSYNC_POSTHOG_DISABLED }}
+          ENVSYNC_HYPERDX_API_KEY: ${{ secrets.ENVSYNC_HYPERDX_API_KEY }}
+          ENVSYNC_HYPERDX_DISABLED: ${{ secrets.ENVSYNC_HYPERDX_DISABLED }}
+          SECRETS_FILE: ${{ runner.temp }}/envsync-web-secrets.json
+        run: |
+          set -euo pipefail
+          version="$(bunx wrangler --version)"
+          printf '%s\n' "$version"
+          case "$version" in
+            *4.177.0*) ;;
+            *)
+              echo "envsync-web must deploy with Wrangler 4.177.0, got ${version}" >&2
+              exit 1
+              ;;
+          esac
+          args=(deploy --secrets-file "$SECRETS_FILE" --keep-vars --message "${GITHUB_REF_NAME} ${GITHUB_SHA}")
+          if [ -n "${ENVSYNC_POSTHOG_HOST}" ]; then
+            args+=(--var "POSTHOG_HOST:${ENVSYNC_POSTHOG_HOST}")
+          fi
+          if [ "${ENVSYNC_POSTHOG_DISABLED}" = "true" ]; then
+            args+=(--var "POSTHOG_DISABLED:true")
+          fi
+          if [ -n "${ENVSYNC_HYPERDX_API_KEY}" ] && [ "${ENVSYNC_HYPERDX_DISABLED}" != "true" ]; then
+            args+=(--var "HYPERDX_URL:https://t.envsync.cloud/obs")
+          fi
+          if [ "${ENVSYNC_HYPERDX_DISABLED}" = "true" ]; then
+            args+=(--var "HYPERDX_DISABLED:true")
+          fi
+          bunx wrangler "${args[@]}"
+
+      - name: Remove Worker secrets file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/envsync-web-secrets.json"
+
+  preview-web-workers:
+    name: Preview envsync-web (Cloudflare Workers)
+    if: github.event_name == 'pull_request' && github.event.action != 'closed' && vars.ENVSYNC_WEB_WORKERS_PREVIEW == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    concurrency:
+      group: envsync-web-preview-${{ github.event.pull_request.number }}
+      cancel-in-progress: true
+    permissions:
+      contents: read
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.9"
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: Install dependencies
+        run: bun install
+
+      - name: Build TypeScript SDK
+        run: bun run --filter @envsync-cloud/envsync-ts-sdk build
+
+      - name: Build hosted dashboard for Workers
+        working-directory: apps/envsync-web
+        run: bun run build:cf
+        env:
+          VITE_SERVER_LICENSE: enterprise
+          VITE_ENVSYNC_DEPLOYMENT_MODE: hosted
+          VITE_APP_VERSION: ${{ github.event.pull_request.head.ref }}
+          VITE_OTEL_SERVICE_NAME: envsync-web
+          VITE_POSTHOG_UI_HOST: ${{ secrets.ENVSYNC_POSTHOG_UI_HOST }}
+
+      - name: Write Worker secrets
+        env:
+          ENVSYNC_WEB_SESSION_SECRET: ${{ secrets.ENVSYNC_WEB_SESSION_SECRET }}
+          ENVSYNC_POSTHOG_KEY: ${{ secrets.ENVSYNC_POSTHOG_KEY }}
+          ENVSYNC_HYPERDX_API_KEY: ${{ secrets.ENVSYNC_HYPERDX_API_KEY }}
+        run: bash .github/scripts/write-web-worker-secrets.sh "$RUNNER_TEMP/envsync-web-secrets.json"
+
+      - name: Deploy pull request preview
+        id: preview
+        working-directory: apps/envsync-web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          SECRETS_FILE: ${{ runner.temp }}/envsync-web-secrets.json
+          PREVIEW_NAME: pr-${{ github.event.pull_request.number }}
+        run: |
+          set -euo pipefail
+          version="$(bunx wrangler --version)"
+          printf '%s\n' "$version"
+          case "$version" in
+            *4.177.0*) ;;
+            *)
+              echo "envsync-web must preview with Wrangler 4.177.0, got ${version}" >&2
+              exit 1
+              ;;
+          esac
+          output="$(bunx wrangler preview --name "$PREVIEW_NAME" --message "${GITHUB_SHA}" --json --secrets-file "$SECRETS_FILE")"
+          printf '%s\n' "$output"
+          preview_url="$(printf '%s\n' "$output" | python3 "$GITHUB_WORKSPACE/.github/scripts/wrangler-preview-url.py")"
+          echo "preview_url=${preview_url}" >> "$GITHUB_OUTPUT"
+
+      - name: Comment preview URL
+        env:
+          GH_TOKEN: ${{ github.token }}
+          PREVIEW_URL: ${{ steps.preview.outputs.preview_url }}
+        run: |
+          gh pr comment "${{ github.event.pull_request.number }}" \
+            --edit-last --create-if-none \
+            --body "Dashboard preview: ${PREVIEW_URL}"
+
+      - name: Remove Worker secrets file
+        if: always()
+        run: rm -f "$RUNNER_TEMP/envsync-web-secrets.json"
+
+  cleanup-web-preview:
+    name: Delete dashboard preview
+    if: github.event_name == 'pull_request' && github.event.action == 'closed' && vars.ENVSYNC_WEB_WORKERS_PREVIEW == 'true' && github.event.pull_request.head.repo.full_name == github.repository
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: "1.3.9"
+
+      - name: Delete preview
+        working-directory: apps/envsync-web
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: bunx wrangler@4.177.0 preview delete --name "pr-${{ github.event.pull_request.number }}" --skip-confirmation
+
   deploy-landing:
     name: Deploy envsync-landing
+    if: github.event_name != 'pull_request'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -83,6 +298,8 @@ jobs:
       - name: Build SDK
         run: bun run --filter @envsync-cloud/envsync-ts-sdk build
 
+      # build prerenders dist/ and scripts/auth-csp.ts writes the /auth and /shell CSP.
+      # Hosted origins are derived from VITE_API_BASE_URL. There is no separate DASHBOARD_URL.
       - name: Build
         run: bun run --filter envsync-landing build
         env:
@@ -100,7 +317,18 @@ jobs:
           VITE_POSTHOG_DISABLED: ${{ secrets.ENVSYNC_POSTHOG_DISABLED }}
 
       - name: Deploy to Cloudflare
-        run: bun wrangler deploy
+        run: |
+          set -euo pipefail
+          version="$(bun wrangler --version)"
+          printf '%s\n' "$version"
+          case "$version" in
+            *4.177.0*) ;;
+            *)
+              echo "envsync-landing must deploy with Wrangler 4.177.0, got ${version}" >&2
+              exit 1
+              ;;
+          esac
+          bun wrangler deploy
         working-directory: apps/envsync-landing
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_DEPLOY_TOKEN }}

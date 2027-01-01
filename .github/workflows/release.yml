@@ -208,6 +208,9 @@ jobs:
       - name: Build TypeScript SDK
         run: bun run --filter @envsync-cloud/envsync-ts-sdk build
 
+      # The dashboard image reads API_URL, DASHBOARD_URL, ATRIUM_ISSUER, REDIS_URL,
+      # and WEB_SESSION_SECRET when the container starts. VITE_API_BASE_URL is for
+      # the prerendered landing image in this matrix, not for the Bun dashboard.
       - name: Build frontend app
         run: bun run --filter ${{ matrix.package_name }} ${{ matrix.build_script }}
         env:
