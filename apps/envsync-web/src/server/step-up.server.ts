@@ -16,7 +16,7 @@ export async function finishStepUp(code: string, state: string) {
   const id = sessionId();
   const session = id ? await currentSession(id) : null;
   if (!session) throw new AppError("Sign in again, then retry this step.", 401);
-  const dpopProof = nextBrowserProof({ method: "POST", url: `${serverEnv().authUrl}/oauth/token` });
+  const dpopProof = await nextBrowserProof({ method: "POST", url: `${serverEnv().authUrl}/oauth/token` });
   // The generated client leaves out both paths, so these two calls are written by hand.
   const { return_path } = await apiJson<{ return_path: string }>("/api/machine_vault/step-up/exchange", {
     method: "POST",

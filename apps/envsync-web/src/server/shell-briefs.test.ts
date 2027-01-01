@@ -78,20 +78,31 @@ test("requestBriefs finishes every DPoP round without a plain error", async () =
 
   let briefs: Brief[] = [];
   let settled = false;
+  let challengeRounds = 0;
   useAttempt("shell-briefs", proofs);
-  for (let round = 0; round < statuses.length + 1 && !settled; round++) {
+  for (let round = 0; round < 3 && !settled; round++) {
     try {
       briefs = await requestBriefs(fetchList);
       settled = true;
     } catch (error) {
       expect(error).toBeInstanceOf(AppError);
       expect(isDpopChallenge(error)).toBe(true);
-      const payload = JSON.parse((error as AppError).message) as { htu: string; method: string };
-      proofs.push(jwt({ htm: payload.method, htu: payload.htu }));
+      challengeRounds += 1;
+      const payload = JSON.parse((error as AppError).message) as {
+        method?: string;
+        htu?: string;
+        challenges?: { method: string; htu: string }[];
+      };
+      const items = payload.challenges?.length
+        ? payload.challenges
+        : [{ method: payload.method ?? "GET", htu: payload.htu ?? "" }];
+      expect(items).toHaveLength(statuses.length);
+      for (const item of items) proofs.push(jwt({ htm: item.method, htu: item.htu }));
     }
   }
 
   expect(settled).toBe(true);
+  expect(challengeRounds).toBe(1);
   expect(briefs.map((brief) => brief.status).sort()).toEqual([...statuses].sort());
   expect(proofs).toHaveLength(statuses.length);
   expect(seen).toEqual(
