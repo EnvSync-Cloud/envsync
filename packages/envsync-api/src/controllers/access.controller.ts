@@ -55,9 +55,47 @@ const authorizeEndpoint = () => `${getIdentityIssuer()}/oauth/authorize`;
 
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43,128}$/;
 
+/**
+ * Same fixed local callbacks as `LOCAL_LANDING_AUTH` in the dashboard arm.
+ * Exact strings only. A local install whose landing page is `localhost` still
+ * has to accept the `lvh.me` card. A public production callback does not.
+ */
+const LOCAL_LANDING_AUTH = [
+	"http://localhost:8002/auth",
+	"http://127.0.0.1:8002/auth",
+	"http://lvh.me:8002/auth",
+	"http://landing.lvh.me:8002/auth",
+];
+
+function isLocalDevHostname(hostname: string): boolean {
+	return (
+		hostname === "localhost" ||
+		hostname === "127.0.0.1" ||
+		hostname === "lvh.me" ||
+		hostname.endsWith(".localhost") ||
+		hostname.endsWith(".lvh.me")
+	);
+}
+
+function configuredUrlIsLocal(value: string): boolean {
+	try {
+		return isLocalDevHostname(new URL(value).hostname);
+	} catch {
+		return false;
+	}
+}
+
+function localWebInstallation(): boolean {
+	return (
+		configuredUrlIsLocal(config.LANDING_PAGE_URL) ||
+		configuredUrlIsLocal(config.ATRIUM_WEB_CALLBACK_URL)
+	);
+}
+
 export function allowedWebRedirectUri(value: string): boolean {
 	const landing = config.LANDING_PAGE_URL.replace(/\/$/, "");
-	return value === config.ATRIUM_WEB_CALLBACK_URL || value === `${landing}/auth`;
+	if (value === config.ATRIUM_WEB_CALLBACK_URL || value === `${landing}/auth`) return true;
+	return localWebInstallation() && LOCAL_LANDING_AUTH.includes(value);
 }
 
 function landingAuthUrl() {

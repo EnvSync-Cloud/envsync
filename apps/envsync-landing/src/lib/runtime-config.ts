@@ -94,6 +94,7 @@ function isLocalDevHost(hostname: string): boolean {
   return (
     hostname === "localhost" ||
     hostname === "127.0.0.1" ||
+    hostname === "lvh.me" ||
     hostname.endsWith(".localhost") ||
     hostname.endsWith(".lvh.me") ||
     hostname.endsWith(".local")
@@ -108,7 +109,7 @@ function isLocalDevUrl(url: string): boolean {
   }
 }
 
-function getRuntimeConfig(): RuntimeConfig {
+export function readRuntimeConfig(): RuntimeConfig {
   // Prerendering has no page, so there is nothing to read or to warn about.
   if (typeof window === "undefined") return inferFallbackRuntimeConfig();
 
@@ -127,4 +128,4 @@ function getRuntimeConfig(): RuntimeConfig {
   };
 }
 
-export const runtimeConfig = getRuntimeConfig();
+export const runtimeConfig = readRuntimeConfig();
