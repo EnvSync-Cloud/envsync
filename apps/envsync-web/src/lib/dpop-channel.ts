@@ -9,25 +9,55 @@ type PendingKey = { record: DeviceKeyRecord; jkt: string };
  * The challenge is an AppError message. Start serializes that error with Seroval,
  * which JSON-encodes the message, so the quotes are escaped more than once.
  * A single unescape misses the real body and the call stops before the token exchange.
+ * A batch is `{ challenges: [...] }`. One proof is still the flat `{ method, htu }` object.
  */
-function readChallenge(body: string): Challenge | null {
-  if (!body.includes("DPOP_CHALLENGE")) return null;
-  const marker = body.indexOf("method");
-  if (marker < 0) return null;
-  const start = body.lastIndexOf("{", marker);
-  const end = body.indexOf("}", marker);
-  if (start < 0 || end < 0) return null;
-  let raw = body.slice(start, end + 1);
+function peel(raw: string): unknown {
+  let current = raw;
   for (let pass = 0; pass < 4; pass++) {
     try {
-      const parsed = JSON.parse(raw) as Challenge;
-      if (typeof parsed.method === "string" && typeof parsed.htu === "string") return parsed;
+      return JSON.parse(current) as unknown;
     } catch {
       // Keep peeling Seroval's JSON string encoding.
     }
-    if (!raw.includes("\\")) return null;
-    raw = raw.replaceAll('\\"', '"').replaceAll("\\\\", "\\");
+    if (!current.includes("\\")) return null;
+    current = current.replaceAll('\\"', '"').replaceAll("\\\\", "\\");
   }
+  return null;
+}
+
+function extractObject(body: string, marker: string): string | null {
+  const at = body.indexOf(marker);
+  if (at < 0) return null;
+  const start = body.lastIndexOf("{", at);
+  if (start < 0) return null;
+  let depth = 0;
+  for (let index = start; index < body.length; index++) {
+    const char = body[index];
+    if (char === "{") depth += 1;
+    else if (char === "}") {
+      depth -= 1;
+      if (depth === 0) return body.slice(start, index + 1);
+    }
+  }
+  return null;
+}
+
+function isChallenge(value: unknown): value is Challenge {
+  if (!value || typeof value !== "object") return false;
+  const item = value as Challenge;
+  return typeof item.method === "string" && typeof item.htu === "string";
+}
+
+function readChallenges(body: string): Challenge[] | null {
+  if (!body.includes("DPOP_CHALLENGE")) return null;
+  const batched = peel(extractObject(body, "challenges") ?? "");
+  const list = batched && typeof batched === "object" ? (batched as { challenges?: unknown }).challenges : null;
+  if (Array.isArray(list)) {
+    const challenges = list.filter(isChallenge);
+    if (challenges.length > 0) return challenges;
+  }
+  const single = peel(extractObject(body, "method") ?? "");
+  if (isChallenge(single)) return [single];
   return null;
 }
 
@@ -57,53 +87,57 @@ export function dpopFetch(attempt?: string): typeof fetch {
     headers.set("x-envsync-dpop-proofs", JSON.stringify(proofs));
     if (bindProof) headers.set("x-envsync-dpop-bind", bindProof);
     const response = await fetch(input, { ...init, headers });
-    // One server function can ask for a proof per request. A staff page
-    // reads every person, role, team and key, so twelve is not enough.
+    // One server function can ask for several waves of proofs. A staff page
+    // reads every person, role, team and key, so twelve rounds is not enough.
     if (++spins >= 48) return response;
-    const challenge = readChallenge(await response.clone().text());
-    if (!challenge) {
+    const challenges = readChallenges(await response.clone().text());
+    if (!challenges) {
       await acceptRotation(response.headers.get("x-envsync-dpop-jkt") ?? "");
       return response;
     }
-    if (challenge.ath) rememberTokenHash(challenge.ath);
-    await acceptRotation(challenge.commitJkt ?? "");
-    if (challenge.rotate) {
-      if (!pending) {
-        const current = await loadOrCreateDeviceKey();
-        const record = await generateDeviceKey();
-        const jkt = await publicJwkThumbprint(record.publicJwk);
-        const prevJkt = await publicJwkThumbprint(current.publicJwk);
-        pending = { record, jkt };
-        proofs.push(
-          await signDpopProof({
-            privateKey: current.privateKey,
-            publicJwk: current.publicJwk,
-            method: challenge.method,
-            url: challenge.htu,
-            accessTokenHash: challenge.ath,
-            dpopJkt: jkt,
-          }),
-        );
-        bindProof = await signDpopProof({
-          privateKey: record.privateKey,
-          publicJwk: record.publicJwk,
+    for (const challenge of challenges) {
+      if (challenge.ath) rememberTokenHash(challenge.ath);
+    }
+    const commitJkt = challenges.find((challenge) => challenge.commitJkt)?.commitJkt ?? "";
+    await acceptRotation(commitJkt);
+    const key = await loadOrCreateDeviceKey();
+    const rotate = challenges.find((challenge) => challenge.rotate);
+    const rest = rotate ? challenges.filter((challenge) => challenge !== rotate) : challenges;
+    if (rotate && !pending) {
+      const record = await generateDeviceKey();
+      const jkt = await publicJwkThumbprint(record.publicJwk);
+      const prevJkt = await publicJwkThumbprint(key.publicJwk);
+      pending = { record, jkt };
+      proofs.push(
+        await signDpopProof({
+          privateKey: key.privateKey,
+          publicJwk: key.publicJwk,
+          method: rotate.method,
+          url: rotate.htu,
+          accessTokenHash: rotate.ath,
+          dpopJkt: jkt,
+        }),
+      );
+      bindProof = await signDpopProof({
+        privateKey: record.privateKey,
+        publicJwk: record.publicJwk,
+        method: rotate.method,
+        url: rotate.htu,
+        prevJkt,
+      });
+    }
+    const signed = await Promise.all(
+      rest.map((challenge) =>
+        signDpopProof({
+          privateKey: key.privateKey,
+          publicJwk: key.publicJwk,
           method: challenge.method,
           url: challenge.htu,
-          prevJkt,
-        });
-      }
-      return send(input, init);
-    }
-    const key = await loadOrCreateDeviceKey();
-    proofs.push(
-      await signDpopProof({
-        privateKey: key.privateKey,
-        publicJwk: key.publicJwk,
-        method: challenge.method,
-        url: challenge.htu,
-        accessTokenHash: challenge.ath,
-      }),
+          accessTokenHash: challenge.ath,
+        }),
+      ),
     );
+    proofs.push(...signed);
     return send(input, init);
   };
   return send as typeof fetch;

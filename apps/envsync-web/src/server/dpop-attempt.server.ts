@@ -7,11 +7,27 @@ import { takeMatchingProof } from "@/lib/dpop-match";
 
 type Cached = { status: number; body: string; contentType: string | null; setCookie: string[] };
 type Gate = { request: Request | null; done: Promise<void> };
+type ChallengeFields = {
+  method: string;
+  htu: string;
+  ath?: string;
+  rotate?: boolean;
+  commitJkt?: string;
+};
+type Wave = {
+  request: Request | null;
+  items: ChallengeFields[];
+  /** Set before the wave waits, so a later request cannot join this promise. */
+  sealed: boolean;
+  ready: Promise<ChallengeFields[]>;
+  finish: (items: ChallengeFields[]) => void;
+};
 type Slot = {
   used: Set<number>;
   done: Map<string, Cached>;
   commitJkt: string;
   pending: Gate[];
+  waves: Wave[];
 };
 
 const slots = new Map<string, Slot>();
@@ -43,7 +59,7 @@ function requestOf(): Request | null {
 function slotFor(id: string) {
   let slot = slots.get(id);
   if (!slot) {
-    slot = { used: new Set(), done: new Map(), commitJkt: "", pending: [] };
+    slot = { used: new Set(), done: new Map(), commitJkt: "", pending: [], waves: [] };
     slots.set(id, slot);
     setTimeout(() => slots.delete(id), 60_000).unref?.();
   }
@@ -87,24 +103,91 @@ function attempt() {
   return { proofs, slot: slotFor(id) };
 }
 
-function challenge(input: { method: string; url: string; accessToken?: string; rotate?: boolean }): never {
+function challengeItem(input: {
+  method: string;
+  url: string;
+  accessToken?: string;
+  rotate?: boolean;
+}): ChallengeFields {
   const target = new URL(input.url);
   target.search = "";
   target.hash = "";
-  const ath = input.accessToken
-    ? createHash("sha256").update(input.accessToken).digest("base64url")
-    : undefined;
-  const current = attempt();
-  const commitJkt = current?.slot.commitJkt ?? "";
-  if (current) current.slot.commitJkt = "";
-  const payload: Record<string, unknown> = {
-    method: input.method.toUpperCase(),
-    htu: target.toString(),
-  };
-  if (ath) payload.ath = ath;
-  if (input.rotate) payload.rotate = true;
-  if (commitJkt) payload.commitJkt = commitJkt;
-  throw new AppError(JSON.stringify(payload), 401, "DPOP_CHALLENGE");
+  const item: ChallengeFields = { method: input.method.toUpperCase(), htu: target.toString() };
+  if (input.accessToken) {
+    item.ath = createHash("sha256").update(input.accessToken).digest("base64url");
+  }
+  if (input.rotate) item.rotate = true;
+  return item;
+}
+
+/**
+ * Closes one concurrent wave. The promise settles in this request, after proved
+ * siblings have stored their responses. A later request never awaits it.
+ */
+async function closeWave(slot: Slot, wave: Wave) {
+  if (wave.sealed) return;
+  wave.sealed = true;
+  const index = slot.waves.indexOf(wave);
+  if (index >= 0) slot.waves.splice(index, 1);
+  try {
+    // A proved call started in the same turn pushes its gate before this microtask.
+    // Waiting here stores that response before the challenge ends the server function.
+    // An empty list must not await: that yield would let a later call start I/O that
+    // this wave then cancels.
+    if (slot.pending.some((gate) => gate.request === wave.request)) {
+      await waitForPending(slot, wave.request);
+    }
+    const commitJkt = slot.commitJkt;
+    if (commitJkt) {
+      slot.commitJkt = "";
+      const carrier = wave.items.find((item) => item.rotate) ?? wave.items[0];
+      if (carrier) carrier.commitJkt = commitJkt;
+    }
+  } catch {
+    // The callers still receive the challenges they joined with.
+  }
+  wave.finish(wave.items.slice());
+}
+
+function joinWave(slot: Slot, request: Request | null, item: ChallengeFields): Promise<ChallengeFields[]> {
+  let wave = slot.waves.find((candidate) => candidate.request === request && !candidate.sealed);
+  if (!wave) {
+    let finish: (items: ChallengeFields[]) => void = () => {};
+    const ready = new Promise<ChallengeFields[]>((resolve) => {
+      finish = resolve;
+    });
+    wave = { request, items: [], sealed: false, ready, finish };
+    slot.waves.push(wave);
+    const opened = wave;
+    // Already-queued sibling continuations run before this, so they join the same wave.
+    queueMicrotask(() => {
+      void closeWave(slot, opened);
+    });
+  }
+  wave.items.push(item);
+  return wave.ready;
+}
+
+/**
+ * Every call that still needs a proof in this turn shares one payload.
+ * Identical `htu` entries stay repeated: the four change-request lists sign the
+ * same target and each call consumes one proof.
+ */
+async function cachedOrChallenge(
+  slot: Slot,
+  request: Request | null,
+  cacheKey: string,
+  input: { method: string; url: string; accessToken?: string; rotate?: boolean },
+): Promise<Cached> {
+  // Yield once so a proved sibling started alongside this call can register its gate.
+  await Promise.resolve();
+  if (slot.pending.length > 0) await waitForPending(slot, request);
+  const ready = slot.done.get(cacheKey);
+  if (ready) return ready;
+  const items = await joinWave(slot, request, challengeItem(input));
+  const late = slot.done.get(cacheKey);
+  if (late) return late;
+  throw new AppError(JSON.stringify({ challenges: items }), 401, "DPOP_CHALLENGE");
 }
 
 /** The thumbprint Atrium bound. The browser commits its new key only when this matches. */
@@ -120,14 +203,18 @@ export function noteRotatedThumbprint(jkt: string) {
  * Completed responses are replayed so a retry does not rotate a token twice.
  */
 /** A proof the browser signed for a URL this process will not fetch itself. */
-export function nextBrowserProof(input: { method: string; url: string; accessToken?: string }) {
+export async function nextBrowserProof(input: { method: string; url: string; accessToken?: string }) {
   const current = attempt();
   if (!current) throw new AppError("DPoP proof is required", 401, "DPOP_REQUIRED");
-  const key = `proof:${input.method.toUpperCase()}:${input.url}`;
+  const method = input.method.toUpperCase();
+  const key = `proof:${method}:${input.url}`;
   const cached = current.slot.done.get(key);
   if (cached) return cached.body;
-  const proof = takeMatchingProof(current.proofs, current.slot.used, input.method, input.url);
-  if (!proof) challenge({ method: input.method, url: input.url, accessToken: input.accessToken });
+  const proof = takeMatchingProof(current.proofs, current.slot.used, method, input.url);
+  if (!proof) {
+    const answered = await cachedOrChallenge(current.slot, requestOf(), key, input);
+    return answered.body;
+  }
   current.slot.done.set(key, { status: 0, body: proof, contentType: null, setCookie: [] });
   return proof;
 }
@@ -148,25 +235,28 @@ export async function fetchWithBrowserProof(
   const request = requestOf();
   const bind = readHeader("x-envsync-dpop-bind") ?? "";
   if (init.rotateDpop && !bind) {
-    if (current.slot.pending.length > 0) await waitForPending(current.slot, request);
-    const rotated = current.slot.done.get(cacheKey);
-    if (rotated) return replay(rotated);
-    challenge({ method, url: init.htu, accessToken: init.accessToken, rotate: true });
+    return replay(
+      await cachedOrChallenge(current.slot, request, cacheKey, {
+        method,
+        url: init.htu,
+        accessToken: init.accessToken,
+        rotate: true,
+      }),
+    );
   }
   const proof = takeMatchingProof(current.proofs, current.slot.used, method, init.htu);
   if (!proof) {
     // Store the calls that already hold a proof before this challenge ends the
     // server function. Otherwise Workers cancels those fetches, the proof is
     // spent, and the next round asks for the same URL again.
-    if (current.slot.pending.length > 0) await waitForPending(current.slot, request);
-    const late = current.slot.done.get(cacheKey);
-    if (late) return replay(late);
-    challenge({
-      method,
-      url: init.htu,
-      accessToken: init.accessToken,
-      rotate: Boolean(init.rotateDpop),
-    });
+    return replay(
+      await cachedOrChallenge(current.slot, request, cacheKey, {
+        method,
+        url: init.htu,
+        accessToken: init.accessToken,
+        rotate: Boolean(init.rotateDpop),
+      }),
+    );
   }
   const { accessToken: _accessToken, htu: _htu, rotateDpop: _rotateDpop, ...rest } = init;
   const headers = new Headers(rest.headers);
