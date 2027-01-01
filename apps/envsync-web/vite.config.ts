@@ -43,6 +43,10 @@ export default defineConfig(async ({ command, mode }): Promise<UserConfig> => {
           appDir,
           cloudflareBuild ? "src/server/bun-redis.stub.ts" : "src/server/bun-redis.server.ts",
         ),
+        "durable-session-runtime": resolve(
+          appDir,
+          cloudflareBuild ? "src/server/durable-session.server.ts" : "src/server/durable-session.stub.ts",
+        ),
         "@": resolve(appDir, "src"),
         "@shell": resolve(appDir, "src"),
         "@enterprise-modules": enterprise

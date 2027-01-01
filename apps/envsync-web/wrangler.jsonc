@@ -8,7 +8,8 @@
   "compatibility_date": "2026-12-31",
   "compatibility_flags": ["nodejs_compat"],
   // workers.dev stays on so a deploy has an address before cutover.
-  // No routes: attaching app.envsync.cloud would take the hostname from the current host.
+  // No routes yet. Attaching app.envsync.cloud would take the hostname from the current host.
+  // When DNS is ready, add `{ "pattern": "app.envsync.cloud", "custom_domain": true }` under "routes".
   "workers_dev": true,
   "upload_source_maps": true,
   "observability": {
@@ -16,8 +17,7 @@
     "head_sampling_rate": 1
   },
   // Public runtime settings. Do not put WEB_SESSION_SECRET or REDIS_URL here.
-  // REDIS_URL is unset on purpose. Workers cannot open Bun's Redis socket, so a
-  // session stays in that isolate's memory. Setting REDIS_URL does not change that.
+  // Sessions live in SessionStoreDO. REDIS_URL is unused: Workers cannot open Bun's Redis socket.
   "vars": {
     "API_URL": "https://api.envsync.cloud",
     "DASHBOARD_URL": "https://app.envsync.cloud",
@@ -28,12 +28,20 @@
   "secrets": {
     "required": ["WEB_SESSION_SECRET"]
   },
+  "durable_objects": {
+    "bindings": [{ "name": "SESSION_STORE", "class_name": "SessionStoreDO" }]
+  },
+  // SQLite-backed classes are what Wrangler accepts for a new Durable Object namespace.
+  // That is the storage backend on the Workers Free plan and on paid plans.
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["SessionStoreDO"] }],
   // Previews do not inherit top-level vars. These placeholders boot /healthz and
   // cannot sign in. DASHBOARD_URL has to be that preview's own origin, and the
   // Atrium client has to allow it, before a preview can complete sign-in.
   // Do not add secrets here. Wrangler 4.177 rejects that field inside previews.
   // CI passes WEB_SESSION_SECRET with --secrets-file. Locally:
   //   wrangler preview base-config secret put WEB_SESSION_SECRET
+  // Previews do not inherit bindings. Without the binding below, a preview has no
+  // SESSION_STORE and sessions fall back to this isolate's memory.
   "previews": {
     "vars": {
       "API_URL": "https://api.example.invalid",
@@ -41,6 +49,9 @@
       "ATRIUM_ISSUER": "https://auth.example.invalid",
       "ENVSYNC_DEPLOYMENT_MODE": "hosted",
       "LANDING_PAGE_URL": "https://envsync.cloud"
+    },
+    "durable_objects": {
+      "bindings": [{ "name": "SESSION_STORE", "class_name": "SessionStoreDO" }]
     }
   }
 }

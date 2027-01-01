@@ -1,6 +1,7 @@
 import "@tanstack/react-start/server-only";
 
 import { openBunRedis } from "bun-redis-runtime";
+import { openDurableSession } from "durable-session-runtime";
 
 import { serverEnv } from "./env.server";
 import { memoryRedis, RELEASE_LOCK } from "./memory-redis.server";
@@ -16,7 +17,7 @@ let client: SessionRedis | undefined;
 const pause = (ms: number) =>
   typeof Bun !== "undefined" ? Bun.sleep(ms) : new Promise<void>((resolve) => setTimeout(resolve, ms));
 
-/** Bun keeps using Redis. A Worker with no Redis client keeps the seal in this isolate's memory. */
+/** Bun keeps using Redis. A Worker uses the session Durable Object when that binding is present. */
 const redis = (): SessionRedis => {
   if (client) return client;
   const url = serverEnv().redisUrl;
@@ -26,7 +27,16 @@ const redis = (): SessionRedis => {
       client = remote;
       return client;
     }
-    console.warn("REDIS_URL is set, but this runtime has no Redis client. Sessions stay in memory for this isolate.");
+  }
+  const durable = openDurableSession();
+  if (durable) {
+    client = durable;
+    return client;
+  }
+  if (url) {
+    console.warn(
+      "REDIS_URL is set, but this runtime has no Redis client and no session Durable Object. Sessions stay in memory for this isolate.",
+    );
   }
   client = memoryRedis();
   return client;

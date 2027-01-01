@@ -18,6 +18,7 @@
       "@/*": ["./src/*"],
       "@shell/*": ["./src/*"],
       "bun-redis-runtime": ["./src/server/bun-redis.server.ts"],
+      "durable-session-runtime": ["./src/server/durable-session.stub.ts"],
       "@enterprise-modules": ["../../packages/envsync-enterprise-web/src/modules.ts"],
       // Other apps keep React 18 types at the repo root, where shared packages would find them.
       "react": ["./node_modules/@types/react"],
