@@ -9,9 +9,10 @@ name: Deploy Frontend Apps
 #   ENVSYNC_WEB_WORKERS_DEPLOY  — wrangler deploy of apps/envsync-web on main / dispatch
 #   ENVSYNC_WEB_WORKERS_PREVIEW — wrangler preview for a pull request from this repo
 #
-# The Worker does not attach app.envsync.cloud. Sessions on Workers stay in
-# isolate memory because this runtime has no Redis client. The Bun image remains
-# the hosted host (Dokploy) and the self-host images stay in release.yml.
+# The Worker does not attach app.envsync.cloud. Sessions on Workers live in
+# SessionStoreDO, one Durable Object per record, shared by every isolate.
+# The Bun image remains the hosted host (Dokploy) and still uses Redis.
+# The self-host images stay in release.yml.
 
 on:
   push:
