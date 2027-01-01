@@ -1,4 +1,4 @@
-import { Hono } from "hono";
+import { Hono, type Context } from "hono";
 import { describeRoute } from "hono-openapi";
 import { resolver, validator as zValidator } from "hono-openapi/zod";
 
@@ -7,8 +7,10 @@ import {
 	loginUrlResponseSchema,
 	callbackResponseSchema,
 	cliSessionResponseSchema,
+	completePasswordResetSchema,
 	logoutUrlResponseSchema,
 	refreshWebSessionRequestSchema,
+	requestPasswordResetSchema,
 	webSessionResponseSchema,
 } from "@/validators/access.validator";
 import { errorResponseSchema } from "@/validators/common";
@@ -391,18 +393,6 @@ app.post(
 		description:
 			"Asks Atrium to email a reset link. The response is the same when the mailbox is unknown, has no password, or was sent a link. SMTP and rate-limit failures are errors.",
 		tags: ["Access"],
-		requestBody: {
-			required: true,
-			content: {
-				"application/json": {
-					schema: {
-						type: "object",
-						required: ["email"],
-						properties: { email: { type: "string" } },
-					},
-				},
-			},
-		},
 		responses: {
 			200: {
 				description: "Accepted. Does not reveal whether an account exists.",
@@ -422,6 +412,7 @@ app.post(
 			503: { description: "SMTP is not configured" },
 		},
 	}),
+	zValidator("json", requestPasswordResetSchema, rejectForgotPassword),
 	AccessController.requestPasswordReset,
 );
 
@@ -433,28 +424,39 @@ app.post(
 		description:
 			"Forwards the token from the reset email to Atrium. Atrium's link opens {issuer}/reset?token=…, and the branded page sends the person to the landing /auth?mode=reset card.",
 		tags: ["Access"],
-		requestBody: {
-			required: true,
-			content: {
-				"application/json": {
-					schema: {
-						type: "object",
-						required: ["token", "password"],
-						properties: {
-							token: { type: "string" },
-							password: { type: "string" },
-						},
-					},
-				},
-			},
-		},
 		responses: {
 			200: { description: "Password updated" },
 			400: { description: "Token is invalid or the password does not meet the policy" },
 			429: { description: "Too many reset attempts" },
 		},
 	}),
+	zValidator("json", completePasswordResetSchema, rejectCompletePasswordReset),
 	AccessController.completePasswordReset,
 );
+
+function rejectForgotPassword(
+	result: { success: boolean },
+	c: Context,
+) {
+	if (result.success) return;
+	return c.json({ error: "Enter a valid email address.", code: "BAD_REQUEST" }, 400);
+}
+
+function rejectCompletePasswordReset(
+	result: { success: boolean; error?: { issues: Array<{ path: Array<PropertyKey> }> } },
+	c: Context,
+) {
+	if (result.success) return;
+	const issues = result.error?.issues ?? [];
+	const tokenIssue = issues.some(issue => issue.path[0] === "token");
+	const passwordIssue = issues.some(issue => issue.path[0] === "password");
+	if (passwordIssue && !tokenIssue) {
+		return c.json({ error: "Enter a new password.", code: "BAD_REQUEST" }, 400);
+	}
+	return c.json(
+		{ error: "That reset link is invalid or has expired.", code: "INVALID_TOKEN" },
+		400,
+	);
+}
 
 export default app;

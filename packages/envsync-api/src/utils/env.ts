@@ -189,6 +189,11 @@ export const BaseEnvSchema = z.object({
 	POSTHOG_ASSETS_HOST: z.string().optional(),
 	ENVSYNC_POSTHOG_DISABLED: z.string().optional(),
 	OTEL_BROWSER_PROXY_TARGET: z.string().optional(),
+	// Comma-separated peer IPs or CIDRs that may supply X-Forwarded-For and
+	// CF-Connecting-IP. Empty means the socket peer is the client. Leave this
+	// empty when the API port is published. Swarm sets the overlay ranges
+	// because Traefik is the only caller there.
+	ENVSYNC_TRUSTED_PROXIES: z.string().optional(),
 	// Required in production to issue/verify SAML session cookies. Dev may fall back to a derived secret.
 	SAML_SESSION_SECRET: z.string().optional(),
 	SAML_SP_CERT: z.string().optional(),

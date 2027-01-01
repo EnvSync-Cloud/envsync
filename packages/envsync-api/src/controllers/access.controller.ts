@@ -1,4 +1,5 @@
 import { type Context } from "hono";
+import { getConnInfo } from "hono/bun";
 import { decodeJwt } from "jose";
 import * as openid from "openid-client";
 
@@ -65,8 +66,6 @@ const directoryDiscoveryUrl = () => `${getIdentityIssuer()}/.well-known/openid-c
 const authorizeEndpoint = () => `${getIdentityIssuer()}/oauth/authorize`;
 
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43,128}$/;
-const RESET_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
-const RESET_TOKEN = /^[A-Za-z0-9_-]{16,512}$/;
 
 /**
  * Same fixed local callbacks as `LOCAL_LANDING_AUTH` in the dashboard arm.
@@ -720,12 +719,8 @@ export class AccessController {
 	 * Mailer and rate-limit failures stay errors so the page does not claim a message was sent.
 	 */
 	public static readonly requestPasswordReset = async (c: Context) => {
-		const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
-		const email = typeof body?.email === "string" ? body.email.trim() : "";
-		if (!email || email.length > 320 || !RESET_EMAIL.test(email)) {
-			return c.json({ error: "Enter a valid email address.", code: "BAD_REQUEST" }, 400);
-		}
-		const ip = passwordResetCallerIp(c.req.raw.headers);
+		const { email } = c.req.valid("json" as never) as { email: string };
+		const ip = passwordResetCallerIp(c.req.raw.headers, requestPeer(c));
 		const ipKey = ip || "unknown";
 		if (!allowPasswordReset(`forgot-ip:${ipKey}`, 20)) {
 			return c.json({ error: "Too many requests. Try again later.", code: "SLOW_DOWN" }, 429);
@@ -743,22 +738,8 @@ export class AccessController {
 
 	/** Set the password for a reset token minted by Atrium. The token is single-use there. */
 	public static readonly completePasswordReset = async (c: Context) => {
-		const body = (await c.req.json().catch(() => null)) as {
-			token?: unknown;
-			password?: unknown;
-		} | null;
-		const token = typeof body?.token === "string" ? body.token.trim() : "";
-		const password = typeof body?.password === "string" ? body.password : "";
-		if (!RESET_TOKEN.test(token)) {
-			return c.json(
-				{ error: "That reset link is invalid or has expired.", code: "INVALID_TOKEN" },
-				400,
-			);
-		}
-		if (!password || password.length > 256) {
-			return c.json({ error: "Enter a new password.", code: "BAD_REQUEST" }, 400);
-		}
-		const ip = passwordResetCallerIp(c.req.raw.headers);
+		const { token, password } = c.req.valid("json" as never) as { token: string; password: string };
+		const ip = passwordResetCallerIp(c.req.raw.headers, requestPeer(c));
 		if (!allowPasswordReset(`reset-ip:${ip || "unknown"}`, 10)) {
 			return c.json({ error: "Too many requests. Try again later.", code: "SLOW_DOWN" }, 429);
 		}
@@ -798,7 +779,7 @@ function mapPasswordResetFailure(c: Context, error: unknown, kind: "request" | "
 				400,
 			);
 		}
-		if (kind === "complete") {
+		if (kind === "complete" && isInvalidResetToken(error)) {
 			return c.json(
 				{ error: "That reset link is invalid or has expired.", code: "INVALID_TOKEN" },
 				400,
@@ -815,4 +796,19 @@ function mapPasswordResetFailure(c: Context, error: unknown, kind: "request" | "
 		{ error: "We couldn't update the password. Try again.", code: "PASSWORD_RESET_FAILED" },
 		502,
 	);
+}
+
+/** Atrium's reset route uses this body for a bad or spent token, and for nothing else. */
+function isInvalidResetToken(error: PasswordResetHTTPError): boolean {
+	return error.status === 400
+		&& error.code === "invalid_request"
+		&& /invalid or expired token/i.test(error.description);
+}
+
+function requestPeer(c: Context): string {
+	try {
+		return getConnInfo(c).remote.address ?? "";
+	} catch {
+		return "";
+	}
 }

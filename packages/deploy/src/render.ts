@@ -656,6 +656,10 @@ export function buildRuntimeEnv(
 		SMTP_PASS: config.smtp.pass,
 		SMTP_FROM: config.smtp.from,
 		ATRIUM_INTERNAL_URL: "http://atrium:8080",
+		// Traefik is the only published path to the API. Trust overlay peers so
+		// reset limits use the forwarded client. A published API port must leave
+		// this empty, or a client can pick the address that the limit uses.
+		ENVSYNC_TRUSTED_PROXIES: "10.0.0.0/8,172.16.0.0/12",
 		ATRIUM_PUBLIC_URL: publicHttpsUrl(config, hosts.auth),
 		ATRIUM_ISSUER: publicHttpsUrl(config, hosts.auth),
 		ATRIUM_DB_PASSWORD: generated.secrets.atrium_db_password,
@@ -903,7 +907,9 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		'  text_color: "#f5f5f6"',
 		"  show_register: false",
 		"  show_forgot_password: true",
-		`  support_url: ${yamlQuote(publicHttpsUrl(config, domainMap(config.domain.root_domain).landing, "/auth"))}`,
+		"  # Landing is not part of this stack. Leave the support URL unset so",
+		"  # Atrium keeps its own reset form. A hosted install points that URL",
+		"  # at the /auth card, which is the only path reset.html redirects.",
 		"  templates: /branding/templates",
 		"",
 		...renderAtriumSocial(config),

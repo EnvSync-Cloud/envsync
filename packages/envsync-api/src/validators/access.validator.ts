@@ -54,6 +54,31 @@ export const webSessionResponseSchema = z
 	})
 	.openapi({ ref: "WebSessionResponse" });
 
+const RESET_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RESET_TOKEN = /^[A-Za-z0-9_-]{16,512}$/;
+
+export const requestPasswordResetSchema = z
+	.object({
+		email: z
+			.string()
+			.trim()
+			.max(320)
+			.regex(RESET_EMAIL)
+			.openapi({ example: "ada@example.com" }),
+	})
+	.openapi({ ref: "RequestPasswordResetRequest" });
+
+export const completePasswordResetSchema = z
+	.object({
+		token: z
+			.string()
+			.trim()
+			.regex(RESET_TOKEN)
+			.openapi({ example: "example-reset-token" }),
+		password: z.string().min(1).max(256).openapi({ example: "correct-horse-1" }),
+	})
+	.openapi({ ref: "CompletePasswordResetRequest" });
+
 export const refreshWebSessionRequestSchema = z
 	.object({
 		device_label: z.string().optional().openapi({

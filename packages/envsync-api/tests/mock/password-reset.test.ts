@@ -2,9 +2,13 @@ import { afterEach, expect, spyOn, test } from "bun:test";
 
 import { AccessController } from "@/controllers/access.controller";
 import {
+	allowPasswordReset,
 	completeAtriumPasswordReset,
 	PASSWORD_FORGOT_PATH,
+	PASSWORD_RESET_BUCKET_LIMIT,
 	PASSWORD_RESET_PATH,
+	passwordResetBucketCountForTests,
+	passwordResetCallerIp,
 	requestAtriumPasswordReset,
 	resetPasswordResetLimitsForTests,
 } from "@/helpers/password-reset";
@@ -175,6 +179,113 @@ test("reset keeps Atrium's password-policy sentence", async () => {
 	} finally {
 		fetchSpy.mockRestore();
 	}
+});
+
+test("an upstream 500 is a retryable failure, not an invalid token", async () => {
+	const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => {
+		return new Response("unavailable", { status: 500 });
+	});
+	try {
+		const response = await testRequest("/api/access/password/reset", {
+			method: "POST",
+			headers: { "x-forwarded-for": "203.0.113.70" },
+			body: { token: "dddddddddddddddddddd", password: "correct-horse-1" },
+		});
+		expect(response.status).toBe(502);
+		expect(await response.json()).toEqual({
+			error: "We couldn't update the password. Try again.",
+			code: "PASSWORD_RESET_FAILED",
+		});
+	} finally {
+		fetchSpy.mockRestore();
+	}
+});
+
+test("a network failure while resetting is retryable", async () => {
+	const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async () => {
+		throw new Error("connect ECONNREFUSED");
+	});
+	try {
+		const response = await testRequest("/api/access/password/reset", {
+			method: "POST",
+			body: { token: "eeeeeeeeeeeeeeeeeeee", password: "correct-horse-1" },
+		});
+		expect(response.status).toBe(502);
+		expect((await response.json()).code).toBe("PASSWORD_RESET_FAILED");
+	} finally {
+		fetchSpy.mockRestore();
+	}
+});
+
+test("a spoofed forwarding header does not bypass the per-address limit or reach Atrium", async () => {
+	let calls = 0;
+	let forwarded = "unset";
+	const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(async (_input, init) => {
+		calls += 1;
+		forwarded = new Headers(init?.headers).get("x-forwarded-for") ?? "";
+		return new Response(JSON.stringify({ status: "ok" }), {
+			status: 200,
+			headers: { "Content-Type": "application/json" },
+		});
+	});
+	try {
+		for (let i = 0; i < 20; i += 1) {
+			const response = await testRequest("/api/access/password/forgot", {
+				method: "POST",
+				headers: {
+					"x-forwarded-for": `198.51.100.${i}`,
+					"cf-connecting-ip": `203.0.113.${i}`,
+				},
+				body: { email: `person-${i}@example.com` },
+			});
+			expect(response.status).toBe(200);
+		}
+		const blocked = await testRequest("/api/access/password/forgot", {
+			method: "POST",
+			headers: { "x-forwarded-for": "198.51.100.200", "cf-connecting-ip": "203.0.113.200" },
+			body: { email: "person-20@example.com" },
+		});
+		expect(blocked.status).toBe(429);
+		expect((await blocked.json()).code).toBe("SLOW_DOWN");
+		expect(calls).toBe(20);
+		expect(forwarded).not.toContain("198.51.100");
+		expect(forwarded).not.toContain("203.0.113");
+	} finally {
+		fetchSpy.mockRestore();
+	}
+});
+
+test("forwarded addresses count only for a trusted peer", () => {
+	const headers = {
+		get(name: string) {
+			if (name === "x-forwarded-for") return "198.51.100.4, 10.0.0.8";
+			if (name === "cf-connecting-ip") return "203.0.113.9";
+			return null;
+		},
+	};
+	expect(passwordResetCallerIp(headers, "203.0.113.50")).toBe("203.0.113.50");
+	expect(passwordResetCallerIp(headers, "10.1.1.1", "10.0.0.0/8")).toBe("198.51.100.4");
+	expect(passwordResetCallerIp(headers, "::ffff:10.1.1.1", "10.0.0.0/8")).toBe("198.51.100.4");
+	expect(passwordResetCallerIp({ get: () => "not-an-ip" }, "10.1.1.1", "10.0.0.0/8")).toBe("10.1.1.1");
+	expect(passwordResetCallerIp({ get: (name) => name === "cf-connecting-ip" ? "198.51.100.7" : "" }, "10.1.1.1", "10.0.0.0/8")).toBe("198.51.100.7");
+	expect(passwordResetCallerIp(headers, "")).toBe("");
+});
+
+test("expired reset buckets are dropped and active ones keep their count", () => {
+	const start = 1_700_000_000_000;
+	for (let i = 0; i < 40; i += 1) {
+		expect(allowPasswordReset(`old:${i}`, 5, start)).toBe(true);
+	}
+	expect(passwordResetBucketCountForTests()).toBe(40);
+	expect(allowPasswordReset("fresh", 5, start + 8 * 24 * 60 * 60 * 1000)).toBe(true);
+	expect(passwordResetBucketCountForTests()).toBe(1);
+	resetPasswordResetLimitsForTests();
+	for (let i = 0; i < PASSWORD_RESET_BUCKET_LIMIT; i += 1) {
+		expect(allowPasswordReset(`full:${i}`, 5, start)).toBe(true);
+	}
+	expect(allowPasswordReset("one-more", 5, start)).toBe(false);
+	expect(allowPasswordReset("full:0", 1, start)).toBe(false);
+	expect(passwordResetBucketCountForTests()).toBe(PASSWORD_RESET_BUCKET_LIMIT);
 });
 
 test("a successful reset returns ok and does not echo the token", async () => {

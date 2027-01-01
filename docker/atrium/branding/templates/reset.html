@@ -1,22 +1,4 @@
-{{if and (not .Done) .Token .Brand.SupportURL}}
-<!DOCTYPE html>
-<html lang="en">
-<head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Choose a new password</title>
-    <!--
-      The reset email link is {issuer}/reset?token=…
-      support_url is the EnvSync sign-in card (/auth, no query).
-      This hop lands the person on /auth?mode=reset&token=… without showing this host's page.
-    -->
-    <meta http-equiv="refresh" content="0;url={{.Brand.SupportURL}}?mode=reset&amp;token={{.Token}}">
-</head>
-<body>
-    <p><a href="{{.Brand.SupportURL}}?mode=reset&amp;token={{.Token}}">Choose a new password</a></p>
-</body>
-</html>
-{{else}}
+{{define "envsync_reset_native"}}
 {{template "head" .}}
     {{if .Done}}
     <div class="ok" aria-hidden="true">✓</div>
@@ -44,3 +26,35 @@
 {{template "card_close" .}}
 {{template "brand_footer" .}}
 {{end}}
+{{define "envsync_reset_redirect"}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Choose a new password</title>
+    <!--
+      The reset email opens {issuer}/reset?token=…
+      Redirect only when support_url's path is /auth, the hosted landing card.
+      Any other support URL, including a nonempty docs link, keeps the form above.
+      Self-hosted installs do not run that card, so their support_url stays unset.
+    -->
+    <meta http-equiv="refresh" content="0;url={{.Brand.SupportURL}}?mode=reset&amp;token={{.Token}}">
+</head>
+<body>
+    <p><a href="{{.Brand.SupportURL}}?mode=reset&amp;token={{.Token}}">Choose a new password</a></p>
+</body>
+</html>
+{{end}}
+{{/* Atrium templates only provide split. A landing card is scheme://host/auth, optionally with a trailing slash. */}}
+{{if and (not .Done) .Token .Brand.SupportURL}}
+{{$noQuery := index (split .Brand.SupportURL "?") 0}}
+{{$noHash := index (split $noQuery "#") 0}}
+{{$segs := split $noHash "/"}}
+{{$n := len $segs}}
+{{if eq $n 4}}
+{{if eq (index $segs 3) "auth"}}{{template "envsync_reset_redirect" .}}{{else}}{{template "envsync_reset_native" .}}{{end}}
+{{else if eq $n 5}}
+{{if and (eq (index $segs 3) "auth") (eq (index $segs 4) "")}}{{template "envsync_reset_redirect" .}}{{else}}{{template "envsync_reset_native" .}}{{end}}
+{{else}}{{template "envsync_reset_native" .}}{{end}}
+{{else}}{{template "envsync_reset_native" .}}{{end}}

@@ -20,7 +20,7 @@ import {
   type SocialProviderId,
 } from "@/lib/auth-api";
 import { authorizeArmUrl, fragmentCallbackUrl, rememberCodeVerifier, rememberOAuthState } from "@/lib/auth-handoff";
-import { clearPasswordResetToken, PASSWORD_RESET_SENT } from "@/lib/auth-reset";
+import { clearPasswordResetToken, PASSWORD_RESET_SENT, signInHrefAfterReset } from "@/lib/auth-reset";
 import { codeChallengeS256, createCodeVerifier } from "@/lib/pkce";
 import { runtimeConfig } from "@/lib/runtime-config";
 import { api, errorMessage, failureReason } from "@/lib/api";
@@ -411,12 +411,27 @@ export function AuthCard({
     });
   };
 
+  const forgetResetLink = () => {
+    clearPasswordResetToken(tokenStore());
+    if (typeof window === "undefined") return;
+    window.history.replaceState({}, "", signInHrefAfterReset(window.location.href));
+  };
+
+  const returnToSignIn = () => {
+    forgetResetLink();
+    setResetToken("");
+    setPassword("");
+    setPasswordConfirm("");
+    setError(null);
+    setStep("home");
+  };
+
   const saveNewPassword = (event: FormEvent) => {
     event.preventDefault();
     if (busy || !resetToken || password.length < 8 || password !== passwordConfirm) return;
     void attempt(async () => {
       await submitPasswordReset({ token: resetToken, password });
-      clearPasswordResetToken(tokenStore());
+      forgetResetLink();
       setResetToken("");
       setPassword("");
       setPasswordConfirm("");
@@ -1029,10 +1044,7 @@ export function AuthCard({
         <button
           type="button"
           className={button("main", "lg", "w-full")}
-          onClick={() => {
-            setError(null);
-            setStep("home");
-          }}
+          onClick={returnToSignIn}
         >
           Back to sign in
         </button>
@@ -1078,14 +1090,7 @@ export function AuthCard({
             type="button"
             disabled={busy}
             className={button("key", "lg", "w-full")}
-            onClick={() => {
-              clearPasswordResetToken(tokenStore());
-              setResetToken("");
-              setPassword("");
-              setPasswordConfirm("");
-              setError(null);
-              setStep("home");
-            }}
+            onClick={returnToSignIn}
           >
             Back to sign in
           </button>
@@ -1101,12 +1106,7 @@ export function AuthCard({
           type="button"
           data-testid="auth-reset-done"
           className={button("main", "lg", "w-full")}
-          onClick={() => {
-            setPassword("");
-            setPasswordConfirm("");
-            setError(null);
-            setStep("home");
-          }}
+          onClick={returnToSignIn}
         >
           Back to sign in
         </button>
@@ -1175,7 +1175,7 @@ export function AuthCard({
             <button
               type="button"
               data-testid="auth-forgot-password"
-              className="cursor-pointer text-[14px] text-muted hover:text-ink"
+              className="inline-flex cursor-pointer items-center text-[14px] text-muted hover:text-ink pointer-coarse:min-h-11 pointer-coarse:px-2"
               disabled={busy}
               onClick={() => {
                 setError(null);

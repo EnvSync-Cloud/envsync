@@ -228,6 +228,7 @@ describe("buildRuntimeEnv", () => {
 		expect(runtimeEnv.ATRIUM_WEB_CLIENT_SECRET).toBe("web-client-secret");
 		expect(runtimeEnv.ATRIUM_ISSUER).toBe("https://auth.enterprise.example.com");
 		expect(runtimeEnv.ATRIUM_INTERNAL_URL).toBe("http://atrium:8080");
+		expect(runtimeEnv.ENVSYNC_TRUSTED_PROXIES).toBe("10.0.0.0/8,172.16.0.0/12");
 		expect(runtimeEnv.OPENFGA_STORE_ID).toBe("store_123");
 		expect(runtimeEnv.DASHBOARD_URL).toBe("https://app.enterprise.example.com");
 		// Hosted invite emails use LANDING_PAGE_URL + /auth. Setting this to the
@@ -520,7 +521,7 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("identifier_first: true");
 		expect(configYaml).not.toContain("disable_passwords:");
 		expect(configYaml).not.toContain("passwordless_mode:");
-		expect(configYaml).toContain("support_url: \"https://enterprise.example.com/auth\"");
+		expect(configYaml).not.toContain("support_url:");
 		expect(configYaml).toContain("trusted_proxies");
 		expect(configYaml).toContain("id: github");
 		expect(configYaml).toContain("id: google");

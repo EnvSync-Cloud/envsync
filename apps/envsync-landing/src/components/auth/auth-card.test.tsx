@@ -15,6 +15,7 @@ test("the sign-in card offers forgot password beside the password field", () => 
   expect(html).toContain("Forgot password?");
   expect(html).toContain("Sign in to EnvSync");
   expect(html).toContain('data-testid="auth-forgot-password"');
+  expect(html).toContain("pointer-coarse:min-h-11");
   expect(html).toContain('value="ada@example.com"');
   expect(html.toLowerCase()).not.toContain("atrium");
 });

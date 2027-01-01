@@ -44,6 +44,18 @@ export function clearPasswordResetToken(storage: TokenStore | null) {
   }
 }
 
+/**
+ * Sign-in after a reset must not keep `mode=reset`. A refresh of that URL
+ * opens the reset card again, with an empty token once the link is forgotten.
+ */
+export function signInHrefAfterReset(href: string): string {
+  const url = new URL(href);
+  if (url.searchParams.get("mode") === "reset") url.searchParams.delete("mode");
+  url.searchParams.delete("token");
+  const query = url.searchParams.toString();
+  return `${url.pathname}${query ? `?${query}` : ""}${url.hash}`;
+}
+
 /** URL the branded reset page should open. `supportUrl` is the landing `/auth` path, with no query. */
 export function resetLandingUrl(supportUrl: string, token: string): string {
   const url = new URL(supportUrl);
