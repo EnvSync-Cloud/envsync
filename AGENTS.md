@@ -19,7 +19,7 @@ Bun 1.3+ workspaces + Turborepo monorepo with one Go package (`packages/envsync-
 | `packages/deploy-cli`    | Proprietary thin EE entry `@envsync-cloud/deploy-enterprise`                                                                                 |
 | `packages/deploy-core`   | Shared deploy plan/schema primitives                                                                                                         |
 | `sdks/envsync-ts-sdk`, `sdks/envsync-go-sdk` | Generated clients — product + manage in one package each                                                                     |
-| `docker/atrium`          | Pinned Atrium OIDC image (`ghcr.io/envsync-cloud/atrium:0.2.0-rc.31`) config + branding                                                         |
+| `docker/atrium`          | Pinned Atrium OIDC image (`ghcr.io/envsync-cloud/atrium:0.2.0-rc.32`) config + branding                                                         |
 | `scripts/`               | Repo tooling: `cli.ts`, `e2e-setup.ts`, `check-package-boundaries.ts`, release/smoke scripts                                                 |
 
 ## Common Commands
