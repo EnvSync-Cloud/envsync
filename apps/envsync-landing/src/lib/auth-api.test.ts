@@ -4,9 +4,11 @@ import { api, webLoginApi } from "@/lib/api";
 import {
   continueSocialSignIn,
   createWebLogin,
+  requestPasswordReset,
   selectSocialTenant,
   socialContinueError,
   socialLoginUrl,
+  submitPasswordReset,
   submitPasswordSignIn,
 } from "@/lib/auth-api";
 
@@ -84,6 +86,50 @@ test("password sign-in surfaces an Atrium MFA refusal", async () => {
       codeChallenge: "E9Melhoa2OwvFrEMTJguCHaoeK1t8URWbuGJSstw-cM",
     }),
   ).rejects.toThrow("Multi-factor authentication is required");
+});
+
+test("forgot password posts the email and treats every 200 as sent", async () => {
+  const seen: Array<{ url: string; body?: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push({
+      url: String(input),
+      body: typeof init?.body === "string" ? init.body : undefined,
+    });
+    return new Response(JSON.stringify({ status: "ok" }), {
+      status: 200,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+  await requestPasswordReset("ada@example.com");
+  expect(seen).toHaveLength(1);
+  expect(seen[0]?.url).toContain("/api/access/password/forgot");
+  expect(seen[0]?.body).toBe(JSON.stringify({ email: "ada@example.com" }));
+});
+
+test("forgot password hides a response that would reveal a missing account", async () => {
+  globalThis.fetch = (async () =>
+    new Response(JSON.stringify({ error: "User does not exist" }), {
+      status: 404,
+      headers: { "Content-Type": "application/json" },
+    })) as unknown as typeof fetch;
+  await expect(requestPasswordReset("ada@example.com")).rejects.toThrow("couldn't send a reset email");
+});
+
+test("reset password posts the token and surfaces a policy failure", async () => {
+  const seen: string[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    seen.push(typeof init?.body === "string" ? init.body : "");
+    return new Response(JSON.stringify({ error: "password must be at least 8 characters" }), {
+      status: 400,
+      headers: { "Content-Type": "application/json" },
+    });
+  }) as unknown as typeof fetch;
+  await expect(
+    submitPasswordReset({ token: "abc_DEF-1234567890", password: "short" }),
+  ).rejects.toThrow("at least 8 characters");
+  expect(seen[0]).toBe(
+    JSON.stringify({ token: "abc_DEF-1234567890", password: "short" }),
+  );
 });
 
 test("password sign-in refuses a body that contains tokens", async () => {

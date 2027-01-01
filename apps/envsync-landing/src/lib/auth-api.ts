@@ -68,6 +68,42 @@ export interface PasswordCodeResponse {
 }
 
 /**
+ * Ask for a reset email. A 200 does not mean the mailbox exists.
+ * The page then shows the same confirmation for every accepted address.
+ */
+export async function requestPasswordReset(email: string): Promise<void> {
+  await postPasswordReset("/api/access/password/forgot", { email });
+}
+
+/** Set a new password with the token from the reset email. */
+export async function submitPasswordReset(input: { token: string; password: string }): Promise<void> {
+  await postPasswordReset("/api/access/password/reset", {
+    token: input.token,
+    password: input.password,
+  });
+}
+
+async function postPasswordReset(path: string, body: Record<string, string>): Promise<void> {
+  const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
+  const response = await fetch(`${base}${path}`, {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify(body),
+  });
+  if (response.ok) return;
+  const payload = (await response.json().catch(() => null)) as { error?: string } | null;
+  const message = payload?.error?.trim() || "";
+  if (!message || /not found|does not exist|no account|unknown user/i.test(message)) {
+    throw new Error(
+      path.endsWith("/reset")
+        ? "We couldn't update the password. Try again."
+        : "We couldn't send a reset email. Try again.",
+    );
+  }
+  throw new Error(message);
+}
+
+/**
  * Email and password stay on this page. The answer is an authorization code only.
  * Access and refresh tokens are ignored if a server mistakenly sends them.
  */

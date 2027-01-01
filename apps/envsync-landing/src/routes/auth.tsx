@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { AuthCard } from "@/components/auth/auth-card";
 import { Logo } from "@/components/drawings/logo";
+import { readPasswordReset } from "@/lib/auth-reset";
 import {
   authorizeReturnMatches,
   fragmentCallbackUrl,
@@ -32,8 +33,25 @@ function authorizeValue(name: string): string {
 
 const HANDOFF_PROBLEM = "Sign-in was cancelled or the link expired. You can try again.";
 
+function resetStore() {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 function Auth() {
   const params = new URLSearchParams(window.location.search);
+  const reset = readPasswordReset(window.location.search, resetStore());
+  useEffect(() => {
+    if (!reset.active) return;
+    const url = new URL(window.location.href);
+    if (!url.searchParams.has("token")) return;
+    url.searchParams.delete("token");
+    const query = url.searchParams.toString();
+    window.history.replaceState({}, "", `${url.pathname}${query ? `?${query}` : ""}${url.hash}`);
+  }, [reset.active]);
   const code = authorizeValue("code");
   const oauthError = params.get("error")?.trim() || authorizeValue("error");
   const [handoffProblem, setHandoffProblem] = useState("");
@@ -69,6 +87,7 @@ function Auth() {
           initialTicket={params.get("ticket")?.trim() || ""}
           initialSsoResult={params.get("sso")?.trim() || ""}
           initialError={handoffProblem || (!code && oauthError ? HANDOFF_PROBLEM : "")}
+          initialResetToken={reset.active ? reset.token : null}
         />
       </div>
     </main>
