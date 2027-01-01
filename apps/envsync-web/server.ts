@@ -1,6 +1,6 @@
 import { join, normalize } from "node:path";
 
-import { dashboardConnectSources, dashboardContentSecurityPolicy } from "./src/server/csp.server.ts";
+import { withDashboardHeaders } from "./src/server/dashboard-headers.ts";
 
 import app from "./dist/server/server.js";
 
@@ -29,16 +29,7 @@ const server = Bun.serve({
       if (file) return file;
     }
     const response = await app.fetch(request);
-    const type = response.headers.get("content-type") ?? "";
-    if (!type.includes("text/html")) {
-      if (!response.headers.has("Cache-Control")) response.headers.set("Cache-Control", "no-store");
-      return response;
-    }
-    const html = await response.text();
-    const headers = new Headers(response.headers);
-    if (!headers.has("Cache-Control")) headers.set("Cache-Control", "no-store");
-    headers.set("Content-Security-Policy", dashboardContentSecurityPolicy(html, dashboardConnectSources()));
-    return new Response(html, { status: response.status, statusText: response.statusText, headers });
+    return withDashboardHeaders(response);
   },
 });
 

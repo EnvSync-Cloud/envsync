@@ -6,26 +6,61 @@ import { AppError } from "@/lib/app-error";
 import { takeMatchingProof } from "@/lib/dpop-match";
 
 type Cached = { status: number; body: string; contentType: string | null; setCookie: string[] };
-type Slot = { used: Set<number>; done: Map<string, Cached>; commitJkt: string };
+type Slot = {
+  used: Set<number>;
+  done: Map<string, Cached>;
+  commitJkt: string;
+  pending: Promise<void>[];
+};
 
 const slots = new Map<string, Slot>();
+
+type HeaderRead = (name: string) => string | null | undefined;
+let readHeader: HeaderRead = (name) => getRequestHeader(name as "user-agent");
+
+/** Tests pass the attempt headers without a Start request. */
+export function useDpopHeaderReader(read: HeaderRead | null) {
+  readHeader = read ?? ((name) => getRequestHeader(name as "user-agent"));
+}
 
 function slotFor(id: string) {
   let slot = slots.get(id);
   if (!slot) {
-    slot = { used: new Set(), done: new Map(), commitJkt: "" };
+    slot = { used: new Set(), done: new Map(), commitJkt: "", pending: [] };
     slots.set(id, slot);
     setTimeout(() => slots.delete(id), 60_000).unref?.();
   }
   return slot;
 }
 
+function replay(cached: Cached): Response {
+  const headers = new Headers();
+  if (cached.contentType) headers.set("content-type", cached.contentType);
+  for (const line of cached.setCookie) headers.append("set-cookie", line);
+  return new Response(cached.body, { status: cached.status, headers });
+}
+
+/**
+ * Copies the gates still in flight. Removing them here would let a later
+ * sibling throw before the proved fetch is stored, and Workers would cancel it.
+ */
+async function waitForPending(slot: Slot) {
+  while (slot.pending.length > 0) {
+    const batch = [...slot.pending];
+    await Promise.allSettled(batch);
+    for (const gate of batch) {
+      const index = slot.pending.indexOf(gate);
+      if (index >= 0) slot.pending.splice(index, 1);
+    }
+  }
+}
+
 function attempt() {
-  const id = getRequestHeader("x-envsync-dpop-attempt");
+  const id = readHeader("x-envsync-dpop-attempt");
   if (!id) return null;
   let proofs: string[] = [];
   try {
-    const parsed = JSON.parse(getRequestHeader("x-envsync-dpop-proofs") ?? "[]") as unknown;
+    const parsed = JSON.parse(readHeader("x-envsync-dpop-proofs") ?? "[]") as unknown;
     if (Array.isArray(parsed)) proofs = parsed.filter((item): item is string => typeof item === "string");
   } catch {
     proofs = [];
@@ -84,40 +119,57 @@ export async function fetchWithBrowserProof(
 ): Promise<Response> {
   const method = (init.method ?? "GET").toUpperCase();
   const body = typeof init.body === "string" ? init.body : "";
-  const cacheKey = createHash("sha256").update(`${method}\n${init.htu}\n${body}`).digest("hex");
+  // `htu` drops the query string. The four change-request lists would otherwise
+  // replay whichever status finished first.
+  const cacheKey = createHash("sha256").update(`${method}\n${url}\n${body}`).digest("hex");
   const current = attempt();
   if (!current) throw new AppError("DPoP proof is required", 401, "DPOP_REQUIRED");
   const cached = current.slot.done.get(cacheKey);
-  if (cached) {
-    const headers = new Headers();
-    if (cached.contentType) headers.set("content-type", cached.contentType);
-    for (const line of cached.setCookie) headers.append("set-cookie", line);
-    return new Response(cached.body, { status: cached.status, headers });
-  }
-  const bind = getRequestHeader("x-envsync-dpop-bind") ?? "";
+  if (cached) return replay(cached);
+  const bind = readHeader("x-envsync-dpop-bind") ?? "";
   if (init.rotateDpop && !bind) {
+    if (current.slot.pending.length > 0) await waitForPending(current.slot);
+    const rotated = current.slot.done.get(cacheKey);
+    if (rotated) return replay(rotated);
     challenge({ method, url: init.htu, accessToken: init.accessToken, rotate: true });
   }
   const proof = takeMatchingProof(current.proofs, current.slot.used, method, init.htu);
   if (!proof) {
-    challenge({ method, url: init.htu, accessToken: init.accessToken, rotate: Boolean(init.rotateDpop) });
+    // Store the calls that already hold a proof before this challenge ends the
+    // server function. Otherwise Workers cancels those fetches, the proof is
+    // spent, and the next round asks for the same URL again.
+    if (current.slot.pending.length > 0) await waitForPending(current.slot);
+    const late = current.slot.done.get(cacheKey);
+    if (late) return replay(late);
+    challenge({
+      method,
+      url: init.htu,
+      accessToken: init.accessToken,
+      rotate: Boolean(init.rotateDpop),
+    });
   }
   const { accessToken: _accessToken, htu: _htu, rotateDpop: _rotateDpop, ...rest } = init;
   const headers = new Headers(rest.headers);
   headers.set("DPoP", proof);
   if (init.rotateDpop && bind) headers.set("DPoP-Bind", bind);
-  const response = await fetch(url, { ...rest, method, headers });
-  const text = await response.text();
-  current.slot.done.set(cacheKey, {
-    status: response.status,
-    body: text,
-    contentType: response.headers.get("content-type"),
-    setCookie: response.headers.getSetCookie(),
+  let release = () => {};
+  const gate = new Promise<void>((resolve) => {
+    release = resolve;
   });
-  const replay = new Headers();
-  if (response.headers.get("content-type")) {
-    replay.set("content-type", response.headers.get("content-type")!);
+  current.slot.pending.push(gate);
+  try {
+    const response = await fetch(url, { ...rest, method, headers });
+    const text = await response.text();
+    current.slot.done.set(cacheKey, {
+      status: response.status,
+      body: text,
+      contentType: response.headers.get("content-type"),
+      setCookie: response.headers.getSetCookie(),
+    });
+    return replay(current.slot.done.get(cacheKey)!);
+  } finally {
+    release();
+    const index = current.slot.pending.indexOf(gate);
+    if (index >= 0) current.slot.pending.splice(index, 1);
   }
-  for (const line of response.headers.getSetCookie()) replay.append("set-cookie", line);
-  return new Response(text, { status: response.status, headers: replay });
 }
