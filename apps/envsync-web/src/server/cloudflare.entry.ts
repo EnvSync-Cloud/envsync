@@ -1,6 +1,6 @@
 import handler from "@tanstack/react-start/server-entry";
 
-import { dashboardConnectSources, dashboardContentSecurityPolicy } from "./csp.server";
+import { withDashboardHeaders } from "./dashboard-headers";
 import { rememberSessionStore } from "./session-binding.server";
 
 export { SessionStoreDO } from "./session-store.do";
@@ -18,20 +18,7 @@ function applyWorkerEnv(env: unknown) {
   }
 }
 
-/** Same document policy as the Bun server in `server.ts`. Static files are served by Workers assets. */
-async function withDashboardHeaders(response: Response) {
-  const type = response.headers.get("content-type") ?? "";
-  if (!type.includes("text/html")) {
-    if (!response.headers.has("Cache-Control")) response.headers.set("Cache-Control", "no-store");
-    return response;
-  }
-  const html = await response.text();
-  const headers = new Headers(response.headers);
-  if (!headers.has("Cache-Control")) headers.set("Cache-Control", "no-store");
-  headers.set("Content-Security-Policy", dashboardContentSecurityPolicy(html, dashboardConnectSources()));
-  return new Response(html, { status: response.status, statusText: response.statusText, headers });
-}
-
+/** Static files are served by Workers assets. Documents and redirects get the dashboard policy. */
 export default {
   async fetch(request: Request, env?: unknown) {
     applyWorkerEnv(env);
