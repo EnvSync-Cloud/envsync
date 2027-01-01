@@ -119,7 +119,11 @@ func (h *RunHandler) Run(ctx context.Context, cmd *cli.Command) error {
 	if err := h.formatter.FormatRunningStatus(cmd.Writer); err != nil {
 		return err
 	}
-	_ = h.redactUseCase.Execute(ctx, c, envs)
+	if code := h.redactUseCase.Execute(ctx, c, envs); code != 0 {
+		// The child has already written its own output, so this only carries the
+		// status to main.
+		return formatters.NewRenderedExit("command exited with status "+strconv.Itoa(code), code)
+	}
 
 	return nil
 }
