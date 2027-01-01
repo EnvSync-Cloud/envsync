@@ -86,13 +86,28 @@ func (uc *createAppUseCase) Execute(ctx context.Context, app domain.Application)
 
 	// Create one environment type per requested entry, concurrently.
 	if len(app.EnvTypes) > 0 {
+		// The API creates Development with the project and rejects a second one
+		// with the same name, so requested types that already exist are reused.
+		existing, err := uc.envService.GetEnvTypesByAppID(ctx, createdApp.ID)
+		if err != nil {
+			return nil, NewServiceError("failed to read environment types", err)
+		}
+		existingByName := make(map[string]domain.EnvType, len(existing))
+		for _, envType := range existing {
+			existingByName[envType.Name] = envType
+		}
+
 		created := make([]domain.EnvType, len(app.EnvTypes))
 		errs := make([]error, len(app.EnvTypes))
 
 		var wg sync.WaitGroup
-		wg.Add(len(app.EnvTypes))
 
 		for i, envType := range app.EnvTypes {
+			if found, ok := existingByName[envType.Name]; ok {
+				created[i] = found
+				continue
+			}
+			wg.Add(1)
 			// Each goroutine owns exactly one index, so there is no sharing to
 			// synchronise; wg.Wait() below publishes the results.
 			go func(i int, envType domain.EnvType) {
@@ -116,7 +131,7 @@ func (uc *createAppUseCase) Execute(ctx context.Context, app domain.Application)
 			return nil, NewServiceError("failed to create environment types", err)
 		}
 
-		// Report what was actually created so the caller can show it.
+		// Report what the project actually has so the caller can show it.
 		createdApp.EnvTypes = append(createdApp.EnvTypes, created...)
 	}
 

@@ -157,8 +157,8 @@ func (f *AppFactory) CreateAppTUI(ctx context.Context, app *domain.Application) 
 			Value(&enableSecrets),
 
 		huh.NewConfirm().
-			Title("Create default environment types?").
-			Description("Creates the default environment types: Production, Development, and Staging.").
+			Title("Add Staging and Production?").
+			Description("Every application already starts with a Development environment.").
 			Affirmative("Yes").
 			Negative("No").
 			WithButtonAlignment(lipgloss.Left).
