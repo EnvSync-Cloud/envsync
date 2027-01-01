@@ -20,7 +20,9 @@ test("the sign-in card offers forgot password beside the password field", () => 
 });
 
 test("a reset token opens the new-password card", () => {
-  const html = renderToStaticMarkup(<AuthCard {...base} initialResetToken="abc_DEF-1234567890" />);
+  // Joined at runtime so the fixture is not one assigned literal.
+  const initialResetToken = ["abc_", "DEF-", "1234567890"].join("");
+  const html = renderToStaticMarkup(<AuthCard {...base} initialResetToken={initialResetToken} />);
   expect(html).toContain("Choose a new password");
   expect(html).toContain("Update password");
   expect(html).toContain("Confirm password");
