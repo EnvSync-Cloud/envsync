@@ -32,27 +32,43 @@ export function serverEnv() {
   };
 }
 
-const optional = (...names: string[]) => names.map((name) => process.env[name]).find(Boolean);
+function readEnv(env: Record<string, string | undefined>, ...names: string[]) {
+  return names.map((name) => env[name]).find(Boolean);
+}
 
-/** Settings the browser may know. Everything here ends up in the page, so no secrets. */
-export function publicConfig() {
-  const mode = optional("ENVSYNC_DEPLOYMENT_MODE", "VITE_ENVSYNC_DEPLOYMENT_MODE");
-  const url = optional("HYPERDX_URL", "VITE_HYPERDX_URL", "OTEL_ENDPOINT", "VITE_OTEL_ENDPOINT");
+const optional = (...names: string[]) => readEnv(process.env, ...names);
+
+/**
+ * PostHog and browser OpenTelemetry in the shape the page receives.
+ * The document policy reads this same object, so a host the browser calls is the host CSP allows.
+ */
+export function browserTelemetry(env: Record<string, string | undefined> = process.env) {
+  const url = readEnv(env, "HYPERDX_URL", "VITE_HYPERDX_URL", "OTEL_ENDPOINT", "VITE_OTEL_ENDPOINT");
   return {
-    hosted: mode === "hosted",
-    apiUrl: serverEnv().apiUrl,
-    release: optional("RELEASE_VERSION") ?? "unknown",
     posthog: {
-      key: optional("POSTHOG_KEY", "VITE_POSTHOG_KEY", "VITE_POSTHOG_PROJECT_TOKEN") ?? "",
-      host: optional("POSTHOG_HOST", "VITE_POSTHOG_HOST") ?? "https://t.envsync.cloud/ph",
-      disabled: optional("POSTHOG_DISABLED", "VITE_POSTHOG_DISABLED") === "true",
+      key: readEnv(env, "POSTHOG_KEY", "VITE_POSTHOG_KEY", "VITE_POSTHOG_PROJECT_TOKEN") ?? "",
+      host: readEnv(env, "POSTHOG_HOST", "VITE_POSTHOG_HOST") ?? "https://t.envsync.cloud/ph",
+      disabled: readEnv(env, "POSTHOG_DISABLED", "VITE_POSTHOG_DISABLED") === "true",
     },
     telemetry: {
       url: url ?? "",
       // An ingest key, which HyperDX expects in the page.
-      key: optional("HYPERDX_API_KEY", "VITE_HYPERDX_API_KEY") ?? "",
-      disabled: !url || optional("HYPERDX_DISABLED", "VITE_HYPERDX_DISABLED", "VITE_OTEL_SDK_DISABLED") === "true",
+      key: readEnv(env, "HYPERDX_API_KEY", "VITE_HYPERDX_API_KEY") ?? "",
+      disabled: !url || readEnv(env, "HYPERDX_DISABLED", "VITE_HYPERDX_DISABLED", "VITE_OTEL_SDK_DISABLED") === "true",
     },
+  };
+}
+
+/** Settings the browser may know. Everything here ends up in the page, so no secrets. */
+export function publicConfig() {
+  const mode = optional("ENVSYNC_DEPLOYMENT_MODE", "VITE_ENVSYNC_DEPLOYMENT_MODE");
+  const { posthog, telemetry } = browserTelemetry();
+  return {
+    hosted: mode === "hosted",
+    apiUrl: serverEnv().apiUrl,
+    release: optional("RELEASE_VERSION") ?? "unknown",
+    posthog,
+    telemetry,
   };
 }
 
