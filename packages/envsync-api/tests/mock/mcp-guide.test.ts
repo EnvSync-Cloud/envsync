@@ -17,7 +17,9 @@ describe("mcp agent guide", () => {
 		expect(ONBOARDING_GUIDE.mcp.auth).toBe("oauth_2.1_dcr_pkce");
 		expect(ONBOARDING_GUIDE.mcp.config).toContain("URL only");
 		expect(ONBOARDING_GUIDE.secrets.code).toBe(MCP_SECRET_VALUE_FORBIDDEN_CODE);
-		expect(ONBOARDING_GUIDE.secrets.cli).toEqual(["envsync push", "envsync pull"]);
+		expect(ONBOARDING_GUIDE.secrets.add).toContain("Secrets page");
+		expect(ONBOARDING_GUIDE.secrets).not.toHaveProperty("cli");
+		expect(ONBOARDING_GUIDE.variables.cli).toEqual(["envsync push", "envsync pull"]);
 		expect(ONBOARDING_GUIDE.example.project_file).toBe("envsyncrc.toml");
 		expect(ONBOARDING_GUIDE.example.onboard).toBe("envsync onboard --json");
 		expect(ONBOARDING_GUIDE.mcp.url).toBe("https://mcp.envsync.cloud/mcp");
@@ -45,14 +47,15 @@ describe("mcp agent guide", () => {
 		expect(readAgentGuide(MCP_TOOLS, "envsync://agent-guide/tools/onboarding")).toEqual(ONBOARDING_GUIDE);
 	});
 
-	test("write tool pages tell the agent to use envsync push", () => {
+	test("write tool pages send secret values to the dashboard Secrets page", () => {
 		const create = MCP_TOOLS.find(tool => tool.name === "create_secret");
 		const modify = MCP_TOOLS.find(tool => tool.name === "modify_secret");
 		expect(create?.description).toContain(MCP_SECRET_VALUE_FORBIDDEN_CODE);
-		expect(create?.description).toContain("envsync push");
+		expect(create?.description).toContain("Secrets page");
+		expect(create?.description).toContain("Do not use envsync push");
 		expect(JSON.stringify(create?.inputSchema)).not.toContain("value");
 		expect(modify?.description).toContain(MCP_SECRET_VALUE_FORBIDDEN_CODE);
-		expect(modify?.description).toContain("envsync push");
+		expect(modify?.description).toContain("Secrets page");
 		const createPage = readAgentGuide(MCP_TOOLS, "envsync://agent-guide/tools/create_secret");
 		expect(createPage?.example).toEqual({ app_id: "app", env_type_id: "env", key: "TOKEN" });
 		const modifyPage = readAgentGuide(MCP_TOOLS, "envsync://agent-guide/tools/modify_secret");

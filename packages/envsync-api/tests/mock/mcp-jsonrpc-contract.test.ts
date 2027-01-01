@@ -359,7 +359,7 @@ describe.serial("mcp json-rpc contract", () => {
 		});
 		expect(rejected.status).toBe(422);
 		expect(rejected.json?.code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
-		expect(rejected.text).toContain("envsync push");
+		expect(rejected.text).toContain("Secrets page");
 		expect(rejected.text).not.toContain(SECRET_SENTINEL);
 	});
 

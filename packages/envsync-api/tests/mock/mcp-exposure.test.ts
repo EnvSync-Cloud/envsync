@@ -583,7 +583,7 @@ describe("mcp exposure", () => {
 		expect(forbidden.status).toBe(422);
 		const forbiddenBody = await forbidden.json();
 		expect(forbiddenBody.code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
-		expect(forbiddenBody.error).toBe("Secret values cannot be sent through MCP. Run: envsync push");
+		expect(forbiddenBody.error).toBe("Values cannot be sent through MCP. Add secrets on the project's Secrets page in the dashboard. For variables, run: envsync push");
 		expect(JSON.stringify(forbiddenBody).includes(raw)).toBe(false);
 
 		const staged = await callTool(agent.accessToken, "create_secret", {

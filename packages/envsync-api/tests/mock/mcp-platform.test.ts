@@ -140,7 +140,7 @@ describe.serial("mcp platform tools", () => {
 		expect(blockedValue.status).toBe(422);
 		expect((blockedValue.body as { code?: string }).code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
 		expect((blockedValue.body as { error?: string }).error).toBe(
-			"Secret values cannot be sent through MCP. Run: envsync push",
+			"Values cannot be sent through MCP. Add secrets on the project's Secrets page in the dashboard. For variables, run: envsync push",
 		);
 		expect(JSON.stringify(blockedValue.body).includes(secret)).toBe(false);
 		expect(jsonHasExactUrl(blockedValue.body, variable)).toBe(false);

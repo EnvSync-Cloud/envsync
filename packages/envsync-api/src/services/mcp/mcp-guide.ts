@@ -14,7 +14,7 @@ export type GuideTool = {
 export const ONBOARDING_GUIDE = {
 	name: "onboarding",
 	description:
-		"URL-only MCP at https://mcp.envsync.cloud/mcp. First tool call is OAuth 2.1 + DCR + PKCE in the browser (EnvSync sign-in). Do not copy CLI DPoP tokens. Do not set skip_consent. Secret values move only through envsync push / envsync pull. Connecting a sync provider is optional; default skip.",
+		"URL-only MCP at https://mcp.envsync.cloud/mcp. First tool call is OAuth 2.1 + DCR + PKCE in the browser (EnvSync sign-in). Do not copy CLI DPoP tokens. Do not set skip_consent. Values never go through MCP: the user adds secrets on the project's Secrets page in the dashboard, and envsync push saves every line of .env as a variable. Connecting a sync provider is optional; default skip.",
 	scope: null,
 	step_up: false,
 	input_schema: { type: "object" },
@@ -40,6 +40,10 @@ export const ONBOARDING_GUIDE = {
 	secrets: {
 		rule: "Plaintext secret and variable values are forbidden on MCP write tools.",
 		code: "MCP_SECRET_VALUE_FORBIDDEN",
+		add: "Ask the user to add secrets on the project's Secrets page in the dashboard. Its Import takes the lines of a .env file.",
+	},
+	variables: {
+		rule: "envsync push saves every line of .env as a variable, secrets too. Run it only when .env holds no secrets.",
 		cli: ["envsync push", "envsync pull"],
 	},
 	providers: {
@@ -51,7 +55,7 @@ export const ONBOARDING_GUIDE = {
 		"envsync onboard --json",
 		"create_project",
 		"write envsyncrc.toml with app_name and env_type_name",
-		"envsync push",
+		"if .env holds secrets, ask the user to import it on the dashboard Secrets page; otherwise envsync push",
 		"optional: ask to connect a sync provider; default skip; if yes, list_providers then open setup_url",
 	],
 };
