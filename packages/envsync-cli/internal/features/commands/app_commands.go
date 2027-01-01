@@ -55,7 +55,7 @@ Notes:
 			},
 			&cli.BoolFlag{
 				Name:    "default-types",
-				Usage:   "Also create the default PROD and DEV environment types",
+				Usage:   "Also create Staging and Production; every application already starts with Development",
 				Aliases: []string{"t"},
 			},
 			&cli.BoolFlag{

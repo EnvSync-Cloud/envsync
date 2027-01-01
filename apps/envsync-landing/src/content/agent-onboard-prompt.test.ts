@@ -27,6 +27,9 @@ test("prompt covers the onboard path and forbids MCP secret values", () => {
   expect(AGENT_ONBOARD_PROMPT).not.toContain("~/.envsyncrc.toml");
   expect(AGENT_ONBOARD_PROMPT).toContain("Default: skip");
   expect(AGENT_ONBOARD_PROMPT).toContain("https://cli.envsync.cloud/install.sh");
+  // An unknown command prints the banner and exits 0, so it cannot detect a missing CLI.
+  expect(AGENT_ONBOARD_PROMPT).toContain("`envsync --version` fails");
+  expect(AGENT_ONBOARD_PROMPT).not.toContain("envsync version");
   expect(AGENT_ONBOARD_PROMPT).toContain("list_providers");
   expect(AGENT_ONBOARD_PROMPT).toContain("Never send provider tokens through MCP");
   expect(AGENT_ONBOARD_PROMPT).not.toMatch(/doppler|infisical|hashicorp|1password|onepassword/i);

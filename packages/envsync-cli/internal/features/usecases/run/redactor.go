@@ -92,7 +92,7 @@ func (uc *redactUseCase) Execute(ctx context.Context, args []string, envData map
 		exitCode := 0
 		if err := cmd.Wait(); err != nil {
 			if exitError, ok := err.(*exec.ExitError); ok {
-				exitCode = exitError.ExitCode()
+				exitCode = childExitCode(exitError)
 			} else {
 				exitCode = 1
 			}
@@ -122,6 +122,15 @@ func (uc *redactUseCase) Execute(ctx context.Context, args []string, envData map
 			return 1
 		}
 	}
+}
+
+// childExitCode follows the shell convention of 128+N for a child killed by
+// signal N, because ExitCode reports -1 there and that is not a usable status.
+func childExitCode(err *exec.ExitError) int {
+	if status, ok := err.Sys().(syscall.WaitStatus); ok && status.Signaled() {
+		return 128 + int(status.Signal())
+	}
+	return err.ExitCode()
 }
 
 func (uc *redactUseCase) handleStdin(ctx context.Context, ptyMaster pty.Pty) {
