@@ -1,6 +1,6 @@
 {
   "name": "envsync-enterprise-web",
-  "version": "0.28.0-rc.13",
+  "version": "0.28.0-rc.14",
   "description": "Proprietary EnvSync enterprise dashboard pages",
   "type": "module",
   "license": "SEE LICENSE IN LICENSE",
