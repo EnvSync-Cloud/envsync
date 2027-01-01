@@ -515,6 +515,7 @@ describe("renderAtriumClients", () => {
 		]);
 		expect(clients).toContain("https://api.enterprise.example.com/api/access/web/callback");
 		expect(clients).toContain("https://app.enterprise.example.com/auth/callback");
+		expect(clients).toContain("https://enterprise.example.com/auth");
 		expect(configYaml).toContain("issuer: \"https://auth.enterprise.example.com\"");
 		expect(configYaml).toContain("identifier_first: true");
 		expect(configYaml).not.toContain("disable_passwords:");

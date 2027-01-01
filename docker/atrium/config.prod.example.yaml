@@ -119,6 +119,11 @@ branding:
 # GitLab or Microsoft back here; `renderAtriumSocial` and the landing card
 # both only emit these two.
 social:
+  # Exact landing /auth URL. Atrium refuses envsync_return_to when this list is
+  # empty. Hosted EnvSync uses https://envsync.cloud/auth. The deploy renderer
+  # writes the install's own landing origin; keep this in hand-copied configs.
+  return_allowlist:
+    - https://example.com/auth
   providers:
     - id: github
       type: github

@@ -3,7 +3,7 @@ import { createHash } from "node:crypto";
 import { getRequest, getRequestHeader } from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
-import { takeMatchingProof } from "@/lib/dpop-match";
+import { hasMatchingProof, takeMatchingProof } from "@/lib/dpop-match";
 
 type Cached = { status: number; body: string; contentType: string | null; setCookie: string[] };
 type Gate = { request: Request | null; done: Promise<void> };
@@ -88,6 +88,17 @@ async function waitForPending(slot: Slot, request: Request | null) {
       if (index >= 0) slot.pending.splice(index, 1);
     }
   }
+}
+
+/**
+ * Whether this attempt already carries a proof for the exchange.
+ * Peeking must not mark the proof used: the fetch still has to take it.
+ * A missing attempt or proof is not prepared, and the fetch answers with a challenge.
+ */
+export function browserProofPrepared(method: string, url: string): boolean {
+  const current = attempt();
+  if (!current) return false;
+  return hasMatchingProof(current.proofs, current.slot.used, method, url);
 }
 
 function attempt() {

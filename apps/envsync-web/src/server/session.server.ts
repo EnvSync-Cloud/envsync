@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
+import { organizationContinueUrl, pkceStateRequired } from "@/lib/auth-callback";
 import { canLead } from "@/lib/org-address";
 
 import { createHash } from "node:crypto";
@@ -16,7 +17,7 @@ import { createHash } from "node:crypto";
 import { applyChanges, cookieChanges, cookieHeader, type Jar } from "./cookies.server";
 import { deviceName } from "./device.server";
 import { atriumSupportsDpopRotation } from "./atrium-features.server";
-import { fetchWithBrowserProof, noteRotatedThumbprint } from "./dpop-attempt.server";
+import { browserProofPrepared, fetchWithBrowserProof, noteRotatedThumbprint } from "./dpop-attempt.server";
 import { serverEnv } from "./env.server";
 import type { SigningKey } from "./proof.server";
 import { newId } from "./seal.server";
@@ -280,18 +281,109 @@ export async function startLogin({ email, passkey }: LoginStart = {}): Promise<s
   return page.toString();
 }
 
-export async function finishLogin(code: string, state: string) {
+export type CodeCompletion =
+  | { kind: "session"; accessTokenHash: string }
+  | { kind: "no_organization"; continueAt: string };
+
+const STATE_MISMATCH = "This sign-in link has expired. Start again.";
+
+function loginCookieId(): string | null {
+  return getCookie(loginCookie().name) || null;
+}
+
+/** Reads the sign-in record without burning it. A DPoP challenge still needs the cookie. */
+async function readLoginRecord(): Promise<{ id: string; login: Login } | null> {
+  const id = loginCookieId();
+  if (!id) return null;
+  const login = await logins.read(id);
+  return login ? { id, login } : null;
+}
+
+async function consumeLoginRecord(): Promise<Login | null> {
   const { name, options } = loginCookie();
   const id = getCookie(name);
   deleteCookie(name, options);
-  const login = id ? await logins.take(id) : null;
-  if (!login || login.state !== state) {
-    throw new AppError("This sign-in link has expired. Start again.", 400, "LOGIN_STATE_INVALID");
+  return id ? logins.take(id) : null;
+}
+
+async function discardLoginRecord(): Promise<void> {
+  const { name, options } = loginCookie();
+  const id = getCookie(name);
+  deleteCookie(name, options);
+  if (id) await logins.remove(id);
+}
+
+function isProofChallenge(error: unknown): boolean {
+  return error instanceof AppError && error.code === "DPOP_CHALLENGE";
+}
+
+/**
+ * The first call of a server function arrives with no proof. Burning the login
+ * record before that challenge makes the browser's retry `LOGIN_STATE_INVALID`.
+ * A call that already carries the proof takes the record before the exchange,
+ * so the state stays single-use. `finishLogin` and the landing PKCE callback
+ * both go through here.
+ */
+async function exchangeWithLoginState(
+  state: string,
+  requirePresentState: boolean,
+  run: (login: Login) => ReturnType<typeof openFrom>,
+): Promise<CodeCompletion> {
+  const peeked = await readLoginRecord();
+  if (!peeked || peeked.login.state !== state || (requirePresentState && !state)) {
+    await discardLoginRecord();
+    throw new AppError(STATE_MISMATCH, 400, "LOGIN_STATE_INVALID");
   }
-  await openFrom("/api/access/web/exchange", {
-    headers: { Cookie: cookieHeader(login.jar) },
-    body: { code, state },
-  });
+
+  const htu = `${serverEnv().authUrl}/oauth/token`;
+  if (!browserProofPrepared("POST", htu)) {
+    try {
+      const done = await completeCodeExchange(() => run(peeked.login));
+      await discardLoginRecord();
+      return done;
+    } catch (error) {
+      if (isProofChallenge(error)) throw error;
+      await discardLoginRecord();
+      throw error;
+    }
+  }
+
+  const login = await consumeLoginRecord();
+  if (!login || login.state !== state) {
+    throw new AppError(STATE_MISMATCH, 400, "LOGIN_STATE_INVALID");
+  }
+  return completeCodeExchange(() => run(login));
+}
+
+/** Remembers the OAuth state for the authorize hop that is about to start. The jar stays empty. */
+export async function armAuthorize(state: string) {
+  const id = newId();
+  await logins.write(id, { state, jar: {} }, LOGIN_SECONDS);
+  const { name, options } = loginCookie();
+  setCookie(name, id, { ...options, maxAge: LOGIN_SECONDS });
+}
+
+async function completeCodeExchange(
+  run: () => ReturnType<typeof openFrom>,
+): Promise<CodeCompletion> {
+  try {
+    const done = await run();
+    return { kind: "session", accessTokenHash: done.accessTokenHash };
+  } catch (error) {
+    if (error instanceof AppError && error.code === "NO_ORGANIZATION") {
+      return { kind: "no_organization", continueAt: organizationContinueUrl(process.env.LANDING_PAGE_URL) };
+    }
+    throw error;
+  }
+}
+
+export async function finishLogin(code: string, state: string): Promise<CodeCompletion> {
+  return exchangeWithLoginState(state, false, (login) =>
+    openFrom("/api/access/web/exchange", {
+      headers: { Cookie: cookieHeader(login.jar) },
+      body: { code, state },
+    }),
+  );
 }
 
 /** Signs in with the one-time code from the end of onboarding. */
@@ -341,9 +433,17 @@ async function openFrom(path: string, { headers, body }: { headers: Record<strin
   };
 }
 
-export async function completePkceLogin(code: string, codeVerifier: string, redirectUri: string) {
-  return openFrom("/api/access/web/exchange", {
-    headers: {},
-    body: { code, code_verifier: codeVerifier, redirect_uri: redirectUri },
-  });
+export async function completePkceLogin(
+  code: string,
+  codeVerifier: string,
+  redirectUri: string,
+  state = "",
+): Promise<CodeCompletion> {
+  const exchange = () =>
+    openFrom("/api/access/web/exchange", {
+      headers: {},
+      body: { code, code_verifier: codeVerifier, redirect_uri: redirectUri },
+    });
+  if (!pkceStateRequired(redirectUri)) return completeCodeExchange(exchange);
+  return exchangeWithLoginState(state, true, () => exchange());
 }

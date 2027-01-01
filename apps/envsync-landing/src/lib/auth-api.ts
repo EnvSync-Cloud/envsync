@@ -105,6 +105,29 @@ export async function submitPasswordSignIn(input: {
 
 export type SocialProviderId = "github" | "google";
 
+/** Copy for an Atrium social ticket that did not become a session. */
+export function socialContinueError(errorCode: string | undefined): string {
+  switch (errorCode) {
+    case "email_in_use":
+      return "That email already has an EnvSync account. Sign in with your existing password or SSO.";
+    case "social_registration_disabled":
+      return "New accounts from this provider aren't allowed. Sign in with your existing EnvSync credentials.";
+    case "email_missing":
+      return "Your provider didn't return a verified email. Try email + code instead.";
+    case "provider_not_found":
+      return "That sign-in method isn't enabled yet. Try email + code or another provider.";
+    case "provider_unavailable":
+      return "That sign-in method isn't available right now. Try again in a moment.";
+    case "account_disabled":
+      return "This account is disabled. Sign in another way, or contact an administrator.";
+    case "invalid_state":
+    case "provider_rejected":
+      return "Sign-in was cancelled or the link expired. You can try again.";
+    default:
+      return "Social sign-in failed. Try again, or use email + code.";
+  }
+}
+
 /**
  * Build the URL that opens an Atrium headless social sign-in. Atrium validates
  * `envsync_return_to` against its allowlist and will refuse an unknown origin,

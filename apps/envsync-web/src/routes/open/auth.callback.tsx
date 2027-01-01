@@ -1,16 +1,23 @@
 import { createFileRoute } from "@tanstack/react-router";
 import { createServerFn } from "@tanstack/react-start";
-import { useEffect, useState } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { Gate } from "@/components/gate/gate";
+import { planAuthCallback } from "@/lib/auth-callback";
 import { AppError } from "@/lib/app-error";
 import { rememberTokenHash } from "@/lib/dpop-proof";
-import { completePkceLogin } from "@/server/session.server";
+import { completePkceLogin, finishLogin, type CodeCompletion } from "@/server/session.server";
 import { finishStepUp } from "@/server/step-up.server";
 
 const finishPkce = createServerFn({ method: "POST" })
-  .validator((data: { code: string; codeVerifier: string; redirectUri: string }) => data)
-  .handler(async ({ data }) => completePkceLogin(data.code, data.codeVerifier, data.redirectUri));
+  .validator((data: { code: string; codeVerifier: string; redirectUri: string; state: string }) => data)
+  .handler(async ({ data }) =>
+    completePkceLogin(data.code, data.codeVerifier, data.redirectUri, data.state),
+  );
+
+const finishSession = createServerFn({ method: "POST" })
+  .validator((data: { code: string; state: string }) => data)
+  .handler(async ({ data }) => finishLogin(data.code, data.state));
 
 const finishConfirm = createServerFn({ method: "POST" })
   .validator((data: { code: string; state: string }) => data)
@@ -22,36 +29,42 @@ export const Route = createFileRoute("/auth/callback")({
   component: Callback,
 });
 
+function finish(done: CodeCompletion) {
+  if (done.kind === "no_organization") {
+    if (done.continueAt) {
+      window.location.replace(done.continueAt);
+      return;
+    }
+    throw new AppError("This account isn't in an organization yet.", 403, "NO_ORGANIZATION");
+  }
+  if (done.accessTokenHash) rememberTokenHash(done.accessTokenHash);
+  window.location.replace("/projects");
+}
+
 function Callback() {
   const [problem, setProblem] = useState("");
+  const once = useRef(false);
   useEffect(() => {
-    const query = new URLSearchParams(window.location.search);
-    const hash = new URLSearchParams(window.location.hash.slice(1));
+    if (once.current) return;
+    once.current = true;
+    const plan = planAuthCallback(window.location.search, window.location.hash);
     window.history.replaceState({}, "", "/auth/callback");
-    if (query.get("code") || query.get("access_token") || query.get("refresh_token")) {
+    if (plan.type === "reject_query") {
       setProblem("That sign-in link put a credential in the query string. Start again.");
       return;
     }
-    const code = hash.get("code") ?? "";
-    const state = hash.get("state") ?? "";
-    if (!code) {
-      setProblem("It was stopped before the end. You can try again.");
+    if (plan.type === "cancelled" || plan.type === "company") {
+      setProblem(plan.message);
       return;
     }
-    const run = state.startsWith("su_")
-      ? finishConfirm({ data: { code, state } }).then((path) => {
-          window.location.replace(path);
-        })
-      : finishPkce({
-          data: {
-            code,
-            codeVerifier: hash.get("code_verifier") ?? "",
-            redirectUri: hash.get("redirect_uri") ?? "",
-          },
-        }).then((done) => {
-          if (done?.accessTokenHash) rememberTokenHash(done.accessTokenHash);
-          window.location.replace("/projects");
-        });
+    const run =
+      plan.type === "step_up"
+        ? finishConfirm({ data: { code: plan.code, state: plan.state } }).then((path) => {
+            window.location.replace(path);
+          })
+        : plan.type === "session"
+          ? finishSession({ data: { code: plan.code, state: plan.state } }).then(finish)
+          : finishPkce({ data: plan }).then(finish);
     run.catch((cause: unknown) => {
       setProblem(cause instanceof AppError ? cause.message : "Sign-in didn't finish.");
     });

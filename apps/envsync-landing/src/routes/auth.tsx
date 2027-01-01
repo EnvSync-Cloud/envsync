@@ -1,9 +1,14 @@
 import { createFileRoute } from "@tanstack/react-router";
-import { useEffect } from "react";
+import { useEffect, useRef, useState } from "react";
 
 import { AuthCard } from "@/components/auth/auth-card";
 import { Logo } from "@/components/drawings/logo";
-import { fragmentCallbackUrl, takeCodeVerifier } from "@/lib/auth-handoff";
+import {
+  authorizeReturnMatches,
+  fragmentCallbackUrl,
+  takeCodeVerifier,
+  takeOAuthState,
+} from "@/lib/auth-handoff";
 import { runtimeConfig } from "@/lib/runtime-config";
 import { hiddenSeo } from "@/lib/seo";
 
@@ -18,25 +23,38 @@ export const Route = createFileRoute("/auth")({
   component: Auth,
 });
 
-/** rc.30 puts the code in the query. Atrium #115, once deployed, puts it in the fragment. */
-function authorizeCode(): string {
-  const query = new URLSearchParams(window.location.search).get("code")?.trim() || "";
+/** rc.30 puts the code in the query. Atrium #115 puts it in the fragment. */
+function authorizeValue(name: string): string {
+  const query = new URLSearchParams(window.location.search).get(name)?.trim() || "";
   if (query) return query;
-  return new URLSearchParams(window.location.hash.replace(/^#/, "")).get("code")?.trim() || "";
+  return new URLSearchParams(window.location.hash.replace(/^#/, "")).get(name)?.trim() || "";
 }
+
+const HANDOFF_PROBLEM = "Sign-in was cancelled or the link expired. You can try again.";
 
 function Auth() {
   const params = new URLSearchParams(window.location.search);
-  const code = authorizeCode();
+  const code = authorizeValue("code");
+  const oauthError = params.get("error")?.trim() || authorizeValue("error");
+  const [handoffProblem, setHandoffProblem] = useState("");
+  const once = useRef(false);
   useEffect(() => {
-    if (!code) return;
+    if (!code || once.current) return;
+    once.current = true;
     const verifier = takeCodeVerifier();
+    const state = authorizeValue("state");
+    const expected = takeOAuthState();
     const redirectUri = `${window.location.origin}/auth`;
-    if (!verifier) return;
+    window.history.replaceState({}, "", "/auth");
+    if (!authorizeReturnMatches({ verifier, state, expected })) {
+      setHandoffProblem(HANDOFF_PROBLEM);
+      return;
+    }
     const target = fragmentCallbackUrl(runtimeConfig.appBaseUrl, {
       code,
       codeVerifier: verifier,
       redirectUri,
+      state,
     });
     window.location.replace(target);
   }, [code]);
@@ -50,6 +68,7 @@ function Auth() {
           inviteCode={params.get("invite_code")?.trim() || ""}
           initialTicket={params.get("ticket")?.trim() || ""}
           initialSsoResult={params.get("sso")?.trim() || ""}
+          initialError={handoffProblem || (!code && oauthError ? HANDOFF_PROBLEM : "")}
         />
       </div>
     </main>

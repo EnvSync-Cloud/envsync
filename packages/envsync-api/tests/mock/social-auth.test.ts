@@ -102,6 +102,57 @@ describe("POST /api/auth/social/continue", () => {
 		}
 	});
 
+	test.each(["github", "google"] as const)(
+		"%s with zero memberships returns onboard and does not sign in",
+		async (provider) => {
+			const exchange = spyOn(atriumSocial, "exchangeAtriumSocialTicket").mockResolvedValue({
+				...emptyProfile,
+				provider,
+			});
+			(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([]);
+			try {
+				const response = await testRequest("/api/auth/social/continue", {
+					method: "POST",
+					body: { ticket: `ticket-${provider}` },
+				});
+				expect(response.status).toBe(200);
+				const body = await response.json();
+				expect(body.status).toBe("onboard");
+				expect(body.provider).toBe(provider);
+				expect(body.user_id).toBe(DIR_SUB);
+				expect(typeof body.continue_token).toBe("string");
+			} finally {
+				exchange.mockRestore();
+			}
+		},
+	);
+
+	test("a cancelled github return is an error and does not look up memberships", async () => {
+		const exchange = spyOn(atriumSocial, "exchangeAtriumSocialTicket").mockResolvedValue({
+			...emptyProfile,
+			provider: "github",
+			user_id: "",
+			email: "",
+			email_verified: false,
+			error_code: "invalid_state",
+		});
+		const listSpy = (UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([]);
+		try {
+			const response = await testRequest("/api/auth/social/continue", {
+				method: "POST",
+				body: { ticket: "cancelled" },
+			});
+			expect(response.status).toBe(200);
+			const body = await response.json();
+			expect(body.status).toBe("error");
+			expect(body.provider).toBe("github");
+			expect(body.error_code).toBe("invalid_state");
+			expect(listSpy).not.toHaveBeenCalled();
+		} finally {
+			exchange.mockRestore();
+		}
+	});
+
 	test("zero memberships returns onboard status with a continue token", async () => {
 		const exchange = spyOn(atriumSocial, "exchangeAtriumSocialTicket").mockResolvedValue(emptyProfile);
 		(UserService.listMembershipSummariesByIdpId as any).mockResolvedValue([]);
