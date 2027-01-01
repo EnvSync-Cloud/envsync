@@ -23,13 +23,10 @@ function deployFiles(): Plugin {
     writeBundle() {
       const config = hostedRuntimeConfig(process.env);
       if (config) writeFileSync(resolve(outDir, "runtime-config.js"), runtimeConfigScript(config));
-      writeFileSync(resolve(outDir, "_redirects"), redirectsFile("/shell"));
+      writeFileSync(resolve(outDir, "_redirects"), redirectsFile("/auth"));
     },
   };
 }
-
-/** Runs after prerender so the auth shell's inline scripts can be hashed into CSP. */
-
 
 export default defineConfig({
   // One `.env` at the repo root serves every app.
@@ -74,8 +71,10 @@ export default defineConfig({
       sitemap: { host: "https://envsync.cloud" },
       spa: {
         enabled: true,
+        // Cloudflare maps dist/auth.html to /auth. Another output path leaves
+        // /auth as 404.html, and the shell's own URL is not a route.
         maskPath: "/auth",
-        prerender: { outputPath: "/shell" },
+        prerender: { outputPath: "/auth" },
       },
     }),
     react(),
