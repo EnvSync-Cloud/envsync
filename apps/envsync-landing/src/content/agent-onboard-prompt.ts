@@ -14,7 +14,7 @@ Rules:
 - MCP is a separate OAuth 2.1 + DCR + PKCE Bearer plane. Config is the server URL only. First tool call reuses the browser's EnvSync sign-in session. Never copy CLI or dashboard tokens into MCP.
 
 1) CLI
-   If \`envsync version\` fails, install with \`curl -fsSL https://cli.envsync.cloud/install.sh | sh\` (Windows: scripts/install.ps1). Pin with ENVSYNC_VERSION. With no pin, the installer uses the newest published GitHub release, including rc tags (drafts skipped).
+   If \`envsync --version\` fails, install with \`curl -fsSL https://cli.envsync.cloud/install.sh | sh\` (Windows: scripts/install.ps1). Pin with ENVSYNC_VERSION. With no pin, the installer uses the newest published GitHub release, including rc tags (drafts skipped).
 
 2) Account
    Ask if they already have an EnvSync account. Default: No.
