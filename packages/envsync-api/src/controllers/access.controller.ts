@@ -17,6 +17,13 @@ import {
 	mintPasswordAuthorizationCode,
 	PasswordCodeHTTPError,
 } from "@/helpers/password-code";
+import {
+	allowPasswordReset,
+	completeAtriumPasswordReset,
+	passwordResetCallerIp,
+	PasswordResetHTTPError,
+	requestAtriumPasswordReset,
+} from "@/helpers/password-reset";
 import { detectAuthType } from "@/helpers/access";
 import {
 	confirmationThumbprint,
@@ -41,7 +48,11 @@ import {
 	requireSocialSelectionPin,
 	SOCIAL_PIN_INVALID_MESSAGE,
 } from "@/helpers/social-selection";
-import { membershipExchangeError, MissingDirectoryMembershipError, UserService } from "@/services/user.service";
+import {
+	membershipExchangeError,
+	MissingDirectoryMembershipError,
+	UserService,
+} from "@/services/user.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
 import { SessionDeviceService } from "@/services/session-device.service";
@@ -54,6 +65,8 @@ const directoryDiscoveryUrl = () => `${getIdentityIssuer()}/.well-known/openid-c
 const authorizeEndpoint = () => `${getIdentityIssuer()}/oauth/authorize`;
 
 const CODE_CHALLENGE = /^[A-Za-z0-9_-]{43,128}$/;
+const RESET_EMAIL = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const RESET_TOKEN = /^[A-Za-z0-9_-]{16,512}$/;
 
 /**
  * Same fixed local callbacks as `LOCAL_LANDING_AUTH` in the dashboard arm.
@@ -354,7 +367,8 @@ export class AccessController {
 		const email = typeof body?.email === "string" ? body.email.trim() : "";
 		const password = typeof body?.password === "string" ? body.password : "";
 		const codeChallenge = typeof body?.code_challenge === "string" ? body.code_challenge : "";
-		const method = typeof body?.code_challenge_method === "string" ? body.code_challenge_method : "";
+		const method =
+			typeof body?.code_challenge_method === "string" ? body.code_challenge_method : "";
 		const redirectUri =
 			typeof body?.redirect_uri === "string" && body.redirect_uri
 				? body.redirect_uri
@@ -380,7 +394,8 @@ export class AccessController {
 			if (error instanceof AtriumPasswordCodeUnsupported) {
 				return c.json(
 					{
-						error: "Sign-in needs an Atrium confidential password-code endpoint that this version does not provide.",
+						error:
+							"Sign-in needs an Atrium confidential password-code endpoint that this version does not provide.",
 						code: "ATRIUM_PASSWORD_CODE_UNSUPPORTED",
 						endpoint: "POST /oauth/password-code",
 					},
@@ -391,12 +406,21 @@ export class AccessController {
 				const forbidden = passwordCodeForbidden(error.oauthError);
 				if (forbidden) return c.json(forbidden, 403);
 			}
-			if (error instanceof PasswordCodeHTTPError && (error.status === 400 || error.status === 401)) {
-				return c.json({ error: "Email or password is incorrect.", code: "INVALID_CREDENTIALS" }, 401);
+			if (
+				error instanceof PasswordCodeHTTPError &&
+				(error.status === 400 || error.status === 401)
+			) {
+				return c.json(
+					{ error: "Email or password is incorrect.", code: "INVALID_CREDENTIALS" },
+					401,
+				);
 			}
 			if (error instanceof AppError) throw error;
 			this.logTokenFailure(error);
-			return c.json({ error: "Sign-in didn't finish. Try again.", code: "PASSWORD_CODE_FAILED" }, 502);
+			return c.json(
+				{ error: "Sign-in didn't finish. Try again.", code: "PASSWORD_CODE_FAILED" },
+				502,
+			);
 		}
 	};
 
@@ -690,4 +714,105 @@ export class AccessController {
 			200,
 		);
 	};
+
+	/**
+	 * Public forgot-password. The body is the same whether or not the mailbox exists.
+	 * Mailer and rate-limit failures stay errors so the page does not claim a message was sent.
+	 */
+	public static readonly requestPasswordReset = async (c: Context) => {
+		const body = (await c.req.json().catch(() => null)) as { email?: unknown } | null;
+		const email = typeof body?.email === "string" ? body.email.trim() : "";
+		if (!email || email.length > 320 || !RESET_EMAIL.test(email)) {
+			return c.json({ error: "Enter a valid email address.", code: "BAD_REQUEST" }, 400);
+		}
+		const ip = passwordResetCallerIp(c.req.raw.headers);
+		const ipKey = ip || "unknown";
+		if (!allowPasswordReset(`forgot-ip:${ipKey}`, 20)) {
+			return c.json({ error: "Too many requests. Try again later.", code: "SLOW_DOWN" }, 429);
+		}
+		if (!allowPasswordReset(`forgot-email:${email.toLowerCase()}`, 5)) {
+			return c.json({ error: "Too many requests. Try again later.", code: "SLOW_DOWN" }, 429);
+		}
+		try {
+			await requestAtriumPasswordReset(email, ip);
+			return c.json({ status: "ok" }, 200);
+		} catch (error) {
+			return mapPasswordResetFailure(c, error, "request");
+		}
+	};
+
+	/** Set the password for a reset token minted by Atrium. The token is single-use there. */
+	public static readonly completePasswordReset = async (c: Context) => {
+		const body = (await c.req.json().catch(() => null)) as {
+			token?: unknown;
+			password?: unknown;
+		} | null;
+		const token = typeof body?.token === "string" ? body.token.trim() : "";
+		const password = typeof body?.password === "string" ? body.password : "";
+		if (!RESET_TOKEN.test(token)) {
+			return c.json(
+				{ error: "That reset link is invalid or has expired.", code: "INVALID_TOKEN" },
+				400,
+			);
+		}
+		if (!password || password.length > 256) {
+			return c.json({ error: "Enter a new password.", code: "BAD_REQUEST" }, 400);
+		}
+		const ip = passwordResetCallerIp(c.req.raw.headers);
+		if (!allowPasswordReset(`reset-ip:${ip || "unknown"}`, 10)) {
+			return c.json({ error: "Too many requests. Try again later.", code: "SLOW_DOWN" }, 429);
+		}
+		try {
+			await completeAtriumPasswordReset(token, password, ip);
+			return c.json({ status: "ok" }, 200);
+		} catch (error) {
+			return mapPasswordResetFailure(c, error, "complete");
+		}
+	};
+}
+
+function mapPasswordResetFailure(c: Context, error: unknown, kind: "request" | "complete") {
+	if (error instanceof PasswordResetHTTPError) {
+		if (error.status === 503 || error.code === "mailer_disabled") {
+			return c.json(
+				{
+					error: "We couldn't send a reset email right now. Try again in a moment.",
+					code: "MAILER_DISABLED",
+				},
+				503,
+			);
+		}
+		if (error.status === 429 || error.code === "slow_down") {
+			return c.json({ error: "Too many requests. Try again later.", code: "SLOW_DOWN" }, 429);
+		}
+		if (error.status === 403 || error.code === "password_disabled") {
+			return c.json({ error: "Password sign-in isn't used here.", code: "PASSWORD_DISABLED" }, 403);
+		}
+		if (kind === "complete" && error.code === "invalid_password") {
+			const description = error.description.trim();
+			return c.json(
+				{
+					error: description || "That password doesn't meet the requirements.",
+					code: "INVALID_PASSWORD",
+				},
+				400,
+			);
+		}
+		if (kind === "complete") {
+			return c.json(
+				{ error: "That reset link is invalid or has expired.", code: "INVALID_TOKEN" },
+				400,
+			);
+		}
+	}
+	if (kind === "request") {
+		return c.json(
+			{ error: "We couldn't send a reset email. Try again.", code: "PASSWORD_RESET_FAILED" },
+			502,
+		);
+	}
+	return c.json(
+		{ error: "We couldn't update the password. Try again.", code: "PASSWORD_RESET_FAILED" },
+		502,
+	);
 }

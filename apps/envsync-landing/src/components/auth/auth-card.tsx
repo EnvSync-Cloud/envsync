@@ -1,4 +1,4 @@
-import { type FormEvent, useEffect, useRef, useState } from "react";
+import { type FormEvent, type ReactNode, useEffect, useRef, useState } from "react";
 
 import { button } from "@/components/ui/button";
 import { CardPage } from "@/components/onboarding/card";
@@ -8,16 +8,19 @@ import {
   continueSocialSignIn,
   createWebLogin,
   onboardSocialOrganization,
+  requestPasswordReset,
   requestSsoRedirectUrl,
   selectSocialTenant,
   socialContinueError,
   socialLoginUrl,
+  submitPasswordReset,
   submitPasswordSignIn,
   SSO_START_ERROR,
   type SocialMembership,
   type SocialProviderId,
 } from "@/lib/auth-api";
 import { authorizeArmUrl, fragmentCallbackUrl, rememberCodeVerifier, rememberOAuthState } from "@/lib/auth-handoff";
+import { clearPasswordResetToken, PASSWORD_RESET_SENT } from "@/lib/auth-reset";
 import { codeChallengeS256, createCodeVerifier } from "@/lib/pkce";
 import { runtimeConfig } from "@/lib/runtime-config";
 import { api, errorMessage, failureReason } from "@/lib/api";
@@ -58,7 +61,11 @@ type Step =
   | "invite_problem"
   | "social_loading"
   | "social_org"
-  | "social_choose";
+  | "social_choose"
+  | "forgot"
+  | "forgot_sent"
+  | "reset"
+  | "reset_done";
 
 interface OrgInviteState {
   kind: "org";
@@ -118,6 +125,7 @@ export function AuthCard({
   initialTicket,
   initialSsoResult,
   initialError,
+  initialResetToken = null,
 }: {
   initialSid: string;
   initialEmail: string;
@@ -125,6 +133,8 @@ export function AuthCard({
   initialTicket?: string;
   initialSsoResult?: string;
   initialError?: string;
+  /** `null` stays on sign-in. A string, including empty, is the reset view. */
+  initialResetToken?: string | null;
 }) {
   const hasInvite = Boolean(inviteCode);
   const hasTicket = Boolean(initialTicket);
@@ -134,13 +144,15 @@ export function AuthCard({
   // are visible. Falling through to `home` (as before the fix) hid the code
   // and left the user on a generic sign-in card. Invite and ticket still win.
   const [step, setStep] = useState<Step>(
-    hasInvite
-      ? "invite_loading"
-      : hasTicket
-        ? "social_loading"
-        : hasSid
-          ? "email"
-          : "home",
+    initialResetToken !== null
+      ? "reset"
+      : hasInvite
+        ? "invite_loading"
+        : hasTicket
+          ? "social_loading"
+          : hasSid
+            ? "email"
+            : "home",
   );
   const [sessionId, setSessionId] = useState(initialSid);
   const [bound, setBound] = useState({ nonce: "", userCode: "" });
@@ -151,7 +163,10 @@ export function AuthCard({
   const [orgWebsite, setOrgWebsite] = useState("");
   const [fullName, setFullName] = useState("");
   const [password, setPassword] = useState("");
+  const [passwordConfirm, setPasswordConfirm] = useState("");
   const [passwordShown, setPasswordShown] = useState(false);
+  const [confirmShown, setConfirmShown] = useState(false);
+  const [resetToken, setResetToken] = useState(initialResetToken ?? "");
   const [slug, setSlug] = useState(readStoredSlug);
   // Pre-paint SSO failure: hosted SAML redirects back to /auth?sso=failed,
   // and self-host does the same (via the dashboard root). Render the sentence
@@ -160,7 +175,11 @@ export function AuthCard({
   const [ssoError, setSsoError] = useState<string | null>(() =>
     ssoErrorFromFlag(initialSsoResult ?? ""),
   );
-  const [error, setError] = useState<string | null>(initialError || null);
+  const [error, setError] = useState<string | null>(
+    initialResetToken === ""
+      ? "That reset link is invalid or has expired."
+      : initialError || null,
+  );
   const [busy, setBusy] = useState(false);
   const [bundle, setBundle] = useState<CertificateBundle | null>(null);
   const [invite, setInvite] = useState<InviteState | null>(null);
@@ -380,6 +399,28 @@ export function AuthCard({
         codeChallenge: challenge,
       });
       handoffCode(minted.code, verifier, minted.redirect_uri || runtimeConfig.appBaseUrl);
+    });
+  };
+
+  const sendResetEmail = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !email.trim()) return;
+    void attempt(async () => {
+      await requestPasswordReset(email.trim());
+      setStep("forgot_sent");
+    });
+  };
+
+  const saveNewPassword = (event: FormEvent) => {
+    event.preventDefault();
+    if (busy || !resetToken || password.length < 8 || password !== passwordConfirm) return;
+    void attempt(async () => {
+      await submitPasswordReset({ token: resetToken, password });
+      clearPasswordResetToken(tokenStore());
+      setResetToken("");
+      setPassword("");
+      setPasswordConfirm("");
+      setStep("reset_done");
     });
   };
 
@@ -932,6 +973,147 @@ export function AuthCard({
     );
   }
 
+  if (step === "forgot") {
+    return (
+      <CardPage title="Reset your password" lead="We'll email a link if an account uses this address.">
+        <form onSubmit={sendResetEmail} className="grid gap-5">
+          <Field
+            id="email"
+            label="Email"
+            type="email"
+            autoComplete="email"
+            autoFocus
+            value={email}
+            disabled={busy}
+            onChange={setEmail}
+          />
+          <FormError>{error ?? undefined}</FormError>
+          <Submit busy={busy} busyWords="Sending…" disabled={!email.trim()}>
+            Email me a link
+          </Submit>
+          <button
+            type="button"
+            data-testid="auth-forgot-back"
+            disabled={busy}
+            className={button("key", "lg", "w-full")}
+            onClick={() => {
+              setError(null);
+              setStep("home");
+            }}
+          >
+            Back to sign in
+          </button>
+        </form>
+      </CardPage>
+    );
+  }
+
+  if (step === "forgot_sent") {
+    return (
+      <CardPage title="Check your email" lead={PASSWORD_RESET_SENT}>
+        <button
+          type="button"
+          data-testid="auth-forgot-done"
+          className={button("main", "lg", "w-full")}
+          onClick={() => setStep("home")}
+        >
+          Back to sign in
+        </button>
+      </CardPage>
+    );
+  }
+
+  if (step === "reset" && !resetToken) {
+    return (
+      <CardPage title="This link doesn't work" lead="That reset link is invalid or has expired.">
+        <button
+          type="button"
+          className={button("main", "lg", "w-full")}
+          onClick={() => {
+            setError(null);
+            setStep("home");
+          }}
+        >
+          Back to sign in
+        </button>
+      </CardPage>
+    );
+  }
+
+  if (step === "reset") {
+    const mismatch = passwordConfirm.length > 0 && password !== passwordConfirm;
+    return (
+      <CardPage title="Choose a new password" lead="Use at least 8 characters.">
+        <form onSubmit={saveNewPassword} className="grid gap-5">
+          <PasswordRow
+            id="password"
+            label="New password"
+            value={password}
+            shown={passwordShown}
+            disabled={busy}
+            autoComplete="new-password"
+            onToggle={() => setPasswordShown((value) => !value)}
+            onChange={setPassword}
+          />
+          <PasswordRow
+            id="password-confirm"
+            label="Confirm password"
+            value={passwordConfirm}
+            shown={confirmShown}
+            disabled={busy}
+            autoComplete="new-password"
+            onToggle={() => setConfirmShown((value) => !value)}
+            onChange={setPasswordConfirm}
+          />
+          {mismatch && <FormError>Those passwords do not match.</FormError>}
+          {error && <FormError>{error}</FormError>}
+          <Submit
+            busy={busy}
+            busyWords="Updating…"
+            disabled={!resetToken || password.length < 8 || password !== passwordConfirm}
+          >
+            Update password
+          </Submit>
+          <button
+            type="button"
+            disabled={busy}
+            className={button("key", "lg", "w-full")}
+            onClick={() => {
+              clearPasswordResetToken(tokenStore());
+              setResetToken("");
+              setPassword("");
+              setPasswordConfirm("");
+              setError(null);
+              setStep("home");
+            }}
+          >
+            Back to sign in
+          </button>
+        </form>
+      </CardPage>
+    );
+  }
+
+  if (step === "reset_done") {
+    return (
+      <CardPage title="Password updated" lead="You can sign in with the new password.">
+        <button
+          type="button"
+          data-testid="auth-reset-done"
+          className={button("main", "lg", "w-full")}
+          onClick={() => {
+            setPassword("");
+            setPasswordConfirm("");
+            setError(null);
+            setStep("home");
+          }}
+        >
+          Back to sign in
+        </button>
+      </CardPage>
+    );
+  }
+
   if (step === "sso") {
     return (
       <CardPage title="Continue with SSO" lead="Use your organization's sign-in.">
@@ -989,6 +1171,21 @@ export function AuthCard({
           shown={passwordShown}
           disabled={busy}
           autoComplete="current-password"
+          labelExtra={
+            <button
+              type="button"
+              data-testid="auth-forgot-password"
+              className="cursor-pointer text-[14px] text-muted hover:text-ink"
+              disabled={busy}
+              onClick={() => {
+                setError(null);
+                setPassword("");
+                setStep("forgot");
+              }}
+            >
+              Forgot password?
+            </button>
+          }
           onToggle={() => setPasswordShown((value) => !value)}
           onChange={setPassword}
         />
@@ -1048,7 +1245,18 @@ function PairingHint({ userCode }: { userCode: string }) {
   );
 }
 
+function tokenStore() {
+  try {
+    return window.sessionStorage;
+  } catch {
+    return null;
+  }
+}
+
 function PasswordRow({
+  id = "password",
+  label = "Password",
+  labelExtra,
   value,
   shown,
   disabled,
@@ -1056,6 +1264,9 @@ function PasswordRow({
   onToggle,
   onChange,
 }: {
+  id?: string;
+  label?: string;
+  labelExtra?: ReactNode;
   value: string;
   shown: boolean;
   disabled?: boolean;
@@ -1065,12 +1276,15 @@ function PasswordRow({
 }) {
   return (
     <div>
-      <label htmlFor="password" className="mb-2 block text-[15px] font-medium">
-        Password
-      </label>
+      <div className="mb-2 flex items-baseline justify-between gap-3">
+        <label htmlFor={id} className="text-[15px] font-medium">
+          {label}
+        </label>
+        {labelExtra}
+      </div>
       <div className="relative">
         <input
-          id="password"
+          id={id}
           type={shown ? "text" : "password"}
           autoComplete={autoComplete}
           required

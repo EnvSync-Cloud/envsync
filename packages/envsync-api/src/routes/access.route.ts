@@ -96,7 +96,8 @@ app.get(
 				in: "query",
 				required: false,
 				schema: { type: "string" },
-				description: "PKCE S256 challenge. When set, the authorize URL includes code_challenge_method=S256.",
+				description:
+					"PKCE S256 challenge. When set, the authorize URL includes code_challenge_method=S256.",
 			},
 			{
 				name: "redirect_uri",
@@ -380,6 +381,80 @@ app.get(
 		},
 	}),
 	AccessController.callbackApiLogin,
+);
+
+app.post(
+	"/password/forgot",
+	describeRoute({
+		operationId: "requestPasswordReset",
+		summary: "Email a password reset link",
+		description:
+			"Asks Atrium to email a reset link. The response is the same when the mailbox is unknown, has no password, or was sent a link. SMTP and rate-limit failures are errors.",
+		tags: ["Access"],
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						required: ["email"],
+						properties: { email: { type: "string" } },
+					},
+				},
+			},
+		},
+		responses: {
+			200: {
+				description: "Accepted. Does not reveal whether an account exists.",
+				content: {
+					"application/json": {
+						schema: {
+							type: "object",
+							required: ["status"],
+							properties: { status: { type: "string", enum: ["ok"] } },
+						},
+					},
+				},
+			},
+			400: { description: "Email is missing or not an address" },
+			403: { description: "Passwords are disabled" },
+			429: { description: "Too many reset requests" },
+			503: { description: "SMTP is not configured" },
+		},
+	}),
+	AccessController.requestPasswordReset,
+);
+
+app.post(
+	"/password/reset",
+	describeRoute({
+		operationId: "completePasswordReset",
+		summary: "Set a password with a reset token",
+		description:
+			"Forwards the token from the reset email to Atrium. Atrium's link opens {issuer}/reset?token=…, and the branded page sends the person to the landing /auth?mode=reset card.",
+		tags: ["Access"],
+		requestBody: {
+			required: true,
+			content: {
+				"application/json": {
+					schema: {
+						type: "object",
+						required: ["token", "password"],
+						properties: {
+							token: { type: "string" },
+							password: { type: "string" },
+						},
+					},
+				},
+			},
+		},
+		responses: {
+			200: { description: "Password updated" },
+			400: { description: "Token is invalid or the password does not meet the policy" },
+			429: { description: "Too many reset attempts" },
+		},
+	}),
+	AccessController.completePasswordReset,
 );
 
 export default app;

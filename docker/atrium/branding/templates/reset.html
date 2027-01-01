@@ -1,3 +1,22 @@
+{{if and (not .Done) .Token .Brand.SupportURL}}
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="utf-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1">
+    <title>Choose a new password</title>
+    <!--
+      The reset email link is {issuer}/reset?token=…
+      support_url is the EnvSync sign-in card (/auth, no query).
+      This hop lands the person on /auth?mode=reset&token=… without showing this host's page.
+    -->
+    <meta http-equiv="refresh" content="0;url={{.Brand.SupportURL}}?mode=reset&amp;token={{.Token}}">
+</head>
+<body>
+    <p><a href="{{.Brand.SupportURL}}?mode=reset&amp;token={{.Token}}">Choose a new password</a></p>
+</body>
+</html>
+{{else}}
 {{template "head" .}}
     {{if .Done}}
     <div class="ok" aria-hidden="true">✓</div>
@@ -24,3 +43,4 @@
     <p class="hint"><a href="/login">Back to sign in</a></p>
 {{template "card_close" .}}
 {{template "brand_footer" .}}
+{{end}}
