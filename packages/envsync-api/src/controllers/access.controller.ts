@@ -41,7 +41,7 @@ import {
 	requireSocialSelectionPin,
 	SOCIAL_PIN_INVALID_MESSAGE,
 } from "@/helpers/social-selection";
-import { MissingDirectoryMembershipError, UserService } from "@/services/user.service";
+import { membershipExchangeError, MissingDirectoryMembershipError, UserService } from "@/services/user.service";
 import { EditionPolicyService } from "@/services/edition-policy.service";
 import { cliDevicesRequireApproval, OrgService } from "@/services/org.service";
 import { SessionDeviceService } from "@/services/session-device.service";
@@ -475,6 +475,11 @@ export class AccessController {
 			return c.json({ message: "Web login completed.", ...session }, 200);
 		} catch (error) {
 			if (error instanceof AppError) throw error;
+			const noOrganization = membershipExchangeError(error);
+			if (noOrganization) {
+				clearWebAuthCookies(c);
+				return c.json(noOrganization, 403);
+			}
 			this.logTokenFailure(error);
 			clearWebAuthCookies(c);
 			return c.json(

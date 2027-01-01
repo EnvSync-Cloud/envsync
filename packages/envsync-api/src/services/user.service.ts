@@ -23,6 +23,14 @@ export class MissingDirectoryMembershipError extends Error {
 	}
 }
 
+/** Client-facing answer when a directory subject has no organization. The id stays on the server. */
+export function membershipExchangeError(
+	error: unknown,
+): { error: string; code: "NO_ORGANIZATION" } | null {
+	if (!(error instanceof MissingDirectoryMembershipError)) return null;
+	return { error: "This account isn't in an organization yet.", code: "NO_ORGANIZATION" };
+}
+
 export interface MembershipSummary {
 	user_id: string;
 	org_id: string;

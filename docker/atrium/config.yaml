@@ -137,7 +137,9 @@ social:
   # `packages/deploy` at render time.
   return_allowlist:
     - http://localhost:8002/auth
-    - http://envsync.lvh.me:8002/auth
+    - http://127.0.0.1:8002/auth
+    - http://lvh.me:8002/auth
+    - http://landing.lvh.me:8002/auth
   providers:
     - id: github
       type: github

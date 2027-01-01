@@ -9,6 +9,7 @@ import {
 } from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
+import { organizationContinueUrl, pkceStateRequired } from "@/lib/auth-callback";
 import { canLead } from "@/lib/org-address";
 
 import { createHash } from "node:crypto";
@@ -280,18 +281,52 @@ export async function startLogin({ email, passkey }: LoginStart = {}): Promise<s
   return page.toString();
 }
 
-export async function finishLogin(code: string, state: string) {
+export type CodeCompletion =
+  | { kind: "session"; accessTokenHash: string }
+  | { kind: "no_organization"; continueAt: string };
+
+const STATE_MISMATCH = "This sign-in link has expired. Start again.";
+
+async function consumeLoginRecord(): Promise<Login | null> {
   const { name, options } = loginCookie();
   const id = getCookie(name);
   deleteCookie(name, options);
-  const login = id ? await logins.take(id) : null;
-  if (!login || login.state !== state) {
-    throw new AppError("This sign-in link has expired. Start again.", 400, "LOGIN_STATE_INVALID");
+  return id ? logins.take(id) : null;
+}
+
+/** Remembers the OAuth state for the authorize hop that is about to start. The jar stays empty. */
+export async function armAuthorize(state: string) {
+  const id = newId();
+  await logins.write(id, { state, jar: {} }, LOGIN_SECONDS);
+  const { name, options } = loginCookie();
+  setCookie(name, id, { ...options, maxAge: LOGIN_SECONDS });
+}
+
+async function completeCodeExchange(
+  run: () => ReturnType<typeof openFrom>,
+): Promise<CodeCompletion> {
+  try {
+    const done = await run();
+    return { kind: "session", accessTokenHash: done.accessTokenHash };
+  } catch (error) {
+    if (error instanceof AppError && error.code === "NO_ORGANIZATION") {
+      return { kind: "no_organization", continueAt: organizationContinueUrl(process.env.LANDING_PAGE_URL) };
+    }
+    throw error;
   }
-  await openFrom("/api/access/web/exchange", {
-    headers: { Cookie: cookieHeader(login.jar) },
-    body: { code, state },
-  });
+}
+
+export async function finishLogin(code: string, state: string): Promise<CodeCompletion> {
+  const login = await consumeLoginRecord();
+  if (!login || login.state !== state) {
+    throw new AppError(STATE_MISMATCH, 400, "LOGIN_STATE_INVALID");
+  }
+  return completeCodeExchange(() =>
+    openFrom("/api/access/web/exchange", {
+      headers: { Cookie: cookieHeader(login.jar) },
+      body: { code, state },
+    }),
+  );
 }
 
 /** Signs in with the one-time code from the end of onboarding. */
@@ -341,9 +376,22 @@ async function openFrom(path: string, { headers, body }: { headers: Record<strin
   };
 }
 
-export async function completePkceLogin(code: string, codeVerifier: string, redirectUri: string) {
-  return openFrom("/api/access/web/exchange", {
-    headers: {},
-    body: { code, code_verifier: codeVerifier, redirect_uri: redirectUri },
-  });
+export async function completePkceLogin(
+  code: string,
+  codeVerifier: string,
+  redirectUri: string,
+  state = "",
+): Promise<CodeCompletion> {
+  if (pkceStateRequired(redirectUri)) {
+    const login = await consumeLoginRecord();
+    if (!state || login?.state !== state) {
+      throw new AppError(STATE_MISMATCH, 400, "LOGIN_STATE_INVALID");
+    }
+  }
+  return completeCodeExchange(() =>
+    openFrom("/api/access/web/exchange", {
+      headers: {},
+      body: { code, code_verifier: codeVerifier, redirect_uri: redirectUri },
+    }),
+  );
 }

@@ -10,13 +10,14 @@ import {
   onboardSocialOrganization,
   requestSsoRedirectUrl,
   selectSocialTenant,
+  socialContinueError,
   socialLoginUrl,
   submitPasswordSignIn,
   SSO_START_ERROR,
   type SocialMembership,
   type SocialProviderId,
 } from "@/lib/auth-api";
-import { fragmentCallbackUrl, rememberCodeVerifier } from "@/lib/auth-handoff";
+import { authorizeArmUrl, fragmentCallbackUrl, rememberCodeVerifier, rememberOAuthState } from "@/lib/auth-handoff";
 import { codeChallengeS256, createCodeVerifier } from "@/lib/pkce";
 import { runtimeConfig } from "@/lib/runtime-config";
 import { api, errorMessage, failureReason } from "@/lib/api";
@@ -116,12 +117,14 @@ export function AuthCard({
   inviteCode,
   initialTicket,
   initialSsoResult,
+  initialError,
 }: {
   initialSid: string;
   initialEmail: string;
   inviteCode: string;
   initialTicket?: string;
   initialSsoResult?: string;
+  initialError?: string;
 }) {
   const hasInvite = Boolean(inviteCode);
   const hasTicket = Boolean(initialTicket);
@@ -157,7 +160,7 @@ export function AuthCard({
   const [ssoError, setSsoError] = useState<string | null>(() =>
     ssoErrorFromFlag(initialSsoResult ?? ""),
   );
-  const [error, setError] = useState<string | null>(null);
+  const [error, setError] = useState<string | null>(initialError || null);
   const [busy, setBusy] = useState(false);
   const [bundle, setBundle] = useState<CertificateBundle | null>(null);
   const [invite, setInvite] = useState<InviteState | null>(null);
@@ -166,6 +169,12 @@ export function AuthCard({
   const [socialMemberships, setSocialMemberships] = useState<SocialMembership[]>([]);
   // Bind returns the nonce once; a second effect run has to share it.
   const binding = useRef<ReturnType<typeof bindOnboardBrowser>>(undefined);
+
+  useEffect(() => {
+    if (!initialError) return;
+    setError(initialError);
+    setStep("home");
+  }, [initialError]);
 
   // Headless social return. When Atrium redirects back with `?ticket=`, we
   // post it to EnvSync which (a) server-side exchanges the ticket with Atrium
@@ -185,33 +194,9 @@ export function AuthCard({
         if (payload.email) setEmail(payload.email);
 
         if (payload.status === "error") {
-          if (payload.error_code === "email_in_use") {
-            // Owner rule: never silently merge a new social subject into an
-            // existing membership. There is no link endpoint in this PR, so
-            // the only safe path is to tell the user to sign in with the
-            // credentials already on file. Do NOT open an onboard OTP session
-            // here — `verifyOtp` would hit ONBOARD_EXISTING_PASSWORD and
-            // strand the user on the OTP card (no Back, no sign-in button).
-            setError(
-              "That email already has an EnvSync account. Sign in with your existing password or SSO.",
-            );
-            setStep("home");
-            return;
-          }
-          if (payload.error_code === "social_registration_disabled") {
-            setError(
-              "New accounts from this provider aren't allowed. Sign in with your existing EnvSync credentials.",
-            );
-            setStep("home");
-            return;
-          }
-          if (payload.error_code === "email_missing") {
-            setError("Your provider didn't return a verified email. Try email + code instead.");
-          } else if (payload.error_code === "provider_not_found") {
-            setError("That sign-in method isn't enabled yet. Try email + code or another provider.");
-          } else {
-            setError("Social sign-in failed. Try again, or use email + code.");
-          }
+          // Owner rule: never silently merge a new social subject into an
+          // existing membership. email_in_use stays on the sign-in card.
+          setError(socialContinueError(payload.error_code));
           setStep("home");
           return;
         }
@@ -229,7 +214,8 @@ export function AuthCard({
               redirectUri: `${window.location.origin}/auth`,
             });
             if (gone) return;
-            window.location.assign(loginUrl);
+            rememberOAuthState(new URL(loginUrl).searchParams.get("state") ?? "");
+            window.location.assign(authorizeArmUrl(runtimeConfig.appBaseUrl, loginUrl));
           } catch (reason) {
             setError(errorMessage(reason));
             setStep("home");
@@ -377,7 +363,8 @@ export function AuthCard({
       codeChallenge: challenge,
       redirectUri: pkceRedirectUri(),
     });
-    window.location.assign(loginUrl);
+    rememberOAuthState(new URL(loginUrl).searchParams.get("state") ?? "");
+    window.location.assign(authorizeArmUrl(runtimeConfig.appBaseUrl, loginUrl));
   };
 
   const signInWithPassword = (event: FormEvent) => {

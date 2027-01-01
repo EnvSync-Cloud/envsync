@@ -37,7 +37,7 @@ export default defineConfig({
     host: "0.0.0.0",
     port: 8002,
     strictPort: true,
-    allowedHosts: ["localhost", "127.0.0.1", "landing.lvh.me"],
+    allowedHosts: ["localhost", "127.0.0.1", "lvh.me", "landing.lvh.me"],
   },
   preview: { host: "0.0.0.0", port: 8002 },
   // The deploy uploads `dist` as it is, so the server bundle, which only prerenders, stays out of it.

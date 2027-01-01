@@ -5,6 +5,8 @@ import {
   continueSocialSignIn,
   createWebLogin,
   selectSocialTenant,
+  socialContinueError,
+  socialLoginUrl,
   submitPasswordSignIn,
 } from "@/lib/auth-api";
 
@@ -149,6 +151,31 @@ test("selectSocialTenant fails when the response has no pin", async () => {
   await expect(selectSocialTenant("continue-token-abc", "user-xyz")).rejects.toThrow(
     "couldn't select that organization",
   );
+});
+
+test("google and github start at the same Atrium social path", () => {
+  const returnTo = "https://envsync.cloud/auth";
+  const google = new URL(socialLoginUrl("google", returnTo));
+  const github = new URL(socialLoginUrl("github", returnTo));
+  expect(google.origin).toBe(github.origin);
+  expect(google.pathname).toBe("/login/social/google");
+  expect(github.pathname).toBe("/login/social/github");
+  expect(google.searchParams.get("envsync_return_to")).toBe(returnTo);
+  expect(github.searchParams.get("envsync_return_to")).toBe(returnTo);
+  expect(google.search).not.toContain("client_secret");
+  expect(github.search).not.toContain("client_secret");
+  expect(google.search).not.toContain("code_verifier");
+});
+
+test("a cancelled or rejected social ticket stays on the sign-in card", () => {
+  expect(socialContinueError("invalid_state")).toContain("cancelled");
+  expect(socialContinueError("provider_rejected")).toBe(socialContinueError("invalid_state"));
+  expect(socialContinueError("provider_not_found")).toContain("isn't enabled");
+  expect(socialContinueError("provider_unavailable")).toContain("isn't available");
+  expect(socialContinueError("account_disabled")).toContain("disabled");
+  expect(socialContinueError("email_in_use")).toContain("existing password");
+  expect(socialContinueError("email_missing")).toContain("verified email");
+  expect(socialContinueError(undefined)).toContain("Social sign-in failed");
 });
 
 test("social continue posts the ticket without attaching cookies", async () => {
