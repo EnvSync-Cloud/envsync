@@ -96,4 +96,4 @@ They come from the root `.env`. Do not add a second one here.
 
 ## How it is served
 
-Cloudflare serves `dist/`. The build adds `_redirects` for old addresses. Invite links hold a code, so no page can be built for them; they get `shell.html`, which reads the code in the browser. Anything else gets `404.html`.
+Cloudflare serves `dist/`. The build adds `_redirects` for old addresses. `/auth` is `auth.html`, the sign-in shell. Old invite links redirect there and keep the code in the query. Anything else gets `404.html`.
