@@ -1,5 +1,12 @@
 import "@tanstack/react-start/server-only";
-import { deleteCookie, getCookie, getRequestHeader, setCookie, setResponseHeader } from "@tanstack/react-start/server";
+import {
+  deleteCookie,
+  getCookie,
+  getRequest,
+  getRequestHeader,
+  setCookie,
+  setResponseHeader,
+} from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
 import { canLead } from "@/lib/org-address";
@@ -31,6 +38,45 @@ type Login = { state: string; jar: Jar };
 
 const sessions = sealedStore<Session>("session");
 const logins = sealedStore<Login>("login");
+
+const reads = new WeakMap<object, Map<string, Promise<unknown>>>();
+let requestOverride: Request | null | undefined;
+
+/** Tests name the request a read belongs to. Unset uses the Start request. */
+export function useSessionRequestForTests(request?: Request | null) {
+  requestOverride = request;
+}
+
+function sessionRequest(): object | null {
+  if (requestOverride !== undefined) return requestOverride;
+  try {
+    return getRequest();
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Parallel reads in one request share one lookup. The promise is reachable only from that
+ * request, so the next request cannot await I/O the previous one started.
+ * A settled read is dropped, so a later write in the same request is visible.
+ */
+export function oncePerRequest<T>(scope: object | null, key: string, load: () => Promise<T>): Promise<T> {
+  if (!scope) return load();
+  let inflight = reads.get(scope);
+  if (!inflight) {
+    inflight = new Map();
+    reads.set(scope, inflight);
+  }
+  const bucket = inflight;
+  const known = bucket.get(key) as Promise<T> | undefined;
+  if (known) return known;
+  const pending = load().finally(() => {
+    if (bucket.get(key) === pending) bucket.delete(key);
+  });
+  bucket.set(key, pending);
+  return pending;
+}
 
 function cookie(name: string) {
   const secure = serverEnv().appUrl.startsWith("https://");
@@ -156,7 +202,11 @@ async function renew(refreshToken: string): Promise<boolean> {
 }
 
 /** The session with a token that still works, or null when the person has to sign in again. */
-export async function currentSession(id: string): Promise<Session | null> {
+export function currentSession(id: string): Promise<Session | null> {
+  return oncePerRequest(sessionRequest(), id, () => readCurrentSession(id));
+}
+
+async function readCurrentSession(id: string): Promise<Session | null> {
   const session = await sessions.read(id);
   if (!session) return null;
   // Company sign-in leaves the API token in the jar. Ignoring it looked like a dead session,

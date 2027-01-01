@@ -4,14 +4,15 @@ import { AppError } from "@/lib/app-error";
 
 mock.module("@tanstack/react-start/server-only", () => ({}));
 
-const { fetchWithBrowserProof, useDpopHeaderReader } = await import("./dpop-attempt.server");
+const { fetchWithBrowserProof, useDpopHeaderReader, useDpopRequestReader } = await import(
+  "./dpop-attempt.server"
+);
 
-const requestHeaders: Record<string, string | undefined> = {};
 const originalFetch = globalThis.fetch;
 afterEach(() => {
   useDpopHeaderReader(null);
+  useDpopRequestReader(null);
   globalThis.fetch = originalFetch;
-  for (const name of Object.keys(requestHeaders)) delete requestHeaders[name];
 });
 
 const HTU = "https://api.example.test/api/change_request";
@@ -27,10 +28,11 @@ function proof(): string {
 }
 
 function useAttempt(id: string, proofs: string[]) {
-  useDpopHeaderReader((name) => requestHeaders[name]);
-  requestHeaders["x-envsync-dpop-attempt"] = id;
-  requestHeaders["x-envsync-dpop-proofs"] = JSON.stringify(proofs);
-  delete requestHeaders["x-envsync-dpop-bind"];
+  useDpopHeaderReader((name) => {
+    if (name === "x-envsync-dpop-attempt") return id;
+    if (name === "x-envsync-dpop-proofs") return JSON.stringify(proofs);
+    return undefined;
+  });
 }
 
 function jsonResponse(body: unknown): Response {
@@ -120,6 +122,36 @@ test("a sibling challenge does not drop the read that already has a proof", asyn
   }
 });
 
+test("a gate left by a finished request is not awaited", async () => {
+  const requestA = new Request("https://app.test/a");
+  const requestB = new Request("https://app.test/b");
+  let current = requestA;
+  useDpopRequestReader(() => current);
+  useAttempt("foreign-gate", [proof()]);
+  let release: (response: Response) => void = () => {};
+  globalThis.fetch = (() =>
+    new Promise<Response>((resolve) => {
+      release = resolve;
+    })) as unknown as typeof fetch;
+  const pendingUrl = "https://internal.test/api/change_request?status=pending";
+  const approvedUrl = "https://internal.test/api/change_request?status=approved";
+  const init = { method: "GET", htu: HTU };
+  const hung = fetchWithBrowserProof(pendingUrl, init);
+  current = requestB;
+  const next = fetchWithBrowserProof(approvedUrl, init);
+  const outcome = await Promise.race([
+    next.then(
+      () => "fulfilled",
+      (error: unknown) => error,
+    ),
+    new Promise((resolve) => setTimeout(() => resolve("hung"), 200)),
+  ]);
+  release(jsonResponse({ status: "pending" }));
+  expect(await (await hung).json()).toEqual({ status: "pending" });
+  expect(outcome).toBeInstanceOf(AppError);
+  expect((outcome as AppError).code).toBe("DPOP_CHALLENGE");
+});
+
 test("four status lists settle within one proof per list", async () => {
   const statuses = ["pending", "failed", "approved", "rejected"];
   const attempt = "briefs";
@@ -132,9 +164,9 @@ test("four status lists settle within one proof per list", async () => {
   }) as unknown as typeof fetch;
   try {
     const found = new Set<string>();
+    useAttempt(attempt, proofs);
     // The browser signs the one challenge Promise.all surfaces, then retries.
     for (let round = 0; round < statuses.length + 1 && found.size < statuses.length; round++) {
-      useAttempt(attempt, proofs);
       const calls = statuses.map((status) =>
         fetchWithBrowserProof(`https://internal.test/api/change_request?status=${status}`, {
           method: "GET",

@@ -1,16 +1,17 @@
 import "@tanstack/react-start/server-only";
 import { createHash } from "node:crypto";
-import { getRequestHeader } from "@tanstack/react-start/server";
+import { getRequest, getRequestHeader } from "@tanstack/react-start/server";
 
 import { AppError } from "@/lib/app-error";
 import { takeMatchingProof } from "@/lib/dpop-match";
 
 type Cached = { status: number; body: string; contentType: string | null; setCookie: string[] };
+type Gate = { request: Request | null; done: Promise<void> };
 type Slot = {
   used: Set<number>;
   done: Map<string, Cached>;
   commitJkt: string;
-  pending: Promise<void>[];
+  pending: Gate[];
 };
 
 const slots = new Map<string, Slot>();
@@ -21,6 +22,22 @@ let readHeader: HeaderRead = (name) => getRequestHeader(name as "user-agent");
 /** Tests pass the attempt headers without a Start request. */
 export function useDpopHeaderReader(read: HeaderRead | null) {
   readHeader = read ?? ((name) => getRequestHeader(name as "user-agent"));
+}
+
+let readRequest: (() => Request | null) | null = null;
+
+/** Tests name which request a proof fetch belongs to. */
+export function useDpopRequestReader(read: (() => Request | null) | null) {
+  readRequest = read;
+}
+
+function requestOf(): Request | null {
+  if (readRequest) return readRequest();
+  try {
+    return getRequest();
+  } catch {
+    return null;
+  }
 }
 
 function slotFor(id: string) {
@@ -41,13 +58,15 @@ function replay(cached: Cached): Response {
 }
 
 /**
- * Copies the gates still in flight. Removing them here would let a later
+ * Copies the gates still in flight for this request. Removing them here would let a later
  * sibling throw before the proved fetch is stored, and Workers would cancel it.
+ * A gate from a request that already ended must not be awaited: that promise can never settle.
  */
-async function waitForPending(slot: Slot) {
+async function waitForPending(slot: Slot, request: Request | null) {
+  slot.pending = slot.pending.filter((gate) => gate.request === request);
   while (slot.pending.length > 0) {
     const batch = [...slot.pending];
-    await Promise.allSettled(batch);
+    await Promise.allSettled(batch.map((gate) => gate.done));
     for (const gate of batch) {
       const index = slot.pending.indexOf(gate);
       if (index >= 0) slot.pending.splice(index, 1);
@@ -126,9 +145,10 @@ export async function fetchWithBrowserProof(
   if (!current) throw new AppError("DPoP proof is required", 401, "DPOP_REQUIRED");
   const cached = current.slot.done.get(cacheKey);
   if (cached) return replay(cached);
+  const request = requestOf();
   const bind = readHeader("x-envsync-dpop-bind") ?? "";
   if (init.rotateDpop && !bind) {
-    if (current.slot.pending.length > 0) await waitForPending(current.slot);
+    if (current.slot.pending.length > 0) await waitForPending(current.slot, request);
     const rotated = current.slot.done.get(cacheKey);
     if (rotated) return replay(rotated);
     challenge({ method, url: init.htu, accessToken: init.accessToken, rotate: true });
@@ -138,7 +158,7 @@ export async function fetchWithBrowserProof(
     // Store the calls that already hold a proof before this challenge ends the
     // server function. Otherwise Workers cancels those fetches, the proof is
     // spent, and the next round asks for the same URL again.
-    if (current.slot.pending.length > 0) await waitForPending(current.slot);
+    if (current.slot.pending.length > 0) await waitForPending(current.slot, request);
     const late = current.slot.done.get(cacheKey);
     if (late) return replay(late);
     challenge({
@@ -153,9 +173,10 @@ export async function fetchWithBrowserProof(
   headers.set("DPoP", proof);
   if (init.rotateDpop && bind) headers.set("DPoP-Bind", bind);
   let release = () => {};
-  const gate = new Promise<void>((resolve) => {
+  const done = new Promise<void>((resolve) => {
     release = resolve;
   });
+  const gate = { request, done };
   current.slot.pending.push(gate);
   try {
     const response = await fetch(url, { ...rest, method, headers });
