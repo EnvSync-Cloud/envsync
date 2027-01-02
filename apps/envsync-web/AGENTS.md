@@ -57,7 +57,7 @@ bun run start             # serves dist/
 
 Settings are read when the server starts, not when it is built: `API_URL`, `API_INTERNAL_URL`, `DASHBOARD_URL`, `ATRIUM_ISSUER`, `REDIS_URL`, `WEB_SESSION_SECRET` (32 characters or more, and the same for every copy of the server). A hosted install also sets `ENVSYNC_DEPLOYMENT_MODE=hosted` and `LANDING_PAGE_URL`. `POSTHOG_KEY`, `POSTHOG_HOST`, `HYPERDX_API_KEY` and `HYPERDX_URL` turn on analytics and tracing. `src/server/env.server.ts` reads them all.
 
-`docker/web.Dockerfile` makes the image from a finished Bun build (`build`, `build:oss`, `build:enterprise`, or `build:hosted`). The container keeps nothing: sessions are in Redis.
+`docker/web.Dockerfile` makes the image from a finished Bun build (`build`, `build:oss`, `build:enterprise`, or `build:hosted`). That build writes `dist/standalone/server.js`, a Bun bundle of `server.ts` with no `node_modules`. The container keeps nothing: sessions are in Redis.
 
 `bun run build:cf` is the other build. It runs Vite under Node with `CLOUDFLARE_BUILD=1` and `@cloudflare/vite-plugin`. The Worker reads the same settings. Leave `REDIS_URL` unset: Workers cannot open Bun's Redis client. A session is stored in the `SESSION_STORE` Durable Object (`SessionStoreDO`), so it is shared across isolates. `WEB_SESSION_SECRET` is a Worker secret, not a var in `wrangler.jsonc`. `.github/workflows/deploy-fe.yaml` can publish this Worker and open a pull-request preview. Both stay off until the repository variables `ENVSYNC_WEB_WORKERS_DEPLOY` and `ENVSYNC_WEB_WORKERS_PREVIEW` are `true`. The Worker config does not attach `app.envsync.cloud`.
 

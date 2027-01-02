@@ -769,6 +769,10 @@ export function buildRuntimeEnv(
 		ATRIUM_CLI_CLIENT_ID: config.auth.cli_client_id,
 		ATRIUM_API_CLIENT_ID: config.auth.api_client_id,
 		ATRIUM_API_CLIENT_SECRET: generated.secrets.atrium_api_client_secret,
+		// Self-host leaves these empty, so renderHostedOAuthUI stays disabled.
+		ATRIUM_HOSTED_OAUTH_UI_URL: "",
+		ATRIUM_HOSTED_OAUTH_SIGNING_KEY: "",
+		ATRIUM_HOSTED_OAUTH_API_SECRET: "",
 		ATRIUM_WEB_REDIRECT_URI: publicHttpsUrl(config, hosts.api, "/api/access/web/callback"),
 		ATRIUM_WEB_CALLBACK_URL: publicHttpsUrl(config, hosts.app, "/auth/callback"),
 		ATRIUM_API_REDIRECT_URI: publicHttpsUrl(config, hosts.api, "/api/access/api/callback"),
@@ -945,6 +949,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  # Otherwise every reset shares the API address and Atrium stops at 20 per hour.",
 		"  mfa:",
 		"    issuer: EnvSync",
+		...renderHostedOAuthUI(runtimeEnv),
 		"",
 		...renderRegistrationBlock(runtimeEnv),
 		"",
@@ -960,6 +965,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  optional_scopes:",
 		...atriumOptionalScopeLines(yamlQuote),
 		"",
+		...renderAtriumDevice(runtimeEnv),
 		"smtp:",
 		"  enabled: true",
 		`  host: ${yamlQuote(config.smtp.host)}`,
@@ -1010,12 +1016,90 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  # at the /auth card, which is the only path reset.html redirects.",
 		"  templates: /branding/templates",
 		"",
-		...renderAtriumSocial(config),
+		...renderAtriumSocial(config, runtimeEnv),
 		"",
 	].join("\n");
 }
 
-function renderAtriumSocial(config: DeployConfig): string[] {
+/** Hosted device sign-in. The CLI opens whatever verification_uri Atrium returns. */
+export const HOSTED_DEVICE_VERIFICATION_URI = "https://envsync.cloud/auth?mode=device";
+
+/**
+ * Self-host keeps Atrium's `/device` page by omitting `device.verification_uri`.
+ * Only an explicit hosted deployment mode points the CLI at the landing card.
+ */
+export function hostedAtriumDeviceUi(runtimeEnv: RuntimeEnv): boolean {
+	return runtimeEnv.ENVSYNC_DEPLOYMENT_MODE === "hosted";
+}
+
+function renderAtriumDevice(runtimeEnv: RuntimeEnv): string[] {
+	if (!hostedAtriumDeviceUi(runtimeEnv)) return [];
+	return [
+		"device:",
+		`  verification_uri: ${yamlQuote(HOSTED_DEVICE_VERIFICATION_URI)}`,
+		"",
+	];
+}
+
+/**
+ * Self-hosted stacks keep Atrium's built-in login and consent pages.
+ * Hosted EnvSync opts in by setting ENVSYNC_DEPLOYMENT_MODE=hosted and the
+ * three ATRIUM_HOSTED_OAUTH_* values. The URL is the landing /auth card.
+ */
+export function renderHostedOAuthUI(runtimeEnv: RuntimeEnv): string[] {
+	const hosted = runtimeEnv.ENVSYNC_DEPLOYMENT_MODE === "hosted";
+	const url = (runtimeEnv.ATRIUM_HOSTED_OAUTH_UI_URL ?? "").trim();
+	const signing = (runtimeEnv.ATRIUM_HOSTED_OAUTH_SIGNING_KEY ?? "").trim();
+	const secret = (runtimeEnv.ATRIUM_HOSTED_OAUTH_API_SECRET ?? "").trim();
+	if (!hosted || !url || !signing || !secret) {
+		return ["  hosted_oauth_ui:", "    enabled: false"];
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		throw new Error("ATRIUM_HOSTED_OAUTH_UI_URL must be an absolute https URL");
+	}
+	const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+	if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
+		throw new Error("ATRIUM_HOSTED_OAUTH_UI_URL must be https");
+	}
+	if (signing.length < 32 || secret.length < 32 || signing.includes("CHANGE_ME") || secret.includes("CHANGE_ME")) {
+		throw new Error("hosted MCP OAuth UI signing key and API secret must be set");
+	}
+	return [
+		"  hosted_oauth_ui:",
+		"    enabled: true",
+		`    url: ${yamlQuote(url)}`,
+		`    signing_key: ${yamlQuote(signing)}`,
+		`    api_secret: ${yamlQuote(secret)}`,
+		"    lifetime: 10m",
+	];
+}
+
+/**
+ * Landing /auth URL for a hosted install. Atrium checks `hosted_auth_url`
+ * against `social.return_allowlist`, so the value has to be that page and
+ * nothing else. A trailing slash or an extra path on LANDING_PAGE_URL does
+ * not change the card's path.
+ */
+function hostedAuthUrl(config: DeployConfig, runtimeEnv: RuntimeEnv): string {
+	const landing = runtimeEnv.LANDING_PAGE_URL?.trim() ?? "";
+	if (landing) {
+		try {
+			const url = new URL(landing);
+			if (url.protocol === "https:" || url.protocol === "http:") {
+				return `${url.origin}/auth`;
+			}
+		} catch {
+			// Fall through to the domain map.
+		}
+	}
+	const hosts = domainMap(config.domain.root_domain);
+	return publicHttpsUrl(config, hosts.landing, "/auth");
+}
+
+function renderAtriumSocial(config: DeployConfig, runtimeEnv: RuntimeEnv): string[] {
 	const lines = ["social:"];
 	// Allowlist the landing /auth URL so Atrium will issue a headless ticket
 	// there instead of rendering its own HTML. The unified landing auth card
@@ -1023,8 +1107,17 @@ function renderAtriumSocial(config: DeployConfig): string[] {
 	// per environment.
 	const hosts = domainMap(config.domain.root_domain);
 	const landingAuth = publicHttpsUrl(config, hosts.landing, "/auth");
+	const allowlist = [landingAuth];
+	// Self-host has no landing card. Leave hosted_auth_url unset so an older
+	// Atrium keeps its own pages, and so a self-host config stays valid if a
+	// build rejects unknown fields. Hosted Cancel/Back uses the landing URL.
+	if (runtimeEnv.ENVSYNC_DEPLOYMENT_MODE === "hosted") {
+		const hostedAuth = hostedAuthUrl(config, runtimeEnv);
+		lines.push(`  hosted_auth_url: ${yamlQuote(hostedAuth)}`);
+		if (!allowlist.includes(hostedAuth)) allowlist.push(hostedAuth);
+	}
 	lines.push("  return_allowlist:");
-	lines.push(`    - ${yamlQuote(landingAuth)}`);
+	for (const entry of allowlist) lines.push(`    - ${yamlQuote(entry)}`);
 	lines.push("  providers:");
 	const github = socialProvider("github", "github", "GitHub", config.auth.github_client_id, config.auth.github_client_secret);
 	// Microsoft is intentionally absent — product owner refused it. GitHub +
