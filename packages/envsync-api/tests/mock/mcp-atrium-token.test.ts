@@ -1557,7 +1557,7 @@ describe.serial("mcp atrium access token", () => {
 		);
 		expect(rejected.status).toBe(422);
 		expect(rejected.json?.code).toBe("MCP_SECRET_VALUE_FORBIDDEN");
-		expect(rejected.json?.error).toBe("Secret values cannot be sent through MCP. Run: envsync push");
+		expect(rejected.json?.error).toBe("Values cannot be sent through MCP. Add secrets on the project's Secrets page in the dashboard. For variables, run: envsync push");
 		expect(JSON.stringify(rejected.json).includes(forbiddenValue)).toBe(false);
 		expect(await db.selectFrom("mcp_change_request").select("id").where("org_id", "=", bound.org.id).execute()).toHaveLength(0);
 

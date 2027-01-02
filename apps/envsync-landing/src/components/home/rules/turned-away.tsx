@@ -9,7 +9,7 @@ export function TurnedAway() {
           422 MCP_SECRET_VALUE_FORBIDDEN
         </code>
         <code className="whitespace-nowrap text-[12px] leading-[1.7] block first:text-danger">
-          Run: envsync push
+          Add it on the Secrets page
         </code>
       </div>
     </div>

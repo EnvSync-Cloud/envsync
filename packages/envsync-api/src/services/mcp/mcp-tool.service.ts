@@ -200,7 +200,7 @@ export const MCP_TOOLS = [
 		"List supported sync providers and the dashboard setup URL. Read-only. Skip is the default. Never send provider tokens.",
 		{},
 	),
-	mcpTool("create_project", "Create a project. Also creates a Development environment. Write envsyncrc.toml with app_name and env_type_name, then envsync push.", { name: stringProp, description: stringProp }, ["name"]),
+	mcpTool("create_project", "Create a project. Also creates a Development environment. Write envsyncrc.toml with app_name and env_type_name. Then the user adds secrets on the dashboard Secrets page; envsync push sets variables.", { name: stringProp, description: stringProp }, ["name"]),
 	mcpTool("update_project", "Update a project name or description.", { app_id: stringProp, name: stringProp, description: stringProp }, ["app_id"]),
 	mcpTool("delete_project", "Delete a project. Requires step-up.", { app_id: stringProp }, ["app_id"]),
 	mcpTool("create_environment", "Create an environment.", { app_id: stringProp, name: stringProp, is_protected: boolProp }, ["app_id", "name"]),
@@ -232,7 +232,7 @@ export const MCP_TOOLS = [
 	),
 	mcpTool(
 		"modify_secret",
-		"Open one dashboard change request. Delete-by-key is allowed. Do not send secret or variable values; that is 422 MCP_SECRET_VALUE_FORBIDDEN. Set values with envsync push. Requires step-up.",
+		"Open one dashboard change request. Delete-by-key is allowed. Do not send secret or variable values; that is 422 MCP_SECRET_VALUE_FORBIDDEN. The user adds secret values on the dashboard Secrets page; envsync push sets variables. Requires step-up.",
 		{
 			app_id: stringProp,
 			env_type_id: stringProp,
@@ -242,7 +242,7 @@ export const MCP_TOOLS = [
 	),
 	mcpTool(
 		"create_secret",
-		"Stage a secret KEY for approval. Do not send the value; that is 422 MCP_SECRET_VALUE_FORBIDDEN. Set values with envsync push.",
+		"Stage a secret KEY for approval. Do not send the value; that is 422 MCP_SECRET_VALUE_FORBIDDEN. The user adds the value on the dashboard Secrets page. Do not use envsync push; it saves a variable.",
 		{ app_id: stringProp, env_type_id: stringProp, key: stringProp },
 		["app_id", "env_type_id", "key"],
 	),

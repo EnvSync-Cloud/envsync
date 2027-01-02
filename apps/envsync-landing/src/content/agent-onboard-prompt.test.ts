@@ -19,7 +19,8 @@ test("prompt covers the onboard path and forbids MCP secret values", () => {
   expect(AGENT_ONBOARD_PROMPT).toContain("envsyncrc.toml");
   expect(AGENT_ONBOARD_PROMPT).toContain("app_name");
   expect(AGENT_ONBOARD_PROMPT).toContain("env_type_name");
-  expect(AGENT_ONBOARD_PROMPT).toContain("envsync push");
+  expect(AGENT_ONBOARD_PROMPT).toContain("If any is a secret, like a password, token or key, do not push.");
+  expect(AGENT_ONBOARD_PROMPT).toContain("--enable-secret");
   expect(AGENT_ONBOARD_PROMPT).toContain("OAuth 2.1 + DCR + PKCE");
   expect(AGENT_ONBOARD_PROMPT).not.toContain("envsync onboard --no-wait");
   expect(AGENT_ONBOARD_PROMPT).not.toContain("envsync onboard complete");
@@ -63,7 +64,7 @@ test("llms.txt is machine-readable and has no stale commands", async () => {
   expect(text).not.toContain("envsync onboard complete");
   expect(text).toContain("envsyncrc.toml");
   expect(text).toContain("MCP_SECRET_VALUE_FORBIDDEN");
-  expect(text).toContain("envsync push");
+  expect(text).toContain("Run it only when `.env` holds no secrets.");
   expect(text).toContain("{os.UserConfigDir}/envsync/config.json");
   expect(text).not.toContain("envsync sync");
   expect(text).not.toContain("~/.envsyncrc.toml");

@@ -1,6 +1,6 @@
 export const MCP_SECRET_VALUE_FORBIDDEN_CODE = "MCP_SECRET_VALUE_FORBIDDEN";
 export const MCP_SECRET_VALUE_FORBIDDEN_MESSAGE =
-	"Secret values cannot be sent through MCP. Run: envsync push";
+	"Values cannot be sent through MCP. Add secrets on the project's Secrets page in the dashboard. For variables, run: envsync push";
 
 export function forbiddenPlaintextToolResponse(): {
 	status: 422;

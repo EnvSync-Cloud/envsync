@@ -32,7 +32,7 @@ describe("mcp secret value guardrail", () => {
 			},
 		});
 		expect(MCP_SECRET_VALUE_FORBIDDEN_MESSAGE).toBe(
-			"Secret values cannot be sent through MCP. Run: envsync push",
+			"Values cannot be sent through MCP. Add secrets on the project's Secrets page in the dashboard. For variables, run: envsync push",
 		);
 		expect(MCP_SECRET_VALUE_FORBIDDEN_CODE).toBe("MCP_SECRET_VALUE_FORBIDDEN");
 	});

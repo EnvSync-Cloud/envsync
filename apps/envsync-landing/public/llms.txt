@@ -1,6 +1,6 @@
 # EnvSync
 
-> EnvSync stores secrets and environment variables for teams and coding agents. Hosted signup is email OTP on `/onboard`. MCP is URL-only (OAuth 2.1 + DCR + PKCE on first tool call). Plaintext secret and env values move only through `envsync push` / `envsync pull`.
+> EnvSync stores secrets and environment variables for teams and coding agents. Hosted signup is email OTP on `/onboard`. MCP is URL-only (OAuth 2.1 + DCR + PKCE on first tool call). Secret values are added on the project's Secrets page in the dashboard. Variables move through `envsync push` / `envsync pull`. Neither goes through MCP.
 
 Base URL: https://envsync.cloud/
 
@@ -33,7 +33,8 @@ Sign-in uses EnvSync identity. Three token planes stay separate and are never co
 ## Rules
 
 - [Agent guide](https://mcp.envsync.cloud): `get_agent_guide` name `onboarding`. Do not set `skip_consent` on MCP clients.
-- `create_secret` and `modify_secret` reject plaintext values with HTTP 422 `MCP_SECRET_VALUE_FORBIDDEN`. Run `envsync push`.
+- `create_secret` and `modify_secret` reject plaintext values with HTTP 422 `MCP_SECRET_VALUE_FORBIDDEN`. Ask the user to add secrets on the project's Secrets page in the dashboard.
+- `envsync push` saves every line of `.env` as a variable, secrets too. Run it only when `.env` holds no secrets.
 - Public OTP signup is hosted-only. Self-host first org is `/setup`.
 - Do not re-prompt the user after they finish in the browser. Continue from CLI exit 0.
 
