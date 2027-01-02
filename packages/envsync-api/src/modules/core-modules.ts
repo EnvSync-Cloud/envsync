@@ -85,6 +85,13 @@ export const coreApiModules: ApiModule[] = [
 		createRouter: async () => (await import("@/routes/social-auth.route")).default,
 	},
 	{
+		// Hosted MCP OAuth login and consent. The landing /auth?mode=oauth card
+		// posts here. Atrium still owns the authorization request.
+		name: "auth_mcp_oauth",
+		mountPath: "/auth",
+		createRouter: async () => (await import("@/routes/mcp-oauth-ui.route")).default,
+	},
+	{
 		name: "auth",
 		mountPath: "/auth",
 		createRouter: async () => (await import("@/routes/auth.route")).default,

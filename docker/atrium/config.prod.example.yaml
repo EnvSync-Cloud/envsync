@@ -23,6 +23,17 @@ security:
   disable_social_registration: false
   mfa:
     issuer: EnvSync
+  # Hosted MCP clients still call /oauth/authorize on this issuer. When this
+  # block is on, the interactive login, organization, and consent steps redirect
+  # to the landing /auth card. Self-hosted installs leave it off and keep
+  # Atrium's built-in pages. Replace both secrets; Atrium refuses CHANGE_ME.
+  # ATRIUM_HOSTED_OAUTH_API_SECRET on the API must match api_secret.
+  hosted_oauth_ui:
+    enabled: true
+    url: "https://envsync.cloud/auth"
+    signing_key: "CHANGE_ME_HOSTED_OAUTH_SIGNING_KEY"
+    api_secret: "CHANGE_ME_HOSTED_OAUTH_API_SECRET"
+    lifetime: 10m
   # Required. 32 bytes of standard base64. Generate a new value for each install.
   data_key: ""
 

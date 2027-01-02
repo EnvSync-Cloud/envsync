@@ -543,6 +543,36 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
 		expect(configYaml).toContain("org:\n  enabled: true");
+		expect(configYaml).toContain("hosted_oauth_ui:\n    enabled: false");
+		expect(configYaml).not.toContain("signing_key:");
+	});
+});
+
+describe("renderHostedOAuthUI", () => {
+	test("self-hosted mode stays on Atrium's built-in pages even when a URL is present", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ATRIUM_HOSTED_OAUTH_UI_URL: "https://envsync.cloud/auth",
+			ATRIUM_HOSTED_OAUTH_SIGNING_KEY: "k".repeat(32),
+			ATRIUM_HOSTED_OAUTH_API_SECRET: "s".repeat(32),
+		};
+		expect(renderAtriumConfig(config, runtimeEnv)).toContain("hosted_oauth_ui:\n    enabled: false");
+	});
+
+	test("hosted mode points MCP login and consent at the landing /auth card", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "hosted",
+			ATRIUM_HOSTED_OAUTH_UI_URL: "https://envsync.cloud/auth",
+			ATRIUM_HOSTED_OAUTH_SIGNING_KEY: "k".repeat(32),
+			ATRIUM_HOSTED_OAUTH_API_SECRET: "s".repeat(32),
+		};
+		const yaml = renderAtriumConfig(config, runtimeEnv);
+		expect(yaml).toContain("hosted_oauth_ui:\n    enabled: true");
+		expect(yaml).toContain('url: "https://envsync.cloud/auth"');
+		expect(yaml).toContain(`signing_key: "${"k".repeat(32)}"`);
+		expect(yaml).toContain(`api_secret: "${"s".repeat(32)}"`);
+		expect(yaml).not.toContain("CHANGE_ME");
 	});
 
 	test("points hosted device sign-in at the landing card and leaves self-host on Atrium /device", () => {
@@ -982,6 +1012,55 @@ describe("Atrium social provider configuration", () => {
 		expect(Array.isArray(yaml.social.return_allowlist)).toBe(true);
 		const expected = `https://${config.domain.root_domain}/auth`;
 		expect(yaml.social.return_allowlist).toContain(expected);
+	});
+
+	test("self-host leaves hosted_auth_url unset", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		expect(runtimeEnv.ENVSYNC_DEPLOYMENT_MODE).toBe("selfhosted");
+		const text = renderAtriumConfig(config, runtimeEnv);
+		expect(text).not.toContain("hosted_auth_url");
+		const yaml = parse(text);
+		expect(yaml.social.hosted_auth_url).toBeUndefined();
+		expect(yaml.social.return_allowlist).toEqual(["https://enterprise.example.com/auth"]);
+	});
+
+	test("hosted deployments set hosted_auth_url from the landing URL", () => {
+		const hostedConfig = {
+			...config,
+			domain: { ...config.domain, root_domain: "envsync.cloud" },
+		};
+		const runtimeEnv = {
+			...buildRuntimeEnv(hostedConfig, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "hosted",
+			LANDING_PAGE_URL: "https://envsync.cloud/",
+		};
+		const yaml = parse(renderAtriumConfig(hostedConfig, runtimeEnv));
+		expect(yaml.social.hosted_auth_url).toBe("https://envsync.cloud/auth");
+		expect(yaml.social.return_allowlist).toContain("https://envsync.cloud/auth");
+		expect(yaml.social.return_allowlist).toHaveLength(1);
+	});
+
+	test("hosted_auth_url stays on the allowlist when the landing origin differs", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "hosted",
+			LANDING_PAGE_URL: "https://envsync.cloud/welcome",
+		};
+		const yaml = parse(renderAtriumConfig(config, runtimeEnv));
+		expect(yaml.social.hosted_auth_url).toBe("https://envsync.cloud/auth");
+		expect(yaml.social.return_allowlist).toEqual([
+			"https://enterprise.example.com/auth",
+			"https://envsync.cloud/auth",
+		]);
+	});
+
+	test("a selfhosted mode is not treated as hosted", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "selfhosted",
+			LANDING_PAGE_URL: "https://envsync.cloud",
+		};
+		expect(renderAtriumConfig(config, runtimeEnv)).not.toContain("hosted_auth_url");
 	});
 });
 

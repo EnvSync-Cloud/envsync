@@ -10,6 +10,17 @@ const base = {
   inviteCode: "",
 };
 
+test("a cancelled social return stays on the sign-in card", () => {
+  const html = renderToStaticMarkup(
+    <AuthCard {...base} initialError="You cancelled sign-in. You can try again." />,
+  );
+  expect(html).toContain("You cancelled sign-in. You can try again.");
+  expect(html).toContain("Sign in to EnvSync");
+  expect(html).toContain('data-testid="auth-social-google"');
+  expect(html).not.toContain("Finishing social sign-in");
+  expect(html).not.toContain("Social sign-in failed");
+});
+
 test("the sign-in card offers forgot password beside the password field", () => {
   const html = renderToStaticMarkup(<AuthCard {...base} />);
   expect(html).toContain("Forgot password?");

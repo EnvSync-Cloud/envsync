@@ -6,22 +6,29 @@ import { Field, FormError, Labelled, Submit } from "@/components/ui/fields";
 import { Select } from "@/components/ui/select";
 import {
   AuthApiError,
+  bindSocialPageShow,
+  consumeSocialReturnContext,
   continueSocialSignIn,
   createWebLogin,
   decideDeviceAuthorization,
+  EMPTY_SOCIAL_CONTEXT,
   lookupDeviceAuthorization,
   onboardSocialOrganization,
+  rememberSocialReturnContext,
   requestPasswordReset,
   requestSsoRedirectUrl,
   selectSocialTenant,
   socialContinueError,
   socialLoginUrl,
+  socialReturnTo,
+  stripFailedAuthParams,
   submitPasswordReset,
   submitPasswordSignIn,
   SSO_START_ERROR,
   type DeviceLookupResult,
   type SocialMembership,
   type SocialProviderId,
+  type SocialReturnContext,
 } from "@/lib/auth-api";
 import { DeviceCodeNote, DeviceCodeStep, DeviceDone, DeviceReview } from "@/components/auth/device-flow";
 import {
@@ -160,9 +167,16 @@ export function AuthCard({
   initialUserCode?: string;
   deviceExchange?: { code: string; verifier: string; redirectUri: string } | null;
 }) {
-  const hasInvite = Boolean(inviteCode);
+  // Social login returns to origin/auth with no invite, sid, or email query.
+  // The bag was saved in sessionStorage before the provider redirect. A ticket
+  // still wins: success must not be pulled back into an invite or pairing step.
+  const returned = useState(loadReturnedSocialContext)[0];
+  const [resumedInvite, setResumedInvite] = useState(!initialTicket ? returned.invite : "");
+  const activeInviteCode = inviteCode || resumedInvite;
+  const hasInvite = Boolean(activeInviteCode);
   const hasTicket = Boolean(initialTicket);
-  const hasSid = Boolean(initialSid);
+  const restoredSid = !initialTicket ? returned.sid : "";
+  const hasSid = Boolean(initialSid || restoredSid);
   const openedDeviceCode = normalizeDeviceUserCode(initialUserCode);
   // CLI pairing: `envsync onboard` opens /auth?sid=…&email=… expecting the
   // card to start on the email step so the pairing code and the email form
@@ -189,9 +203,9 @@ export function AuthCard({
   const [deviceView, setDeviceView] = useState<DeviceLookupResult | null>(null);
   const [deviceScopes, setDeviceScopes] = useState<string[]>([]);
   const [deviceResult, setDeviceResult] = useState<"approved" | "denied" | null>(null);
-  const [sessionId, setSessionId] = useState(initialSid);
+  const [sessionId, setSessionId] = useState(initialSid || restoredSid);
   const [bound, setBound] = useState({ nonce: "", userCode: "" });
-  const [email, setEmail] = useState(initialEmail);
+  const [email, setEmail] = useState(initialEmail || returned.email);
   const [otp, setOtp] = useState("");
   const [orgName, setOrgName] = useState("");
   const [orgSize, setOrgSize] = useState("");
@@ -233,8 +247,20 @@ export function AuthCard({
   useEffect(() => {
     if (!initialError) return;
     setError(initialError);
-    setStep(deviceMode ? (openedDeviceCode ? "device_signin" : "device_code") : "home");
-  }, [deviceMode, initialError, openedDeviceCode]);
+    if (deviceMode) {
+      setStep(openedDeviceCode ? "device_signin" : "device_code");
+      return;
+    }
+    // Invite and pairing already show this sentence on their own forms.
+    // A ticket exchange still owns social_loading until it finishes.
+    setStep((current) => {
+      if (hasTicket && current === "social_loading") return current;
+      if (current === "invite_loading" || current === "invite_org" || current === "invite_user" || current === "email") {
+        return current;
+      }
+      return "home";
+    });
+  }, [deviceMode, hasTicket, initialError, openedDeviceCode]);
 
   useEffect(() => {
     if (!showDevice || !deviceUserCode) return;
@@ -290,6 +316,21 @@ export function AuthCard({
     };
   }, [deviceExchange, deviceUserCode, showDevice]);
 
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    const next = stripFailedAuthParams(window.location.href);
+    const here = `${window.location.pathname}${window.location.search}${window.location.hash}`;
+    if (next !== here) window.history.replaceState({}, "", next);
+  }, []);
+
+  useEffect(() => {
+    if (typeof window === "undefined") return;
+    return bindSocialPageShow(window, () => {
+      setBusy(false);
+      setStep((current) => (current === "social_loading" ? "home" : current));
+    });
+  }, []);
+
   // Headless social return. When Atrium redirects back with `?ticket=`, we
   // post it to EnvSync which (a) server-side exchanges the ticket with Atrium
   // and (b) resolves tenants for the verified directory subject. The server
@@ -302,16 +343,28 @@ export function AuthCard({
     (async () => {
       try {
         const payload = await continueSocialSignIn(initialTicket);
-        // Strip the ticket from the address bar so refreshes don't retry it.
-        window.history.replaceState({}, "", "/auth");
         if (gone) return;
         if (payload.email) setEmail(payload.email);
 
         if (payload.status === "error") {
           // Owner rule: never silently merge a new social subject into an
           // existing membership. email_in_use stays on the sign-in card.
+          // Cancel and provider rejection use their own sentences, not the
+          // generic social failure.
           setError(socialContinueError(payload.error_code));
-          setStep(readDeviceUserCode() ? "device_signin" : "home");
+          if (readDeviceUserCode()) {
+            setStep("device_signin");
+          } else {
+            restoreSocialContext(
+              returned,
+              payload.error_code,
+              Boolean(inviteCode),
+              setEmail,
+              setSessionId,
+              setResumedInvite,
+              setStep,
+            );
+          }
           return;
         }
 
@@ -365,13 +418,25 @@ export function AuthCard({
       } catch (reason) {
         if (gone) return;
         setError(errorMessage(reason));
-        setStep(readDeviceUserCode() ? "device_signin" : "home");
+        if (readDeviceUserCode()) {
+          setStep("device_signin");
+        } else {
+          restoreSocialContext(
+            returned,
+            undefined,
+            Boolean(inviteCode),
+            setEmail,
+            setSessionId,
+            setResumedInvite,
+            setStep,
+          );
+        }
       }
     })();
     return () => {
       gone = true;
     };
-  }, [hasTicket, initialTicket]);
+  }, [hasTicket, initialTicket, returned, inviteCode]);
 
   // Load invite details when the card opens with an invite_code.
   useEffect(() => {
@@ -379,7 +444,7 @@ export function AuthCard({
     let gone = false;
     (async () => {
       try {
-        const { invite: orgInvite } = (await api.onboarding.getOrgInviteByCode(inviteCode)) as {
+        const { invite: orgInvite } = (await api.onboarding.getOrgInviteByCode(activeInviteCode)) as {
           invite: { email: string; is_accepted: boolean; signup_org_id?: string };
         };
         if (gone) return;
@@ -392,7 +457,7 @@ export function AuthCard({
         setStep("invite_org");
       } catch {
         try {
-          const { invite: userInvite } = (await api.onboarding.getUserInviteByCode(inviteCode)) as {
+          const { invite: userInvite } = (await api.onboarding.getUserInviteByCode(activeInviteCode)) as {
             invite: { email: string; is_accepted: boolean; account_exists?: boolean; org_name?: string };
           };
           if (gone) return;
@@ -419,7 +484,7 @@ export function AuthCard({
     return () => {
       gone = true;
     };
-  }, [hasInvite, inviteCode]);
+  }, [hasInvite, activeInviteCode]);
 
   // Bind the browser nonce for any onboard session the card is driving.
   useEffect(() => {
@@ -725,7 +790,7 @@ export function AuthCard({
       trackOnboarding("org_invite_accept_started", true, {});
       try {
         const website = orgWebsite.trim() || undefined;
-        const result = (await api.onboarding.acceptOrgInvite(inviteCode, {
+        const result = (await api.onboarding.acceptOrgInvite(activeInviteCode, {
           org_data: { name: orgName.trim(), size: orgSize, website },
           user_data: { full_name: fullName.trim(), password },
         })) as AcceptedInvite;
@@ -745,7 +810,7 @@ export function AuthCard({
       trackOnboarding("user_invite_accept_started", true, {});
       try {
         const result = (await api.onboarding.acceptUserInvite(
-          inviteCode,
+          activeInviteCode,
           invite.account_exists ? {} : { full_name: fullName.trim(), password },
         )) as AcceptedInvite;
         trackOnboarding("user_invite_accept_completed", true, {});
@@ -1050,7 +1115,7 @@ export function AuthCard({
   if (step === "email") {
     return (
       <CardPage title="Create your account" lead="We’ll email a 6-digit code.">
-        {initialSid && bound.userCode && <PairingHint userCode={bound.userCode} />}
+        {(initialSid || returned.sid) && bound.userCode && <PairingHint userCode={bound.userCode} />}
         <form onSubmit={onFormSubmit(requestCode)} className="grid gap-5">
           <Field
             id="email"
@@ -1089,7 +1154,7 @@ export function AuthCard({
           </>
         }
       >
-        {initialSid && bound.userCode && <PairingHint userCode={bound.userCode} />}
+        {(initialSid || returned.sid) && bound.userCode && <PairingHint userCode={bound.userCode} />}
         <form onSubmit={onFormSubmit(checkCode)} className="grid gap-5">
           <Field
             id="otp"
@@ -1135,7 +1200,7 @@ export function AuthCard({
   if (step === "org") {
     return (
       <CardPage title="Name your organization">
-        {initialSid && bound.userCode && <PairingHint userCode={bound.userCode} />}
+        {(initialSid || returned.sid) && bound.userCode && <PairingHint userCode={bound.userCode} />}
         <form onSubmit={onFormSubmit(createOrg)} className="grid gap-5">
           <Field
             id="orgName"
@@ -1427,11 +1492,13 @@ export function AuthCard({
           provider="github"
           label="Continue with GitHub"
           beforeLeave={deviceSignIn ? () => rememberDeviceUserCode(deviceUserCode) : undefined}
+          context={{ invite: activeInviteCode, sid: sessionId, email }}
         />
         <SocialButton
           provider="google"
           label="Continue with Google"
           beforeLeave={deviceSignIn ? () => rememberDeviceUserCode(deviceUserCode) : undefined}
+          context={{ invite: activeInviteCode, sid: sessionId, email }}
         />
         <button
           type="button"
@@ -1497,6 +1564,46 @@ function tokenStore() {
   }
 }
 
+function loadReturnedSocialContext(): SocialReturnContext {
+  if (typeof window === "undefined") return { ...EMPTY_SOCIAL_CONTEXT };
+  return consumeSocialReturnContext(tokenStore());
+}
+
+const SOCIAL_CONTEXT_ERRORS = new Set(["social_cancelled", "provider_rejected", "invalid_state"]);
+
+/**
+ * Put invite, sid, and email back after a social failure. email_in_use and
+ * other account outcomes stay on the sign-in card. Cancel, provider rejection,
+ * and an expired link resume the screen the person left.
+ */
+function restoreSocialContext(
+  context: SocialReturnContext,
+  errorCode: string | undefined,
+  urlInvite: boolean,
+  setEmail: (value: string | ((current: string) => string)) => void,
+  setSessionId: (value: string | ((current: string) => string)) => void,
+  setResumedInvite: (value: string) => void,
+  setStep: (value: Step) => void,
+) {
+  if (context.email) setEmail((current) => current || context.email);
+  if (context.sid) setSessionId((current) => current || context.sid);
+  const resume = errorCode === undefined || SOCIAL_CONTEXT_ERRORS.has(errorCode);
+  if (!resume) {
+    setStep("home");
+    return;
+  }
+  if (context.invite && !urlInvite) {
+    setResumedInvite(context.invite);
+    setStep("invite_loading");
+    return;
+  }
+  if (context.sid) {
+    setStep("email");
+    return;
+  }
+  setStep("home");
+}
+
 function PasswordRow({
   id = "password",
   label = "Password",
@@ -1555,17 +1662,21 @@ function SocialButton({
   provider,
   label,
   beforeLeave,
+  context,
 }: {
   provider: SocialProviderId;
   label: string;
   beforeLeave?: () => void;
+  context: SocialReturnContext;
 }) {
   const start = () => {
     beforeLeave?.();
     // Round-trip back to the same landing /auth page. Atrium checks this URL
     // against `social.return_allowlist` server-side; if the operator hasn't
-    // added it, Begin returns 400 and the browser stays here.
-    const returnTo = `${window.location.origin}/auth`;
+    // added it, Begin returns 400 and the browser stays here. Invite, sid, and
+    // email ride in sessionStorage because this URL must stay exactly origin/auth.
+    const returnTo = socialReturnTo(window.location.origin);
+    rememberSocialReturnContext(tokenStore(), context);
     trackOnboarding("login_started", true, { method: `social_${provider}` });
     window.location.assign(socialLoginUrl(provider, returnTo));
   };
