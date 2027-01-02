@@ -21,6 +21,11 @@ export { resolveMcpDcrRegistration };
 
 export interface DeployConfig {
 	edition?: "oss" | "enterprise";
+	/**
+	 * `hosted` serves app.<domain> and the apex site on Cloudflare Workers.
+	 * Omit it, or set `selfhosted`, for a Swarm dashboard.
+	 */
+	deployment_mode?: "hosted" | "selfhosted";
 	source: {
 		repo_url: string;
 		ref: string;
@@ -573,6 +578,98 @@ function isOssConfig(config: DeployConfig) {
 	return config.edition === "oss";
 }
 
+export type DeploymentMode = "hosted" | "selfhosted";
+
+/**
+ * Accept only the two deploy.yaml values. Anything else is a config error.
+ * An omitted field stays omitted so existing self-hosted files are unchanged.
+ */
+export function parseDeploymentMode(value: unknown): DeploymentMode | undefined {
+	if (value == null || value === "") return undefined;
+	if (value === "hosted" || value === "selfhosted") return value;
+	throw new Error('deployment_mode must be "hosted" or "selfhosted"');
+}
+
+/**
+ * Hosted cloud keeps the dashboard and the marketing site on Cloudflare Workers.
+ * `deployment_mode: hosted` in deploy.yaml is the switch. When that field is
+ * omitted, deploy.env `ENVSYNC_DEPLOYMENT_MODE=hosted` is the older signal.
+ * An explicit `selfhosted` always keeps the Swarm service.
+ */
+export function swarmRendersDashboard(
+	config: { deployment_mode?: string | null },
+	runtimeEnv?: { ENVSYNC_DEPLOYMENT_MODE?: string | null },
+): boolean {
+	if (config.deployment_mode === "hosted") return false;
+	if (config.deployment_mode === "selfhosted") return true;
+	return runtimeEnv?.ENVSYNC_DEPLOYMENT_MODE !== "hosted";
+}
+
+export function deploymentModeLabel(
+	config: { deployment_mode?: string | null },
+	runtimeEnv?: { ENVSYNC_DEPLOYMENT_MODE?: string | null },
+): DeploymentMode {
+	return swarmRendersDashboard(config, runtimeEnv) ? "selfhosted" : "hosted";
+}
+
+/** Replica gates for deploy, upgrade, and rollback. Hosted cloud does not wait on the dashboard. */
+export function deployReplicaGateLabels(
+	config: { deployment_mode?: string | null },
+	runtimeEnv?: { ENVSYNC_DEPLOYMENT_MODE?: string | null },
+): string[] {
+	const labels = ["traefik", "atrium", "openfga", "minikms", "clickstack"];
+	if (swarmRendersDashboard(config, runtimeEnv)) labels.push("web");
+	labels.push("api");
+	return labels;
+}
+
+export type SlotFollowService = "envsync_mcp" | "envsync_web";
+
+/**
+ * Services whose image must follow the active API slot after deploy, promote, or rollback.
+ * Hosted cloud has no Swarm dashboard to update or wait on.
+ */
+export function slotFollowServices(
+	config: { deployment_mode?: string | null },
+	runtimeEnv?: { ENVSYNC_DEPLOYMENT_MODE?: string | null },
+): SlotFollowService[] {
+	const services: SlotFollowService[] = ["envsync_mcp"];
+	if (swarmRendersDashboard(config, runtimeEnv)) services.push("envsync_web");
+	return services;
+}
+
+/** Swarm name is `<stack>_envsync_web`, for example `envsync_envsync_web`. */
+export function hostedWebSwarmServiceName(stackName: string): string {
+	return `${stackName}_envsync_web`;
+}
+
+export type HostedWebRemovalPlan =
+	| { action: "skip"; reason: "not-hosted" | "absent" }
+	| { action: "refuse"; service: string }
+	| { action: "remove"; service: string };
+
+/**
+ * Idempotent removal of one leftover hosted dashboard service.
+ * Self-hosted and OSS installs never match. A service whose stack label is not
+ * this install is refused, so the delete cannot reach anything else.
+ */
+export function planHostedWebRemoval(input: {
+	config: { deployment_mode?: string | null; services: { stack_name: string } };
+	runtimeEnv?: { ENVSYNC_DEPLOYMENT_MODE?: string | null };
+	exists: boolean;
+	stackNamespace: string | null;
+}): HostedWebRemovalPlan {
+	if (swarmRendersDashboard(input.config, input.runtimeEnv)) {
+		return { action: "skip", reason: "not-hosted" };
+	}
+	const service = hostedWebSwarmServiceName(input.config.services.stack_name);
+	if (!input.exists) return { action: "skip", reason: "absent" };
+	if (input.stackNamespace !== input.config.services.stack_name) {
+		return { action: "refuse", service };
+	}
+	return { action: "remove", service };
+}
+
 function createSteadyApiDeploymentState(config: DeployConfig, generated: DeployGeneratedState): DeployGeneratedState["deployment"] {
 	const deployment = generated.deployment;
 	const activeSlot = deployment.active_slot;
@@ -609,8 +706,9 @@ export function buildRuntimeEnv(
 	return {
 		NODE_ENV: "production",
 		ENVSYNC_EDITION: oss ? "oss" : "enterprise",
-		// Self-host product install — never multi-tenant SaaS mode (program plan Phase 1).
-		ENVSYNC_DEPLOYMENT_MODE: "selfhosted",
+		// Hosted cloud (`deployment_mode: hosted`) serves the dashboard on Workers.
+		// Every other install stays a self-hosted product, not multi-tenant SaaS mode.
+		ENVSYNC_DEPLOYMENT_MODE: config.deployment_mode === "hosted" ? "hosted" : "selfhosted",
 		SKIP_ROOT_ENV: "1",
 		ENVSYNC_MANAGEMENT_ENABLED: oss ? "false" : "true",
 		// Landing is Hosted-only; self-host does not ship marketing/signup surface.
@@ -1111,13 +1209,17 @@ export function renderAtriumClients(config: DeployConfig, runtimeEnv: RuntimeEnv
 	) + "\n";
 }
 
-export function renderTraefikDynamicConfig(config: DeployConfig, generated: DeployGeneratedState) {
+export function renderTraefikDynamicConfig(
+	config: DeployConfig,
+	generated: DeployGeneratedState,
+	runtimeEnv?: RuntimeEnv,
+) {
 	const hosts = domainMap(config.domain.root_domain);
 	const activeSlot = generated.deployment.active_slot;
 	const apiServiceName = generated.deployment.maintenance_mode ? "envsync-api-maintenance" : "envsync-api";
-	// Landing is Hosted-only; self-host Swarm omits landing routers (Phase 2).
+	// Landing is Hosted-only and runs on Workers, not in this Swarm stack.
 	const landingEnabled = false;
-	const managementEnabled = !isOssConfig(config);
+	const includeWeb = swarmRendersDashboard(config, runtimeEnv);
 	const flagsmithAdminPublic = config.flagsmith?.expose_admin === true;
 	const otelAllowedOrigins = [
 		...publicHttpsOriginVariants(config, hosts.landing),
@@ -1194,14 +1296,16 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 			"        servers:",
 			"          - url: http://landing_nginx:8080",
 		] : []),
-		"    web:",
-		"      loadBalancer:",
-		"        healthCheck:",
-		"          path: /healthz",
-		"          interval: 5s",
-		"          timeout: 3s",
-		"        servers:",
-		"          - url: http://envsync_web:8080",
+		...(includeWeb ? [
+			"    web:",
+			"      loadBalancer:",
+			"        healthCheck:",
+			"          path: /healthz",
+			"          interval: 5s",
+			"          timeout: 3s",
+			"        servers:",
+			"          - url: http://envsync_web:8080",
+		] : []),
 		"    clickstack-ui:",
 		"      loadBalancer:",
 		"        servers:",
@@ -1226,12 +1330,14 @@ export function renderTraefikDynamicConfig(config: DeployConfig, generated: Depl
 			"      tls:",
 			"        certResolver: letsencrypt",
 		] : []),
-		"    web-router:",
-		`      rule: Host(\`${hosts.app}\`)`,
-		"      service: web",
-		"      entryPoints: [websecure]",
-		"      tls:",
-		"        certResolver: letsencrypt",
+		...(includeWeb ? [
+			"    web-router:",
+			`      rule: Host(\`${hosts.app}\`)`,
+			"      service: web",
+			"      entryPoints: [websecure]",
+			"      tls:",
+			"        certResolver: letsencrypt",
+		] : []),
 		"    obs-otlp-router:",
 		`      rule: Host(\`${hosts.obs}\`) && (PathPrefix(\`/v1/traces\`) || PathPrefix(\`/v1/logs\`) || PathPrefix(\`/v1/metrics\`))`,
 		"      service: clickstack-otlp",
@@ -1700,6 +1806,7 @@ export function renderStack(
 	const hosts = domainMap(config.domain.root_domain);
 	const includeRuntimeInfra = mode !== "base";
 	const includeAppServices = mode === "full";
+	const includeWeb = includeAppServices && swarmRendersDashboard(config, runtimeEnv);
 	const landingEnabled = false;
 	const managementEnabled = !isOssConfig(config);
 	// License mount is enterprise (management), not tied to landing.
@@ -2065,7 +2172,7 @@ ${swarmLogging}
       - ${paths.releasesRoot}/landing/current:/srv/landing:ro
     networks: [envsync]` : ""}
 
-  envsync_web:
+${includeWeb ? `  envsync_web:
     image: ${activeWebImage(config, deployment)}
 ${swarmLogging}
     environment:
@@ -2073,7 +2180,7 @@ ${renderEnvList(buildWebServiceEnvironment(config, { ...generated, deployment },
     networks: [envsync]
     deploy:
 ${renderStartFirstDeploy(1)}
-
+` : ""}
   envsync_mcp:
     image: ${mcpImage}
 ${swarmLogging}

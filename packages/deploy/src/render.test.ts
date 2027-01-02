@@ -24,6 +24,13 @@ import {
 	renderStack,
 	swarmConfigObjectName,
 	renderTraefikDynamicConfig,
+	parseDeploymentMode,
+	swarmRendersDashboard,
+	deploymentModeLabel,
+	deployReplicaGateLabels,
+	slotFollowServices,
+	hostedWebSwarmServiceName,
+	planHostedWebRemoval,
 	ATRIUM_HEALTHCHECK_TEST,
 	ATRIUM_IMAGE,
 	ATRIUM_REPLICAS,
@@ -1646,5 +1653,192 @@ describe("self-hosted Flagsmith (DEV-160 feature flags)", () => {
 		const reconciled = reconcileFlagsmithServerKeyRef(template, merged.env);
 		expect(reconciled.FLAGSMITH_SERVER_KEY_REF).toBe(template.FLAGSMITH_SERVER_KEY_REF);
 		expect(JSON.stringify(reconciled)).not.toContain(plaintext);
+	});
+});
+
+describe("hosted cloud Swarm dashboard", () => {
+	const hosted: DeployConfig = {
+		...config,
+		deployment_mode: "hosted",
+		domain: {
+			root_domain: "envsync.cloud",
+			acme_email: "ops@envsync.cloud",
+		},
+	};
+	const selfHosted: DeployConfig = {
+		...config,
+		deployment_mode: "selfhosted",
+	};
+	const oss: DeployConfig = {
+		...config,
+		edition: "oss",
+	};
+	const rolledBack: DeployGeneratedState = {
+		...generated,
+		deployment: {
+			...generated.deployment,
+			active_slot: "green",
+			previous_slot: "blue",
+			maintenance_mode: false,
+		},
+	};
+
+	function fullStack(target: DeployConfig, state: DeployGeneratedState = generated, runtimeEnv = buildRuntimeEnv(target, state)) {
+		return renderStack(target, runtimeEnv, state, "full", paths);
+	}
+
+	test("parseDeploymentMode accepts only hosted and selfhosted", () => {
+		expect(parseDeploymentMode(undefined)).toBeUndefined();
+		expect(parseDeploymentMode("")).toBeUndefined();
+		expect(parseDeploymentMode("hosted")).toBe("hosted");
+		expect(parseDeploymentMode("selfhosted")).toBe("selfhosted");
+		expect(() => parseDeploymentMode("saas")).toThrow('deployment_mode must be "hosted" or "selfhosted"');
+	});
+
+	test("hosted mode omits the dashboard service and the app.envsync.cloud router", () => {
+		const runtimeEnv = buildRuntimeEnv(hosted, generated);
+		expect(runtimeEnv.ENVSYNC_DEPLOYMENT_MODE).toBe("hosted");
+		expect(swarmRendersDashboard(hosted, runtimeEnv)).toBe(false);
+		const stack = fullStack(hosted, generated, runtimeEnv);
+		const parsed = parse(stack) as { services: Record<string, { image?: string }> };
+		expect(parsed.services.envsync_web).toBeUndefined();
+		expect(stack).not.toContain("envsync_web:");
+		expect(stack).not.toContain(hosted.images.web);
+		expect(parsed.services.envsync_mcp?.image).toContain("envsync-api");
+		expect(parsed.services.envsync_api_blue).toBeDefined();
+		expect(parsed.services.envsync_api_green).toBeDefined();
+		expect(parsed.services.traefik).toBeDefined();
+
+		const traefik = renderTraefikDynamicConfig(hosted, generated, runtimeEnv);
+		expect(traefik).not.toContain("web-router:");
+		expect(traefik).not.toContain("http://envsync_web:8080");
+		expect(traefik).not.toContain("Host(`app.envsync.cloud`)");
+		expect(traefik).not.toContain("service: web");
+		expect(traefik).toContain("Host(`api.envsync.cloud`)");
+		expect(traefik).toContain("Host(`mcp.envsync.cloud`)");
+		expect(traefik).not.toContain("Host(`envsync.cloud`)");
+	});
+
+	test("a hosted rollback stack does not recreate the dashboard or wait on it", () => {
+		const runtimeEnv = buildRuntimeEnv(hosted, rolledBack);
+		const stack = fullStack(hosted, rolledBack, runtimeEnv);
+		const parsed = parse(stack) as { services: Record<string, unknown> };
+		expect(parsed.services.envsync_web).toBeUndefined();
+		expect(stack).toContain("envsync_api_green:");
+		expect(stack).toContain("envsync_mcp:");
+		expect(slotFollowServices(hosted, runtimeEnv)).toEqual(["envsync_mcp"]);
+		expect(deployReplicaGateLabels(hosted, runtimeEnv)).toEqual([
+			"traefik",
+			"atrium",
+			"openfga",
+			"minikms",
+			"clickstack",
+			"api",
+		]);
+		expect(deploymentModeLabel(hosted, runtimeEnv)).toBe("hosted");
+	});
+
+	test("hosted mode from deploy.env is honored when deploy.yaml omits the field", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "hosted",
+		};
+		expect(config.deployment_mode).toBeUndefined();
+		expect(swarmRendersDashboard(config, runtimeEnv)).toBe(false);
+		const stack = fullStack(config, generated, runtimeEnv);
+		expect(stack).not.toContain("envsync_web:");
+		const traefik = renderTraefikDynamicConfig(config, generated, runtimeEnv);
+		expect(traefik).not.toContain("web-router:");
+		expect(traefik).not.toContain("http://envsync_web:8080");
+		expect(slotFollowServices(config, runtimeEnv)).toEqual(["envsync_mcp"]);
+		expect(deployReplicaGateLabels(config, runtimeEnv)).not.toContain("web");
+	});
+
+	test("hosted upgrade removes only the leftover dashboard service, and a second call is a no-op", () => {
+		expect(hostedWebSwarmServiceName("envsync")).toBe("envsync_envsync_web");
+		expect(planHostedWebRemoval({
+			config: hosted,
+			exists: true,
+			stackNamespace: "envsync",
+		})).toEqual({ action: "remove", service: "envsync_envsync_web" });
+		expect(planHostedWebRemoval({
+			config: hosted,
+			exists: false,
+			stackNamespace: null,
+		})).toEqual({ action: "skip", reason: "absent" });
+		expect(planHostedWebRemoval({
+			config: hosted,
+			exists: true,
+			stackNamespace: "other",
+		})).toEqual({ action: "refuse", service: "envsync_envsync_web" });
+		expect(planHostedWebRemoval({
+			config: hosted,
+			exists: true,
+			stackNamespace: null,
+		})).toEqual({ action: "refuse", service: "envsync_envsync_web" });
+		const otherStack = {
+			...hosted,
+			services: { ...hosted.services, stack_name: "staging" },
+		};
+		expect(planHostedWebRemoval({
+			config: otherStack,
+			exists: true,
+			stackNamespace: "staging",
+		})).toEqual({ action: "remove", service: "staging_envsync_web" });
+	});
+
+	test("self-hosted mode still renders and checks the dashboard", () => {
+		const runtimeEnv = buildRuntimeEnv(selfHosted, generated);
+		expect(runtimeEnv.ENVSYNC_DEPLOYMENT_MODE).toBe("selfhosted");
+		const stack = fullStack(selfHosted, generated, runtimeEnv);
+		const parsed = parse(stack) as { services: Record<string, { image?: string }> };
+		expect(parsed.services.envsync_web?.image).toBe(selfHosted.images.web);
+		expect(stack).toContain("envsync_web:");
+		const traefik = renderTraefikDynamicConfig(selfHosted, generated, runtimeEnv);
+		expect(traefik).toContain("web-router:");
+		expect(traefik).toContain("Host(`app.enterprise.example.com`)");
+		expect(traefik).toContain("http://envsync_web:8080");
+		expect(slotFollowServices(selfHosted, runtimeEnv)).toEqual(["envsync_mcp", "envsync_web"]);
+		expect(deployReplicaGateLabels(selfHosted, runtimeEnv)).toEqual([
+			"traefik",
+			"atrium",
+			"openfga",
+			"minikms",
+			"clickstack",
+			"web",
+			"api",
+		]);
+		// A stray hosted value in deploy.env cannot drop an explicit self-hosted dashboard.
+		const overridden = { ...runtimeEnv, ENVSYNC_DEPLOYMENT_MODE: "hosted" };
+		expect(swarmRendersDashboard(selfHosted, overridden)).toBe(true);
+		expect(fullStack(selfHosted, generated, overridden)).toContain("envsync_web:");
+		expect(planHostedWebRemoval({
+			config: selfHosted,
+			runtimeEnv: overridden,
+			exists: true,
+			stackNamespace: "envsync",
+		})).toEqual({ action: "skip", reason: "not-hosted" });
+	});
+
+	test("OSS and an omitted mode keep the Swarm dashboard", () => {
+		const ossEnv = buildRuntimeEnv(oss, generated);
+		expect(ossEnv.ENVSYNC_DEPLOYMENT_MODE).toBe("selfhosted");
+		expect(ossEnv.ENVSYNC_EDITION).toBe("oss");
+		expect(fullStack(oss, generated, ossEnv)).toContain("envsync_web:");
+		expect(renderTraefikDynamicConfig(oss, generated, ossEnv)).toContain("web-router:");
+		expect(slotFollowServices(oss, ossEnv)).toEqual(["envsync_mcp", "envsync_web"]);
+		expect(deployReplicaGateLabels(oss, ossEnv)).toContain("web");
+		expect(planHostedWebRemoval({
+			config: oss,
+			exists: true,
+			stackNamespace: "envsync",
+		})).toEqual({ action: "skip", reason: "not-hosted" });
+
+		const unsetEnv = buildRuntimeEnv(config, generated);
+		expect(unsetEnv.ENVSYNC_DEPLOYMENT_MODE).toBe("selfhosted");
+		expect(fullStack(config)).toContain("envsync_web:");
+		expect(renderTraefikDynamicConfig(config, generated)).toContain("Host(`app.enterprise.example.com`)");
+		expect(deployReplicaGateLabels(config)).toContain("web");
+		expect(slotFollowServices(config)).toEqual(["envsync_mcp", "envsync_web"]);
 	});
 });
