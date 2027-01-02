@@ -121,3 +121,46 @@ describe("normalizeConfig atrium pin on deploy vs upgrade", () => {
 		expect(versioned).toContain("atrium: renderHelpers.ATRIUM_IMAGE");
 	});
 });
+
+describe("hosted swarm dashboard wiring", () => {
+	const source = readFileSync(path.join(import.meta.dir, "cli.ts"), "utf8");
+
+	test("deploy.yaml deployment_mode is parsed and explicit values override deploy.env", () => {
+		const normalize = blockAfter(source, "function normalizeConfig(");
+		expect(normalize).toContain("renderHelpers.parseDeploymentMode(rawDeploymentMode)");
+		const write = blockAfter(source, "function writeDeployArtifacts(");
+		expect(write).toContain("runtimeEnv.ENVSYNC_DEPLOYMENT_MODE = config.deployment_mode");
+		expect(write).toContain("renderHelpers.renderTraefikDynamicConfig(config, generated, runtimeEnv)");
+	});
+
+	test("upgrade and deploy do not gate health on the hosted dashboard and remove only that service", () => {
+		const deploy = blockAfter(source, "async function cmdDeploy(");
+		expect(deploy).toContain("deployReplicaGateLabels");
+		expect(deploy).toContain("removeHostedSwarmWeb(config)");
+		const recovery = blockAfter(deploy, "} catch (error) {");
+		const redeploy = recovery.indexOf('deployRenderedStack(config, "rollback recovery")');
+		const remove = recovery.indexOf("removeHostedSwarmWeb(config)");
+		expect(remove).toBeGreaterThan(redeploy);
+		const upgrade = blockAfter(source, "async function cmdUpgrade(");
+		expect(upgrade).toContain("await cmdDeploy()");
+		const removal = blockAfter(source, "function removeHostedSwarmWeb(");
+		expect(removal).toContain("planHostedWebRemoval");
+		expect(removal).toContain('["service", "rm", plan.service]');
+		expect(removal).not.toContain("docker service ls");
+		expect(removal).toContain("swarmRendersDashboard");
+	});
+
+	test("rollback follows the slot image list and does not wait on a removed dashboard", () => {
+		const rollback = blockAfter(source, "async function cmdRollback(");
+		expect(rollback).toContain('deployActiveImages(config, rollbackState.deployment, "rollback")');
+		expect(rollback).not.toContain("waitForServiceImage");
+		expect(rollback).not.toContain("envsync_envsync_web");
+		const images = blockAfter(source, "function deployActiveImages(");
+		expect(images).toContain("slotFollowServices");
+		expect(images).toContain("removeHostedSwarmWeb(config)");
+		expect(images).not.toContain('waitForServiceImage(config, "envsync_web"');
+		const promote = blockAfter(source, "async function cmdPromote(");
+		expect(promote).toContain("deployActiveImages");
+		expect(promote).not.toContain("waitForServiceImage");
+	});
+});

@@ -95,6 +95,8 @@ if (!process.env.ENVSYNC_DEPLOY_FORCE_EDITION) {
 
 interface DeployConfig {
 	edition?: "oss" | "enterprise";
+	/** `hosted` omits the Swarm dashboard. Omit the field for self-hosted and OSS. */
+	deployment_mode?: "hosted" | "selfhosted";
 	source: {
 		repo_url: string;
 		ref: string;
@@ -1478,7 +1480,10 @@ function buildOperatorOverview(): OperatorOverview {
 	const stackRunning = stackExists(config);
 	const bootstrapComplete = hasCompleteBootstrapState(generated) && generated.bootstrap.completed_at.length > 0;
 	const api = apiHealth(services, config.services.stack_name);
-	const web = serviceHealth(services, `${config.services.stack_name}_envsync_web`);
+	const rendersWeb = rendersSwarmDashboard(config);
+	const web = rendersWeb
+		? serviceHealth(services, `${config.services.stack_name}_envsync_web`)
+		: "omitted";
 
 	statusLines.push(`Configured: ${chalk.green("yes")}`);
 	statusLines.push(`Pinned release: ${chalk.cyan(config.release.version)}`);
@@ -1486,7 +1491,11 @@ function buildOperatorOverview(): OperatorOverview {
 	statusLines.push(`Bootstrap: ${bootstrapComplete ? chalk.green("complete") : chalk.yellow("pending")}`);
 	statusLines.push(`Active API slot: ${chalk.cyan(generated.deployment.active_slot)}`);
 	statusLines.push(`API: ${api === "healthy" ? chalk.green(api) : api === "missing" ? chalk.red(api) : chalk.yellow(api)}`);
-	statusLines.push(`Web: ${web === "healthy" ? chalk.green(web) : web === "missing" ? chalk.red(web) : chalk.yellow(web)}`);
+	statusLines.push(
+		rendersWeb
+			? `Web: ${web === "healthy" ? chalk.green(web) : web === "missing" ? chalk.red(web) : chalk.yellow(web)}`
+			: `Web: ${chalk.dim("omitted")}`,
+	);
 	statusLines.push(`Landing: ${chalk.dim("omitted")}`);
 
 	if (!bootstrapComplete) {
@@ -1499,7 +1508,7 @@ function buildOperatorOverview(): OperatorOverview {
 		};
 	}
 
-	if (api !== "healthy" || web !== "healthy") {
+	if (api !== "healthy" || (rendersWeb && web !== "healthy")) {
 		return {
 			statusLines,
 			nextSteps: [
@@ -1605,6 +1614,11 @@ function isOssConfig(config: DeployConfig) {
 	return config.edition === "oss";
 }
 
+/** Self-hosted and OSS keep the Swarm dashboard. Hosted cloud does not. */
+function rendersSwarmDashboard(config: DeployConfig) {
+	return renderHelpers.swarmRendersDashboard(config, loadGeneratedEnv());
+}
+
 function isManagedVersionedImage(
 	image: string | undefined,
 	key: keyof Pick<DeployConfig["images"], "api" | "atrium" | "web" | "landing">,
@@ -1678,7 +1692,8 @@ function normalizeConfig(raw: Partial<DeployConfig>): DeployConfig {
 	const forced = getForcedDeployEdition();
 	const edition = forced ?? raw.edition ?? "enterprise";
 	const derivedImages = versionedImages(version, edition);
-	const { release_channel: _legacyReleaseChannel, ...rest } = raw;
+	const { release_channel: _legacyReleaseChannel, deployment_mode: rawDeploymentMode, ...rest } = raw;
+	const deployment_mode = renderHelpers.parseDeploymentMode(rawDeploymentMode);
 	const rootDomain = requireDefined(raw.domain?.root_domain, "domain.root_domain");
 	const acmeEmail = requireDefined(raw.domain?.acme_email, "domain.acme_email");
 	const stackName = requireDefined(raw.services?.stack_name, "services.stack_name");
@@ -1688,6 +1703,7 @@ function normalizeConfig(raw: Partial<DeployConfig>): DeployConfig {
 	return {
 		...rest,
 		edition,
+		...(deployment_mode ? { deployment_mode } : {}),
 		source: {
 			repo_url: raw.source?.repo_url ?? DEFAULT_SOURCE_REPO_URL,
 			ref: `v${version}`,
@@ -2264,6 +2280,14 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 	const merged = renderHelpers.mergeRuntimeEnvLocalFirst(generatedEnv, existingEnv);
 	const protectedEnvKeys = new Set<string>(PROTECTED_ENV_KEYS);
 	const runtimeEnv = renderHelpers.reconcileFlagsmithServerKeyRef(generatedEnv, omitProtectedEnv(merged.env));
+	// deploy.yaml wins over a stale deploy.env line when the mode is explicit.
+	if (
+		(config.deployment_mode === "hosted" || config.deployment_mode === "selfhosted")
+		&& runtimeEnv.ENVSYNC_DEPLOYMENT_MODE !== config.deployment_mode
+	) {
+		logInfo(`Applying deployment_mode=${config.deployment_mode} from ${DEPLOY_YAML}`);
+		runtimeEnv.ENVSYNC_DEPLOYMENT_MODE = config.deployment_mode;
+	}
 	for (const key of merged.forced) {
 		if (protectedEnvKeys.has(key)) continue;
 		logInfo(`Applying generated ${key} (overriding ${DEPLOY_ENV})`);
@@ -2298,7 +2322,7 @@ function writeDeployArtifacts(config: DeployConfig, generated: DeployGeneratedSt
 	writeFileMaybe(ATRIUM_CONFIG_FILE, renderHelpers.renderAtriumConfig(config, runtimeEnv), SECRET_FILE_MODE);
 	writeFileMaybe(ATRIUM_CLIENTS_FILE, renderHelpers.renderAtriumClients(config, runtimeEnv), SECRET_FILE_MODE);
 	copyAtriumBranding();
-	writeFileMaybe(TRAEFIK_DYNAMIC_FILE, renderHelpers.renderTraefikDynamicConfig(config, generated));
+	writeFileMaybe(TRAEFIK_DYNAMIC_FILE, renderHelpers.renderTraefikDynamicConfig(config, generated, runtimeEnv));
 	writeFileMaybe(BOOTSTRAP_BASE_STACK_FILE, renderHelpers.renderStack(config, runtimeEnv, generated, "base", DEPLOY_RENDER_PATHS), SECRET_FILE_MODE);
 	writeFileMaybe(BOOTSTRAP_STACK_FILE, renderHelpers.renderStack(config, runtimeEnv, generated, "bootstrap", DEPLOY_RENDER_PATHS), SECRET_FILE_MODE);
 	writeFileMaybe(STACK_FILE, renderHelpers.renderStack(config, runtimeEnv, generated, "full", DEPLOY_RENDER_PATHS), SECRET_FILE_MODE);
@@ -2381,6 +2405,47 @@ function removeRetiredWebService(config: DeployConfig) {
 	if (serviceHealth(listStackServices(config), name) === "missing") return;
 	run("docker", ["service", "rm", name], { quiet: true });
 	logInfo(`Removed ${name}, which envsync_web replaces`);
+}
+
+/**
+ * `docker stack deploy` leaves a service in place after the compose file drops it.
+ * Hosted upgrades remove only `<stack>_envsync_web`. A second call is a no-op.
+ * Self-hosted and OSS installs return before any Docker call.
+ */
+function removeHostedSwarmWeb(config: DeployConfig) {
+	const runtimeEnv = loadGeneratedEnv();
+	if (renderHelpers.swarmRendersDashboard(config, runtimeEnv)) return;
+	const service = renderHelpers.hostedWebSwarmServiceName(config.services.stack_name);
+	if (currentOptions.dryRun) {
+		logDryRun(`Would remove leftover Swarm service ${service} if it is still running`);
+		return;
+	}
+	const exists = serviceHealth(listStackServices(config), service) !== "missing";
+	let stackNamespace: string | null = null;
+	if (exists) {
+		const inspected = tryRun(
+			"docker",
+			["service", "inspect", service, "--format", '{{index .Spec.Labels "com.docker.stack.namespace"}}'],
+			{ quiet: true },
+		).trim();
+		stackNamespace = inspected.length > 0 ? inspected : null;
+	}
+	const plan = renderHelpers.planHostedWebRemoval({
+		config,
+		runtimeEnv,
+		exists,
+		stackNamespace,
+	});
+	if (plan.action !== "remove") {
+		if (plan.action === "refuse") {
+			logWarn(`Refusing to remove ${plan.service}: it is not part of stack ${config.services.stack_name}`);
+		}
+		return;
+	}
+	const removed = runIgnoringAbsent("docker", ["service", "rm", plan.service], {
+		absentPatterns: ["no such service", "not found"],
+	});
+	if (removed) logInfo(`Removed leftover hosted dashboard service ${plan.service}`);
 }
 
 async function maintainUpgradeSnapshots(config: DeployConfig) {
@@ -3528,8 +3593,16 @@ function deployActiveImages(
 ) {
 	const image = activeMcpImage(config, deployment);
 	deployRenderedStack(config, label);
-	waitForServiceImage(config, "envsync_mcp", image);
-	waitForServiceImage(config, "envsync_web", renderHelpers.activeWebImage(config, deployment));
+	const runtimeEnv = loadGeneratedEnv();
+	for (const service of renderHelpers.slotFollowServices(config, runtimeEnv)) {
+		const serviceImage = service === "envsync_web"
+			? renderHelpers.activeWebImage(config, deployment)
+			: image;
+		waitForServiceImage(config, service, serviceImage);
+	}
+	// Rollback and promote deploy the stack after the service is gone. The
+	// rendered file no longer names it, and this delete does not recreate it.
+	removeHostedSwarmWeb(config);
 }
 
 function waitForServiceImage(config: DeployConfig, service: "envsync_mcp" | "envsync_web", image: string) {
@@ -3692,7 +3765,10 @@ function persistGeneratedState(config: DeployConfig, generated: DeployGeneratedS
 	writeDeployArtifacts(config, generated);
 }
 
-function formatHealthStatus(status: ServiceHealth | boolean) {
+function formatHealthStatus(status: ServiceHealth | "omitted" | boolean) {
+	if (status === "omitted") {
+		return chalk.dim("omitted");
+	}
 	if (status === true || status === "healthy") {
 		return `${chalk.green("●")} ${chalk.green(typeof status === "boolean" ? "yes" : status)}`;
 	}
@@ -3731,8 +3807,8 @@ function printHealthSummary(checks: {
 			deployed_at: string | null;
 			active: boolean;
 		}>;
-		web: ServiceHealth;
-		landing: ServiceHealth;
+		web: ServiceHealth | "omitted";
+		landing: ServiceHealth | "omitted";
 	};
 	database: {
 		api: {
@@ -3848,8 +3924,8 @@ function printHealthSummary(checks: {
 		printHealthLine("Recommended", chalk.cyan(`${bin} bootstrap`));
 		return;
 	}
-	// Landing is not required on self-host (Phase 2).
-	if (checks.deploy.api !== "healthy" || checks.deploy.web !== "healthy") {
+	// Landing is not part of the Swarm stack. Hosted cloud also omits the dashboard service.
+	if (checks.deploy.api !== "healthy" || (checks.deploy.web !== "healthy" && checks.deploy.web !== "omitted")) {
 		printHealthLine("Recommended", chalk.cyan(`${bin} deploy`));
 		return;
 	}
@@ -4270,7 +4346,11 @@ async function cmdDeploy() {
 		logDryRun("Skipping runtime bootstrap service validation");
 	}
 	ensureRepoCheckout(config);
-	pullWebImage(config.images.web);
+	if (rendersSwarmDashboard(config)) {
+		pullWebImage(config.images.web);
+	} else {
+		logInfo("Hosted dashboard runs on Cloudflare Workers; not pulling a Swarm web image");
+	}
 
 	const originalState = normalizeGeneratedState(generated);
 	let currentState = originalState;
@@ -4368,6 +4448,7 @@ async function cmdDeploy() {
 			});
 			writeDeployArtifacts(config, recoveredState);
 			deployRenderedStack(config, "rollback recovery");
+			removeHostedSwarmWeb(config);
 			// The recovery deploy resubmits the rendered miniKMS and Atrium spec.
 			// Report restoration only after data-plane probes and that update have converged.
 			waitForDeployDataPlane(config, readinessEnv);
@@ -4405,6 +4486,7 @@ async function cmdDeploy() {
 		waitForRequestedRollingServices(config);
 		waitForDeployRuntime(config);
 	}
+	const replicaGates = new Set(renderHelpers.deployReplicaGateLabels(config, loadGeneratedEnv()));
 	waitForHealthyServices(config, [
 		{ label: "traefik", getHealth: services => serviceHealth(services, `${config.services.stack_name}_traefik`) },
 		{ label: "atrium", getHealth: services => serviceHealth(services, `${config.services.stack_name}_atrium`) },
@@ -4413,7 +4495,7 @@ async function cmdDeploy() {
 		{ label: "clickstack", getHealth: services => serviceHealth(services, `${config.services.stack_name}_clickstack`) },
 		{ label: "web", getHealth: services => serviceHealth(services, `${config.services.stack_name}_envsync_web`) },
 		{ label: "api", getHealth: services => apiHealth(services, config.services.stack_name) },
-	]);
+	].filter(check => replicaGates.has(check.label)));
 	waitForApiSlotHealthy(config, currentState.deployment.active_slot);
 	currentState = normalizeGeneratedState({
 		...currentState,
@@ -4421,6 +4503,7 @@ async function cmdDeploy() {
 	});
 	persistGeneratedState(config, currentState);
 	removeRetiredWebService(config);
+	removeHostedSwarmWeb(config);
 	logInfo(`Active API slot: ${currentState.deployment.active_slot}`);
 	if (currentState.deployment.previous_slot) {
 		logInfo(`Rollback slot: ${currentState.deployment.previous_slot}`);
@@ -4549,9 +4632,10 @@ async function cmdHealth(asJson: boolean) {
 		firstOrg.error = `setup token missing at ${SETUP_TOKEN_FILE}`;
 	}
 
+	const rendersWeb = rendersSwarmDashboard(config);
 	const checks = {
 		edition: config.edition ?? "enterprise",
-		deployment_mode: "selfhosted",
+		deployment_mode: renderHelpers.deploymentModeLabel(config, loadGeneratedEnv()),
 		first_org: firstOrg,
 		bootstrap: {
 			completed: hasCompleteBootstrapState(generated) && generated.bootstrap.completed_at.length > 0,
@@ -4579,7 +4663,7 @@ async function cmdHealth(asJson: boolean) {
 					active: generated.deployment.active_slot === "green",
 				},
 			},
-			web: serviceHealth(services, `${stackName}_envsync_web`),
+			web: rendersWeb ? serviceHealth(services, `${stackName}_envsync_web`) : "omitted",
 			landing: "omitted",
 		},
 		database: {
