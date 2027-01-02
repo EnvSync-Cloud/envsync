@@ -956,6 +956,55 @@ describe("Atrium social provider configuration", () => {
 		const expected = `https://${config.domain.root_domain}/auth`;
 		expect(yaml.social.return_allowlist).toContain(expected);
 	});
+
+	test("self-host leaves hosted_auth_url unset", () => {
+		const runtimeEnv = buildRuntimeEnv(config, generated);
+		expect(runtimeEnv.ENVSYNC_DEPLOYMENT_MODE).toBe("selfhosted");
+		const text = renderAtriumConfig(config, runtimeEnv);
+		expect(text).not.toContain("hosted_auth_url");
+		const yaml = parse(text);
+		expect(yaml.social.hosted_auth_url).toBeUndefined();
+		expect(yaml.social.return_allowlist).toEqual(["https://enterprise.example.com/auth"]);
+	});
+
+	test("hosted deployments set hosted_auth_url from the landing URL", () => {
+		const hostedConfig = {
+			...config,
+			domain: { ...config.domain, root_domain: "envsync.cloud" },
+		};
+		const runtimeEnv = {
+			...buildRuntimeEnv(hostedConfig, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "hosted",
+			LANDING_PAGE_URL: "https://envsync.cloud/",
+		};
+		const yaml = parse(renderAtriumConfig(hostedConfig, runtimeEnv));
+		expect(yaml.social.hosted_auth_url).toBe("https://envsync.cloud/auth");
+		expect(yaml.social.return_allowlist).toContain("https://envsync.cloud/auth");
+		expect(yaml.social.return_allowlist).toHaveLength(1);
+	});
+
+	test("hosted_auth_url stays on the allowlist when the landing origin differs", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "hosted",
+			LANDING_PAGE_URL: "https://envsync.cloud/welcome",
+		};
+		const yaml = parse(renderAtriumConfig(config, runtimeEnv));
+		expect(yaml.social.hosted_auth_url).toBe("https://envsync.cloud/auth");
+		expect(yaml.social.return_allowlist).toEqual([
+			"https://enterprise.example.com/auth",
+			"https://envsync.cloud/auth",
+		]);
+	});
+
+	test("a selfhosted mode is not treated as hosted", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "selfhosted",
+			LANDING_PAGE_URL: "https://envsync.cloud",
+		};
+		expect(renderAtriumConfig(config, runtimeEnv)).not.toContain("hosted_auth_url");
+	});
 });
 
 describe("registration.dcr settings", () => {
