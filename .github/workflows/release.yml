@@ -76,6 +76,58 @@ jobs:
           ENVSYNC_API_URL: ${{ secrets.ENVSYNC_API_URL || 'https://api.envsync.cloud' }}
           ENVSYNC_TELEMETRY_URL: ${{ secrets.ENVSYNC_TELEMETRY_URL || 'https://t.envsync.cloud/obs' }}
 
+  # After CLI archives exist on the GitHub Release, tell EnvSync-Cloud/packager
+  # to wrap them. Failure fails this job only; GHCR/npm jobs do not need it.
+  dispatch-packager:
+    name: Dispatch packager
+    needs: [release-meta, goreleaser]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - name: Create GitHub App token
+        id: app-token
+        uses: actions/create-github-app-token@v2
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_PRIVATE_KEY }}
+          owner: ${{ github.repository_owner }}
+          repositories: packager
+          permission-contents: write
+
+      - name: Dispatch envsync-cli-release
+        env:
+          GH_TOKEN: ${{ steps.app-token.outputs.token }}
+          TAG: ${{ github.ref_name }}
+          VERSION: ${{ needs.release-meta.outputs.version }}
+          IS_PRERELEASE: ${{ needs.release-meta.outputs.is_prerelease }}
+          SHA: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if [ -z "${GH_TOKEN}" ]; then
+            echo "GitHub App token for packager was empty" >&2
+            exit 1
+          fi
+          python3 - <<PY | gh api --method POST repos/EnvSync-Cloud/packager/dispatches --input -
+          import json, os
+          is_pre = os.environ["IS_PRERELEASE"] == "true"
+          tag = os.environ["TAG"]
+          payload = {
+              "event_type": "envsync-cli-release",
+              "client_payload": {
+                  "repository": "EnvSync-Cloud/envsync",
+                  "tag": tag,
+                  "version": os.environ["VERSION"],
+                  "is_prerelease": is_pre,
+                  "channel": "testing" if is_pre else "stable",
+                  "sha": os.environ["SHA"],
+                  "release_url": f"https://github.com/EnvSync-Cloud/envsync/releases/tag/{tag}",
+                  "checksums_url": f"https://github.com/EnvSync-Cloud/envsync/releases/download/{tag}/checksums.txt",
+              },
+          }
+          print(json.dumps(payload))
+          PY
+
   build-api-image:
     name: Build & Push API Image
     needs: release-meta
