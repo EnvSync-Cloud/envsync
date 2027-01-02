@@ -3,6 +3,7 @@ import { useEffect, useRef, useState } from "react";
 
 import { AuthCard } from "@/components/auth/auth-card";
 import { Logo } from "@/components/drawings/logo";
+import { messageForAuthQueryError } from "@/lib/auth-api";
 import { readPasswordReset } from "@/lib/auth-reset";
 import {
   authorizeReturnMatches,
@@ -86,7 +87,10 @@ function Auth() {
           inviteCode={params.get("invite_code")?.trim() || ""}
           initialTicket={params.get("ticket")?.trim() || ""}
           initialSsoResult={params.get("sso")?.trim() || ""}
-          initialError={handoffProblem || (!code && oauthError ? HANDOFF_PROBLEM : "")}
+          initialError={
+            handoffProblem ||
+            (!code && oauthError ? messageForAuthQueryError(oauthError) || HANDOFF_PROBLEM : "")
+          }
           initialResetToken={reset.active ? reset.token : null}
         />
       </div>
