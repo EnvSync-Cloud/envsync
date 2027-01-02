@@ -53,6 +53,9 @@ export const BaseEnvSchema = z.object({
 	// Registrar that may only create agent DCR clients. Not a user or admin client.
 	ATRIUM_AGENT_DCR_CLIENT_ID: z.string().default("envsync-agent-dcr"),
 	ATRIUM_AGENT_DCR_CLIENT_SECRET: z.string().default("dev-agent-dcr-secret"),
+	// Shared with Atrium security.hosted_oauth_ui.api_secret. Empty keeps the
+	// hosted MCP OAuth proxy off, which is the self-hosted default.
+	ATRIUM_HOSTED_OAUTH_API_SECRET: z.string().optional().default(""),
 	ATRIUM_WEB_REDIRECT_URI: z.string(),
 	ATRIUM_WEB_CALLBACK_URL: z.string(),
 	ATRIUM_API_REDIRECT_URI: z.string(),
