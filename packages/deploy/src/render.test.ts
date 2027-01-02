@@ -540,6 +540,36 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).toContain("access_token_lifetime: 1h");
 		expect(configYaml).toContain("refresh_token_lifetime: 168h");
 		expect(configYaml).toContain("org:\n  enabled: true");
+		expect(configYaml).toContain("hosted_oauth_ui:\n    enabled: false");
+		expect(configYaml).not.toContain("signing_key:");
+	});
+});
+
+describe("renderHostedOAuthUI", () => {
+	test("self-hosted mode stays on Atrium's built-in pages even when a URL is present", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ATRIUM_HOSTED_OAUTH_UI_URL: "https://envsync.cloud/auth",
+			ATRIUM_HOSTED_OAUTH_SIGNING_KEY: "k".repeat(32),
+			ATRIUM_HOSTED_OAUTH_API_SECRET: "s".repeat(32),
+		};
+		expect(renderAtriumConfig(config, runtimeEnv)).toContain("hosted_oauth_ui:\n    enabled: false");
+	});
+
+	test("hosted mode points MCP login and consent at the landing /auth card", () => {
+		const runtimeEnv = {
+			...buildRuntimeEnv(config, generated),
+			ENVSYNC_DEPLOYMENT_MODE: "hosted",
+			ATRIUM_HOSTED_OAUTH_UI_URL: "https://envsync.cloud/auth",
+			ATRIUM_HOSTED_OAUTH_SIGNING_KEY: "k".repeat(32),
+			ATRIUM_HOSTED_OAUTH_API_SECRET: "s".repeat(32),
+		};
+		const yaml = renderAtriumConfig(config, runtimeEnv);
+		expect(yaml).toContain("hosted_oauth_ui:\n    enabled: true");
+		expect(yaml).toContain('url: "https://envsync.cloud/auth"');
+		expect(yaml).toContain(`signing_key: "${"k".repeat(32)}"`);
+		expect(yaml).toContain(`api_secret: "${"s".repeat(32)}"`);
+		expect(yaml).not.toContain("CHANGE_ME");
 	});
 });
 

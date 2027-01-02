@@ -671,6 +671,10 @@ export function buildRuntimeEnv(
 		ATRIUM_CLI_CLIENT_ID: config.auth.cli_client_id,
 		ATRIUM_API_CLIENT_ID: config.auth.api_client_id,
 		ATRIUM_API_CLIENT_SECRET: generated.secrets.atrium_api_client_secret,
+		// Self-host leaves these empty, so renderHostedOAuthUI stays disabled.
+		ATRIUM_HOSTED_OAUTH_UI_URL: "",
+		ATRIUM_HOSTED_OAUTH_SIGNING_KEY: "",
+		ATRIUM_HOSTED_OAUTH_API_SECRET: "",
 		ATRIUM_WEB_REDIRECT_URI: publicHttpsUrl(config, hosts.api, "/api/access/web/callback"),
 		ATRIUM_WEB_CALLBACK_URL: publicHttpsUrl(config, hosts.app, "/auth/callback"),
 		ATRIUM_API_REDIRECT_URI: publicHttpsUrl(config, hosts.api, "/api/access/api/callback"),
@@ -847,6 +851,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  # Otherwise every reset shares the API address and Atrium stops at 20 per hour.",
 		"  mfa:",
 		"    issuer: EnvSync",
+		...renderHostedOAuthUI(runtimeEnv),
 		"",
 		...renderRegistrationBlock(runtimeEnv),
 		"",
@@ -915,6 +920,42 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		...renderAtriumSocial(config),
 		"",
 	].join("\n");
+}
+
+/**
+ * Self-hosted stacks keep Atrium's built-in login and consent pages.
+ * Hosted EnvSync opts in by setting ENVSYNC_DEPLOYMENT_MODE=hosted and the
+ * three ATRIUM_HOSTED_OAUTH_* values. The URL is the landing /auth card.
+ */
+export function renderHostedOAuthUI(runtimeEnv: RuntimeEnv): string[] {
+	const hosted = runtimeEnv.ENVSYNC_DEPLOYMENT_MODE === "hosted";
+	const url = (runtimeEnv.ATRIUM_HOSTED_OAUTH_UI_URL ?? "").trim();
+	const signing = (runtimeEnv.ATRIUM_HOSTED_OAUTH_SIGNING_KEY ?? "").trim();
+	const secret = (runtimeEnv.ATRIUM_HOSTED_OAUTH_API_SECRET ?? "").trim();
+	if (!hosted || !url || !signing || !secret) {
+		return ["  hosted_oauth_ui:", "    enabled: false"];
+	}
+	let parsed: URL;
+	try {
+		parsed = new URL(url);
+	} catch {
+		throw new Error("ATRIUM_HOSTED_OAUTH_UI_URL must be an absolute https URL");
+	}
+	const loopback = parsed.hostname === "localhost" || parsed.hostname === "127.0.0.1";
+	if (parsed.protocol !== "https:" && !(parsed.protocol === "http:" && loopback)) {
+		throw new Error("ATRIUM_HOSTED_OAUTH_UI_URL must be https");
+	}
+	if (signing.length < 32 || secret.length < 32 || signing.includes("CHANGE_ME") || secret.includes("CHANGE_ME")) {
+		throw new Error("hosted MCP OAuth UI signing key and API secret must be set");
+	}
+	return [
+		"  hosted_oauth_ui:",
+		"    enabled: true",
+		`    url: ${yamlQuote(url)}`,
+		`    signing_key: ${yamlQuote(signing)}`,
+		`    api_secret: ${yamlQuote(secret)}`,
+		"    lifetime: 10m",
+	];
 }
 
 function renderAtriumSocial(config: DeployConfig): string[] {
