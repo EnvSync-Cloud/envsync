@@ -86,6 +86,8 @@ jobs:
         uses: oven-sh/setup-bun@v2
       - run: bun i
       - run: bun run build
+      - name: Smoke the standalone dashboard server
+        run: bun test apps/envsync-web/src/server/standalone-bundle.test.ts
 
   # The turbo build above is the Bun server. This job checks the Worker bundle
   # only when the dashboard, or a package it bundles, changes.
