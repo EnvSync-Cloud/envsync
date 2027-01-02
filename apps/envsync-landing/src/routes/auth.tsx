@@ -10,6 +10,12 @@ import {
   takeCodeVerifier,
   takeOAuthState,
 } from "@/lib/auth-handoff";
+import {
+  clearDeviceState,
+  normalizeDeviceUserCode,
+  readDevicePending,
+  readDeviceUserCode,
+} from "@/lib/device-auth";
 import { runtimeConfig } from "@/lib/runtime-config";
 import { hiddenSeo } from "@/lib/seo";
 
@@ -54,7 +60,17 @@ function Auth() {
   }, [reset.active]);
   const code = authorizeValue("code");
   const oauthError = params.get("error")?.trim() || authorizeValue("error");
+  const deviceFromQuery = params.get("mode") === "device";
+  const userCodeFromQuery = normalizeDeviceUserCode(params.get("user_code") ?? "");
+  const ticket = params.get("ticket")?.trim() || "";
+  const keepDevice = deviceFromQuery || Boolean(code) || Boolean(ticket);
+  if (!keepDevice) clearDeviceState();
   const [handoffProblem, setHandoffProblem] = useState("");
+  const [deviceExchange, setDeviceExchange] = useState<{
+    code: string;
+    verifier: string;
+    redirectUri: string;
+  } | null>(null);
   const once = useRef(false);
   useEffect(() => {
     if (!code || once.current) return;
@@ -63,9 +79,14 @@ function Auth() {
     const state = authorizeValue("state");
     const expected = takeOAuthState();
     const redirectUri = `${window.location.origin}/auth`;
-    window.history.replaceState({}, "", "/auth");
+    const approvingDevice = deviceFromQuery || readDevicePending();
+    window.history.replaceState({}, "", approvingDevice ? "/auth?mode=device" : "/auth");
     if (!authorizeReturnMatches({ verifier, state, expected })) {
       setHandoffProblem(HANDOFF_PROBLEM);
+      return;
+    }
+    if (approvingDevice) {
+      setDeviceExchange({ code, verifier, redirectUri });
       return;
     }
     const target = fragmentCallbackUrl(runtimeConfig.appBaseUrl, {
@@ -75,7 +96,7 @@ function Auth() {
       state,
     });
     window.location.replace(target);
-  }, [code]);
+  }, [code, deviceFromQuery]);
   return (
     <main className="grid min-h-dvh place-items-center bg-ground px-4 py-10">
       <div className="grid w-[min(100%,420px)] justify-items-center gap-8">
@@ -88,6 +109,9 @@ function Auth() {
           initialSsoResult={params.get("sso")?.trim() || ""}
           initialError={handoffProblem || (!code && oauthError ? HANDOFF_PROBLEM : "")}
           initialResetToken={reset.active ? reset.token : null}
+          deviceMode={keepDevice && (deviceFromQuery || deviceExchange !== null || readDevicePending() || Boolean(userCodeFromQuery))}
+          initialUserCode={userCodeFromQuery || readDeviceUserCode()}
+          deviceExchange={deviceExchange}
         />
       </div>
     </main>

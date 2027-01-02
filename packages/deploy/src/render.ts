@@ -862,6 +862,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  optional_scopes:",
 		...atriumOptionalScopeLines(yamlQuote),
 		"",
+		...renderAtriumDevice(runtimeEnv),
 		"smtp:",
 		"  enabled: true",
 		`  host: ${yamlQuote(config.smtp.host)}`,
@@ -915,6 +916,26 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		...renderAtriumSocial(config),
 		"",
 	].join("\n");
+}
+
+/** Hosted device sign-in. The CLI opens whatever verification_uri Atrium returns. */
+export const HOSTED_DEVICE_VERIFICATION_URI = "https://envsync.cloud/auth?mode=device";
+
+/**
+ * Self-host keeps Atrium's `/device` page by omitting `device.verification_uri`.
+ * Only an explicit hosted deployment mode points the CLI at the landing card.
+ */
+export function hostedAtriumDeviceUi(runtimeEnv: RuntimeEnv): boolean {
+	return runtimeEnv.ENVSYNC_DEPLOYMENT_MODE === "hosted";
+}
+
+function renderAtriumDevice(runtimeEnv: RuntimeEnv): string[] {
+	if (!hostedAtriumDeviceUi(runtimeEnv)) return [];
+	return [
+		"device:",
+		`  verification_uri: ${yamlQuote(HOSTED_DEVICE_VERIFICATION_URI)}`,
+		"",
+	];
 }
 
 function renderAtriumSocial(config: DeployConfig): string[] {

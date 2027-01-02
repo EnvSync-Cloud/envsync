@@ -4,6 +4,7 @@ import { api, webLoginApi } from "@/lib/api";
 import {
   continueSocialSignIn,
   createWebLogin,
+  lookupDeviceAuthorization,
   requestPasswordReset,
   selectSocialTenant,
   socialContinueError,
@@ -244,4 +245,45 @@ test("social continue posts the ticket without attaching cookies", async () => {
   expect(seen[0]?.url).toContain("/api/auth/social/continue");
   expect(seen[0]?.credentials).toBeUndefined();
   expect(seen[0]?.body).toBe(JSON.stringify({ ticket: "ticket-1" }));
+});
+
+test("device lookup sends the login code with credentials and no user id", async () => {
+  const seen: Array<{ url: string; credentials?: RequestCredentials; body?: string; csrf?: string; dpop?: string }> = [];
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const headers = new Headers(init?.headers);
+    seen.push({
+      url: String(input),
+      credentials: init?.credentials,
+      body: typeof init?.body === "string" ? init.body : undefined,
+      csrf: headers.get("X-CSRF-Token") ?? "",
+      dpop: headers.get("DPoP") ?? "",
+    });
+    return new Response(
+      JSON.stringify({
+        user_code: "ABCD-EFGH",
+        client_name: "EnvSync CLI",
+        scopes: [],
+        status: "pending",
+        expires_at: "2099-01-02T00:00:00.000Z",
+        account: { email: "ada@example.com" },
+        csrf_token: "csrf-1",
+      }),
+      { status: 200, headers: { "Content-Type": "application/json" } },
+    );
+  }) as unknown as typeof fetch;
+
+  const view = await lookupDeviceAuthorization({
+    userCode: "ABCD-EFGH",
+    code: "auth-code",
+    codeVerifier: "v".repeat(43),
+    redirectUri: "https://envsync.cloud/auth",
+    csrfToken: "csrf-1",
+  });
+  expect(view.client_name).toBe("EnvSync CLI");
+  expect(seen[0]?.credentials).toBe("include");
+  expect(seen[0]?.url).toContain("/api/auth/device/lookup");
+  expect(seen[0]?.csrf).toBe("csrf-1");
+  expect(seen[0]?.dpop?.split(".").length).toBe(3);
+  expect(seen[0]?.body).not.toContain("user_id");
+  expect(seen[0]?.body).toContain("auth-code");
 });

@@ -40,3 +40,32 @@ test("a reset link without a token does not ask for a password", () => {
 test("the sent confirmation is the generic sentence", () => {
   expect(PASSWORD_RESET_SENT).toContain("If an account exists for that email");
 });
+
+test("device mode asks for the code and does not approve on its own", () => {
+  const html = renderToStaticMarkup(<AuthCard {...base} deviceMode />);
+  expect(html).toContain("Connect a device");
+  expect(html).toContain("Device code");
+  expect(html).toContain("Continue");
+  expect(html).not.toContain("Approve");
+  expect(html).not.toContain("auth-device-approve");
+});
+
+test("a prefilled device code still waits for sign-in", () => {
+  const html = renderToStaticMarkup(
+    <AuthCard {...base} deviceMode initialUserCode="abcd-efgh" />,
+  );
+  expect(html).toContain("Sign in to approve");
+  expect(html).toContain("Nothing is approved until you confirm.");
+  expect(html).toContain("ABCD-EFGH");
+  expect(html).not.toContain("auth-device-approve");
+  expect(html).toContain("Forgot password?");
+  expect(html).toContain('data-testid="auth-social-github"');
+});
+
+test("an invite still wins over device mode", () => {
+  const html = renderToStaticMarkup(
+    <AuthCard {...base} deviceMode inviteCode="invite-1" initialUserCode="ABCD-EFGH" />,
+  );
+  expect(html).toContain("Checking your invite");
+  expect(html).not.toContain("Approve");
+});

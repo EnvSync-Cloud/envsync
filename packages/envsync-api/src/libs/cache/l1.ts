@@ -13,7 +13,7 @@ export const NEGATIVE_AUTH_TTL_SECONDS = 2;
 
 const CREDENTIAL_KEY = /^es:(?:apikey|servicetoken):hash:/;
 /** Auth state is shared-cache only. A process copy would outlive revoke on other instances. */
-const SHARED_AUTH_KEY = /^es:(?:apikey:(?:hash|miss)|servicetoken:hash):/;
+const SHARED_AUTH_KEY = /^es:(?:apikey:(?:hash|miss)|servicetoken:hash|device-approval:)/;
 
 export type L1Entry = {
 	value: string;

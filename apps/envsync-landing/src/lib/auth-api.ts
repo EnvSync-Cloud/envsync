@@ -3,6 +3,18 @@ import { runtimeConfig } from "@/lib/runtime-config";
 
 const SSO_START_ERROR = "We couldn't start SSO for that organization.";
 
+export class AuthApiError extends Error {
+  readonly code: string;
+  readonly status: number;
+
+  constructor(message: string, code = "", status = 0) {
+    super(message);
+    this.name = "AuthApiError";
+    this.code = code;
+    this.status = status;
+  }
+}
+
 export function isSafeHttpRedirectUrl(value: string): boolean {
   try {
     const parsed = new URL(value);
@@ -134,9 +146,146 @@ export async function submitPasswordSignIn(input: {
     throw new Error("Sign-in returned credentials this page must not hold.");
   }
   if (!response.ok || !body?.code) {
-    throw new Error(body?.error || "Email or password is incorrect.");
+    throw new AuthApiError(body?.error || "Email or password is incorrect.", body?.code ?? "", response.status);
   }
   return { code: body.code, redirect_uri: body.redirect_uri || "" };
+}
+
+export interface DeviceScopeChoice {
+  name: string;
+  label: string;
+  description: string;
+  optional: boolean;
+}
+
+export interface DeviceLookupResult {
+  user_code: string;
+  client_name: string;
+  scopes: DeviceScopeChoice[];
+  status: "pending";
+  expires_at: string;
+  account: { email: string };
+  csrf_token: string;
+}
+
+export interface DeviceDecisionResult {
+  status: "approved" | "denied";
+  user_code: string;
+}
+
+function bytesToBase64Url(bytes: Uint8Array): string {
+  let binary = "";
+  for (const byte of bytes) binary += String.fromCharCode(byte);
+  return btoa(binary).replaceAll("+", "-").replaceAll("/", "_").replaceAll("=", "");
+}
+
+/** Browser proof for Atrium's token endpoint. The API only forwards it. */
+async function mintDeviceDpopProof(): Promise<string> {
+  const key = await crypto.subtle.generateKey({ name: "ECDSA", namedCurve: "P-256" }, true, ["sign"]);
+  const jwk = await crypto.subtle.exportKey("jwk", key.publicKey);
+  const header = bytesToBase64Url(
+    new TextEncoder().encode(
+      JSON.stringify({
+        alg: "ES256",
+        typ: "dpop+jwt",
+        jwk: { kty: jwk.kty, crv: jwk.crv, x: jwk.x, y: jwk.y },
+      }),
+    ),
+  );
+  const endpoint = `${runtimeConfig.authBaseUrl.replace(/\/$/, "")}/oauth/token`;
+  const payload = bytesToBase64Url(
+    new TextEncoder().encode(
+      JSON.stringify({
+        htm: "POST",
+        htu: endpoint,
+        iat: Math.floor(Date.now() / 1000),
+        jti: crypto.randomUUID(),
+      }),
+    ),
+  );
+  const unsigned = `${header}.${payload}`;
+  const signature = await crypto.subtle.sign(
+    { name: "ECDSA", hash: "SHA-256" },
+    key.privateKey,
+    new TextEncoder().encode(unsigned),
+  );
+  return `${unsigned}.${bytesToBase64Url(new Uint8Array(signature))}`;
+}
+
+async function postDevice<T>(
+  path: string,
+  body: Record<string, unknown>,
+  csrfToken = "",
+  dpopProof = "",
+): Promise<T> {
+  const base = runtimeConfig.apiBaseUrl.replace(/\/$/, "");
+  const headers: Record<string, string> = { "Content-Type": "application/json" };
+  if (csrfToken) headers["X-CSRF-Token"] = csrfToken;
+  if (dpopProof) headers.DPoP = dpopProof;
+  const response = await fetch(`${base}${path}`, {
+    method: "POST",
+    credentials: "include",
+    headers,
+    body: JSON.stringify(body),
+  });
+  const payload = (await response.json().catch(() => null)) as { error?: string; code?: string } | T | null;
+  if (!response.ok || !payload || typeof payload !== "object") {
+    const record = payload && typeof payload === "object" ? (payload as { error?: string; code?: string }) : null;
+    throw new AuthApiError(
+      record?.error || "We couldn't finish that. Try again.",
+      record?.code ?? "",
+      response.status,
+    );
+  }
+  const record = payload as { access_token?: string; refresh_token?: string; device_code?: string };
+  if (record.access_token || record.refresh_token || record.device_code) {
+    throw new AuthApiError("Sign-in returned credentials this page must not hold.", "DEVICE_SECRET", response.status);
+  }
+  return payload as T;
+}
+
+/** Read the pending grant after a completed login. Does not approve it. */
+export async function lookupDeviceAuthorization(input: {
+  userCode: string;
+  code?: string;
+  codeVerifier?: string;
+  redirectUri?: string;
+  csrfToken?: string;
+}): Promise<DeviceLookupResult> {
+  const dpopProof = input.code ? await mintDeviceDpopProof() : "";
+  return postDevice<DeviceLookupResult>(
+    "/api/auth/device/lookup",
+    {
+      user_code: input.userCode,
+      ...(input.code
+        ? {
+            code: input.code,
+            code_verifier: input.codeVerifier ?? "",
+            redirect_uri: input.redirectUri ?? "",
+          }
+        : {}),
+    },
+    input.csrfToken,
+    dpopProof,
+  );
+}
+
+/** Approve or deny. The server decides who the user is. */
+export function decideDeviceAuthorization(input: {
+  userCode: string;
+  decision: "approve" | "deny";
+  csrfToken: string;
+  optionalScopes?: string[];
+}): Promise<DeviceDecisionResult> {
+  return postDevice<DeviceDecisionResult>(
+    "/api/auth/device/decision",
+    {
+      user_code: input.userCode,
+      decision: input.decision,
+      ...(input.decision === "approve" ? { optional_scopes: input.optionalScopes ?? [] } : {}),
+    },
+    input.csrfToken,
+  );
 }
 
 export type SocialProviderId = "github" | "google";
