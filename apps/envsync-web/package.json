@@ -6,7 +6,8 @@
   "type": "module",
   "scripts": {
     "dev": "bun --bun vite dev",
-    "build": "NODE_ENV=production bun --bun vite build",
+    "build": "NODE_ENV=production bun --bun vite build && bun run bundle:server",
+    "bundle:server": "bun build server.ts --target=bun --outfile=dist/standalone/server.js --external ./dist/server/server.js",
     "build:oss": "VITE_SERVER_LICENSE=oss bun run build",
     "build:enterprise": "VITE_SERVER_LICENSE=enterprise bun run build",
     "build:hosted": "VITE_SERVER_LICENSE=enterprise VITE_ENVSYNC_DEPLOYMENT_MODE=hosted bun run build",

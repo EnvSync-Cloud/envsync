@@ -917,7 +917,7 @@ export function renderAtriumConfig(config: DeployConfig, runtimeEnv: RuntimeEnv)
 		"  # at the /auth card, which is the only path reset.html redirects.",
 		"  templates: /branding/templates",
 		"",
-		...renderAtriumSocial(config),
+		...renderAtriumSocial(config, runtimeEnv),
 		"",
 	].join("\n");
 }
@@ -958,7 +958,29 @@ export function renderHostedOAuthUI(runtimeEnv: RuntimeEnv): string[] {
 	];
 }
 
-function renderAtriumSocial(config: DeployConfig): string[] {
+/**
+ * Landing /auth URL for a hosted install. Atrium checks `hosted_auth_url`
+ * against `social.return_allowlist`, so the value has to be that page and
+ * nothing else. A trailing slash or an extra path on LANDING_PAGE_URL does
+ * not change the card's path.
+ */
+function hostedAuthUrl(config: DeployConfig, runtimeEnv: RuntimeEnv): string {
+	const landing = runtimeEnv.LANDING_PAGE_URL?.trim() ?? "";
+	if (landing) {
+		try {
+			const url = new URL(landing);
+			if (url.protocol === "https:" || url.protocol === "http:") {
+				return `${url.origin}/auth`;
+			}
+		} catch {
+			// Fall through to the domain map.
+		}
+	}
+	const hosts = domainMap(config.domain.root_domain);
+	return publicHttpsUrl(config, hosts.landing, "/auth");
+}
+
+function renderAtriumSocial(config: DeployConfig, runtimeEnv: RuntimeEnv): string[] {
 	const lines = ["social:"];
 	// Allowlist the landing /auth URL so Atrium will issue a headless ticket
 	// there instead of rendering its own HTML. The unified landing auth card
@@ -966,8 +988,17 @@ function renderAtriumSocial(config: DeployConfig): string[] {
 	// per environment.
 	const hosts = domainMap(config.domain.root_domain);
 	const landingAuth = publicHttpsUrl(config, hosts.landing, "/auth");
+	const allowlist = [landingAuth];
+	// Self-host has no landing card. Leave hosted_auth_url unset so an older
+	// Atrium keeps its own pages, and so a self-host config stays valid if a
+	// build rejects unknown fields. Hosted Cancel/Back uses the landing URL.
+	if (runtimeEnv.ENVSYNC_DEPLOYMENT_MODE === "hosted") {
+		const hostedAuth = hostedAuthUrl(config, runtimeEnv);
+		lines.push(`  hosted_auth_url: ${yamlQuote(hostedAuth)}`);
+		if (!allowlist.includes(hostedAuth)) allowlist.push(hostedAuth);
+	}
 	lines.push("  return_allowlist:");
-	lines.push(`    - ${yamlQuote(landingAuth)}`);
+	for (const entry of allowlist) lines.push(`    - ${yamlQuote(entry)}`);
 	lines.push("  providers:");
 	const github = socialProvider("github", "github", "GitHub", config.auth.github_client_id, config.auth.github_client_secret);
 	// Microsoft is intentionally absent — product owner refused it. GitHub +

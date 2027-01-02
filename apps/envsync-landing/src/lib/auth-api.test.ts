@@ -6,8 +6,16 @@ import {
   createWebLogin,
   requestPasswordReset,
   selectSocialTenant,
+  bindSocialPageShow,
+  clearSocialReturnContext,
+  consumeSocialReturnContext,
+  messageForAuthQueryError,
+  readSocialReturnContext,
+  rememberSocialReturnContext,
   socialContinueError,
   socialLoginUrl,
+  socialReturnTo,
+  stripFailedAuthParams,
   submitPasswordReset,
   submitPasswordSignIn,
 } from "@/lib/auth-api";
@@ -213,9 +221,16 @@ test("google and github start at the same Atrium social path", () => {
   expect(google.search).not.toContain("code_verifier");
 });
 
-test("a cancelled or rejected social ticket stays on the sign-in card", () => {
-  expect(socialContinueError("invalid_state")).toContain("cancelled");
-  expect(socialContinueError("provider_rejected")).toBe(socialContinueError("invalid_state"));
+test("cancel and provider rejection get their own sentences", () => {
+  const cancelled = socialContinueError("social_cancelled");
+  const rejected = socialContinueError("provider_rejected");
+  const expired = socialContinueError("invalid_state");
+  expect(cancelled).toBe("You cancelled sign-in. You can try again.");
+  expect(rejected).toBe("The sign-in provider didn't complete that request. You can try again.");
+  expect(expired).toBe("That sign-in link expired. You can try again.");
+  expect(cancelled).not.toBe(rejected);
+  expect(cancelled).not.toContain("Social sign-in failed");
+  expect(rejected).not.toContain("Social sign-in failed");
   expect(socialContinueError("provider_not_found")).toContain("isn't enabled");
   expect(socialContinueError("provider_unavailable")).toContain("isn't available");
   expect(socialContinueError("account_disabled")).toContain("disabled");
@@ -223,6 +238,149 @@ test("a cancelled or rejected social ticket stays on the sign-in card", () => {
   expect(socialContinueError("email_missing")).toContain("verified email");
   expect(socialContinueError(undefined)).toContain("Social sign-in failed");
 });
+
+test("a query error uses the same cancel and provider sentences", () => {
+  expect(messageForAuthQueryError("social_cancelled")).toBe(socialContinueError("social_cancelled"));
+  expect(messageForAuthQueryError("provider_rejected")).toBe(socialContinueError("provider_rejected"));
+  expect(messageForAuthQueryError("social_return_failed")).toBe("Sign-in didn't finish. You can try again.");
+  expect(messageForAuthQueryError("social_return_failed")).not.toContain("Social sign-in failed");
+  expect(messageForAuthQueryError("access_denied")).toBe(socialContinueError("social_cancelled"));
+  expect(messageForAuthQueryError("invalid_state")).toBe(socialContinueError("invalid_state"));
+  expect(messageForAuthQueryError("server_error")).toBe("");
+  expect(messageForAuthQueryError("")).toBe("");
+  expect(messageForAuthQueryError(null)).toBe("");
+});
+
+test("the social return URL is exactly origin/auth", () => {
+  expect(socialReturnTo("https://envsync.cloud")).toBe("https://envsync.cloud/auth");
+  expect(socialReturnTo("https://envsync.cloud/")).toBe("https://envsync.cloud/auth");
+  const url = new URL(socialLoginUrl("google", socialReturnTo("https://envsync.cloud")));
+  expect(url.searchParams.get("envsync_return_to")).toBe("https://envsync.cloud/auth");
+  expect(url.searchParams.get("invite_code")).toBeNull();
+  expect(url.searchParams.get("sid")).toBeNull();
+  expect(url.searchParams.get("email")).toBeNull();
+});
+
+test("social return context keeps invite, sid, and email and drops secrets", () => {
+  const store = memoryStore();
+  rememberSocialReturnContext(store, {
+    invite: " inv_1 ",
+    sid: " sid_1 ",
+    email: " ada@example.com ",
+    password: "hunter2",
+    token: "secret-token",
+  } as unknown as Parameters<typeof rememberSocialReturnContext>[1]);
+  const raw = store.getItem("envsync.social.context") ?? "";
+  expect(raw).not.toContain("hunter2");
+  expect(raw).not.toContain("password");
+  expect(raw).not.toContain("secret-token");
+  expect(JSON.parse(raw)).toEqual({ invite: "inv_1", sid: "sid_1", email: "ada@example.com" });
+  expect(readSocialReturnContext(store)).toEqual({
+    invite: "inv_1",
+    sid: "sid_1",
+    email: "ada@example.com",
+  });
+});
+
+test("corrupt or blocked sessionStorage does not throw and yields an empty context", () => {
+  const corrupt = memoryStore();
+  corrupt.setItem("envsync.social.context", "{not-json");
+  expect(readSocialReturnContext(corrupt)).toEqual({ invite: "", sid: "", email: "" });
+  clearSocialReturnContext(corrupt);
+  expect(corrupt.getItem("envsync.social.context")).toBeNull();
+
+  const blocked: Parameters<typeof rememberSocialReturnContext>[0] = {
+    getItem() {
+      throw new Error("blocked");
+    },
+    setItem() {
+      throw new Error("blocked");
+    },
+    removeItem() {
+      throw new Error("blocked");
+    },
+  };
+  expect(() => rememberSocialReturnContext(blocked, { invite: "inv", sid: "", email: "" })).not.toThrow();
+  expect(readSocialReturnContext(blocked)).toEqual({ invite: "", sid: "", email: "" });
+  expect(() => clearSocialReturnContext(blocked)).not.toThrow();
+  expect(readSocialReturnContext(null)).toEqual({ invite: "", sid: "", email: "" });
+  expect(() => rememberSocialReturnContext(null, { invite: "inv", sid: "sid", email: "a@b.c" })).not.toThrow();
+});
+
+test("consume reads the social context once and ignores a later write on the same store", () => {
+  const store = memoryStore();
+  rememberSocialReturnContext(store, { invite: "inv", sid: "sid", email: "ada@example.com" });
+  expect(consumeSocialReturnContext(store)).toEqual({
+    invite: "inv",
+    sid: "sid",
+    email: "ada@example.com",
+  });
+  expect(store.getItem("envsync.social.context")).toBeNull();
+  rememberSocialReturnContext(store, { invite: "next", sid: "", email: "" });
+  expect(consumeSocialReturnContext(store)).toEqual({
+    invite: "inv",
+    sid: "sid",
+    email: "ada@example.com",
+  });
+});
+
+test("failed ticket and error query params are stripped and other context stays", () => {
+  expect(
+    stripFailedAuthParams(
+      "https://envsync.cloud/auth?ticket=one-time&error=social_cancelled&error_description=User+denied&invite_code=inv_1&sid=sid_1#done",
+    ),
+  ).toBe("/auth?invite_code=inv_1&sid=sid_1#done");
+  expect(stripFailedAuthParams("https://envsync.cloud/auth?code=abc&state=ok")).toBe("/auth?code=abc&state=ok");
+});
+
+test("pageshow resets loading only when the page was restored from the back-forward cache", () => {
+  const target = fakePageShow();
+  let backs = 0;
+  const stop = bindSocialPageShow(target, () => {
+    backs += 1;
+  });
+  target.emit({ persisted: false });
+  expect(backs).toBe(0);
+  target.emit({ persisted: true });
+  expect(backs).toBe(1);
+  stop();
+  target.emit({ persisted: true });
+  expect(backs).toBe(1);
+  expect(target.size).toBe(0);
+});
+
+function memoryStore() {
+  const items = new Map<string, string>();
+  return {
+    getItem(key: string) {
+      return items.get(key) ?? null;
+    },
+    setItem(key: string, value: string) {
+      items.set(key, value);
+    },
+    removeItem(key: string) {
+      items.delete(key);
+    },
+  };
+}
+
+function fakePageShow() {
+  const listeners = new Set<(event: Event) => void>();
+  return {
+    addEventListener(_type: "pageshow", handler: (event: Event) => void) {
+      listeners.add(handler);
+    },
+    removeEventListener(_type: "pageshow", handler: (event: Event) => void) {
+      listeners.delete(handler);
+    },
+    emit(event: { persisted: boolean }) {
+      for (const listener of listeners) listener(event as unknown as Event);
+    },
+    get size() {
+      return listeners.size;
+    },
+  };
+}
 
 test("social continue posts the ticket without attaching cookies", async () => {
   const seen: Array<{ url: string; credentials?: RequestCredentials; body?: string }> = [];

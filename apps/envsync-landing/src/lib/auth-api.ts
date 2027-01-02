@@ -156,12 +156,173 @@ export function socialContinueError(errorCode: string | undefined): string {
       return "That sign-in method isn't available right now. Try again in a moment.";
     case "account_disabled":
       return "This account is disabled. Sign in another way, or contact an administrator.";
-    case "invalid_state":
+    case "social_cancelled":
+      return "You cancelled sign-in. You can try again.";
     case "provider_rejected":
-      return "Sign-in was cancelled or the link expired. You can try again.";
+      return "The sign-in provider didn't complete that request. You can try again.";
+    case "invalid_state":
+      return "That sign-in link expired. You can try again.";
+    case "social_return_failed":
+      return "Sign-in didn't finish. You can try again.";
     default:
       return "Social sign-in failed. Try again, or use email + code.";
   }
+}
+
+const SOCIAL_QUERY_ERRORS = new Set([
+  "social_cancelled",
+  "provider_rejected",
+  "invalid_state",
+  "social_return_failed",
+  "provider_not_found",
+  "provider_unavailable",
+  "account_disabled",
+  "email_in_use",
+  "email_missing",
+  "social_registration_disabled",
+]);
+
+/**
+ * Copy for a social failure that arrived on the `/auth` query string.
+ * Ticket issuance can fail closed and redirect here with
+ * `error=social_return_failed` and no ticket. `access_denied` is the
+ * provider's own cancel. Anything else returns "" so the OAuth handoff can
+ * keep its own sentence.
+ */
+export function messageForAuthQueryError(errorCode: string | null | undefined): string {
+  const code = errorCode?.trim() ?? "";
+  if (!code) return "";
+  if (code === "access_denied") return socialContinueError("social_cancelled");
+  if (!SOCIAL_QUERY_ERRORS.has(code)) return "";
+  return socialContinueError(code);
+}
+
+/** Exact page Atrium may send the browser back to. No query and no fragment. */
+export function socialReturnTo(origin: string): string {
+  return `${origin.replace(/\/$/, "")}/auth`;
+}
+
+const SOCIAL_CONTEXT_KEY = "envsync.social.context";
+
+export interface SocialReturnContext {
+  invite: string;
+  sid: string;
+  email: string;
+}
+
+export const EMPTY_SOCIAL_CONTEXT: SocialReturnContext = { invite: "", sid: "", email: "" };
+
+interface SocialContextStore {
+  getItem(key: string): string | null;
+  setItem(key: string, value: string): void;
+  removeItem(key: string): void;
+}
+
+function cleanContextField(value: unknown): string {
+  return typeof value === "string" ? value.trim() : "";
+}
+
+/**
+ * Remember invite, sid, and email across the social redirect. The return URL
+ * is only `origin/auth`, so the query string cannot carry them. Passwords and
+ * tokens are never written, even if a caller puts them on the object.
+ */
+export function rememberSocialReturnContext(
+  store: SocialContextStore | null,
+  context: SocialReturnContext,
+): void {
+  if (!store) return;
+  try {
+    const payload = {
+      invite: cleanContextField(context.invite),
+      sid: cleanContextField(context.sid),
+      email: cleanContextField(context.email),
+    };
+    if (!payload.invite && !payload.sid && !payload.email) {
+      store.removeItem(SOCIAL_CONTEXT_KEY);
+      return;
+    }
+    store.setItem(SOCIAL_CONTEXT_KEY, JSON.stringify(payload));
+  } catch {
+    // Private mode and quota failures leave the redirect to proceed.
+  }
+}
+
+export function readSocialReturnContext(store: SocialContextStore | null): SocialReturnContext {
+  if (!store) return { ...EMPTY_SOCIAL_CONTEXT };
+  let raw: string | null;
+  try {
+    raw = store.getItem(SOCIAL_CONTEXT_KEY);
+  } catch {
+    return { ...EMPTY_SOCIAL_CONTEXT };
+  }
+  if (!raw) return { ...EMPTY_SOCIAL_CONTEXT };
+  try {
+    const parsed = JSON.parse(raw) as unknown;
+    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return { ...EMPTY_SOCIAL_CONTEXT };
+    const record = parsed as Record<string, unknown>;
+    return {
+      invite: cleanContextField(record.invite),
+      sid: cleanContextField(record.sid),
+      email: cleanContextField(record.email),
+    };
+  } catch {
+    return { ...EMPTY_SOCIAL_CONTEXT };
+  }
+}
+
+export function clearSocialReturnContext(store: SocialContextStore | null): void {
+  if (!store) return;
+  try {
+    store.removeItem(SOCIAL_CONTEXT_KEY);
+  } catch {
+    // Already gone, or the store is blocked.
+  }
+}
+
+const socialContextCache = new WeakMap<object, SocialReturnContext>();
+
+/**
+ * Read the return context once and drop it. A second call with the same store
+ * returns the first result so a strict-mode remount does not see an empty bag.
+ */
+export function consumeSocialReturnContext(store: SocialContextStore | null): SocialReturnContext {
+  if (!store) return { ...EMPTY_SOCIAL_CONTEXT };
+  const cached = socialContextCache.get(store);
+  if (cached) return cached;
+  const value = readSocialReturnContext(store);
+  clearSocialReturnContext(store);
+  socialContextCache.set(store, value);
+  return value;
+}
+
+const FAILED_AUTH_PARAMS = ["ticket", "error", "error_description"] as const;
+
+/** Drop a used social ticket and a provider error from the address bar. */
+export function stripFailedAuthParams(href: string): string {
+  const url = new URL(href);
+  for (const key of FAILED_AUTH_PARAMS) url.searchParams.delete(key);
+  const query = url.searchParams.toString();
+  return `${url.pathname}${query ? `?${query}` : ""}${url.hash}`;
+}
+
+interface PageShowTarget {
+  addEventListener(type: "pageshow", handler: (event: Event) => void): void;
+  removeEventListener(type: "pageshow", handler: (event: Event) => void): void;
+}
+
+/**
+ * Browser Back can restore `/auth` from the back-forward cache while social
+ * sign-in is still on the spinner. `pageshow` with `persisted` is that case.
+ * The returned function removes the listener.
+ */
+export function bindSocialPageShow(target: PageShowTarget, onBack: () => void): () => void {
+  const handler = (event: Event) => {
+    if (!(event as PageTransitionEvent).persisted) return;
+    onBack();
+  };
+  target.addEventListener("pageshow", handler);
+  return () => target.removeEventListener("pageshow", handler);
 }
 
 /**
