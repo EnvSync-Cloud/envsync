@@ -5,11 +5,14 @@ import { CardPage } from "@/components/onboarding/card";
 import { Field, FormError, Labelled, Submit } from "@/components/ui/fields";
 import { Select } from "@/components/ui/select";
 import {
+  AuthApiError,
   bindSocialPageShow,
   consumeSocialReturnContext,
   continueSocialSignIn,
   createWebLogin,
+  decideDeviceAuthorization,
   EMPTY_SOCIAL_CONTEXT,
+  lookupDeviceAuthorization,
   onboardSocialOrganization,
   rememberSocialReturnContext,
   requestPasswordReset,
@@ -22,10 +25,21 @@ import {
   submitPasswordReset,
   submitPasswordSignIn,
   SSO_START_ERROR,
+  type DeviceLookupResult,
   type SocialMembership,
   type SocialProviderId,
   type SocialReturnContext,
 } from "@/lib/auth-api";
+import { DeviceCodeNote, DeviceCodeStep, DeviceDone, DeviceReview } from "@/components/auth/device-flow";
+import {
+  clearDeviceState,
+  deviceErrorMessage,
+  deviceNeedsBrowserSignIn,
+  normalizeDeviceUserCode,
+  readDeviceCsrfCookie,
+  readDeviceUserCode,
+  rememberDeviceUserCode,
+} from "@/lib/device-auth";
 import { authorizeArmUrl, fragmentCallbackUrl, rememberCodeVerifier, rememberOAuthState } from "@/lib/auth-handoff";
 import { clearPasswordResetToken, PASSWORD_RESET_SENT, signInHrefAfterReset } from "@/lib/auth-reset";
 import { codeChallengeS256, createCodeVerifier } from "@/lib/pkce";
@@ -72,7 +86,11 @@ type Step =
   | "forgot"
   | "forgot_sent"
   | "reset"
-  | "reset_done";
+  | "reset_done"
+  | "device_code"
+  | "device_signin"
+  | "device_review"
+  | "device_done";
 
 interface OrgInviteState {
   kind: "org";
@@ -133,6 +151,9 @@ export function AuthCard({
   initialSsoResult,
   initialError,
   initialResetToken = null,
+  deviceMode = false,
+  initialUserCode = "",
+  deviceExchange = null,
 }: {
   initialSid: string;
   initialEmail: string;
@@ -142,6 +163,9 @@ export function AuthCard({
   initialError?: string;
   /** `null` stays on sign-in. A string, including empty, is the reset view. */
   initialResetToken?: string | null;
+  deviceMode?: boolean;
+  initialUserCode?: string;
+  deviceExchange?: { code: string; verifier: string; redirectUri: string } | null;
 }) {
   // Social login returns to origin/auth with no invite, sid, or email query.
   // The bag was saved in sessionStorage before the provider redirect. A ticket
@@ -153,6 +177,7 @@ export function AuthCard({
   const hasTicket = Boolean(initialTicket);
   const restoredSid = !initialTicket ? returned.sid : "";
   const hasSid = Boolean(initialSid || restoredSid);
+  const openedDeviceCode = normalizeDeviceUserCode(initialUserCode);
   // CLI pairing: `envsync onboard` opens /auth?sid=…&email=… expecting the
   // card to start on the email step so the pairing code and the email form
   // are visible. Falling through to `home` (as before the fix) hid the code
@@ -164,10 +189,20 @@ export function AuthCard({
         ? "invite_loading"
         : hasTicket
           ? "social_loading"
-          : hasSid
-            ? "email"
-            : "home",
+          : deviceMode
+            ? openedDeviceCode
+              ? "device_signin"
+              : "device_code"
+            : hasSid
+              ? "email"
+              : "home",
   );
+  const [deviceDismissed, setDeviceDismissed] = useState(false);
+  const [deviceUserCode, setDeviceUserCode] = useState(openedDeviceCode);
+  const [deviceDraft, setDeviceDraft] = useState(openedDeviceCode);
+  const [deviceView, setDeviceView] = useState<DeviceLookupResult | null>(null);
+  const [deviceScopes, setDeviceScopes] = useState<string[]>([]);
+  const [deviceResult, setDeviceResult] = useState<"approved" | "denied" | null>(null);
   const [sessionId, setSessionId] = useState(initialSid || restoredSid);
   const [bound, setBound] = useState({ nonce: "", userCode: "" });
   const [email, setEmail] = useState(initialEmail || returned.email);
@@ -203,9 +238,19 @@ export function AuthCard({
   // Bind returns the nonce once; a second effect run has to share it.
   const binding = useRef<ReturnType<typeof bindOnboardBrowser>>(undefined);
 
+  const showDevice = deviceMode && !deviceDismissed;
+  const signInStep = (): Step => {
+    if (!showDevice) return "home";
+    return deviceUserCode ? "device_signin" : "device_code";
+  };
+
   useEffect(() => {
     if (!initialError) return;
     setError(initialError);
+    if (deviceMode) {
+      setStep(openedDeviceCode ? "device_signin" : "device_code");
+      return;
+    }
     // Invite and pairing already show this sentence on their own forms.
     // A ticket exchange still owns social_loading until it finishes.
     setStep((current) => {
@@ -215,7 +260,61 @@ export function AuthCard({
       }
       return "home";
     });
-  }, [initialError, hasTicket]);
+  }, [deviceMode, hasTicket, initialError, openedDeviceCode]);
+
+  useEffect(() => {
+    if (!showDevice || !deviceUserCode) return;
+    rememberDeviceUserCode(deviceUserCode);
+  }, [deviceUserCode, showDevice]);
+
+  useEffect(() => {
+    if (!showDevice || deviceExchange || !deviceUserCode) return;
+    const csrf = readDeviceCsrfCookie();
+    if (!csrf) return;
+    let gone = false;
+    void lookupDeviceAuthorization({ userCode: deviceUserCode, csrfToken: csrf })
+      .then((view) => {
+        if (gone) return;
+        setDeviceView(view);
+        setDeviceScopes([]);
+        setStep("device_review");
+      })
+      .catch(() => undefined);
+    return () => {
+      gone = true;
+    };
+  }, [deviceExchange, deviceUserCode, showDevice]);
+
+  const exchanged = useRef(false);
+  useEffect(() => {
+    if (!deviceExchange || !showDevice || exchanged.current) return;
+    const userCode = deviceUserCode || readDeviceUserCode();
+    if (!userCode) return;
+    exchanged.current = true;
+    let gone = false;
+    void (async () => {
+      try {
+        const view = await lookupDeviceAuthorization({
+          userCode,
+          code: deviceExchange.code,
+          codeVerifier: deviceExchange.verifier,
+          redirectUri: deviceExchange.redirectUri,
+        });
+        if (gone) return;
+        setDeviceUserCode(view.user_code);
+        setDeviceView(view);
+        setDeviceScopes([]);
+        setStep("device_review");
+      } catch (reason) {
+        if (gone) return;
+        setError(deviceErrorMessage(reason));
+        setStep("device_signin");
+      }
+    })();
+    return () => {
+      gone = true;
+    };
+  }, [deviceExchange, deviceUserCode, showDevice]);
 
   useEffect(() => {
     if (typeof window === "undefined") return;
@@ -253,15 +352,19 @@ export function AuthCard({
           // Cancel and provider rejection use their own sentences, not the
           // generic social failure.
           setError(socialContinueError(payload.error_code));
-          restoreSocialContext(
-            returned,
-            payload.error_code,
-            Boolean(inviteCode),
-            setEmail,
-            setSessionId,
-            setResumedInvite,
-            setStep,
-          );
+          if (readDeviceUserCode()) {
+            setStep("device_signin");
+          } else {
+            restoreSocialContext(
+              returned,
+              payload.error_code,
+              Boolean(inviteCode),
+              setEmail,
+              setSessionId,
+              setResumedInvite,
+              setStep,
+            );
+          }
           return;
         }
 
@@ -282,7 +385,7 @@ export function AuthCard({
             window.location.assign(authorizeArmUrl(runtimeConfig.appBaseUrl, loginUrl));
           } catch (reason) {
             setError(errorMessage(reason));
-            setStep("home");
+            setStep(readDeviceUserCode() ? "device_signin" : "home");
           }
           return;
         }
@@ -290,7 +393,7 @@ export function AuthCard({
         if (payload.status === "onboard") {
           if (!payload.continue_token) {
             setError("Social sign-in didn't carry an onboarding token. Try again.");
-            setStep("home");
+            setStep(readDeviceUserCode() ? "device_signin" : "home");
             return;
           }
           setSocialContinueToken(payload.continue_token);
@@ -304,7 +407,7 @@ export function AuthCard({
         if (payload.status === "choose") {
           if (!payload.continue_token || !payload.memberships?.length) {
             setError("Social sign-in couldn't load your organizations. Try again.");
-            setStep("home");
+            setStep(readDeviceUserCode() ? "device_signin" : "home");
             return;
           }
           setSocialContinueToken(payload.continue_token);
@@ -315,15 +418,19 @@ export function AuthCard({
       } catch (reason) {
         if (gone) return;
         setError(errorMessage(reason));
-        restoreSocialContext(
-          returned,
-          undefined,
-          Boolean(inviteCode),
-          setEmail,
-          setSessionId,
-          setResumedInvite,
-          setStep,
-        );
+        if (readDeviceUserCode()) {
+          setStep("device_signin");
+        } else {
+          restoreSocialContext(
+            returned,
+            undefined,
+            Boolean(inviteCode),
+            setEmail,
+            setSessionId,
+            setResumedInvite,
+            setStep,
+          );
+        }
       }
     })();
     return () => {
@@ -439,6 +546,38 @@ export function AuthCard({
     window.location.assign(authorizeArmUrl(runtimeConfig.appBaseUrl, loginUrl));
   };
 
+  const cancelDevice = () => {
+    clearDeviceState();
+    setDeviceDismissed(true);
+    setDeviceView(null);
+    setDeviceResult(null);
+    setError(null);
+    setStep("home");
+    if (typeof window !== "undefined") window.history.replaceState({}, "", "/auth");
+  };
+
+  const finishDevice = (status: "approved" | "denied") => {
+    clearDeviceState();
+    setDeviceResult(status);
+    setDeviceView(null);
+    setStep("device_done");
+    if (typeof window !== "undefined") window.history.replaceState({}, "", "/auth");
+  };
+
+  const openDeviceReview = async (input: { code: string; verifier: string; redirectUri: string }) => {
+    const userCode = deviceUserCode || readDeviceUserCode();
+    rememberDeviceUserCode(userCode);
+    const view = await lookupDeviceAuthorization({
+      userCode,
+      code: input.code,
+      codeVerifier: input.verifier,
+      redirectUri: input.redirectUri,
+    });
+    setDeviceView(view);
+    setDeviceScopes([]);
+    setStep("device_review");
+  };
+
   const signInWithPassword = (event: FormEvent) => {
     event.preventDefault();
     if (busy || !email.trim() || !password) return;
@@ -446,12 +585,64 @@ export function AuthCard({
       trackOnboarding("login_started", true, { method: "password" });
       const verifier = createCodeVerifier();
       const challenge = await codeChallengeS256(verifier);
-      const minted = await submitPasswordSignIn({
-        email: email.trim(),
-        password,
-        codeChallenge: challenge,
-      });
-      handoffCode(minted.code, verifier, minted.redirect_uri || runtimeConfig.appBaseUrl);
+      try {
+        const minted = await submitPasswordSignIn({
+          email: email.trim(),
+          password,
+          codeChallenge: challenge,
+        });
+        if (showDevice) {
+          await openDeviceReview({
+            code: minted.code,
+            verifier,
+            redirectUri: minted.redirect_uri || `${window.location.origin}/auth`,
+          });
+          return;
+        }
+        handoffCode(minted.code, verifier, minted.redirect_uri || runtimeConfig.appBaseUrl);
+      } catch (reason) {
+        if (showDevice && deviceNeedsBrowserSignIn(reason)) {
+          rememberDeviceUserCode(deviceUserCode);
+          await beginPkceAuthorize();
+          return;
+        }
+        throw reason;
+      }
+    });
+  };
+
+  const submitDeviceCode = (event: FormEvent) => {
+    event.preventDefault();
+    const normalized = normalizeDeviceUserCode(deviceDraft);
+    if (!normalized) {
+      setError("Enter the code shown in your terminal.");
+      return;
+    }
+    setDeviceUserCode(normalized);
+    setDeviceDraft(normalized);
+    setError(null);
+    rememberDeviceUserCode(normalized);
+    setStep("device_signin");
+  };
+
+  const decideDevice = (decision: "approve" | "deny") => {
+    if (!deviceView || busy) return;
+    void attempt(async () => {
+      try {
+        const result = await decideDeviceAuthorization({
+          userCode: deviceView.user_code,
+          decision,
+          csrfToken: deviceView.csrf_token,
+          optionalScopes: decision === "approve" ? deviceScopes : [],
+        });
+        finishDevice(result.status);
+      } catch (reason) {
+        if (reason instanceof AuthApiError && (reason.code === "DEVICE_CONFLICT" || reason.status === 409)) {
+          clearDeviceState();
+          setDeviceView(null);
+        }
+        throw reason;
+      }
     });
   };
 
@@ -476,7 +667,7 @@ export function AuthCard({
     setPassword("");
     setPasswordConfirm("");
     setError(null);
-    setStep("home");
+    setStep(signInStep());
   };
 
   const saveNewPassword = (event: FormEvent) => {
@@ -1152,6 +1343,45 @@ export function AuthCard({
     );
   }
 
+  if (showDevice && step === "device_code") {
+    return (
+      <DeviceCodeStep
+        code={deviceDraft}
+        error={error}
+        busy={busy}
+        onChange={setDeviceDraft}
+        onSubmit={submitDeviceCode}
+        onCancel={cancelDevice}
+      />
+    );
+  }
+
+  if (showDevice && step === "device_review" && deviceView) {
+    return (
+      <DeviceReview
+        clientName={deviceView.client_name}
+        email={deviceView.account.email}
+        userCode={deviceView.user_code}
+        scopes={deviceView.scopes}
+        selected={deviceScopes}
+        error={error}
+        busy={busy}
+        onToggle={(name, checked) => {
+          setDeviceScopes((current) =>
+            checked ? [...current, name] : current.filter((item) => item !== name),
+          );
+        }}
+        onApprove={() => decideDevice("approve")}
+        onDeny={() => decideDevice("deny")}
+        onCancel={cancelDevice}
+      />
+    );
+  }
+
+  if (step === "device_done" && deviceResult) {
+    return <DeviceDone status={deviceResult} />;
+  }
+
   if (step === "reset_done") {
     return (
       <CardPage title="Password updated" lead="You can sign in with the new password.">
@@ -1197,7 +1427,7 @@ export function AuthCard({
             className={button("key", "lg", "w-full")}
             onClick={() => {
               setSsoError(null);
-              setStep("home");
+              setStep(signInStep());
             }}
           >
             Back
@@ -1207,8 +1437,17 @@ export function AuthCard({
     );
   }
 
+  const deviceSignIn = showDevice && step === "device_signin";
   return (
-    <CardPage title="Sign in to EnvSync" lead="Use your email and password, or another sign-in.">
+    <CardPage
+      title={deviceSignIn ? "Sign in to approve" : "Sign in to EnvSync"}
+      lead={
+        deviceSignIn
+          ? "Use your email and password, or another sign-in. Nothing is approved until you confirm."
+          : "Use your email and password, or another sign-in."
+      }
+    >
+      {deviceSignIn && <DeviceCodeNote userCode={deviceUserCode} />}
       <form onSubmit={signInWithPassword} className="grid gap-4">
         <Field
           id="email"
@@ -1252,11 +1491,13 @@ export function AuthCard({
         <SocialButton
           provider="github"
           label="Continue with GitHub"
+          beforeLeave={deviceSignIn ? () => rememberDeviceUserCode(deviceUserCode) : undefined}
           context={{ invite: activeInviteCode, sid: sessionId, email }}
         />
         <SocialButton
           provider="google"
           label="Continue with Google"
+          beforeLeave={deviceSignIn ? () => rememberDeviceUserCode(deviceUserCode) : undefined}
           context={{ invite: activeInviteCode, sid: sessionId, email }}
         />
         <button
@@ -1273,21 +1514,30 @@ export function AuthCard({
         </button>
       </div>
 
-      <div className="flex items-center gap-3 text-[14px] text-muted">
-        <span className="h-px flex-1 bg-line" />
-        new to EnvSync?
-        <span className="h-px flex-1 bg-line" />
-      </div>
+      {!deviceSignIn && (
+        <>
+          <div className="flex items-center gap-3 text-[14px] text-muted">
+            <span className="h-px flex-1 bg-line" />
+            new to EnvSync?
+            <span className="h-px flex-1 bg-line" />
+          </div>
 
-      <button
-        type="button"
-        data-testid="auth-get-started"
-        className={button("main", "lg", "w-full")}
-        disabled={busy}
-        onClick={() => void beginRegister()}
-      >
-        Get started
-      </button>
+          <button
+            type="button"
+            data-testid="auth-get-started"
+            className={button("main", "lg", "w-full")}
+            disabled={busy}
+            onClick={() => void beginRegister()}
+          >
+            Get started
+          </button>
+        </>
+      )}
+      {deviceSignIn && (
+        <button type="button" className={button("soft", "lg", "w-full")} disabled={busy} onClick={cancelDevice}>
+          Cancel
+        </button>
+      )}
     </CardPage>
   );
 }
@@ -1411,13 +1661,16 @@ function PasswordRow({
 function SocialButton({
   provider,
   label,
+  beforeLeave,
   context,
 }: {
   provider: SocialProviderId;
   label: string;
+  beforeLeave?: () => void;
   context: SocialReturnContext;
 }) {
   const start = () => {
+    beforeLeave?.();
     // Round-trip back to the same landing /auth page. Atrium checks this URL
     // against `social.return_allowlist` server-side; if the operator hasn't
     // added it, Begin returns 400 and the browser stays here. Invite, sid, and

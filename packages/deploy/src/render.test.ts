@@ -12,6 +12,7 @@ import {
 	renderApiMaintenanceConf,
 	renderClickstackClickHouseConfig,
 	buildWebServiceEnvironment,
+	HOSTED_DEVICE_VERIFICATION_URI,
 	renderAtriumClients,
 	renderAtriumConfig,
 	renderNginxConf,
@@ -522,6 +523,8 @@ describe("renderAtriumClients", () => {
 		expect(configYaml).not.toContain("disable_passwords:");
 		expect(configYaml).not.toContain("passwordless_mode:");
 		expect(configYaml).not.toContain("support_url:");
+		expect(configYaml).not.toContain("verification_uri");
+		expect(parse(configYaml)).not.toHaveProperty("device");
 		expect(configYaml).toContain("trusted_proxies");
 		expect(configYaml).toContain("id: github");
 		expect(configYaml).toContain("id: google");
@@ -570,6 +573,30 @@ describe("renderHostedOAuthUI", () => {
 		expect(yaml).toContain(`signing_key: "${"k".repeat(32)}"`);
 		expect(yaml).toContain(`api_secret: "${"s".repeat(32)}"`);
 		expect(yaml).not.toContain("CHANGE_ME");
+	});
+
+	test("points hosted device sign-in at the landing card and leaves self-host on Atrium /device", () => {
+		const selfHost = parse(renderAtriumConfig(config, buildRuntimeEnv(config, generated))) as {
+			device?: { verification_uri?: string };
+		};
+		expect(selfHost.device).toBeUndefined();
+
+		const hostedDomain = {
+			...config,
+			domain: { ...config.domain, root_domain: "envsync.cloud" },
+		};
+		const stillSelfHost = parse(
+			renderAtriumConfig(hostedDomain, buildRuntimeEnv(hostedDomain, generated)),
+		) as { device?: { verification_uri?: string } };
+		expect(stillSelfHost.device).toBeUndefined();
+
+		const hosted = parse(
+			renderAtriumConfig(config, {
+				...buildRuntimeEnv(config, generated),
+				ENVSYNC_DEPLOYMENT_MODE: "hosted",
+			}),
+		) as { device?: { verification_uri?: string } };
+		expect(hosted.device).toEqual({ verification_uri: HOSTED_DEVICE_VERIFICATION_URI });
 	});
 });
 

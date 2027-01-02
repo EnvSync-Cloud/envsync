@@ -68,6 +68,14 @@ export const coreApiModules: ApiModule[] = [
 		},
 	},
 	{
+		// Hosted device approval. Mounted before the membership-bound auth
+		// router so the browser card can look up and decide without an API
+		// access-token cookie. The Atrium user id stays on the server.
+		name: "auth_device",
+		mountPath: "/auth",
+		createRouter: async () => (await import("@/routes/device-auth.route")).default,
+	},
+	{
 		// Social sign-in tail (unauthenticated). Mounted before the membership-
 		// bound `auth` router so `/api/auth/social/*` is not blocked by the
 		// authMiddleware. Routes: POST /social/continue, /social/onboard,

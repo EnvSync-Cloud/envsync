@@ -106,6 +106,12 @@ org:
   # EnvSync always POSTs /api/orgs for each tenant. Match the deploy renderer.
   enabled: true
 
+# Hosted only. Self-host renderAtriumConfig omits this so Atrium keeps /device.
+# The CLI opens the URL Atrium returns. No CLI release is required.
+# This key takes effect on an Atrium build that reads device.verification_uri.
+device:
+  verification_uri: "https://envsync.cloud/auth?mode=device"
+
 branding:
   product_name: EnvSync
   login_title: Welcome back
