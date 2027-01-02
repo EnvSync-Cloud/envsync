@@ -6,7 +6,7 @@ Runs the MCP OAuth login flow against an isolated Docker Compose stack. It does 
 bun run e2e:mcp-oauth
 ```
 
-Run it from the monorepo root. The command boots Postgres, Redis, RustFS, Mailpit, OpenFGA, miniKMS, and Atrium `0.2.0-rc.32`, then starts the enterprise API and the MCP server on offset ports. Playwright drives identifier-first login, the consent screen, and the organization selector. The process tears down only the `envsync-mcp-oauth-e2e` project and the API and MCP processes it started.
+Run it from the monorepo root. The command boots Postgres, Redis, RustFS, Mailpit, OpenFGA, miniKMS, and Atrium `0.2.0-rc.33`, then starts the enterprise API and the MCP server on offset ports. Playwright drives identifier-first login, the consent screen, and the organization selector. The process tears down only the `envsync-mcp-oauth-e2e` project and the API and MCP processes it started.
 
 Assertions are printed as `1 pass` or `1 fail` plus a short redacted status. A JSON report is written to `/tmp/envsync-mcp-oauth-e2e/report.json`. Consent and organization screenshots are written to `/Users/bravo68web/envsync-pm/e2e-shots/`.
 
